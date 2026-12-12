@@ -482,3 +482,19 @@ fn jetbrains_mono_is_the_release_files_under_their_own_licence() {
     assert_eq!(asset("/fonts/OFL.txt"), None);
     assert_eq!(asset("/fonts/LICENSE-NOTE.md"), None);
 }
+
+/// The recovery sentence (librarian ruling), exactly once, right above "Create passkey". It ships
+/// only with its proofs: pb-formats tests/recovery_code_redaction.rs, box-main
+/// tests/recovery_code_never_logged.rs and box-rulebook's
+/// spec_recovery_written_to_s3_with_ledger_down_kills_the_old_code.
+#[test]
+fn the_recovery_sentence_sits_above_create_passkey() {
+    let index = text("/");
+    let want = "<p id=\"never-stored\">Next, your device asks to save your governance key (a passkey). Caphub never stores your recovery code while it can be used: only you have it.</p>";
+    assert_eq!(index.matches(want).count(), 1);
+    assert_eq!(index.matches("never stores").count(), 1);
+    let at = index.find(want).unwrap();
+    let create = index.find("id=\"register\"").unwrap();
+    assert!(at < create);
+    assert!(!index[at..create].contains("<section"));
+}
