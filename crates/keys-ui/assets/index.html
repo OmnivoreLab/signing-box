@@ -15,7 +15,6 @@
   <p class="note">This page is served by the attested box. Your passkey signs exactly what you review; secrets go only to the box.</p>
   <div id="link-bar" class="warn" hidden>
     <p id="link-what"></p>
-    <p><button type="button" id="link-back" class="quiet">Back to PB without a change</button></p>
   </div>
 </header>
 <main>
@@ -70,8 +69,6 @@
       <p><button type="submit">Review</button></p>
     </form>
     <p id="connect-msg" class="msg" role="status"></p>
-    <!-- My events (71.146) stays hidden until the real verifier is in: never a page of FAILED records. -->
-    <p id="events-open-bar" hidden><button type="button" id="events-open" class="quiet">My events</button></p>
   </section>
 
   <section id="review" hidden>
@@ -102,13 +99,6 @@
     <p id="rulebook-msg" class="msg" role="status"></p>
   </section>
 
-  <section id="events" hidden>
-    <h2>My events</h2>
-    <p>Your own ledger records, checked here in your browser against the ledger's signed roots. Nothing is stored.</p>
-    <p><button type="button" id="events-read" hidden>Read with passkey</button> <button type="button" id="events-older" hidden>Show older</button> <button type="button" id="events-close" class="quiet">Close</button></p>
-    <p id="events-msg" class="msg" role="status"></p>
-    <div id="events-list"></div>
-  </section>
 
   <section id="done" hidden>
     <h2>Done</h2>

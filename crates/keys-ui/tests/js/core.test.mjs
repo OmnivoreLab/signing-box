@@ -727,27 +727,6 @@ test("my_events_answer_is_checked_before_opening", () => {
   }
 });
 
-// 71.146: no record is shown as checked until all its checks pass; any failure says FAILED.
-test("my_events_reads_go_through_hpke_and_verify_js_and_any_failure_says_FAILED", () => {
-  assert.equal(core.MY_EVENTS_HPKE_INFO, "caphub-ledger-my-events-v1");
-  const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
-  assert.match(app, /^import \* as verify from "\.\/verify\.js";$/m);
-  const open = app.slice(app.indexOf("async function openAndVerify(answer, r)"), app.indexOf("function eventsOpen("));
-  // No pin, nothing opened; the HPKE aad is this read's nonce; the checks are verify.js's, under the configured pin.
-  assert.match(open, /if \(!ledgerPin\) throw new Error\("this box has no pinned ledger key"\);/);
-  assert.match(open, /aad: core\.fromB64u\(answer\.nonce\)/);
-  assert.match(open, /return verify\.verifyMyEvents\(plaintext, answer, ledgerPin, r\.newer \? \{ newer: r\.newer \} : \{\}\);/);
-  // The page shows any rejection of the read as "FAILED: …" (the one catch of eventsSign).
-  const sign = app.slice(app.indexOf("function eventsSign()"), app.indexOf("function showEvents("));
-  assert.match(sign, /const page = await openAndVerify\(answer, r\);\n    if \(r\.gen !== eventsGen\) return;[^\n]*\n[^\n]*\n    if \(r\.newer && eventsPages\.length === 0\)[^\n]*\n    eventsPages\.push\(page\);\n    eventsNext = page\.next;\n    showEvents\(eventsPages\);/);
-  assert.match(sign, /\.catch\(\(e\) => \{\n    if \(r\.gen === eventsGen\) say\("events-msg", "FAILED: " \+ e\.message, true\);/);
-  // The pin only from the measured config, parsed strictly; "My events" shown only with one.
-  assert.match(app, /ledgerPin = j && j\.ledger_root_key_pin \? verify\.parsePin\(core\.canonical\(j\.ledger_root_key_pin\)\) : null;/);
-  // The declaration, the config parse, and its catch (null): nothing else sets it.
-  assert.equal(app.split("ledgerPin = ").length - 1, 3, "one source");
-  assert.match(app, /\$\("events-open-bar"\)\.hidden = !ledgerPin;/);
-});
-
 test("my_events_summary_is_FAILED_unless_every_record_is_ok_true", () => {
   const rec = (ok) => ({ stream: "identity:" + A, ok, record: { seq: 1, epoch: 1 } });
   assert.deepEqual(core.eventsSummary({ items: [rec(true), rec(true)] }), { failed: false, text: "2 records, all checked." });

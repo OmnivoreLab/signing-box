@@ -1,6 +1,5 @@
 // keys-ui page: the DOM around core.js. Talks only to the box that served it (same origin).
 import * as core from "./core.js";
-import * as verify from "./verify.js";
 
 const $ = (id) => document.getElementById(id);
 const KEYS_HOST = location.hostname;
@@ -335,7 +334,6 @@ async function sign() {
     accepted(statement, out);
   } catch (e) {
     // Dismissing the passkey prompt is a cancel, not a failure.
-    if (e.name !== "NotAllowedError") linkFailed = linkFailed || Boolean(link);
     say("review-msg", why("Not accepted: ", e), true);
   }
 }
@@ -398,18 +396,12 @@ function connect(ev) {
 // ---------------------------------------------------------------- PB account link (core.parseLink)
 
 let link = null; // { op, state, returnTo, tenant, keyRef[, rulebook] }, kept for this tab until the user goes back to PB
-let linkFailed = false;
 let genesis = null; // 71.121: core.parseGenesis of a first-key link, checked before the connect form is offered
 
 function leave(url) {
   sessionStorage.removeItem(LINK_STORE);
   link = null;
   location.replace(url);
-}
-
-/** Back to PB without a change: cancelled, or failed once a statement was refused. */
-function linkBack() {
-  if (link) leave(core.linkReturn(link, { error: linkFailed ? "failed" : "cancelled" }));
 }
 
 /** The attach/detach statement this link asks for, once its key is known. */
@@ -447,19 +439,6 @@ let pendingRuleBook = null; // core.parseRuleBook result
 
 /** A rule book PB handed over (#rulebook=<base64url of its canonical JSON>): taken and cleared before anything else, so
  * it never stays in the URL or history, whatever the page does next. */
-/**
- * PB's "My events" item opens #my-events. It names nothing: the person still
- * proves a passkey here first (the device's picker or a new one, same rule as a handed rule book), and only then is
- * a read prepared; records come only from the read the passkey signs. Taken off the URL now.
- */
-// Kept for this visit until used, so creating a passkey first still lands on My events (memory only).
-let eventsRoute = false;
-function takeMyEventsRoute() {
-  if (!core.isMyEventsRoute(location.hash)) return false;
-  history.replaceState(null, "", location.pathname);
-  return true;
-}
-
 function takeHandedRuleBook() {
   if (!location.hash.startsWith("#rulebook=")) return null;
   const value = location.hash.slice("#rulebook=".length);
@@ -510,147 +489,6 @@ async function approveRuleBook() {
   }
 }
 
-// ---------------------------------------------------------------- my events (FORMATS 71.146)
-
-// One read: the box's one-time challenge, a fresh non-extractable reader key, and the statement whose hash the passkey
-// signs. Prepared on "My events", signed on "Read with passkey" (a passkey prompt starts synchronously in its click).
-let eventsRead = null; // { statement, identity, privateKey, readerPub, get, newer }
-// 71.149: the pages checked so far in this view (newest first) and the cursor for the next older read.
-let eventsPages = [];
-let eventsNext = null;
-// Bumped on every new view or Close: a read still in flight from an older view is dropped when it lands.
-let eventsGen = 0;
-// Bumped on every preparation: only the latest one may become the read the passkey signs.
-let eventsPrep = 0;
-
-/**
- * Opens and checks the sealed bundle (71.146): HPKE to this read's reader key (aad = the grant nonce), then
- * verify.js (pb-ledger's own checks, vendored): leaf, chain, Merkle path, the ML-DSA-65 root signature under the pin
- * from the measured config, the anchor. Without a pin nothing is opened.
- */
-async function openAndVerify(answer, r) {
-  if (!ledgerPin) throw new Error("this box has no pinned ledger key");
-  const plaintext = await core.hpkeOpen({
-    privateKey: r.privateKey,
-    readerPub: core.fromB64u(r.readerPub),
-    enc: core.fromB64u(answer.sealed.enc),
-    ct: core.fromB64u(answer.sealed.ct),
-    info: new TextEncoder().encode(core.MY_EVENTS_HPKE_INFO),
-    aad: core.fromB64u(answer.nonce),
-  });
-  return verify.verifyMyEvents(plaintext, answer, ledgerPin, r.newer ? { newer: r.newer } : {});
-}
-
-/** "My events": the newest page. "Show older" (71.149): a NEW signed read (new challenge, key, passkey touch). */
-function eventsOpen(older) {
-  const me = proven;
-  if (!me) return;
-  const cursor = older === true ? eventsNext : null;
-  if (older === true && !cursor) return;
-  if (!cursor) {
-    eventsGen++;
-    eventsPages = [];
-    $("events-list").replaceChildren();
-  }
-  eventsNext = null;
-  eventsRead = null;
-  $("events-read").hidden = true;
-  $("events-older").hidden = true;
-  say("events-msg", "Preparing…");
-  show("events");
-  // Captured now, before any await: a preparation overtaken by Close, a new view or another preparation is dropped.
-  const gen = eventsGen;
-  const prep = ++eventsPrep;
-  const current = () => gen === eventsGen && prep === eventsPrep;
-  (async () => {
-    const { privateKey, readerPub } = await core.newReaderKey();
-    const { challenge } = await post("/v1/my-events/challenge", {});
-    if (!current()) return;
-    const body = core.readMyEventsBody(challenge, readerPub, cursor ? cursor.before : undefined);
-    const statement = core.statement(me.identity, KEYS_HOST, body, Date.now(), random(16));
-    const read = {
-      statement,
-      identity: me.identity,
-      newer: cursor ? cursor.newer : null,
-      gen,
-      privateKey,
-      readerPub,
-      // Only the passkey proved in this visit (71.146), never a discoverable pick.
-      get: core.provenGet(await core.statementChallenge(statement), KEYS_HOST, me),
-    };
-    if (!current()) return;
-    eventsRead = read;
-    $("events-read").hidden = false;
-    say("events-msg", "Sign this read with your passkey. It changes nothing and leaves no record.");
-  })().catch((e) => {
-    if (current()) say("events-msg", e.message === core.BROWSER_TOO_OLD ? e.message : "Can't read: " + e.message, true);
-  });
-}
-
-function eventsSign() {
-  const r = eventsRead;
-  if (!r) return;
-  // Single use: the box burns the challenge on the first attempt; a new read starts from "My events".
-  eventsRead = null;
-  $("events-read").hidden = true;
-  say("events-msg", "Waiting for your passkey…");
-  // Called synchronously in the click: nothing is waited on before it.
-  const getting = navigator.credentials.get(r.get);
-  (async () => {
-    const cred = await getting;
-    // {v, nonce, streams, sealed}: refused here unless exactly that shape, before anything is opened.
-    const answer = core.myEventsResponse(
-      await post("/v1/my-events", {
-        v: core.FORMAT_VERSION,
-        signed: { statement: r.statement, assertion: core.assertionOf(cred) },
-      }),
-      r.identity,
-    );
-    say("events-msg", "Checking…");
-    const page = await openAndVerify(answer, r);
-    if (r.gen !== eventsGen) return; // closed or restarted meanwhile: nothing of it is kept
-    // An older page only ever follows the page it links to.
-    if (r.newer && eventsPages.length === 0) throw new Error("an older page without the newer one");
-    eventsPages.push(page);
-    eventsNext = page.next;
-    showEvents(eventsPages);
-    $("events-older").hidden = !eventsNext;
-  })().catch((e) => {
-    if (r.gen === eventsGen) say("events-msg", "FAILED: " + e.message, true);
-  });
-}
-
-/** The checked records; every value through textContent. A failed check is shown as FAILED, never hidden. */
-function showEvents(pages) {
-  const list = $("events-list");
-  list.replaceChildren();
-  const result = core.mergePages(pages);
-  const items = result ? result.items : [];
-  for (const item of items) {
-    const table = document.createElement("table");
-    table.className = "fields";
-    for (const [field, value] of core.eventLines(item)) {
-      const row = table.insertRow();
-      row.insertCell().textContent = field;
-      row.insertCell().textContent = value;
-    }
-    // A checked record links its epoch and anchor tx (prefixes from the box config; textContent only).
-    for (const [field, href, text] of core.eventLinks(item, ledgerLinks)) {
-      const row = table.insertRow();
-      row.insertCell().textContent = field;
-      const a = document.createElement("a");
-      a.href = href;
-      a.rel = "noopener noreferrer";
-      a.target = "_blank";
-      a.textContent = text;
-      row.insertCell().append(a);
-    }
-    list.append(table);
-  }
-  const { failed, text } = core.eventsSummary(pages);
-  say("events-msg", text, failed);
-}
-
 // ---------------------------------------------------------------- start
 
 function handed() {
@@ -672,23 +510,12 @@ async function loadLinkCallbacks() {
     if (list.length) linkCallbacks = list;
     // The door's egress addresses (52.7), from the same measured config, never from PB; no built-in fallback.
     doorIps = core.configDoorIps(j && j.door_ips);
-    // 71.146: the ledger's root-key pin from the same measured config (strict; never the ledger's or PB's copy).
-    try {
-      ledgerPin = j && j.ledger_root_key_pin ? verify.parsePin(core.canonical(j.ledger_root_key_pin)) : null;
-    } catch {
-      ledgerPin = null;
-    }
-    ledgerLinks = { explorer: core.linkBase(j && j.ledger_explorer_base), tx: core.linkBase(j && j.ledger_anchor_tx_base) };
   } catch {
     // Keep the built-in list; no door line.
   }
   showDoorIps();
-  // My events only with a pin: never a page of records that can't be checked.
-  $("events-open-bar").hidden = !ledgerPin;
 }
 
-let ledgerPin = null;
-let ledgerLinks = { explorer: null, tx: null }; // 71.146 link prefixes from the measured config, else text only
 
 let doorIps = [];
 /** "Lock this key to exactly this IP: …" on the connect form, with a copy button; hidden when none is configured. */
@@ -705,8 +532,6 @@ function copyDoorIps() {
   );
 }
 function start() {
-  if (takeMyEventsRoute()) eventsRoute = true;
-  const wantEvents = eventsRoute;
   const handedRb = takeHandedRuleBook();
   let refused = "";
   try {
@@ -743,9 +568,7 @@ function start() {
       handedErr = e;
     }
   }
-  // A PB link or a handed statement/rule book wins over the My events route.
-  const toEvents = wantEvents && !link && handedRb === null && handedSt === null && handedErr === null;
-  resume = () => continueAs(handedRb, handedSt, handedErr, toEvents);
+  resume = () => continueAs(handedRb, handedSt, handedErr);
   if (proven) return resume();
   // Never a stored identity: the user picks a passkey (the device's picker) or creates one, in this visit.
   const identityLink = Boolean(link && link.op === "identity");
@@ -754,7 +577,7 @@ function start() {
   else {
     say(
       "choose-msg",
-      handedRb !== null ? "Use your passkey to open the rule book PB sent." : toEvents ? "Use your passkey to open My events." : "",
+      handedRb !== null ? "Use your passkey to open the rule book PB sent." : "",
     );
   }
   show("choose");
@@ -763,20 +586,9 @@ function start() {
 let resume = null; // what start() was about to do, run once a passkey is proved in this visit
 
 /** start(), continued for the identity proved in this visit. */
-function continueAs(handedRb, handedSt, handedErr, toEvents) {
+function continueAs(handedRb, handedSt, handedErr) {
   const me = proven;
   $("identity").textContent = me.identity;
-  if (toEvents) {
-    eventsRoute = false; // used once
-    // Only after a passkey proof in this visit; then the read's own passkey signature (71.146) brings the records.
-    if (!ledgerPin) {
-      say("connect-msg", "My events can't be checked on this box: it has no pinned ledger key.", true);
-      show("connect");
-      return;
-    }
-    eventsOpen(false);
-    return;
-  }
   if (handedRb !== null) {
     showRuleBook(handedRb).catch((e) => {
       say("connect-msg", "This rule book can't be signed here: " + e.message, true);
@@ -795,7 +607,6 @@ function continueAs(handedRb, handedSt, handedErr, toEvents) {
       },
       (e) => {
         genesis = null;
-        linkFailed = true;
         say("connect-msg", "This link can't be used: " + e.message, true);
         show("connect");
       },
@@ -872,7 +683,6 @@ function usePasskey() {
   })().catch((e) => {
     // Not a failure: the user can still create a passkey here (exactly these words).
     if (e.message === core.NOT_MADE_HERE) return say("choose-msg", core.NOT_MADE_HERE, true);
-    if (identityLink && e.name !== "NotAllowedError") linkFailed = true;
     say("choose-msg", why(identityLink ? "Not linked: " : "Not signed in: ", e), true);
   });
 }
@@ -899,7 +709,6 @@ $("cancel").addEventListener("click", () => {
   pending = null;
   show("connect");
 });
-$("link-back").addEventListener("click", linkBack);
 // FORMATS 71.45: an existing passkey (picked by the device) signs PB's link challenge; the box checks it, then PB
 // confirms via its status route. Never an identity without a challenge, never a pre-selected one.
 $("copy-door-ip").addEventListener("click", copyDoorIps);
@@ -910,19 +719,6 @@ $("pb-home").addEventListener("click", () => {
 $("use-passkey").addEventListener("click", usePasskey);
 $("new-passkey").addEventListener("click", newPasskey);
 $("again").addEventListener("click", () => show("connect"));
-$("events-open").addEventListener("click", () => eventsOpen(false));
-$("events-older").addEventListener("click", () => eventsOpen(true));
-$("events-read").addEventListener("click", eventsSign);
-$("events-close").addEventListener("click", () => {
-  // Nothing of the read is kept: the reader key and the shown records go with the view.
-  eventsRead = null;
-  eventsGen++;
-  eventsPages = [];
-  eventsNext = null;
-  $("events-older").hidden = true;
-  $("events-list").replaceChildren();
-  show("connect");
-});
 $("rb-sign").addEventListener("click", approveRuleBook);
 $("rb-cancel").addEventListener("click", () => {
   pendingRuleBook = null;

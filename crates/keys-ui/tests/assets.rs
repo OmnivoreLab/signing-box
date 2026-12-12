@@ -209,7 +209,7 @@ fn a_stored_identity_is_never_preselected() {
     // created; statements and rule books go through core.provenGet (the passkey proved in this visit).
     assert_eq!(app.matches("allowCredentials").count(), 1);
     assert!(app.contains("allowCredentials: [{ type: \"public-key\", id: cred.rawId }]"));
-    assert_eq!(app.matches("core.provenGet(").count(), 3);
+    assert_eq!(app.matches("core.provenGet(").count(), 2); // a statement and a rule book (My events is gone)
     assert!(app.contains("core.discoverableGet("));
     // Every identity use reads `proven`, set only after an assertion in this visit.
     assert_eq!(app.matches("proven = {").count(), 2);
@@ -218,7 +218,7 @@ fn a_stored_identity_is_never_preselected() {
 }
 
 /// "← Back to PB" on every screen, a plain link to PB's root. It sits in the
-/// header, outside every `main > section`, so no screen (choose, connect, review, done, My events, …) hides it; the
+/// header, outside every `main > section`, so no screen (choose, connect, review, done, …) hides it; the
 /// static HTML carries no address (core.pbHome sets the root of the configured PB origin), and the CSP is unchanged.
 #[test]
 fn back_to_pb_is_a_plain_link_in_the_header_on_every_screen() {
@@ -276,15 +276,33 @@ fn the_connect_form_shows_the_door_ip_from_the_box_config_only() {
     assert!(app.contains("$(\"copy-door-ip\").addEventListener(\"click\", copyDoorIps);"));
 }
 
-/// "My events" is hidden by default and shown only when the measured
-/// config carries a valid ledger root-key pin, so a box that can't check records never offers them.
+/// The page offers no "My events" and no "Back to PB without a change" (keys-page ruling): neither the
+/// elements, nor their handlers, nor the #my-events route. "← Back to PB" stays the one way back.
 #[test]
-fn my_events_is_hidden_without_a_pinned_ledger_key() {
+fn no_my_events_and_no_back_without_a_change() {
     let index = text("/");
-    assert!(index.contains(
-        r#"<p id="events-open-bar" hidden><button type="button" id="events-open" class="quiet">My events</button></p>"#
-    ));
     let app = text("/app.js");
-    assert_eq!(app.matches("events-open-bar").count(), 1);
-    assert!(app.contains("$(\"events-open-bar\").hidden = !ledgerPin;"));
+    for gone in [
+        "events-open",
+        "id=\"events",
+        "events-list",
+        "My events",
+        "link-back",
+        "without a change",
+    ] {
+        assert!(!index.contains(gone), "index.html still has {gone}");
+    }
+    for gone in [
+        "events-open",
+        "eventsOpen",
+        "eventsSign",
+        "isMyEventsRoute",
+        "My events",
+        "link-back",
+        "linkBack",
+        "./verify.js",
+    ] {
+        assert!(!app.contains(gone), "app.js still has {gone}");
+    }
+    assert!(index.contains(r#"<a id="pb-home" rel="noreferrer">← Back to PB</a>"#));
 }
