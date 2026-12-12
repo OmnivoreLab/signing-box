@@ -91,7 +91,7 @@ impl TrustAnchor {
             .decode(b64.as_bytes())
             .map_err(|_| "root_pem: the certificate is not base64".to_string())?;
         match x509_parser::parse_x509_certificate(&der) {
-            Ok((rest, _)) if rest.is_empty() => Ok(TrustAnchor::Pinned { root_der: der }),
+            Ok(([], _)) => Ok(TrustAnchor::Pinned { root_der: der }),
             _ => Err("root_pem: not one X.509 certificate".into()),
         }
     }
