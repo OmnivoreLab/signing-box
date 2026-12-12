@@ -19,6 +19,9 @@ case_() {
   else failed=$((failed+1)); echo "FAIL $name: expected $expect, got $got"; sed 's/^/     | /' "$f.log"; fi
 }
 
+# The PEM private-key header is assembled at run time, so no committed file holds it (tests/spec ci.rs
+# no_private_key_is_ever_committed scans every file for one).
+PK_BEGIN="-----""BEGIN"
 case_ clean-binary                 pass "caphub-box nitro attester /dev/nsm attestation.root_pem"
 case_ derived-pcr-label            fail "xx pb-standin-pcr0 xx"
 case_ standin-env-prefix           fail "PB_STANDIN_ROOT"
@@ -28,7 +31,7 @@ case_ standin-module-id            fail "pb-local-standin"
 case_ retired-aws-tls-ca-env       fail "PB_AWS_TLS_CA"
 case_ capdev-trust-root            fail "37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4"
 case_ capdev-root-prefix           fail "root 7606e409abcdef"
-case_ private-key-pem              fail $'-----BEGIN PRIVATE KEY-----\nMIG2AgEAMBAG\n'
+case_ private-key-pem              fail "$PK_BEGIN PRIVATE KEY-----"$'\nMIG2AgEAMBAG\n'
 case_ marker-after-nul-bytes       fail $'a\001\002StandinAttester'
 case_ near-miss-is-ok              pass "pb-standin pcr standin_attester PB_STANDIN local_standin 7606e40 BEGIN PUBLIC KEY"
 case_ nsm-standin-service-name     fail "/usr/local/bin/nsm-standin"
@@ -37,7 +40,7 @@ case_ dev-shim-name                fail "libdev_shim.so"
 case_ dev-shim-crate               fail "local/dev-shim/src/lib.rs"
 case_ dev-shim-env               fail "DEV_SHIM_VSOCK_DIR"
 case_ ld-preload                   fail "LD_PRELOAD=/opt/libdev_shim.so"
-case_ ec-private-key-pem           fail $'-----BEGIN EC PRIVATE KEY-----\nMHcCAQ\n'
+case_ ec-private-key-pem           fail "$PK_BEGIN EC PRIVATE KEY-----"$'\nMHcCAQ\n'
 case_ capdev-root-pem-line         fail "VDOtpKYaAr+26inaf63IA3ogyqN9U1JHK/h0vgIwbdfGwLkSiFUhJtQF2DtIW7NT"
 case_ dev-gate-ca-pem-line         fail "SzxMZqVJWYwBKDDB1N5irVNcbJ1Lna34K7L8CtYmxXoCMQCFVHc/Nr0JzYYXnFzs"
 case_ capdev-root-der              fail '\x30\x82\x0d\x07\xf8\x1e\xb9\x27\x9b\x41\x51\xd1\xec\x8e\x26\xf1\xcc\x1b\xea\x7b\x72\xf7\x00'

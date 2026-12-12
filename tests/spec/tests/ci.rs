@@ -114,7 +114,8 @@ fn ci_runs_tests_advisories_and_the_standin_guard() {
     // test enables it explicitly, so the integration tests that need it can never be skipped
     // silently.
     assert!(
-        all.contains("cargo test --workspace --locked --features box-transport/loopback-tests"),
+        all.lines().any(|l| l.trim()
+            == "- run: cargo test --workspace --locked --exclude pb-spec-tests --features box-transport/loopback-tests"),
         "workspace tests, with box-transport's loopback-tests"
     );
     assert!(
@@ -216,19 +217,25 @@ fn the_dev_image_builds_the_eif_binary() {
     );
     assert_eq!(e, d, "the dev image builds box-main as the EIF");
     for (name, s) in [(EIF, &eif), (DEV, &dev)] {
+        // Instructions only: a comment may name what is refused (LD_PRELOAD), the image build never runs it.
+        let code: String = s
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(
             !s.contains("CAPHUB_BOX_LOG"),
             "{name}: the binary does not depend on the log"
         );
         assert!(
             s.contains("scripts/check-rootfs-libs.sh /rootfs"),
-            "{name}: the image adds no shared object (no dev shim)"
+            "{name}: the image adds no shared object (no LD_PRELOAD test shim)"
         );
         assert!(
-            !s.contains("LD_PRELOAD")
-                && !s.contains("dev-shim/target")
-                && !s.contains("libdev_shim"),
-            "{name}: no dev shim in the image"
+            !code.contains("LD_PRELOAD")
+                && !code.contains("dev-shim/target")
+                && !code.contains("libdev_shim"),
+            "{name}: no LD_PRELOAD test shim in the image"
         );
     }
     assert!(
