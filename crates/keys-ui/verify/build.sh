@@ -3,8 +3,8 @@
 # pinned esbuild, no minify. `build.sh --check` rebuilds into a temp file and fails when it differs from the
 # committed bundle. Same host-path rule as tests/run-js.sh (Docker talks to the host daemon).
 set -euo pipefail
-HOST_ROOT="${PB_HOST_ROOT:-$(docker inspect "$(hostname)" --format '{{range .Mounts}}{{if eq .Destination "/workspace"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)}"
-[ -n "$HOST_ROOT" ] || { echo "build.sh: set PB_HOST_ROOT to the host path of /workspace" >&2; exit 2; }
+HOST_ROOT="${PB_HOST_ROOT:-}"   # required; never read from the runtime (no docker inspect)
+[ -n "$HOST_ROOT" ] || { echo "build.sh: PB_HOST_ROOT is required: the host path of /workspace" >&2; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 case "$HERE" in /workspace/*) SRC="$HOST_ROOT${HERE#/workspace}";; *) SRC="$HERE";; esac
 OUT=../assets/verify.js
