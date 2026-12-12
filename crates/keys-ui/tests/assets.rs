@@ -34,33 +34,9 @@ fn spec_keys_page_serves_exactly_its_assets_with_their_types() {
 
 #[test]
 fn spec_keys_page_loads_nothing_from_elsewhere() {
-    // The only absolute URLs allowed: PB's link callbacks (navigation targets, never loaded), one per line inside
-    // core.js's LINK_CALLBACKS literal.
-    let core = text("/core.js");
-    let start = core
-        .find("export const LINK_CALLBACKS = {")
-        .expect("LINK_CALLBACKS");
-    let end = start + core[start..].find("\n};").expect("end of LINK_CALLBACKS");
-    let callbacks: Vec<String> = core[start..end]
-        .lines()
-        .filter_map(|l| {
-            let l = l.trim();
-            l.strip_prefix('"')
-                .and_then(|r| r.strip_suffix("\","))
-                .map(str::to_owned)
-        })
-        .collect();
-    assert!(
-        callbacks.iter().all(|c| c.ends_with("/box-link/callback")),
-        "{callbacks:?}"
-    );
+    // No absolute URL anywhere: PB's callbacks come only from the box's config (FORMATS 71.41).
     for p in PATHS.into_iter().filter(|p| !p.ends_with(".png")) {
-        let mut t = text(p).to_owned();
-        if p == "/core.js" {
-            for c in &callbacks {
-                t = t.replacen(&format!("\"{c}\""), "\"\"", 1);
-            }
-        }
+        let t = text(p);
         for bad in ["http://", "https://", "//cdn", "@import", "url("] {
             assert!(!t.contains(bad), "{p} contains {bad}");
         }
@@ -176,13 +152,16 @@ fn the_recovery_code_can_be_copied_or_downloaded() {
     assert!(app.contains(r#"$("download-code").addEventListener("click", downloadCode);"#));
 }
 
-/// The page loads PB's callback URLs from the box (/.well-known/keys-page) before it reads a link, keeping only URLs
-/// it would return to, else its built-in list.
+/// FORMATS 71.41: the page loads PB's callback URLs only from the box (/.well-known/keys-page), before it reads a
+/// link. It has no list of its own: none from the box refuses every link.
 #[test]
 fn link_callbacks_come_from_the_box_before_start() {
     let app = text("/app.js");
     assert!(app.contains(r#"fetch("/.well-known/keys-page""#));
-    assert!(app.contains("core.configCallbacks(j.link_callbacks, KEYS_HOST)"));
+    assert!(app.contains("linkCallbacks = core.configCallbacks(j && j.link_callbacks);"));
+    assert!(app.contains("let linkCallbacks = [];"));
+    let core = text("/core.js");
+    assert!(!core.contains("LINK_CALLBACKS") && !core.contains("linkCallbacks("));
     assert!(app.contains("core.parseLink(location.hash, linkCallbacks)"));
     assert!(app
         .trim_end()

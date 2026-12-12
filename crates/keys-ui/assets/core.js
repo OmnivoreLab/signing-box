@@ -195,41 +195,27 @@ export function ipLockText(v) {
 
 // ---------------------------------------------------------------- PB account link handoff (agreed with identity-link)
 
-/** PB's exact callback URLs (FORMATS 71.41; scheme, host, port, path; no query, fragment or userinfo). Part of the
- * measured page: changing it is a release. `prod` is fixed at release; empty refuses every link. */
-export const LINK_CALLBACKS = {
-  dev: [
-    "https://pb-temp.capcore.dev/box-link/callback",
-    "https://pb.capcore.dev/box-link/callback",
-    "http://localhost:5173/box-link/callback",
-  ],
-  prod: [],
-};
-
-/** The list for the keys host serving the page: keys hosts `*.capcore.dev` and `localhost` get the `dev` list; every
- * other host the `prod` one, so a local callback or one from the `dev` list is never reachable from a production page. */
-/** The box config's callbacks (/.well-known/keys-page) this page may use: only URLs it would return to, and localhost
- * ones only on a keys host that gets the `dev` list (as the built-in split). */
-export function configCallbacks(list, keysHost) {
-  const dev = keysHost === "localhost" || keysHost.endsWith(".capcore.dev");
-  return list.filter((u) => isCallbackUrl(u) && (dev || new URL(u).hostname !== "localhost"));
-}
-
-export function linkCallbacks(keysHost) {
-  const dev = keysHost === "localhost" || keysHost.endsWith(".capcore.dev");
-  return dev ? LINK_CALLBACKS.dev : LINK_CALLBACKS.prod;
+/**
+ * FORMATS 71.41: PB's callback URLs come only from the box's measured, founder-signed config
+ * (BoxConfig.link_callbacks, served at /.well-known/keys-page); the page has no list of its own. A config list this
+ * page wouldn't return to in full (not an array, more than 16, or any entry not an exact https callback URL) counts
+ * as empty, and an empty list refuses every link (fail closed).
+ */
+export function configCallbacks(list) {
+  if (!Array.isArray(list) || list.length > 16 || !list.every(isCallbackUrl)) return [];
+  return [...list];
 }
 
 /**
  * "← Back to PB": the root of the PB origin this page is configured for, nothing
  * carried (no path, query, fragment, identity or state). During a link, the origin it returns to (already on the
- * list); otherwise the one non-localhost origin of the configured callbacks. None, or several: null (the link is
+ * list); otherwise the one origin of the configured callbacks. None, or several: null (the link is
  * hidden).
  */
 export function pbHome(callbacks, link) {
   if (link && isCallbackUrl(link.returnTo) && callbacks.includes(link.returnTo)) return new URL(link.returnTo).origin + "/";
   const origins = new Set(
-    callbacks.filter((u) => isCallbackUrl(u) && new URL(u).hostname !== "localhost").map((u) => new URL(u).origin),
+    callbacks.filter(isCallbackUrl).map((u) => new URL(u).origin),
   );
   return origins.size === 1 ? [...origins][0] + "/" : null;
 }
@@ -237,16 +223,22 @@ export function pbHome(callbacks, link) {
 const LINK_PARAMS = new Set(["op", "state", "return_to", "tenant", "key_ref", "challenge", "link_challenge", "identity", "rulebook", "passkeys"]);
 const HEX64 = /^[0-9a-f]{64}$/;
 
-/** A callback URL in the only form the page returns to: https (http only for localhost, `dev` list), no userinfo, query or fragment, already normalized. */
+/**
+ * A callback URL in the only form the page returns to (FORMATS 71.41): https, no userinfo, query or fragment, a host
+ * without a trailing dot, and already in normal form (lower-case host, no default port), so exact string equality
+ * is the only comparison ever needed.
+ */
 export function isCallbackUrl(s) {
+  if (typeof s !== "string" || s.length > 256) return false;
   let u;
   try {
     u = new URL(s);
   } catch {
     return false;
   }
-  const local = u.protocol === "http:" && u.hostname === "localhost";
-  return (u.protocol === "https:" || local) && !u.username && !u.password && !u.search && !u.hash && u.href === s;
+  return (
+    u.protocol === "https:" && !u.username && !u.password && !u.search && !u.hash && !u.hostname.endsWith(".") && u.href === s
+  );
 }
 
 /**

@@ -565,19 +565,18 @@ function handed() {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(core.fromB64u(m[1])));
 }
 
-// PB's callback URLs for the link handoff: from the box's measured config (/.well-known/keys-page), else the page's
-// built-in list for this keys host. Entries the page wouldn't return to (core.isCallbackUrl) are dropped.
-let linkCallbacks = core.linkCallbacks(KEYS_HOST);
+// FORMATS 71.41: PB's callback URLs only from the box's measured config (/.well-known/keys-page). None (or a list the
+// page wouldn't return to in full): every link is refused. start() runs only after this is loaded.
+let linkCallbacks = [];
 async function loadLinkCallbacks() {
   try {
     const r = await fetch("/.well-known/keys-page", { credentials: "omit", cache: "no-store" });
     const j = r.ok ? await r.json() : null;
-    const list = j && Array.isArray(j.link_callbacks) ? core.configCallbacks(j.link_callbacks, KEYS_HOST) : [];
-    if (list.length) linkCallbacks = list;
+    linkCallbacks = core.configCallbacks(j && j.link_callbacks);
     // The door's egress addresses (52.7), from the same measured config, never from PB; no built-in fallback.
     doorIps = core.configDoorIps(j && j.door_ips);
   } catch {
-    // Keep the built-in list; no door line.
+    // No config: no callbacks (every link refused) and no door line.
   }
   showDoorIps();
 }

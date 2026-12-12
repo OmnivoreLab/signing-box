@@ -175,7 +175,7 @@ test("formats_71_148_a_the_passkey_list_is_strict_and_only_on_an_identity_link",
   assert.throws(() => core.parsePasskeyCandidates("x".repeat(6001)));
   assert.throws(() => core.parsePasskeyCandidates("!!"));
 
-  const cb = core.linkCallbacks(HOST);
+  const cb = core.configCallbacks(["https://pb.capcore.dev/box-link/callback"]);
   const base = `state=${"s".repeat(43)}&return_to=${encodeURIComponent(cb[0])}`;
   const p = enc(good);
   const id = core.parseLink(`#link?op=identity&${base}&challenge=${"c".repeat(43)}&passkeys=${p}`, cb);

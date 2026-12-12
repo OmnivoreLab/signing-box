@@ -149,17 +149,52 @@ const CB = "https://pb.capcore.dev/box-link/callback";
 const STATE = "A".repeat(42) + "_";
 const T = "ab".repeat(32);
 const K = "cd".repeat(32);
-const DEV = core.linkCallbacks("keys.capcore.dev");
+// The box config's list (FORMATS 71.41: the only source).
+const DEV = core.configCallbacks(["https://pb-temp.capcore.dev/box-link/callback", CB]);
 const hashOf = (o) => "#link?" + new URLSearchParams(o).toString();
 
-test("formats_71_41_dev_callbacks_only_on_dev_keys_hosts", () => {
-  assert.ok(DEV.includes(CB));
-  assert.ok(DEV.includes("http://localhost:5173/box-link/callback"));
-  assert.ok(core.linkCallbacks("localhost").includes(CB));
-  for (const prodHost of ["keys.caphub.app", "keys.capcore.dev.evil.example", "capcore.dev"]) {
-    assert.deepEqual(core.linkCallbacks(prodHost), core.LINK_CALLBACKS.prod, prodHost);
+// FORMATS 71.41 negatives (permanent): exact string equality against the box's list; lookalikes and an empty list
+// are refused before anything happens (no navigation, nothing stored).
+test("formats_71_41_return_to_only_exactly_on_the_box_list", () => {
+  assert.deepEqual(DEV, ["https://pb-temp.capcore.dev/box-link/callback", CB]);
+  const link = (r) => hashOf({ op: "identity", state: STATE, return_to: r });
+  assert.equal(core.parseLink(link(CB), DEV).returnTo, CB);
+  for (const r of [
+    "https://pb.capcore.dev.evil.tld/box-link/callback", // suffix
+    "https://user@pb.capcore.dev/box-link/callback", // userinfo
+    "https://pb.capcore.dev@evil.tld/box-link/callback",
+    "https://pb.capcore.dev:8443/box-link/callback", // another port
+    "https://pb.capcore.dev./box-link/callback", // trailing dot
+    "https://PB.capcore.dev/box-link/callback", // mixed case
+    "https://pb.capcore.dev/box-link/callback/x", // an added path
+    "https://pb.capcore.dev/box-link/callback?x=1",
+    "http://pb.capcore.dev/box-link/callback", // http
+    "https://evil.example/box-link/callback", // foreign
+  ]) {
+    assert.throws(() => core.parseLink(link(r), DEV), /doesn't return to that address|bad|link/, r);
   }
-  for (const u of [...core.LINK_CALLBACKS.dev, ...core.LINK_CALLBACKS.prod]) assert.ok(core.isCallbackUrl(u), u);
+  // An empty list (no config, or one the page refuses) refuses every link.
+  assert.throws(() => core.parseLink(link(CB), []), /doesn't return to that address/);
+});
+
+test("formats_71_41_a_config_list_is_taken_whole_or_not_at_all", () => {
+  const good = ["https://pb.example/box-link/callback"];
+  assert.deepEqual(core.configCallbacks(good), good);
+  for (const bad of [
+    undefined,
+    null,
+    "https://pb.example/box-link/callback",
+    [...good, "http://localhost:5173/box-link/callback"],
+    [...good, "https://x/cb?q=1"],
+    [...good, "https://pb.example./box-link/callback"],
+    [...good, "https://PB.example/box-link/callback"],
+    [...good, 7],
+    Array(17).fill(good[0]),
+  ]) {
+    assert.deepEqual(core.configCallbacks(bad), [], JSON.stringify(bad));
+  }
+  assert.equal(core.LINK_CALLBACKS, undefined);
+  assert.equal(core.linkCallbacks, undefined);
 });
 
 test("formats_71_40_link_parses_exactly", () => {
@@ -202,8 +237,8 @@ test("formats_71_40_link_refuses_anything_else", () => {
   for (const b of bad) assert.throws(() => core.parseLink(hashOf(b), DEV), JSON.stringify(b));
   // Repeated parameters (the second could win elsewhere).
   assert.throws(() => core.parseLink(hashOf(ok) + "&return_to=" + encodeURIComponent(CB), DEV));
-  // A production page never returns to a local callback or one from the `dev` list.
-  assert.throws(() => core.parseLink(hashOf(ok), core.linkCallbacks("keys.caphub.app")));
+  // No list from the box: no link at all.
+  assert.throws(() => core.parseLink(hashOf(ok), []));
 });
 
 test("formats_71_40_link_return_urls", () => {
@@ -423,12 +458,6 @@ test("formats_52_key_type_choices_follow_the_exchange_with_the_right_default", (
   for (const ex of core.EXCHANGES) for (const i of core.INTAKES) for (const s of core.keySpecOptions(ex, i)) assert.ok(core.KEY_SPECS.includes(s));
 });
 
-test("config_callbacks_drop_localhost_on_a_non_dev_host", () => {
-  const list = ["https://pb.example/box-link/callback", "http://localhost:5173/box-link/callback", "https://x/cb?q=1"];
-  assert.deepEqual(core.configCallbacks(list, "keys.example"), ["https://pb.example/box-link/callback"]);
-  assert.deepEqual(core.configCallbacks(list, "keys.capcore.dev"), list.slice(0, 2));
-});
-
 // ---------------------------------------------------------------- the tenant's first key (FORMATS 71.121)
 
 const v1Vector = json("../../../pb-formats/vectors/rulebook.v1_no_limits.json");
@@ -632,15 +661,13 @@ test("the_not_made_here_words_are_exact", () => {
 test("back_to_pb_is_the_root_of_the_configured_pb_origin_and_carries_nothing", () => {
   const S = "https://pb.example/box-link/callback";
   assert.equal(core.pbHome([S], null), "https://pb.example/");
-  // `dev` built-in list: two PB origins, so only an active link decides; localhost never counts on its own.
-  const dev = core.linkCallbacks("keys.capcore.dev");
-  assert.equal(core.pbHome(dev, null), null);
-  assert.equal(core.pbHome(dev, { returnTo: dev[1] }), "https://pb.capcore.dev/");
+  // Two PB origins on the list: only an active link decides.
+  assert.equal(core.pbHome(DEV, null), null);
+  assert.equal(core.pbHome(DEV, { returnTo: DEV[1] }), "https://pb.capcore.dev/");
   assert.equal(core.pbHome(["http://localhost:5173/box-link/callback"], null), null);
   // A return address not on the list is never used.
   assert.equal(core.pbHome([S], { returnTo: "https://evil.example/box-link/callback" }), "https://pb.example/");
-  // Nothing configured (prod built-in list is empty): hidden.
-  assert.equal(core.pbHome(core.linkCallbacks("keys.caphub.app"), null), null);
+  // Nothing configured: hidden.
   assert.equal(core.pbHome([], null), null);
   // Exactly the origin root: no path, query, fragment, state or identity, whatever the link held.
   const link = { returnTo: S, state: "s".repeat(43), identity: "a".repeat(64), tenant: "b".repeat(64) };
@@ -656,7 +683,8 @@ test("back_to_pb_is_the_root_of_the_configured_pb_origin_and_carries_nothing", (
   }
   assert.equal(core.pbHome([S], { returnTo: 42 }), "https://pb.example/");
   assert.equal(core.pbHome([S, "https://pb.example/other/callback"], null), "https://pb.example/");
-  assert.equal(core.pbHome(dev, { returnTo: dev[2] }), "http://localhost:5173/");
+  // https only (FORMATS 71.41): a local http callback is never a way back, even on the list.
+  assert.equal(core.pbHome(["http://localhost:5173/box-link/callback"], { returnTo: "http://localhost:5173/box-link/callback" }), null);
 });
 
 // The connect form shows the door's egress IP(s) from the box's measured config, never from PB.
