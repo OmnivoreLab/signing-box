@@ -202,3 +202,4 @@ jobs:
       - run: scripts/test-cargo-direct.sh # in-container cases
       - run: scripts/check-gated-constructors.sh # FORMATS §67.15: trusted-time and switched-off gates
       - run: scripts/test-gated-constructors.sh
+      - run: crates/keys-ui/tests/test-host-root.sh # PB_HOST_ROOT required, never docker inspect (fake docker)

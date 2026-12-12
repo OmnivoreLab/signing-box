@@ -11,7 +11,7 @@ SESSION=caphub-enroll
 STACK="${PB_LOCAL_STACK:-$REPO/local/stack.sh}"
 # Same pinned tools image family as the repo's CI (curl, openssl). Runs the built binaries; never builds.
 TOOLS_IMAGE="${PB_ENROLL_TEST_IMAGE:-pb-rust-tools:1.94.1}"
-HOST_ROOT="${PB_HOST_ROOT:-$(docker inspect "$(hostname)" --format '{{range .Mounts}}{{if eq .Destination "/workspace"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)}"
+HOST_ROOT="${PB_HOST_ROOT:-}"
 [ -n "$HOST_ROOT" ] || { echo "set PB_HOST_ROOT to the host path of /workspace" >&2; exit 2; }
 to_host() { case "$1" in /workspace/*) echo "$HOST_ROOT${1#/workspace}" ;; *) echo "$1" ;; esac; }
 KEY="$(echo "${REPO#/workspace/}" | tr '/' '_')"
