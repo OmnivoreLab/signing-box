@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>CapHub keys</title>
+<title>Caphub keys</title>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
 <header>
   <p id="pb-home-bar" hidden><a id="pb-home" rel="noreferrer">← Back to PB</a></p>
-  <h1>CapHub keys</h1>
+  <h1>Caphub keys</h1>
   <p class="note">This page is served by the attested box. Your passkey signs exactly what you review; secrets go only to the box.</p>
   <div id="link-bar" class="warn" hidden>
     <p id="link-what"></p>
@@ -26,10 +26,10 @@
   </section>
 
   <section id="register-step" hidden>
-    <h2>Create your passkey</h2>
+    <h2 id="register-title">Governance key: step 1 of 3 – Save your recovery code</h2>
     <div id="recover-fields" hidden>
       <p class="warn">Recovering identity <code id="recover-identity"></code>. Your new passkey replaces the old ones.</p>
-      <label>Your current recovery code <input id="old-code" type="password" autocomplete="one-time-code" spellcheck="false"></label>
+      <label>Your current recovery code <input id="old-code" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
     </div>
     <p>Write down your recovery code. It is the only way back in if you lose every passkey, and it is shown once.</p>
     <p class="code" id="recovery-code"></p>
@@ -60,10 +60,10 @@
         </select></label>
       <label>Exchange key id <input id="connect-key-id" autocomplete="off" spellcheck="false" maxlength="128" required></label>
       <div id="pasted-fields" hidden>
-        <label>Secret <input id="connect-secret" type="password" autocomplete="off" spellcheck="false"></label>
+        <label>Secret <input id="connect-secret" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
       </div>
       <label>Passphrase (only for exchanges that use one, e.g. OKX)
-        <input id="connect-passphrase" type="password" autocomplete="off" spellcheck="false"></label>
+        <input id="connect-passphrase" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
       <p class="note">On the exchange: trading only, withdrawals off, and allow only the box's IP. The box checks all three before the key is used.</p>
       <p id="door-ip-bar" hidden><span id="door-ip"></span> <button type="button" id="copy-door-ip" class="quiet">Copy</button></p>
       <p><button type="submit">Review</button></p>

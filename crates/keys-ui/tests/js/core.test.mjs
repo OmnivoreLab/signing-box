@@ -580,8 +580,8 @@ test("picked_identity_from_hint_or_user_handle_and_refused_when_missing_or_misma
 
 test("passkey_names_tell_passkeys_apart_in_the_device_picker", () => {
   const now = new Date("2026-12-10T15:28:12Z");
-  assert.deepEqual(core.passkeyNames(false, now), { name: "caphub created 2026-12-10 15:28 UTC", displayName: "CapHub keys, created 2026-12-10 15:28 UTC" });
-  assert.deepEqual(core.passkeyNames(true, now), { name: "caphub recovered 2026-12-10 15:28 UTC", displayName: "CapHub keys, recovered 2026-12-10 15:28 UTC" });
+  assert.deepEqual(core.passkeyNames(false, now), { name: "caphub created 2026-12-10 15:28 UTC", displayName: "Caphub keys, created 2026-12-10 15:28 UTC" });
+  assert.deepEqual(core.passkeyNames(true, now), { name: "caphub recovered 2026-12-10 15:28 UTC", displayName: "Caphub keys, recovered 2026-12-10 15:28 UTC" });
   // Nothing of an identity is ever in the names (they sync and show in the OS picker).
   for (const r of [false, true]) assert.equal(/[0-9a-f]{8}/.test(core.passkeyNames(r, now).name), false);
   const m = core.addKnown(core.addKnown(core.parseKnown(""), C1, A), C2, B);

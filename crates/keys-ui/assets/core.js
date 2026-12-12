@@ -603,7 +603,7 @@ export function pickedIdentity(map, credential, userHandle) {
 export function passkeyNames(recovered, now) {
   // Nothing of the identity: providers sync these names and the OS picker shows them.
   const tag = (recovered ? "recovered " : "created ") + now.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-  return { name: "caphub " + tag, displayName: "CapHub keys, " + tag };
+  return { name: "caphub " + tag, displayName: "Caphub keys, " + tag };
 }
 
 /** The credentials this browser knows for `identity` (hints), as WebAuthn excludeCredentials. */

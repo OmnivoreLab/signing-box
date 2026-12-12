@@ -306,3 +306,72 @@ fn no_my_events_and_no_back_without_a_change() {
     }
     assert!(index.contains(r#"<a id="pb-home" rel="noreferrer">← Back to PB</a>"#));
 }
+
+/// No password field anywhere (keys-page ruling): secrets are text fields shown as dots, never offered for saving
+/// by the browser, never spell-checked or auto-capitalised.
+#[test]
+fn no_password_inputs_and_secrets_are_masked_text() {
+    let index = text("/");
+    assert!(
+        !index.to_lowercase().contains("type=\"password\""),
+        "a password input"
+    );
+    assert!(
+        !index.to_lowercase().contains("type=password"),
+        "a password input"
+    );
+    for id in ["old-code", "connect-secret", "connect-passphrase"] {
+        let field = format!(
+            r#"<input id="{id}" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off">"#
+        );
+        assert!(index.contains(&field), "{id}");
+    }
+    assert!(text("/style.css")
+        .contains("input.masked { -webkit-text-security: disc; text-security: disc; }"));
+    assert!(!text("/app.js").contains("\"password\""));
+}
+
+/// The name is "Caphub keys" everywhere the person sees it; the passkey's RP id stays the keys host.
+#[test]
+fn caphub_keys_naming_and_rp_id_unchanged() {
+    let index = text("/");
+    let app = text("/app.js");
+    let core = text("/core.js");
+    assert!(index.contains("<title>Caphub keys</title>"));
+    assert!(index.contains("<h1>Caphub keys</h1>"));
+    assert!(app.contains(r#"rp: { id: KEYS_HOST, name: "Caphub keys" },"#));
+    assert!(app.contains(r#""Caphub keys recovery code\n\n""#));
+    assert!(core.contains(r#"displayName: "Caphub keys, " + tag"#));
+    for (name, body) in [("index.html", &index), ("app.js", &app), ("core.js", &core)] {
+        assert!(!body.contains("CapHub"), "{name} still says CapHub");
+    }
+    assert_eq!(app.matches("rp: {").count(), 1);
+}
+
+/// Registration shows which of three steps the person is on, in exactly these words; the confirm button is the one
+/// primary action at step 3 and gets the focus.
+#[test]
+fn registration_steps_are_labelled_one_to_three() {
+    let index = text("/");
+    let app = text("/app.js");
+    assert!(index.contains(
+        r#"<h2 id="register-title">Governance key: step 1 of 3 – Save your recovery code</h2>"#
+    ));
+    assert!(app.contains(
+        r#"const STEPS = ["Save your recovery code", "Create it", "Confirm it once more"];"#
+    ));
+    assert!(app.contains(r#""Governance key: step " + n + " of 3 – " + STEPS[n - 1]"#));
+    assert!(app.contains("    setStep(3);\n    // The only primary action now: the second passkey touch.\n    $(\"register-confirm\").focus();"));
+    assert!(app.contains("setStep(e.target.checked ? 2 : 1);"));
+    assert!(
+        !index.contains("of 2") && !app.contains("of 2"),
+        "an old two-step label"
+    );
+    // At step 3 every other button of the step is quiet (or hidden/disabled): one primary action.
+    for id in ["copy-code", "download-code", "new-code"] {
+        assert!(
+            index.contains(&format!(r#"id="{id}" class="quiet""#)),
+            "{id}"
+        );
+    }
+}

@@ -69,11 +69,18 @@ function newCode() {
   pendingCode = core.recoveryCode(random(16));
   $("recovery-code").textContent = pendingCode;
   $("code-saved").checked = false;
+  setStep(1);
   $("register").disabled = true;
   pendingReg = null;
   $("register").hidden = false;
   $("register-confirm").hidden = true;
   $("start-again-bar").hidden = true;
+}
+
+const STEPS = ["Save your recovery code", "Create it", "Confirm it once more"];
+/** The registration heading: which of the three steps the person is on (keys-page ruling, exact words). */
+function setStep(n) {
+  $("register-title").textContent = "Governance key: step " + n + " of 3 – " + STEPS[n - 1];
 }
 
 // Firefox (and others) only open a passkey prompt from a user gesture: each ceremony is started synchronously in its
@@ -98,7 +105,7 @@ function register() {
     options = {
       publicKey: {
         challenge: core.fromB64u(ch.challenge),
-        rp: { id: KEYS_HOST, name: "CapHub keys" },
+        rp: { id: KEYS_HOST, name: "Caphub keys" },
         // A recovery's identity is known: it becomes user.id, so a synced copy of this passkey resolves to it.
         // Named so the device's picker tells passkeys apart (two accounts on one device).
         user: {
@@ -157,7 +164,10 @@ function register() {
     // The registration carries this code's hash: no other code from here on.
     $("new-code").disabled = true;
     $("register-confirm").hidden = false;
-    say("register-msg", "Passkey created. Confirm once more to finish setting up your passkey.");
+    setStep(3);
+    // The only primary action now: the second passkey touch.
+    $("register-confirm").focus();
+    say("register-msg", "Created. Press \"Confirm once more\": your device asks for the same passkey one more time.");
   })().catch((e) =>
     say(
       "register-msg",
@@ -266,7 +276,7 @@ function copyCode() {
 
 function downloadCode() {
   if (!pendingCode) return;
-  const blob = new Blob(["CapHub keys recovery code\n\n" + pendingCode + "\n"], { type: "text/plain" });
+  const blob = new Blob(["Caphub keys recovery code\n\n" + pendingCode + "\n"], { type: "text/plain" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "caphub-recovery-code.txt";
@@ -696,7 +706,10 @@ function newPasskey() {
   show("register-step");
 }
 
-$("code-saved").addEventListener("change", (e) => ($("register").disabled = !e.target.checked));
+$("code-saved").addEventListener("change", (e) => {
+  $("register").disabled = !e.target.checked;
+  setStep(e.target.checked ? 2 : 1);
+});
 $("new-code").addEventListener("click", newCode);
 $("register").addEventListener("click", register);
 $("register-confirm").addEventListener("click", confirmRegistration);
