@@ -31,15 +31,18 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (MIT)
         with:
           path: /usr/local/cargo/bin/cargo-deny
-          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-rust1.94.1
+          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-rust1.94.1-${{ hashFiles('ci/tools/cargo-deny/**') }}
       - if: steps.deny-bin.outputs.cache-hit != 'true'
-        run: cargo install cargo-deny --locked --version "$CARGO_DENY_VERSION"
+        run: ci/tools/cargo-deny/build.sh /usr/local/cargo/bin # pinned source, our lock (as ci.yml)
       - id: deny
         # The exit code becomes an output instead of a failed step, so the run stays green ("CI can never be
         # broken") while every finding still reaches the report job. A cargo-deny that cannot run at all (no
         # advisory DB, crash) also counts as found=yes: silence is never read as "no advisories".
         run: |
-          if cargo deny --locked check advisories; then found=no; else found=yes; fi
+          found=no
+          # A yanked crate in the tool's own lock (or an unreadable index) is a finding too.
+          python3 -I ci/tools/cargo-deny/lockcheck.py yanked ci/tools/cargo-deny/Cargo.lock || found=yes
+          cargo deny --locked check advisories || found=yes
           echo "found=$found" >> "$GITHUB_OUTPUT"
   npm:
     # FORMATS §71.198: npm advisories are fixed (bump or replace), never ignored. Every committed package-lock.json
