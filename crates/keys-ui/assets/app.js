@@ -577,6 +577,13 @@ function start() {
     show("register-step");
     return;
   }
+  // A new person (FORMATS 71.44): straight to creating the governance key; no "use a passkey I already have", so the
+  // device's passkey picker is never opened for them.
+  if (link && link.op === "identity" && link.newUser) {
+    newCode();
+    show("register-step");
+    return;
+  }
   // A statement PB handed over (#sign=), taken from the URL now and kept for after the passkey choice.
   let handedSt = null;
   let handedErr = null;

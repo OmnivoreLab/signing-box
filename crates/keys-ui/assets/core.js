@@ -299,7 +299,13 @@ export function parseLink(hash, callbacks) {
     for (const c of [challenge, linkChallenge]) {
       if (c !== null && !/^[A-Za-z0-9_-]{43}$/.test(c)) throw new Error("bad challenge");
     }
-    return { op, state, returnTo, tenant: null, keyRef: null, challenge, linkChallenge, ...pk };
+    // A new person: an identity link without PB's passkey list (or with an empty one). FORMATS 71.44: "A new person gets no link challenge";
+    // the page only creates (never the device's picker), so it needs the registration challenge and refuses a link
+    // challenge.
+    const newUser = !list; // no list, or an empty one (as if absent)
+    if (newUser && linkChallenge !== null) throw new Error("a link for a new person never carries a link challenge");
+    if (newUser && challenge === null) throw new Error("a link for a new person needs its registration challenge");
+    return { op, state, returnTo, tenant: null, keyRef: null, challenge, linkChallenge, newUser, ...pk };
   }
   if (seen.has("challenge") || seen.has("link_challenge")) throw new Error("only an identity link carries a challenge");
   const tenant = seen.get("tenant") || "";

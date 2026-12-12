@@ -171,8 +171,9 @@ test("formats_71_40_link_parses_exactly", () => {
   assert.deepEqual(core.parseLink(hashOf({ op: "unlink", state: STATE, return_to: CB, tenant: T, key_ref: K }), DEV), {
     op: "unlink", state: STATE, returnTo: CB, tenant: T, keyRef: K,
   });
-  assert.deepEqual(core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB }), DEV), {
-    op: "identity", state: STATE, returnTo: CB, tenant: null, keyRef: null, challenge: null, linkChallenge: null,
+  const CH = "Q".repeat(42) + "w";
+  assert.deepEqual(core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH }), DEV), {
+    op: "identity", state: STATE, returnTo: CB, tenant: null, keyRef: null, challenge: CH, linkChallenge: null, newUser: true,
   });
 });
 
@@ -223,7 +224,7 @@ test("formats_71_40_link_return_urls", () => {
   assert.equal(core.linkReturn(unlink, { done: detach }), `${CB}?state=${STATE}&op=unlink&box_tenant=${T}&key_ref=${K}`);
   assert.throws(() => core.linkReturn(unlink, { done: { ...detach, key_ref: "ef".repeat(32) } }));
 
-  const ident = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB }), DEV);
+  const ident = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: "Q".repeat(42) + "w" }), DEV);
   const CODE = "C".repeat(42) + "A";
   assert.equal(core.linkReturn(ident, { done: { identity: T, completion: CODE } }), `${CB}?state=${STATE}&op=identity&identity=${T}&completion=${CODE}`);
   // FORMATS 71.48: never without the box's completion code.
@@ -252,10 +253,48 @@ test("formats_71_44_identity_link_carries_the_pb_registration_challenge", () => 
 test("formats_71_45_identity_link_carries_a_link_challenge_too", () => {
   const CH = "Q".repeat(42) + "w";
   const LC = "R".repeat(42) + "g";
-  const l = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH, link_challenge: LC }), DEV);
-  assert.deepEqual([l.challenge, l.linkChallenge], [CH, LC]);
-  assert.throws(() => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, link_challenge: LC + "A" }), DEV));
+  // A person PB knows (PB's list of their passkeys) may get both challenges.
+  const PK = Buffer.from(JSON.stringify([{ credential_id: "Y3JlZGVudGlhbC1pZC1vbmU", cose_public_key: "p".repeat(100) }])).toString("base64url");
+  const l = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH, link_challenge: LC, passkeys: PK }), DEV);
+  assert.deepEqual([l.challenge, l.linkChallenge, l.newUser], [CH, LC, false]);
+  assert.throws(() => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, link_challenge: LC + "A", passkeys: PK }), DEV));
   assert.throws(() => core.parseLink(hashOf({ op: "unlink", state: STATE, return_to: CB, tenant: T, key_ref: K, link_challenge: LC }), DEV));
+});
+
+// FORMATS 71.44: "A new person gets no link challenge." A new person is an identity link without PB's passkey list: it
+// only creates, so it must carry the registration challenge and is refused with a link challenge.
+test("formats_71_44_a_new_person_gets_no_link_challenge_and_only_creates", () => {
+  const CH = "Q".repeat(42) + "w";
+  const LC = "R".repeat(42) + "g";
+  const l = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH }), DEV);
+  assert.deepEqual([l.newUser, l.challenge, l.linkChallenge], [true, CH, null]);
+  assert.throws(
+    () => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH, link_challenge: LC }), DEV),
+    /a link for a new person never carries a link challenge/,
+  );
+  assert.throws(
+    () => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, link_challenge: LC }), DEV),
+    /never carries a link challenge/,
+  );
+  assert.throws(
+    () => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB }), DEV),
+    /needs its registration challenge/,
+  );
+});
+
+test("app.js: a new person goes straight to creating; the passkey picker is only behind \"Use a passkey I already have\"", () => {
+  const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
+  assert.ok(app.includes(`  if (link && link.op === "identity" && link.newUser) {
+    newCode();
+    show("register-step");
+    return;
+  }`));
+  // The new-person branch returns before the choose screen; the only discoverable get is in usePasskey (its click).
+  assert.ok(app.indexOf("link.newUser") < app.indexOf('show("choose");'));
+  assert.equal(app.match(/core\.discoverableGet\(/g).length, 1);
+  assert.ok(/function usePasskey\(\) \{[\s\S]*?core\.discoverableGet\(/.test(app));
+  // A new person's only get() is the registration's possession proof of the passkey just created (FORMATS 20.1).
+  assert.equal(app.match(/navigator\.credentials\.get\(/g).length, 4);
 });
 
 test("formats_71_52_recovery_link_names_the_identity_and_its_challenge", () => {
