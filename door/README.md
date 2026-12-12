@@ -10,7 +10,7 @@ shell path (no sshd, no SSM agent). Everything it does follows the release log.
 - **Installer:** every 60 s it reads the release log (box-freshness → pb-releaselog) and runs the newest activation
   visible before the last 00:00 UTC that has no off switch. Before it starts a version, it checks:
   1. `eif/<pcr0>.build.json` (BuildManifest): PCR0–2 equal the activation's, and the trust root is the door's own;
-  2. `eif/<pcr0>.box-config.json`: SHA-256 equals the manifest's `box_config_sha256`;
+  2. `eif/<pcr0>.box-config.json`: SHA-256 equals the `box_config_sha256` the activated release SIGNS (FORMATS §71.205; the unsigned manifest must agree);
   3. `eif/<pcr0>.eif`: `nitro-cli describe-eif` PCR0–2 equal the activation's.
 
   `eif/` is readable only by the door role (§71.30): those reads are SigV4-signed with the instance role's IMDSv2

@@ -315,6 +315,9 @@ fn release_body(pcrs: Option<Pcrs>) -> EntryBody {
 }
 
 fn release_version(version: &str, pcrs: Option<Pcrs>) -> EntryBody {
+    // §71.205: a box release (one with PCRs) carries its signed config hash and box-main past the
+    // log's ceiling, which is 0 for a test log.
+    let boxed = pcrs.is_some();
     EntryBody::Release {
         component: "box".into(),
         version: version.into(),
@@ -323,6 +326,8 @@ fn release_version(version: &str, pcrs: Option<Pcrs>) -> EntryBody {
         images: vec![],
         pcrs,
         build_record: None,
+        box_config_sha256: boxed.then(|| Hash32::of(b"box-config")),
+        box_main: boxed.then(|| bm(b"box-main", "aarch64-unknown-linux-gnu", b"inputs")),
     }
 }
 
@@ -4860,14 +4865,15 @@ fn dev_passed(src: &[u8], images: Vec<ImageRef>, counts: TestCounts) -> EntryBod
     EntryBody::DevPassed {
         source_sha256: Hash32::of(src),
         images,
-        box_standin_fingerprint: "sha256:standin".into(),
-        standin_images: vec![StandinImage {
+        box_standin_fingerprint: Some("sha256:standin".into()),
+        standin_images: Some(vec![StandinImage {
             name: "box".into(),
             digest: "sha256:standin".into(),
-        }],
+        }]),
         dev_log_id: Hash32::of(b"dev log"),
         suite_sha256: Hash32::of(b"suite"),
         counts,
+        box_main: None,
     }
 }
 
@@ -4881,6 +4887,8 @@ fn svc_release(src: &[u8], images: Vec<ImageRef>) -> EntryBody {
         images,
         pcrs: None,
         build_record: None,
+        box_config_sha256: None,
+        box_main: None,
     }
 }
 
@@ -4893,6 +4901,8 @@ fn box_release(src: &[u8], images: Vec<ImageRef>) -> EntryBody {
         images,
         pcrs: Some(pcrs(PCR_A)),
         build_record: None,
+        box_config_sha256: None,
+        box_main: None,
     }
 }
 
@@ -4919,13 +4929,35 @@ fn spec_71_161_matching_dev_passed_admits_the_release() {
 
 #[test]
 fn spec_71_164_box_release_compares_all_but_the_standin_images() {
+    // §71.205: past the ceiling (0 on a test log) a pre-dev.13 box release is refused by replay, so a
+    // pre-dev.13 dev_passed (stand-ins left out) can no longer admit a box release; services still match.
     let mut w = World::new();
     let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
     let mut imgs = pb_images();
     imgs.push(img("box", "real-box"));
     imgs.push(img("pb-box-client", "release-sidecar"));
-    let r = w.push(box_release(b"src", imgs), ENG, T0 + 1);
-    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+    w.push(box_release(b"src", imgs), ENG, T0 + 1);
+    assert_eq!(
+        w.ignored_last(),
+        Invalid::BoxFieldsMissing { seq: 3, ceiling: 0 }
+    );
+    let r = w.push(
+        box_release_v2(
+            b"src",
+            dev13_images("real-box"),
+            b"cfg",
+            bm(b"e", AARCH64, b"i"),
+        ),
+        ENG,
+        T0 + 2,
+    );
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::ImageMismatch)
+    );
+    // Positive anchor: a services release still matches the pre-dev.13 dev_passed.
+    let s = w.push(svc_release(b"src", pb_images()), ENG, T0 + 3);
+    assert_eq!(w.verify().unwrap().dev_gate(s), Ok(d));
 }
 
 #[test]
@@ -5050,15 +5082,30 @@ fn spec_71_161_reject_any_non_zero_failed_skipped_or_not_run_and_a_suite_that_di
 
 #[test]
 fn spec_71_161_reject_off_switch_after_dev_passed() {
+    let dev = || {
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"exe-x86", X86_64, b"inputs")),
+        )
+    };
+    let rel = || {
+        box_release_v2(
+            b"src",
+            dev13_images("staging-box"),
+            b"staging config",
+            bm(b"exe-aarch64", AARCH64, b"inputs"),
+        )
+    };
     for scope in [
         SwitchScope::All,
         SwitchScope::BoxVersion { pcr0: PCR_A.into() },
     ] {
         let mut w = World::new();
-        let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
-        let mut imgs = pb_images();
-        imgs.push(img("box", "real-box"));
-        let r = w.push(box_release(b"src", imgs), ENG, T0 + 1);
+        let d = w.push(dev(), KD, T0);
+        let r = w.push(rel(), ENG, T0 + 1);
+        // Positive anchor: admitted before the off switch.
+        assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d), "{scope:?}");
         let o = w.push(off(scope.clone()), &["engineer-1"], T0 + 2);
         // A later on_switch does not undo it: dev must pass again.
         w.push(
@@ -5077,7 +5124,7 @@ fn spec_71_161_reject_off_switch_after_dev_passed() {
             "{scope:?}"
         );
         // A new dev_passed after the off switch admits it again.
-        let d2 = w.push(dev_passed(b"src", pb_images(), green()), KD, T0 + 4);
+        let d2 = w.push(dev(), KD, T0 + 4);
         assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d2), "{scope:?}");
     }
 }
@@ -5113,11 +5160,15 @@ fn spec_71_162_box_release_needs_exactly_one_box_image() {
     ] {
         let mut w = World::new();
         w.push(
-            dev_passed(b"src", vec![img("pb-api", "api")], green()),
+            dev_passed_v2(b"src", vec![img("pb-api", "api")], None),
             KD,
             T0,
         );
-        let r = w.push(box_release(b"src", imgs.clone()), ENG, T0 + 1);
+        let r = w.push(
+            box_release_v2(b"src", imgs.clone(), b"cfg", bm(b"e", AARCH64, b"i")),
+            ENG,
+            T0 + 1,
+        );
         assert_eq!(
             w.verify().unwrap().dev_gate(r),
             Err(DevGateRefusal::BoxImage),
@@ -5157,13 +5208,14 @@ fn spec_71_164_standin_images_never_in_dev_passed_images() {
             source_sha256,
             images,
             box_standin_fingerprint,
-            standin_images: vec![StandinImage {
+            standin_images: Some(vec![StandinImage {
                 name: "pb-web".into(),
                 digest: "sha256:x".into(),
-            }],
+            }]),
             dev_log_id,
             suite_sha256,
             counts,
+            box_main: None,
         },
         KD,
         T0,
@@ -5213,6 +5265,7 @@ fn spec_71_161_malformed_dev_passed_is_refused() {
             dev_log_id: log_id(),
             suite_sha256,
             counts,
+            box_main: None,
         },
         KD,
         T0,
@@ -5260,7 +5313,12 @@ fn spec_71_162_release_command_refuses_to_create_a_box_release_without_exactly_o
     }
     let mut ok = pb_images();
     ok.push(img("box", "real-box"));
-    assert_eq!(check_release_box_image(&box_release(b"src", ok)), Ok(()));
+    // dev.13: a new box release also carries box_config_sha256 + box_main (else BoxFields, see
+    // spec_71_187_release_command_requires_the_box_fields_on_new_box_releases).
+    assert_eq!(
+        check_release_box_image(&box_release_v2(b"src", ok, b"cfg", bm(b"e", AARCH64, b"i"))),
+        Ok(())
+    );
     // No PCRs: not a box release, nothing to check.
     assert_eq!(
         check_release_box_image(&svc_release(b"src", pb_images())),
@@ -5295,13 +5353,14 @@ fn spec_71_164_standin_images_is_a_closed_set() {
                 source_sha256,
                 images,
                 box_standin_fingerprint,
-                standin_images: vec![StandinImage {
+                standin_images: Some(vec![StandinImage {
                     name: name.into(),
                     digest: "sha256:x".into(),
-                }],
+                }]),
                 dev_log_id,
                 suite_sha256,
                 counts,
+                box_main: None,
             },
             KD,
             T0,
@@ -5330,7 +5389,7 @@ fn spec_71_164_standin_images_is_a_closed_set() {
             source_sha256,
             images,
             box_standin_fingerprint,
-            standin_images: vec![
+            standin_images: Some(vec![
                 StandinImage {
                     name: "box".into(),
                     digest: "sha256:a".into(),
@@ -5339,10 +5398,11 @@ fn spec_71_164_standin_images_is_a_closed_set() {
                     name: "pb-box-client".into(),
                     digest: "sha256:b".into(),
                 },
-            ],
+            ]),
             dev_log_id,
             suite_sha256,
             counts,
+            box_main: None,
         },
         KD,
         T0,
@@ -5361,16 +5421,39 @@ fn spec_71_164_unmeasured_box_or_repeated_sidecar_never_skips_the_comparison() {
     two_sidecars.push(img("box", "real-box"));
     two_sidecars.push(img("pb-box-client", "a"));
     two_sidecars.push(img("pb-box-client", "b"));
+    let with_fields = |b: EntryBody| match b {
+        EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            ..
+        } => EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            box_config_sha256: Some(Hash32::of(b"cfg")),
+            box_main: Some(bm(b"e", AARCH64, b"i")),
+        },
+        _ => unreachable!(),
+    };
     for body in [
-        svc_release(b"src", no_pcr_box),
-        box_release(b"src", two_sidecars),
+        with_fields(svc_release(b"src", no_pcr_box)),
+        with_fields(box_release(b"src", two_sidecars)),
     ] {
         assert_eq!(
             check_release_box_image(&body),
             Err(DevGateRefusal::BoxImage)
         );
         let mut w = World::new();
-        w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
+        w.push(dev_passed_v2(b"src", pb_images(), None), KD, T0);
         let r = w.push(body, ENG, T0 + 1);
         assert_eq!(
             w.verify().unwrap().dev_gate(r),
@@ -5398,16 +5481,29 @@ fn spec_71_161_kd_alone_cannot_switch_or_activate() {
 
 #[test]
 fn spec_71_162_box_version_off_switch_before_dev_passed_does_not_block() {
+    let dev = || {
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"exe-x86", X86_64, b"inputs")),
+        )
+    };
+    let rel = || {
+        box_release_v2(
+            b"src",
+            dev13_images("staging-box"),
+            b"staging config",
+            bm(b"exe-aarch64", AARCH64, b"inputs"),
+        )
+    };
     let mut w = World::new();
     w.push(
         off(SwitchScope::BoxVersion { pcr0: PCR_A.into() }),
         &["engineer-1"],
         T0,
     );
-    let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0 + 1);
-    let mut imgs = pb_images();
-    imgs.push(img("box", "real-box"));
-    let r = w.push(box_release(b"src", imgs), ENG, T0 + 2);
+    let d = w.push(dev(), KD, T0 + 1);
+    let r = w.push(rel(), ENG, T0 + 2);
     assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
 }
 
@@ -5598,4 +5694,1149 @@ fn spec_71_169_refused_key_set_naming_kd_does_not_set_dev_runner_since() {
         );
         assert_eq!(g.verify().unwrap().dev_runner_since, None);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// dev.13: one image per component (FORMATS §71.185, §71.186, §71.187; librarian rulings 2026-12-12)
+
+fn bm(sha: &[u8], arch: &str, inputs: &[u8]) -> BoxMain {
+    BoxMain {
+        sha256: Hash32::of(sha),
+        arch: arch.into(),
+        inputs_sha256: Hash32::of(inputs),
+        features: vec!["nitro".into()],
+    }
+}
+
+const AARCH64: &str = "aarch64-unknown-linux-gnu";
+const X86_64: &str = "x86_64-unknown-linux-gnu";
+
+/// A dev.13 dev_passed: ALL images, no stand-in fields, box_main for the box image.
+fn dev_passed_v2(src: &[u8], images: Vec<ImageRef>, box_main: Option<BoxMain>) -> EntryBody {
+    EntryBody::DevPassed {
+        source_sha256: Hash32::of(src),
+        images,
+        box_standin_fingerprint: None,
+        standin_images: None,
+        dev_log_id: Hash32::of(b"dev log"),
+        suite_sha256: Hash32::of(b"suite"),
+        counts: green(),
+        box_main,
+    }
+}
+
+/// A dev.13 box release: signed box_config_sha256 and box_main.
+fn box_release_v2(
+    src: &[u8],
+    images: Vec<ImageRef>,
+    config: &[u8],
+    box_main: BoxMain,
+) -> EntryBody {
+    let EntryBody::Release {
+        component,
+        version,
+        commit,
+        source_sha256,
+        pcrs,
+        build_record,
+        ..
+    } = box_release(src, vec![])
+    else {
+        unreachable!()
+    };
+    EntryBody::Release {
+        component,
+        version,
+        commit,
+        source_sha256,
+        images,
+        pcrs,
+        build_record,
+        box_config_sha256: Some(Hash32::of(config)),
+        box_main: Some(box_main),
+    }
+}
+
+/// dev's images: every service + dev's box image (stand-in config baked) + the one pb-box-client.
+fn dev13_images(box_digest: &str) -> Vec<ImageRef> {
+    let mut v = pb_images();
+    v.push(img("box", box_digest));
+    v.push(img("pb-box-client", "sidecar-one-build"));
+    v
+}
+
+#[test]
+fn spec_71_187_old_entries_keep_their_exact_bytes() {
+    // An entry without the dev.13 fields serializes without them (no null keys), so every signature
+    // over a pre-dev.13 entry still verifies.
+    let rel = serde_json::to_value(box_release(b"src", vec![img("box", "b")])).unwrap();
+    assert!(rel.get("box_config_sha256").is_none() && rel.get("box_main").is_none());
+    let dp = serde_json::to_value(dev_passed(b"src", pb_images(), green())).unwrap();
+    assert!(dp.get("box_main").is_none());
+    assert_eq!(dp["box_standin_fingerprint"], "sha256:standin");
+    assert!(dp["standin_images"].is_array());
+    // ...and parses back to the same value.
+    let back: EntryBody = serde_json::from_value(rel.clone()).unwrap();
+    assert_eq!(serde_json::to_value(back).unwrap(), rel);
+    // An old dev_passed with an EMPTY standin_images list keeps it (Some(vec![]), not dropped).
+    let mut empty = dp.clone();
+    empty["standin_images"] = serde_json::json!([]);
+    let back: EntryBody = serde_json::from_value(empty.clone()).unwrap();
+    assert_eq!(serde_json::to_value(back).unwrap(), empty);
+}
+
+#[test]
+fn spec_71_187_unknown_fields_are_still_refused() {
+    let mut rel = serde_json::to_value(box_release(b"src", vec![img("box", "b")])).unwrap();
+    rel["box_config"] = serde_json::json!("x");
+    assert!(serde_json::from_value::<EntryBody>(rel).is_err());
+}
+
+#[test]
+fn spec_71_186_box_main_rule_two_arch_vs_same_binary() {
+    use pb_releaselog::{box_main_matches, BoxMainRule, BOX_MAIN_RULE};
+    // The ruling (arch option 1): one source + one build definition, two arch targets.
+    assert_eq!(BOX_MAIN_RULE, BoxMainRule::SameSourceTwoArch);
+    let eif = bm(b"exe-aarch64", AARCH64, b"inputs");
+    let dev = bm(b"exe-x86", X86_64, b"inputs");
+    assert!(box_main_matches(BoxMainRule::SameSourceTwoArch, &eif, &dev));
+    assert!(!box_main_matches(BoxMainRule::SameBinary, &eif, &dev));
+    assert!(box_main_matches(
+        BoxMainRule::SameBinary,
+        &eif,
+        &eif.clone()
+    ));
+    let other = bm(b"exe-x86", X86_64, b"other inputs");
+    assert!(!box_main_matches(
+        BoxMainRule::SameSourceTwoArch,
+        &eif,
+        &other
+    ));
+}
+
+#[test]
+fn spec_71_186_dev_gate_admits_same_build_definition_on_another_arch() {
+    let mut w = World::new();
+    let d = w.push(
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"exe-x86", X86_64, b"inputs")),
+        ),
+        KD,
+        T0,
+    );
+    // Staging's box image differs (its config is baked in); every other image is the same digest.
+    let mut imgs = dev13_images("staging-box");
+    imgs.retain(|i| i.name != "box");
+    imgs.push(img("box", "staging-box"));
+    let r = w.push(
+        box_release_v2(
+            b"src",
+            imgs,
+            b"staging config",
+            bm(b"exe-aarch64", AARCH64, b"inputs"),
+        ),
+        ENG,
+        T0 + 1,
+    );
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+}
+
+#[test]
+fn spec_71_186_dev_gate_refuses_another_box_build() {
+    let mut w = World::new();
+    w.push(
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"exe-x86", X86_64, b"inputs")),
+        ),
+        KD,
+        T0,
+    );
+    let r = w.push(
+        box_release_v2(
+            b"src",
+            dev13_images("staging-box"),
+            b"staging config",
+            bm(b"exe-aarch64", AARCH64, b"OTHER inputs"),
+        ),
+        ENG,
+        T0 + 1,
+    );
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::BoxMainMismatch)
+    );
+}
+
+#[test]
+fn spec_71_187_dev_gate_compares_every_non_box_digest_exactly() {
+    // pb-box-client is no longer skipped: one build, digest-exact.
+    for (name, digest) in [("pb-box-client", "a-standin-sidecar"), ("pb-api", "api-v2")] {
+        let mut w = World::new();
+        w.push(
+            dev_passed_v2(
+                b"src",
+                dev13_images("dev-box"),
+                Some(bm(b"e", X86_64, b"inputs")),
+            ),
+            KD,
+            T0,
+        );
+        let mut imgs = dev13_images("staging-box");
+        for i in imgs.iter_mut().filter(|i| i.name == name) {
+            *i = img(name, digest);
+        }
+        let r = w.push(
+            box_release_v2(b"src", imgs, b"cfg", bm(b"e2", AARCH64, b"inputs")),
+            ENG,
+            T0 + 1,
+        );
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::ImageMismatch),
+            "{name} differs"
+        );
+    }
+}
+
+#[test]
+fn spec_71_187_dev_gate_never_falls_back_to_the_standin_comparison() {
+    // A box release WITHOUT the dev.13 fields never reaches dev_gate: past the ceiling (0 here) replay
+    // refuses it (§71.205), even though an older pre-dev.13 dev_passed would have admitted it.
+    let mut w = World::new();
+    w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
+    w.push(
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"e", X86_64, b"inputs")),
+        ),
+        KD,
+        T0 + 1,
+    );
+    let mut imgs = pb_images();
+    imgs.push(img("box", "real-box"));
+    imgs.push(img("pb-box-client", "release-sidecar"));
+    let r = w.push(box_release(b"src", imgs), ENG, T0 + 2);
+    assert_eq!(
+        w.ignored_last(),
+        Invalid::BoxFieldsMissing { seq: r, ceiling: 0 }
+    );
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::NoSuchRelease { release_seq: r })
+    );
+}
+
+#[test]
+fn spec_71_187_services_release_matches_a_dev13_dev_passed_exactly() {
+    let mut w = World::new();
+    let d = w.push(dev_passed_v2(b"src", pb_images(), None), KD, T0);
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+    let mut other = pb_images();
+    other[0] = img("pb-api", "api-v2");
+    let r2 = w.push(svc_release(b"src", other), ENG, T0 + 2);
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r2),
+        Err(DevGateRefusal::ImageMismatch)
+    );
+}
+
+#[test]
+fn spec_71_187_dev13_dev_passed_shape_is_enforced() {
+    let bad: Vec<(&str, EntryBody)> = vec![
+        (
+            "stand-in fields on a dev.13 entry",
+            match dev_passed_v2(b"src", dev13_images("b"), Some(bm(b"e", X86_64, b"i"))) {
+                EntryBody::DevPassed {
+                    source_sha256,
+                    images,
+                    dev_log_id,
+                    suite_sha256,
+                    counts,
+                    box_main,
+                    ..
+                } => EntryBody::DevPassed {
+                    source_sha256,
+                    images,
+                    box_standin_fingerprint: Some("sha256:x".into()),
+                    standin_images: Some(vec![]),
+                    dev_log_id,
+                    suite_sha256,
+                    counts,
+                    box_main,
+                },
+                _ => unreachable!(),
+            },
+        ),
+        (
+            "box image without box_main",
+            dev_passed_v2(b"src", dev13_images("b"), None),
+        ),
+        (
+            "box_main without a box image",
+            dev_passed_v2(b"src", pb_images(), Some(bm(b"e", X86_64, b"i"))),
+        ),
+        (
+            "malformed arch",
+            dev_passed_v2(b"src", dev13_images("b"), Some(bm(b"e", "x86 64", b"i"))),
+        ),
+    ];
+    for (why, body) in bad {
+        let mut w = World::new();
+        w.push(body, KD, T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadDevPassed { .. }),
+            "{why}: {:?}",
+            w.ignored_last()
+        );
+    }
+}
+
+#[test]
+fn spec_71_187_no_pre_dev13_dev_passed_after_a_dev13_one() {
+    let mut w = World::new();
+    w.push(dev_passed_v2(b"src", pb_images(), None), KD, T0);
+    w.push(dev_passed(b"src2", pb_images(), green()), KD, T0 + 1);
+    assert!(matches!(w.ignored_last(), Invalid::BadDevPassed { .. }));
+}
+
+#[test]
+fn spec_71_187_release_box_fields_shape_is_enforced_in_replay() {
+    let ok = box_release_v2(
+        b"src",
+        vec![img("box", "b")],
+        b"cfg",
+        bm(b"e", AARCH64, b"i"),
+    );
+    let strip = |b: EntryBody, cfg: bool, main: bool| match b {
+        EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            box_config_sha256,
+            box_main,
+        } => EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            box_config_sha256: if cfg { box_config_sha256 } else { None },
+            box_main: if main { box_main } else { None },
+        },
+        _ => unreachable!(),
+    };
+    for (why, body) in [
+        ("config without box_main", strip(ok.clone(), true, false)),
+        ("box_main without config", strip(ok.clone(), false, true)),
+    ] {
+        let mut w = World::new();
+        w.push(body, ENG, T0);
+        assert_eq!(w.ignored_last(), Invalid::BadReleaseBoxFields, "{why}");
+    }
+    // On a non-box release they are refused.
+    let EntryBody::Release {
+        box_config_sha256,
+        box_main,
+        ..
+    } = ok.clone()
+    else {
+        unreachable!()
+    };
+    let EntryBody::Release {
+        component,
+        version,
+        commit,
+        source_sha256,
+        images,
+        pcrs,
+        build_record,
+        ..
+    } = svc_release(b"src", pb_images())
+    else {
+        unreachable!()
+    };
+    let mut w = World::new();
+    w.push(
+        EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            box_config_sha256,
+            box_main,
+        },
+        ENG,
+        T0,
+    );
+    assert_eq!(w.ignored_last(), Invalid::BadReleaseBoxFields);
+    // The well-formed one is applied (no alarm) and dev_gate sees its fields.
+    let mut w = World::new();
+    let r = w.push(ok, ENG, T0);
+    let rep = w.verify().unwrap();
+    assert!(rep.alarms.is_empty(), "{:?}", rep.alarms);
+    assert!(rep.releases[&r].box_main.is_some() && rep.releases[&r].box_config_sha256.is_some());
+}
+
+#[test]
+fn spec_71_187_release_command_requires_the_box_fields_on_new_box_releases() {
+    let imgs = vec![img("box", "b")];
+    assert_eq!(
+        check_release_box_image(&box_release(b"src", imgs.clone())),
+        Err(DevGateRefusal::BoxFields)
+    );
+    assert_eq!(
+        check_release_box_image(&box_release_v2(
+            b"src",
+            imgs,
+            b"cfg",
+            bm(b"e", AARCH64, b"i")
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        check_release_box_image(&svc_release(b"src", pb_images())),
+        Ok(())
+    );
+}
+
+fn nitro_pem() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/aws-nitro-root-g1.pem"
+    ))
+    .unwrap()
+}
+
+fn other_pem() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/capdev-standin-root.pem"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn spec_71_185_release_tool_refuses_a_standin_config_off_the_capdev_root() {
+    use pb_releaselog::{box_config_refusal, BoxConfigRefusal as R};
+    use serde_json::json;
+    let fx = |n: &str| {
+        std::fs::read_to_string(format!("{}/tests/fixtures/{n}", env!("CARGO_MANIFEST_DIR")))
+            .unwrap()
+    };
+    let amazon = fx("amazon-root-ca-1-4.pem");
+    let gate_ca = other_pem(); // stands in for the gate's CA on capdev
+    let capdev = capdev_root();
+    // The committed release/trust-root.dev.sha256 is STAGING's log: a "dev" NAME never allows it.
+    let staging = Hash32(
+        std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../release/trust-root.dev.sha256"
+        ))
+        .unwrap()
+        .trim()
+        .to_string(),
+    );
+    assert_ne!(staging, capdev);
+    // One shape for every env (FINAL box design); capdev differs only by values.
+    let cfg = |root: &Hash32, att_pem: &str, roots_pem: &str| {
+        json!({
+            "release_log_trust_root_sha256": root.0,
+            "attestation": {"root_pem": att_pem},
+            "aws": {
+                "region": "eu-central-1",
+                "kms_host": "kms.eu-central-1.amazonaws.com",
+                "iam_host": "iam.amazonaws.com",
+                "sealed_bucket_host": "capcore-box-sealed.s3.eu-central-1.amazonaws.com",
+                "roots_pem": roots_pem
+            },
+            "listeners": {"orders": {"kind": "vsock", "port": 5001}},
+            "outbound": [{"host": "api.bybit.com", "port": 443, "via": {"kind": "vsock", "port": 8001}}],
+            "ledger": {}
+        })
+    };
+    let refuse = |root: &Hash32, v: &serde_json::Value| {
+        box_config_refusal(root, &serde_json::to_vec(v).unwrap())
+    };
+    let set = |v: &serde_json::Value, ptr: &str, val: serde_json::Value| {
+        let mut v = v.clone();
+        *v.pointer_mut(ptr).unwrap() = val;
+        v
+    };
+    let del = |v: &serde_json::Value, obj: &str, key: &str| {
+        let mut v = v.clone();
+        v.pointer_mut(obj)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        v
+    };
+    let add = |v: &serde_json::Value, obj: &str, key: &str, val: serde_json::Value| {
+        let mut v = v.clone();
+        v.pointer_mut(obj)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert(key.into(), val);
+        v
+    };
+
+    let stg = cfg(&staging, &nitro_pem(), &amazon);
+    let dev = cfg(&capdev, &other_pem(), &gate_ca);
+    assert_eq!(refuse(&staging, &stg), Ok(()));
+    assert_eq!(
+        refuse(
+            &Hash32::of(b"prod"),
+            &cfg(&Hash32::of(b"prod"), &nitro_pem(), &amazon)
+        ),
+        Ok(())
+    );
+    // FORMATS §71.197: capdev values are allowed only in a dev-log build; without the feature the
+    // capdev log is just another log, and its own root is a capdev-only root (refused).
+    if cfg!(feature = "dev-log") {
+        assert_eq!(refuse(&capdev, &dev), Ok(()));
+    } else {
+        assert!(matches!(
+            refuse(&capdev, &dev),
+            Err(R::CapdevRootOffCapdev { .. })
+        ));
+    }
+    // Amazon roots in another order / spacing are the same set.
+    let mut parts: Vec<&str> = amazon
+        .split_inclusive("-----END CERTIFICATE-----")
+        .collect();
+    parts.reverse();
+    assert_eq!(
+        refuse(
+            &staging,
+            &set(&stg, "/aws/roots_pem", json!(parts.join("\n\n")))
+        ),
+        Ok(())
+    );
+
+    // EVERY log (capdev and staging), each a permanent negative.
+    let logs: Vec<(&Hash32, &serde_json::Value)> = if cfg!(feature = "dev-log") {
+        vec![(&capdev, &dev), (&staging, &stg)]
+    } else {
+        vec![(&staging, &stg)]
+    };
+    for (root, good) in logs {
+        let r = |v: serde_json::Value| refuse(root, &v);
+        // standin key anywhere
+        assert!(matches!(
+            r(add(good, "", "standin", json!({}))),
+            Err(R::StandinKey { .. })
+        ));
+        assert!(matches!(
+            r(add(good, "/ledger", "Standin", json!(null))),
+            Err(R::StandinKey { .. })
+        ));
+        // log root binding
+        assert!(matches!(
+            r(del(good, "", "release_log_trust_root_sha256")),
+            Err(R::WrongLogRoot { got: None, .. })
+        ));
+        assert!(matches!(
+            r(set(
+                good,
+                "/release_log_trust_root_sha256",
+                json!(Hash32::of(b"x").0)
+            )),
+            Err(R::WrongLogRoot { .. })
+        ));
+        // attestation = {root_pem} only
+        for (why, v) in [
+            ("missing", del(good, "", "attestation")),
+            (
+                "source",
+                add(good, "/attestation", "source", json!("device")),
+            ),
+            (
+                "endpoint",
+                add(
+                    good,
+                    "/attestation",
+                    "endpoint",
+                    json!("unix:/run/nsm-standin/nsm.sock"),
+                ),
+            ),
+            (
+                "null endpoint",
+                add(good, "/attestation", "endpoint", json!(null)),
+            ),
+            ("no root_pem", del(good, "/attestation", "root_pem")),
+            (
+                "two certs",
+                set(
+                    good,
+                    "/attestation/root_pem",
+                    json!(format!("{}{}", nitro_pem(), nitro_pem())),
+                ),
+            ),
+            (
+                "garbage",
+                set(
+                    good,
+                    "/attestation/root_pem",
+                    json!("-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----"),
+                ),
+            ),
+            ("not a string", set(good, "/attestation/root_pem", json!(1))),
+            ("not an object", set(good, "/attestation", json!("x"))),
+        ] {
+            assert!(
+                matches!(r(v.clone()), Err(R::AttestationShape { .. })),
+                "{why}: {:?}",
+                r(v)
+            );
+        }
+        // vsock only, never the TCP form
+        for (why, v) in [
+            (
+                "tcp listener",
+                set(
+                    good,
+                    "/listeners/orders",
+                    json!({"kind": "tcp", "addr": "0.0.0.0:5001"}),
+                ),
+            ),
+            (
+                "vsock + addr",
+                add(good, "/listeners/orders", "addr", json!("0.0.0.0:5001")),
+            ),
+            (
+                "tcp route",
+                set(
+                    good,
+                    "/outbound/0/via",
+                    json!({"kind": "tcp", "addr": "aws:4443"}),
+                ),
+            ),
+            (
+                "route + addr",
+                add(good, "/outbound/0/via", "addr", json!("x:1")),
+            ),
+            ("no via", del(good, "/outbound/0", "via")),
+            ("no kind", del(good, "/listeners/orders", "kind")),
+        ] {
+            assert!(
+                matches!(r(v.clone()), Err(R::NotVsock { .. })),
+                "{why}: {:?}",
+                r(v)
+            );
+        }
+        // aws
+        assert_eq!(
+            r(add(good, "/aws", "extra_ca_pem", json!(gate_ca))),
+            Err(R::ExtraCa)
+        );
+        for h in [
+            "aws",
+            "aws:4443",
+            "kms.eu-central-1.amazonaws.com.evil.example",
+            ".amazonaws.com",
+            "x..amazonaws.com",
+            "KMS.amazonaws.com",
+            "x.amazonaws.com/",
+            "",
+        ] {
+            assert!(
+                matches!(
+                    r(set(good, "/aws/kms_host", json!(h))),
+                    Err(R::NonAmazonEndpoint { .. })
+                ),
+                "{h:?}"
+            );
+        }
+        assert!(matches!(
+            r(add(good, "/aws", "new_host", json!(1))),
+            Err(R::NonAmazonEndpoint { .. })
+        ));
+        for v in [
+            del(good, "/aws", "roots_pem"),
+            set(good, "/aws/roots_pem", json!("")),
+            set(good, "/aws/roots_pem", json!("junk")),
+            del(good, "", "aws"),
+        ] {
+            assert!(
+                matches!(r(v.clone()), Err(R::AwsRootsShape { .. })),
+                "{:?}",
+                r(v)
+            );
+        }
+    }
+
+    // Off capdev only: capdev roots, attestation root, TLS root set.
+    for root in [
+        staging.clone(),
+        Hash32::of(b"prod"),
+        Hash32::of(b"anything"),
+    ] {
+        let good = cfg(&root, &nitro_pem(), &amazon);
+        let r = |v: serde_json::Value| refuse(&root, &v);
+        assert_eq!(
+            r(set(&good, "/attestation/root_pem", json!(other_pem()))),
+            Err(R::AttestationRootOffCapdev)
+        );
+        let three: String = amazon
+            .split_inclusive("-----END CERTIFICATE-----")
+            .take(3)
+            .collect();
+        for bad in [
+            gate_ca.clone(),
+            three,
+            format!("{amazon}\n{}", other_pem()),
+            format!("{amazon}\n{}", nitro_pem()),
+        ] {
+            assert_eq!(
+                r(set(&good, "/aws/roots_pem", json!(bad))),
+                Err(R::AwsRootsOffCapdev)
+            );
+        }
+        let first: String = amazon
+            .split_inclusive("-----END CERTIFICATE-----")
+            .next()
+            .unwrap()
+            .into();
+        assert_eq!(
+            r(set(
+                &good,
+                "/aws/roots_pem",
+                json!(format!("{amazon}\n{first}"))
+            )),
+            Err(R::AwsRootsOffCapdev),
+            "duplicate"
+        );
+        for c in [
+            capdev.0.to_uppercase(),
+            "7606E40948475B72B289C17532D0037F180BE95B6F3691E492354EC771EDBD48".into(),
+        ] {
+            for ledger in [
+                json!({"roots": [format!("sha256:{c}")]}),
+                json!({ c.clone(): true }),
+            ] {
+                assert!(matches!(
+                    r(set(&good, "/ledger", ledger)),
+                    Err(R::CapdevRootOffCapdev { .. })
+                ));
+            }
+        }
+        // dev's values under this root: refused
+        assert!(refuse(&root, &cfg(&root, &other_pem(), &gate_ca)).is_err());
+    }
+    assert_eq!(box_config_refusal(&capdev, b"[1]"), Err(R::NotAnObject));
+    assert_eq!(
+        box_config_refusal(&staging, b"not json"),
+        Err(R::NotAnObject)
+    );
+}
+
+/// User rule 2026-12-12: no stand-in code in any build; dev and AWS run identical code.
+#[test]
+fn user_rule_box_main_features_identical_and_never_standin() {
+    use pb_releaselog::{box_main_matches, has_standin_feature, BoxMainRule};
+    let aws = bm(b"exe-a", AARCH64, b"inputs");
+    let dev = bm(b"exe-x", X86_64, b"inputs");
+    assert!(box_main_matches(BoxMainRule::SameSourceTwoArch, &aws, &dev));
+    let mut dev_more = dev.clone();
+    dev_more.features = vec!["local-standin".into(), "nitro".into()];
+    assert!(has_standin_feature(&dev_more));
+    assert!(!box_main_matches(
+        BoxMainRule::SameSourceTwoArch,
+        &aws,
+        &dev_more
+    ));
+    let mut dev_other = dev.clone();
+    dev_other.features = vec!["debug".into(), "nitro".into()];
+    assert!(!box_main_matches(
+        BoxMainRule::SameSourceTwoArch,
+        &aws,
+        &dev_other
+    ));
+    let mut both = aws.clone();
+    both.features = vec!["StandIn-x".into()];
+    let mut both_dev = dev.clone();
+    both_dev.features = both.features.clone();
+    assert!(!box_main_matches(
+        BoxMainRule::SameSourceTwoArch,
+        &both,
+        &both_dev
+    ));
+    assert!(!box_main_matches(
+        BoxMainRule::SameBinary,
+        &both,
+        &both.clone()
+    ));
+}
+
+#[test]
+fn user_rule_standin_feature_refused_at_create_replay_and_gate() {
+    let mut sf = bm(b"e", AARCH64, b"inputs");
+    sf.features = vec!["local-standin".into(), "nitro".into()];
+    // create time
+    assert_eq!(
+        check_release_box_image(&box_release_v2(
+            b"src",
+            vec![img("box", "b")],
+            b"cfg",
+            sf.clone()
+        )),
+        Err(DevGateRefusal::StandinFeature)
+    );
+    // replay: release and dev_passed
+    let mut w = World::new();
+    w.push(
+        box_release_v2(b"src", vec![img("box", "b")], b"cfg", sf.clone()),
+        ENG,
+        T0,
+    );
+    assert_eq!(w.ignored_last(), Invalid::BadReleaseBoxFields);
+    let mut w = World::new();
+    w.push(
+        dev_passed_v2(b"src", dev13_images("b"), Some(sf.clone())),
+        KD,
+        T0,
+    );
+    assert!(matches!(w.ignored_last(), Invalid::BadDevPassed { .. }));
+    // features must be sorted + unique
+    let mut unsorted = bm(b"e", AARCH64, b"inputs");
+    unsorted.features = vec!["nitro".into(), "aaa".into()];
+    let mut w = World::new();
+    w.push(
+        box_release_v2(b"src", vec![img("box", "b")], b"cfg", unsorted),
+        ENG,
+        T0,
+    );
+    assert_eq!(w.ignored_last(), Invalid::BadReleaseBoxFields);
+    // gate: dev tested identical features → admitted; different features → BoxMainMismatch
+    let mut w = World::new();
+    let d = w.push(
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"x", X86_64, b"inputs")),
+        ),
+        KD,
+        T0,
+    );
+    let r = w.push(
+        box_release_v2(
+            b"src",
+            dev13_images("stg-box"),
+            b"cfg",
+            bm(b"a", AARCH64, b"inputs"),
+        ),
+        ENG,
+        T0 + 1,
+    );
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+    let mut extra = bm(b"a", AARCH64, b"inputs");
+    extra.features = vec!["debug".into(), "nitro".into()];
+    let r2 = w.push(
+        box_release_v2(b"src", dev13_images("stg-box"), b"cfg", extra),
+        ENG,
+        T0 + 2,
+    );
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r2),
+        Err(DevGateRefusal::BoxMainMismatch)
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// FORMATS §71.205: box_config_sha256 / box_main REQUIRED on every box release past the log's pinned
+// ceiling (staging 44, capdev 24, every other log 0). Each negative with a positive anchor.
+
+#[test]
+fn spec_71_205_ceilings_are_pinned_per_trust_root() {
+    use pb_releaselog::{box_fields_ceiling, STAGING_TRUST_ROOT};
+    assert_eq!(box_fields_ceiling(&Hash32(STAGING_TRUST_ROOT.into())), 44);
+    // The capdev ceiling exists only in a dev-log build (FORMATS §71.197).
+    let want = if cfg!(feature = "dev-log") { 24 } else { 0 };
+    assert_eq!(box_fields_ceiling(&capdev_root()), want);
+    // Prod, a test log, any other log: always required.
+    for other in [
+        "00".repeat(32),
+        "ab".repeat(32),
+        STAGING_TRUST_ROOT.to_uppercase(),
+    ] {
+        assert_eq!(box_fields_ceiling(&Hash32(other.clone())), 0, "{other}");
+    }
+    // The staging root is the committed trust-root file's.
+    assert_eq!(
+        include_str!("../../../release/trust-root.dev.sha256").trim_end(),
+        STAGING_TRUST_ROOT
+    );
+}
+
+#[test]
+fn spec_71_205_box_release_without_the_fields_past_the_ceiling_is_refused() {
+    // Positive anchor: the same release WITH the fields applies.
+    let mut w = World::new();
+    let r = w.push(release_body(Some(pcrs(PCR_A))), ENG, T0);
+    assert!(w.verify().unwrap().releases.contains_key(&r));
+    // A release with PCRs (no `box` image named) or with a `box` image (no PCRs) is a box release.
+    let mut box_img_only = svc_release(b"src", vec![img("box", "b")]);
+    if let EntryBody::Release { pcrs, .. } = &mut box_img_only {
+        assert!(pcrs.is_none());
+    }
+    let mut pcrs_only = release_version("2.0.0", None);
+    if let EntryBody::Release { pcrs: p, .. } = &mut pcrs_only {
+        *p = Some(pcrs(PCR_A));
+    }
+    for (why, body) in [
+        ("pcrs, no fields", pcrs_only),
+        ("box image, no fields", box_img_only),
+    ] {
+        let mut w = World::new();
+        let seq = w.push(body, ENG, T0);
+        assert_eq!(
+            w.ignored_last(),
+            Invalid::BoxFieldsMissing { seq, ceiling: 0 },
+            "{why}"
+        );
+        assert!(!w.verify().unwrap().releases.contains_key(&seq), "{why}");
+    }
+    // A services release (no PCRs, no box image) needs neither.
+    let mut w = World::new();
+    let s = w.push(svc_release(b"src", pb_images()), ENG, T0);
+    assert!(w.verify().unwrap().releases.contains_key(&s));
+}
+
+#[test]
+fn spec_71_205_wrong_length_config_hash_is_refused() {
+    let good = box_release_v2(
+        b"src",
+        vec![img("box", "b")],
+        b"cfg",
+        bm(b"e", AARCH64, b"i"),
+    );
+    let mut w = World::new();
+    let r = w.push(good.clone(), ENG, T0);
+    assert!(w.verify().unwrap().releases.contains_key(&r));
+    for bad in [
+        "ab".repeat(31),
+        "ab".repeat(33),
+        "AB".repeat(32),
+        String::new(),
+    ] {
+        let mut body = good.clone();
+        if let EntryBody::Release {
+            box_config_sha256, ..
+        } = &mut body
+        {
+            *box_config_sha256 = Some(Hash32(bad.clone()));
+        }
+        let mut w = World::new();
+        w.push(body, ENG, T0);
+        assert_eq!(w.ignored_last(), Invalid::BadReleaseBoxFields, "{bad:?}");
+    }
+}
+
+#[test]
+fn spec_71_205_unknown_extra_release_field_is_refused() {
+    let good = box_release_v2(
+        b"src",
+        vec![img("box", "b")],
+        b"cfg",
+        bm(b"e", AARCH64, b"i"),
+    );
+    let mut w0 = World::new();
+    let e = w0.make(good, ENG);
+    for (path, field) in [("body", "box_config_sha512"), ("body.box_main", "debug")] {
+        let mut v = serde_json::to_value(&e).unwrap();
+        let obj = if path == "body" {
+            v["body"].as_object_mut().unwrap()
+        } else {
+            v["body"]["box_main"].as_object_mut().unwrap()
+        };
+        obj.insert(field.into(), serde_json::json!("x"));
+        let mut w = World::new();
+        w.push_bytes(serde_json::to_vec(&v).unwrap(), T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::Unparseable { .. }),
+            "{path}.{field}"
+        );
+    }
+    // Positive anchor: the unmodified entry applies (in the log it was signed for).
+    w0.push_entry(&e, T0);
+    assert_eq!(w0.verify().unwrap().head_seq, 2);
+}
+
+/// The capdev release-log root (test code only; no shipped crate holds it, FORMATS §71.197).
+fn capdev_root() -> Hash32 {
+    Hash32(
+        std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../release/trust-root.capdev.sha256"
+        ))
+        .unwrap()
+        .trim()
+        .to_string(),
+    )
+}
+
+#[test]
+fn spec_71_197_capdev_roots_are_known_only_by_fingerprint() {
+    use pb_releaselog::{is_capdev_root, is_dev_log, CAPDEV_ROOT_FINGERPRINTS};
+    let c = capdev_root();
+    assert_eq!(Hash32::of(c.0.as_bytes()).0, CAPDEV_ROOT_FINGERPRINTS[0]);
+    assert!(is_capdev_root(&c.0) && is_capdev_root(&c.0.to_uppercase()));
+    assert!(is_capdev_root(
+        "7606e40948475b72b289c17532d0037f180be95b6f3691e492354ec771edbd48"
+    ));
+    assert!(!is_capdev_root(pb_releaselog::STAGING_TRUST_ROOT));
+    assert!(!is_capdev_root(&c.0[..63]));
+    assert_eq!(is_dev_log(&c), cfg!(feature = "dev-log"));
+    assert!(!is_dev_log(&Hash32(
+        pb_releaselog::STAGING_TRUST_ROOT.into()
+    )));
+}
+
+#[test]
+fn spec_71_197_a_build_without_dev_log_refuses_the_capdev_log() {
+    // The capdev log's real entry 1 (its hash IS the capdev root): no dev-log, nothing is read.
+    let e1 = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/capdev-entry-1.json"
+    ))
+    .unwrap();
+    let root = capdev_root();
+    assert_eq!(
+        Hash32::of(&e1),
+        root,
+        "the fixture is the capdev log's entry 1"
+    );
+    let log = vec![stored(1, e1, T0)];
+    let rep = pb_releaselog::verify_log(&log, &root);
+    if cfg!(feature = "dev-log") {
+        // Positive anchor (dev-log build): the capdev log reads.
+        assert_eq!(rep.unwrap().head_seq, 1);
+    } else {
+        assert!(
+            rep.is_err(),
+            "a build without dev-log must not read the capdev log"
+        );
+    }
+}
+
+#[test]
+fn spec_71_197_a_box_release_listing_dev_log_is_refused_off_the_capdev_log() {
+    // Positive anchor: the nitro build applies.
+    let mut w = World::new();
+    let ok = w.push(
+        box_release_v2(
+            b"src",
+            vec![img("box", "b")],
+            b"cfg",
+            bm(b"e", AARCH64, b"i"),
+        ),
+        ENG,
+        T0,
+    );
+    assert!(w.verify().unwrap().releases.contains_key(&ok));
+    for feats in [vec!["dev-log"], vec!["dev-log", "nitro"]] {
+        let mut b = bm(b"e", AARCH64, b"i");
+        b.features = feats.iter().map(|f| f.to_string()).collect();
+        let mut w = World::new();
+        w.push(
+            box_release_v2(b"src", vec![img("box", "b")], b"cfg", b),
+            ENG,
+            T0,
+        );
+        assert_eq!(w.ignored_last(), Invalid::DevLogOffCapdev, "{feats:?}");
+    }
+}
+
+// FORMATS §71.205 + §71.160 l.2135: SWITCH needs a field-bearing rollback target, or none (retired by a signed
+// BoxVersion off_switch).
+fn activate_version(w: &mut World, pcr0: &str, at: i64) -> (u64, u64) {
+    let r = w.push(release_body(Some(pcrs(pcr0))), ENG, at);
+    w.push(
+        EntryBody::StagingPassed {
+            release_seq: r,
+            report_sha256: Hash32::of(b"r"),
+        },
+        &["staging-runner"],
+        at,
+    );
+    let a = w.push(
+        EntryBody::Activation {
+            release_seq: r,
+            pcr0: pcr0.into(),
+            fast_lane: false,
+            reason: None,
+        },
+        &["manager-1", "manager-2"],
+        at + FOURTEEN_DAYS_MS,
+    );
+    (r, a)
+}
+
+#[test]
+fn spec_71_205_switch_needs_a_signed_config_rollback_target() {
+    use pb_releaselog::RollbackRefusal;
+    let old = "b2".repeat(48);
+    // The old version, then the new one (PCR_A), both activated.
+    let base = || {
+        let mut w = World::new();
+        let (old_rel, old_act) = activate_version(&mut w, &old, T0);
+        activate_version(&mut w, PCR_A, T0 + 2 * FOURTEEN_DAYS_MS);
+        (w, old_rel, old_act)
+    };
+    let (w, old_rel, old_act) = base();
+    let rep = w.verify().unwrap();
+    // Positive: the previous version's release signs its config.
+    assert_eq!(
+        rep.rollback_target(PCR_A),
+        Ok(Some(old_act)),
+        "{:?}",
+        rep.alarms
+    );
+    // Negative: a pre-ceiling previous release (no signed config) is no rollback target.
+    let mut pre = rep.clone();
+    pre.releases.get_mut(&old_rel).unwrap().box_config_sha256 = None;
+    assert_eq!(
+        pre.rollback_target(PCR_A),
+        Err(RollbackRefusal::UnsignedConfig {
+            pcr0: old.clone(),
+            activation_seq: old_act,
+            release_seq: old_rel,
+        })
+    );
+    // The re-signed rollback Release for the old box (same PCRs, signs its config), activated: works,
+    // even when signed after the new version's activation.
+    let (mut w2, _, _) = base();
+    let (_, resigned_act) = activate_version(&mut w2, &old, T0 + 4 * FOURTEEN_DAYS_MS);
+    let mut rep2 = w2.verify().unwrap();
+    rep2.releases.get_mut(&old_rel).unwrap().box_config_sha256 = None;
+    assert_eq!(rep2.rollback_target(PCR_A), Ok(Some(resigned_act)));
+    // Retired by a signed BoxVersion off_switch: explicitly no rollback target.
+    let (mut w3, _, _) = base();
+    box_off(&mut w3, &old, T0 + 4 * FOURTEEN_DAYS_MS);
+    let mut rep3 = w3.verify().unwrap();
+    rep3.releases.get_mut(&old_rel).unwrap().box_config_sha256 = None;
+    assert_eq!(rep3.rollback_target(PCR_A), Ok(None));
+    // The version switched to must itself be activated and on.
+    assert_eq!(
+        rep.rollback_target(&"c3".repeat(48)),
+        Err(RollbackRefusal::NotActivated {
+            pcr0: "c3".repeat(48)
+        })
+    );
 }

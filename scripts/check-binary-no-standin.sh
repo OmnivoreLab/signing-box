@@ -15,7 +15,8 @@
 set -euo pipefail
 [ "$#" -ge 1 ] || { echo "usage: scripts/check-binary-no-standin.sh <binary>..." >&2; exit 2; }
 
-# Fixed strings (grep -F): stand-in markers, retired stand-in settings, the LD_PRELOAD test shim, the capdev roots (hash and the
+# Fixed strings (grep -F): stand-in markers, retired stand-in settings, the LD_PRELOAD test shim, ops' local AWS
+# stand-in aws-gate (crate and binary name; dev only, never in a shipped image), the capdev roots (hash and the
 # stand-in root / gate CA certificates as PEM text), private keys.
 MARKERS=(
   "pb-standin-pcr"
@@ -32,6 +33,8 @@ MARKERS=(
   "DEV_SHIM_"
   "libdev_shim"
   "LD_PRELOAD"
+  "aws-gate"
+  "aws_gate"
   "37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4"
   "7606e409"
   "VDOtpKYaAr+26inaf63IA3ogyqN9U1JHK/h0vgIwbdfGwLkSiFUhJtQF2DtIW7NT"

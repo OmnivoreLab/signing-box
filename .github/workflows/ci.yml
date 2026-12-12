@@ -60,6 +60,10 @@ jobs:
       # integration test (required-features) can never be skipped silently. All of pb-spec-tests runs un-ignored in
       # spec-gate.
       - run: cargo test --workspace --locked --exclude pb-spec-tests --features box-transport/loopback-tests
+      # FORMATS §71.197/§71.205: the capdev side of pb-releaselog and the door, a `dev-log` build (capdev only). The run
+      # above proves a build without it refuses the capdev log; this one proves the dev-log build reads it.
+      - name: "dev-log: pb-releaselog and the door read the capdev log (capdev builds only)"
+        run: CAPHUB_BOX_DEV_LOG_ROOT="$(cat release/trust-root.capdev.sha256)" cargo test --locked -p pb-releaselog -p caphub-door --features caphub-door/dev-log
       - run: df -h . && du -sh target && cargo clean && df -h .
       # PERMANENT negative tests, one step per run-time config guard (FORMATS §71.192). Each runs its
       # tests by exact name and fails if one is renamed away (scripts/test-config-guards.sh). There are no stand-in
@@ -192,6 +196,13 @@ jobs:
           REQUIRE_EIF: "1"
       - name: "guard: the door's release set"
         run: scripts/check-no-standin.sh -p caphub-door
+      - name: "guard: a staging/prod door refuses dev-log (FORMATS §71.197; negative, asserts the reason)"
+        run: |
+          if out="$(scripts/check-no-standin.sh -p caphub-door --features dev-log 2>&1)"; then
+            echo "FAIL: the door's release set accepted dev-log"; exit 1
+          fi
+          grep -q "pb-releaselog: dev-log" <<<"$out" && grep -q "caphub-door: dev-log" <<<"$out" \
+            || { echo "$out"; echo "FAIL: refused for another reason"; exit 1; }
       - name: "guard: the sidecar's release set"
         run: scripts/check-no-standin.sh -p pb-box-client
   pb-box-client-image-context:

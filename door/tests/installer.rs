@@ -64,7 +64,31 @@ fn act(seq: u64, c: char, stored_at: i64) -> Activation {
         stored_at,
     }
 }
+/// The config `publish(c, 5000 + (c - 'a'))` stores for version `c`: what its release SIGNS (FORMATS §71.205).
+fn signed_cfg(pcr0: &str) -> Option<Hash32> {
+    ('a'..='z')
+        .find(|c| h(*c) == pcr0)
+        .map(|c| Hash32::of(&box_config(5000 + (c as u32 - 'a' as u32))))
+}
+/// The release behind each activation, signing that version's published config.
+fn signed_releases(acts: &[Activation]) -> BTreeMap<u64, ReleaseSeen> {
+    acts.iter()
+        .map(|a| {
+            (
+                a.release_seq,
+                ReleaseSeen {
+                    source_sha256: Hash32::of(b"box src"),
+                    images: vec![],
+                    pcr0: Some(a.pcr0.clone()),
+                    box_config_sha256: signed_cfg(&a.pcr0),
+                    box_main: None,
+                },
+            )
+        })
+        .collect()
+}
 fn report(acts: Vec<Activation>, off: &[char]) -> LogReport {
+    let releases = signed_releases(&acts);
     LogReport {
         log_id: Hash32("00".repeat(32)),
         head_seq: 0,
@@ -87,7 +111,7 @@ fn report(acts: Vec<Activation>, off: &[char]) -> LogReport {
         fresh: true,
         box_versions_off: off.iter().map(|c| (h(*c), D)).collect(),
         box_version_periods: BTreeMap::new(),
-        releases: BTreeMap::new(),
+        releases,
         dev_passed: vec![],
         dev_runner_since: None,
         last_off_all: None,
@@ -403,6 +427,86 @@ async fn s71_24_refuses_manifest_for_another_log() {
         TickOutcome::Refused { .. }
     ));
     assert!(t.fake.w().starts.is_empty());
+}
+
+// FORMATS §71.205 permanent negatives: the config is bound by the SIGNED release field, never by the unsigned
+// build manifest. Positive anchor: every installing test above (report() signs the published config).
+
+#[tokio::test(start_paused = true)]
+async fn s71_205_refuses_swapped_manifest_and_config_with_the_same_pcrs() {
+    let mut t = setup("swap-pair");
+    t.publish('a', 5000);
+    // Both unsigned files replaced together: a self-consistent pair with the activation's PCRs.
+    let evil = String::from_utf8(box_config(5000))
+        .unwrap()
+        .replace("api.bybit.com", "evil.example.com")
+        .into_bytes();
+    {
+        let mut w = t.fake.w();
+        w.objects
+            .insert(manifest_key(&h('a')), manifest(&pcrs('a'), &evil));
+        w.objects.insert(box_config_key(&h('a')), evil);
+    }
+    let r = report(vec![act(2, 'a', D - DAY_MS)], &[]);
+    assert!(matches!(
+        t.inst.tick(Some(&r), D + 1).await,
+        TickOutcome::Refused { running: None, .. }
+    ));
+    assert!(t.fake.w().starts.is_empty());
+    assert!(t.fake.w().proxy_applies.is_empty());
+    assert!(t
+        .fake
+        .w()
+        .alarms
+        .iter()
+        .any(|a| a.contains("differs from the signed release")));
+    assert_eq!(target(&t.keys), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn s71_205_refuses_changed_config_bytes_even_with_an_untouched_manifest() {
+    let mut t = setup("cfg-bytes");
+    t.publish('a', 5000);
+    let mut changed = box_config(5000);
+    changed.push(b' ');
+    t.fake.w().objects.insert(box_config_key(&h('a')), changed);
+    let r = report(vec![act(2, 'a', D - DAY_MS)], &[]);
+    assert!(matches!(
+        t.inst.tick(Some(&r), D + 1).await,
+        TickOutcome::Refused { .. }
+    ));
+    assert!(t.fake.w().starts.is_empty());
+    assert!(t
+        .fake
+        .w()
+        .alarms
+        .iter()
+        .any(|a| a.contains("box config hash differs from the signed release")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn s71_205_refuses_a_release_that_signs_no_box_config() {
+    for unsigned in [true, false] {
+        let mut t = setup(if unsigned { "no-field" } else { "no-release" });
+        t.publish('a', 5000);
+        let mut r = report(vec![act(2, 'a', D - DAY_MS)], &[]);
+        if unsigned {
+            r.releases.get_mut(&1).unwrap().box_config_sha256 = None;
+        } else {
+            r.releases.clear();
+        }
+        assert!(matches!(
+            t.inst.tick(Some(&r), D + 1).await,
+            TickOutcome::Refused { running: None, .. }
+        ));
+        assert!(t.fake.w().starts.is_empty());
+        assert!(t
+            .fake
+            .w()
+            .alarms
+            .iter()
+            .any(|a| a.contains("signs no box_config_sha256")));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -1266,17 +1370,35 @@ fn with_release(r: &mut LogReport, a: &Activation, src: &[u8]) {
                 image("pb-box-client", "real-sidecar"),
             ],
             pcr0: Some(a.pcr0.clone()),
+            box_config_sha256: signed_cfg(&a.pcr0),
+            box_main: Some(box_main("aarch64-unknown-linux-gnu")),
         },
     );
 }
 
+/// box-main as built for `arch` from the one build definition (FORMATS §71.186: same inputs on both arches).
+fn box_main(arch: &str) -> pb_formats::releaselog::BoxMain {
+    pb_formats::releaselog::BoxMain {
+        sha256: Hash32::of(arch.as_bytes()),
+        arch: arch.into(),
+        inputs_sha256: Hash32::of(b"box-main inputs"),
+        features: vec!["nitro".into()],
+    }
+}
+
 /// A dev_passed for source `src` (box releases: every image is a stand-in, so `images` is empty).
-fn with_dev_passed(r: &mut LogReport, seq: u64, src: &[u8], images: Vec<ImageRef>) {
+/// A dev.13 dev_passed (FORMATS §71.187): `images` plus dev's own box image and the release's one sidecar;
+/// dev's box-main is the x86_64 build of the same definition.
+fn with_dev_passed(r: &mut LogReport, seq: u64, src: &[u8], mut images: Vec<ImageRef>) {
+    images.push(image("box", "dev-box"));
+    images.push(image("pb-box-client", "real-sidecar"));
     r.dev_passed.push(DevPassedSeen {
         seq,
         source_sha256: Hash32::of(src),
         images,
         suite_sha256: Hash32::of(b"suite"),
+        box_main: Some(box_main("x86_64-unknown-linux-gnu")),
+        v2: true,
     });
 }
 
@@ -1421,4 +1543,70 @@ async fn s71_169_kd_removed_later_is_still_gated() {
     assert_eq!(r.dev_runner_since, Some(1));
     let out = t.inst.tick(Some(&r), D + 1).await;
     refused_for_dev_passed(&t, out);
+}
+
+// FORMATS §71.205 + §71.160 l.2135 (librarian 2026-12-12): automatic rollback goes only to a release that SIGNS its
+// box config. A pre-ceiling release (no field) is never installed, also not as a rollback target; the same signing
+// session re-signs the previous box as a field-bearing rollback Release (same PCRs), which the door does install.
+async fn rollback_after_failed_new_box(resigned: bool) -> (T, TickOutcome) {
+    let mut t = setup(if resigned {
+        "rb-resigned"
+    } else {
+        "rb-unsigned"
+    });
+    t.publish('a', 5000);
+    t.publish('b', 5001);
+    t.fake.w().healthy.retain(|p| *p != h('b'));
+    // a: the old box, activated at 2 from a pre-ceiling release (seq 1) that signs no config;
+    // with `resigned`, the rollback Release for a (seq 3) activated at 4; b: dev.13, activated last, at 6
+    // (the staging order: dev.13 and the rollback Release signed together, dev.13 activated last).
+    let mut acts = vec![act(2, 'a', D - 3 * DAY_MS)];
+    if resigned {
+        acts.push(act(4, 'a', D - 2 * DAY_MS));
+    }
+    acts.push(act(6, 'b', D - DAY_MS));
+    let mut r = report(acts, &[]);
+    r.releases.get_mut(&1).unwrap().box_config_sha256 = None;
+    let first = t.inst.tick(Some(&r), D + 1).await;
+    assert_eq!(
+        first,
+        TickOutcome::Refused {
+            pcr0: h('b'),
+            running: None
+        }
+    );
+    let second = t.inst.tick(Some(&r), D + 60_000).await;
+    (t, second)
+}
+
+#[tokio::test(start_paused = true)]
+async fn s71_205_rollback_to_a_release_without_a_signed_config_is_refused() {
+    let (t, out) = rollback_after_failed_new_box(false).await;
+    assert!(
+        matches!(out, TickOutcome::Refused { running: None, .. }),
+        "{out:?}"
+    );
+    assert!(
+        !t.fake.w().starts.contains(&h('a')),
+        "the unsigned-config box never starts"
+    );
+    assert!(t
+        .fake
+        .w()
+        .alarms
+        .iter()
+        .any(|a| a.contains("signs no box_config_sha256")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn s71_205_rollback_to_the_resigned_previous_box_works() {
+    let (t, out) = rollback_after_failed_new_box(true).await;
+    assert_eq!(out, TickOutcome::Swapped { pcr0: h('a') });
+    assert_eq!(
+        target(&t.keys),
+        Some(Target::Vsock {
+            cid: CID,
+            port: 5000
+        })
+    );
 }

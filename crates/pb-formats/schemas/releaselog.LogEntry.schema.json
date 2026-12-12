@@ -2,6 +2,38 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "BoxMain": {
+      "additionalProperties": false,
+      "description": "The box-main binary inside a box image (FORMATS §71.186). Each env's box EIF differs by its baked config only; this names the binary itself.",
+      "properties": {
+        "arch": {
+          "description": "Target triple it was built for: `aarch64-unknown-linux-gnu` (the EIF) or `x86_64-unknown-linux-gnu` (the dev stand-in on 88).",
+          "type": "string"
+        },
+        "features": {
+          "description": "box-main's enabled cargo features, sorted and unique. Identical in every environment (user rule 2026-12-12: no stand-in code in any build; only the arch differs); no name contains \"standin\".",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "inputs_sha256": {
+          "description": "Fingerprint of the arch-independent build inputs (§46.1 style): source commit, Cargo.lock, resolved feature set and build definition. Equal across arch targets of one build definition.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the box-main executable as extracted from the image.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "arch",
+        "features",
+        "inputs_sha256",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "EntryBody": {
       "oneOf": [
         {
@@ -36,6 +68,24 @@
         {
           "additionalProperties": false,
           "properties": {
+            "box_config_sha256": {
+              "description": "FORMATS §71.187: SHA-256 of the committed `release/box-config.<log>.json` this box Release runs (closes the line-1807 provenance gap). Box Releases only. Absent in pre-dev.13 entries, and omitted from the JSON when absent, so those entries keep their exact bytes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "box_main": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/BoxMain"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "FORMATS §71.186: the box-main binary inside the box image. Box Releases only; absent in pre-dev.13 entries."
+            },
             "build_record": {
               "type": [
                 "string",
@@ -158,9 +208,23 @@
           "additionalProperties": false,
           "description": "The gate into staging (FORMATS §71.161), written into the STAGING log by dev's runner (Kd). It names no release_seq: dev passes before the staging Release exists, so it matches a Release by content.",
           "properties": {
+            "box_main": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/BoxMain"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "dev.13 (§71.186/187): the box-main binary dev tested. Present on every dev.13 entry; it marks the entry as dev.13 (no stand-in fields, `images` = all)."
+            },
             "box_standin_fingerprint": {
-              "description": "Informational only (§71.160's box exception; the real box is checked on staging).",
-              "type": "string"
+              "description": "Pre-dev.13 only, informational (§71.160's box exception). Absent from dev.13 entries.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "counts": {
               "$ref": "#/definitions/TestCounts"
@@ -169,7 +233,7 @@
               "type": "string"
             },
             "images": {
-              "description": "Each image tested that is not built with `local-standin`; must equal the Release's images minus the stand-in ones (box, pb-box-client; §71.164).",
+              "description": "Pre-dev.13 (no `box_main`): each image tested except the box and its sidecar; must equal the Release's images minus the stand-in ones (box, pb-box-client; §71.164). dev.13 (`box_main` present, §71.187): ALL images tested, box and pb-box-client included.",
               "items": {
                 "$ref": "#/definitions/ImageRef"
               },
@@ -186,11 +250,14 @@
               "type": "string"
             },
             "standin_images": {
-              "description": "Informational only: the `local-standin` builds dev ran (§71.164).",
+              "description": "Pre-dev.13 only, informational: the box builds dev ran (§71.164). Absent from dev.13 entries.",
               "items": {
                 "$ref": "#/definitions/StandinImage"
               },
-              "type": "array"
+              "type": [
+                "array",
+                "null"
+              ]
             },
             "suite_sha256": {
               "description": "The exact suite manifest run (includes the rejection cases and G/W/X/N, §71.75).",
@@ -198,13 +265,11 @@
             }
           },
           "required": [
-            "box_standin_fingerprint",
             "counts",
             "dev_log_id",
             "images",
             "kind",
             "source_sha256",
-            "standin_images",
             "suite_sha256"
           ],
           "type": "object"
@@ -531,7 +596,7 @@
     },
     "StandinImage": {
       "additionalProperties": false,
-      "description": "An image dev ran as a `local-standin` build, never promoted (FORMATS §71.164).",
+      "description": "Pre-dev.13 only: an image dev ran in place of the promoted one (FORMATS §71.164).",
       "properties": {
         "digest": {
           "description": "OCI image config digest `sha256:<hex>`.",

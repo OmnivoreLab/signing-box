@@ -44,13 +44,24 @@ mkdir -p "$out"; [ -z "$(ls -A "$out")" ] || { echo "FAIL: $out is not empty" >&
 
 # The release set: no stand-in feature or module anywhere (FORMATS §71.192), no test-only
 # crate or feature in the door's own subtree; release profile checks.
+# FORMATS §71.197/§71.205: only the capdev door is a `dev-log` build (pb-releaselog reads the capdev log, with its
+# box-fields ceiling, only under that feature; its root is the build input CAPHUB_BOX_DEV_LOG_ROOT). A staging/prod
+# door has no `dev-log`, no such input in its environment, and the release-set check refuses the feature.
+feats=(); devallow=0
+if [ "$log" = capdev ]; then feats=(--features dev-log); devallow=1; fi
 scripts/check-no-standin.sh
-scripts/check-no-standin.sh -p caphub-door
+ALLOW_DEV_LOG=$devallow scripts/check-no-standin.sh -p caphub-door "${feats[@]}"
 
 T=aarch64-unknown-linux-gnu
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
 export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
-CAPHUB_DOOR_TRUST_ROOT="$content" cargo build --release --locked -p caphub-door --bin caphub-door --target "$T"
+if [ "$log" = capdev ]; then
+  CAPHUB_DOOR_TRUST_ROOT="$content" CAPHUB_BOX_DEV_LOG_ROOT="$capdev" \
+    cargo build --release --locked -p caphub-door --bin caphub-door --target "$T" "${feats[@]}"
+else
+  CAPHUB_DOOR_TRUST_ROOT="$content" env -u CAPHUB_BOX_DEV_LOG_ROOT \
+    cargo build --release --locked -p caphub-door --bin caphub-door --target "$T"
+fi
 bin="${CARGO_TARGET_DIR:-target}/$T/release/caphub-door"
 grep -q 'architecture: aarch64' <<<"$(aarch64-linux-gnu-objdump -f "$bin")" \
   || { echo "FAIL: $bin is not an aarch64 binary" >&2; exit 1; }

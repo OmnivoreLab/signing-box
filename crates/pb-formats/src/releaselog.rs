@@ -105,6 +105,15 @@ pub enum EntryBody {
         images: Vec<ImageRef>,
         pcrs: Option<Pcrs>,
         build_record: Option<String>,
+        /// FORMATS §71.187: SHA-256 of the committed `release/box-config.<log>.json` this box Release
+        /// runs (closes the line-1807 provenance gap). Box Releases only. Absent in pre-dev.13 entries,
+        /// and omitted from the JSON when absent, so those entries keep their exact bytes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        box_config_sha256: Option<Hash32>,
+        /// FORMATS §71.186: the box-main binary inside the box image. Box Releases only; absent in
+        /// pre-dev.13 entries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        box_main: Option<BoxMain>,
     },
     RunStaging {
         release_seq: u64,
@@ -122,13 +131,21 @@ pub enum EntryBody {
     DevPassed {
         /// Must equal the staging Release's `source_sha256`.
         source_sha256: Hash32,
-        /// Each image tested that is not built with `local-standin`; must equal the Release's
-        /// images minus the stand-in ones (box, pb-box-client; §71.164).
+        /// Pre-dev.13 (no `box_main`): each image tested except the box and its sidecar; must
+        /// equal the Release's images minus the stand-in ones (box, pb-box-client; §71.164).
+        /// dev.13 (`box_main` present, §71.187): ALL images tested, box and pb-box-client included.
         images: Vec<ImageRef>,
-        /// Informational only (§71.160's box exception; the real box is checked on staging).
-        box_standin_fingerprint: String,
-        /// Informational only: the `local-standin` builds dev ran (§71.164).
-        standin_images: Vec<StandinImage>,
+        /// Pre-dev.13 only, informational (§71.160's box exception). Absent from dev.13 entries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        box_standin_fingerprint: Option<String>,
+        /// Pre-dev.13 only, informational: the box builds dev ran (§71.164). Absent
+        /// from dev.13 entries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        standin_images: Option<Vec<StandinImage>>,
+        /// dev.13 (§71.186/187): the box-main binary dev tested. Present on every dev.13 entry; it
+        /// marks the entry as dev.13 (no stand-in fields, `images` = all).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        box_main: Option<BoxMain>,
         dev_log_id: Hash32,
         /// The exact suite manifest run (includes the rejection cases and G/W/X/N, §71.75).
         suite_sha256: Hash32,
@@ -168,7 +185,26 @@ pub enum EntryBody {
     },
 }
 
-/// An image dev ran as a `local-standin` build, never promoted (FORMATS §71.164).
+/// The box-main binary inside a box image (FORMATS §71.186). Each env's box EIF differs by its baked
+/// config only; this names the binary itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoxMain {
+    /// SHA-256 of the box-main executable as extracted from the image.
+    pub sha256: Hash32,
+    /// Target triple it was built for: `aarch64-unknown-linux-gnu` (the EIF) or
+    /// `x86_64-unknown-linux-gnu` (the dev stand-in on 88).
+    pub arch: String,
+    /// Fingerprint of the arch-independent build inputs (§46.1 style): source commit, Cargo.lock,
+    /// resolved feature set and build definition. Equal across arch targets of one build definition.
+    pub inputs_sha256: Hash32,
+    /// box-main's enabled cargo features, sorted and unique. Identical in every environment (user
+    /// rule 2026-12-12: no stand-in code in any build; only the arch differs); no name contains
+    /// "standin".
+    pub features: Vec<String>,
+}
+
+/// Pre-dev.13 only: an image dev ran in place of the promoted one (FORMATS §71.164).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StandinImage {

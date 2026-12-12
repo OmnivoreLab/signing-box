@@ -3,10 +3,10 @@
 //! Every tick: read the release log to its end (box-freshness follower → pb-releaselog), pick the version for this moment
 //! ([`schedule::desired`]), and if it differs from what runs, verify and swap:
 //!
-//! 1. `eif/<pcr0>.build.json`: a `BuildManifest` whose PCR0–2 equal the activation's and whose trust root is the
-//!    door's own.
-//! 2. `eif/<pcr0>.box-config.json`: SHA-256 equal to the manifest's `box_config_sha256`; it gives the inbound map and
-//!    the vsock-proxy allow-list.
+//! 1. `eif/<pcr0>.build.json`: a `BuildManifest` whose PCR0–2 equal the activation's, whose trust root is the door's
+//!    own, and whose `box_config_sha256` equals the SIGNED one (it is unsigned, so it never decides anything alone).
+//! 2. `eif/<pcr0>.box-config.json`: SHA-256 equal to the `box_config_sha256` the activated release SIGNS (FORMATS
+//!    §71.205); it gives the inbound map and the vsock-proxy allow-list. A release that signs none is refused.
 //! 3. `eif/<pcr0>.eif`: `nitro-cli describe-eif` PCR0–2 equal the activation's.
 //! 4. Terminate the old box, close the relays, set the proxies, run the new box (never two at once).
 //! 5. Healthy = RUNNING (not debug) and the attestation endpoint answers within 120 s; then the relays open.
@@ -260,7 +260,15 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
             _ => Ok(()),
         };
         let prepared = match gated {
-            Ok(()) => self.prepare(&want).await,
+            Ok(()) => {
+                // FORMATS §71.205: the config is bound by the activated release's SIGNED field, never by the
+                // unsigned build manifest.
+                let signed = report
+                    .releases
+                    .get(&want.release_seq)
+                    .and_then(|r| r.box_config_sha256.clone());
+                self.prepare(&want, signed.as_ref()).await
+            }
             Err(e) => Err(e),
         };
         let prepared = match prepared {
@@ -352,8 +360,15 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
         matches!(self.enclaves.describe().await, Ok(v) if v.len() == 1 && v[0].running_production())
     }
 
-    /// Checks 1–3. The EIF is downloaded only if the small files pass.
-    pub async fn prepare(&self, a: &Activation) -> Result<Prepared, String> {
+    /// Checks 1–3. The EIF is downloaded only if the small files pass. `signed_box_config` is the activated
+    /// release's signed `box_config_sha256` (FORMATS §71.205); without one nothing is installed.
+    pub async fn prepare(
+        &self,
+        a: &Activation,
+        signed_box_config: Option<&Hash32>,
+    ) -> Result<Prepared, String> {
+        let signed = signed_box_config
+            .ok_or("the activated release signs no box_config_sha256 (FORMATS §71.205)")?;
         let manifest = self
             .artifacts
             .small(&manifest_key(&a.pcr0), MAX_MANIFEST_BYTES)
@@ -368,12 +383,17 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
         if manifest.trust_root_sha256 != trust_root_file_sha256(&self.trust_root) {
             return Err("build manifest is for another release log".into());
         }
+        if manifest.box_config_sha256 != *signed {
+            return Err(
+                "build manifest box_config_sha256 differs from the signed release (§71.205)".into(),
+            );
+        }
         let cfg = self
             .artifacts
             .small(&box_config_key(&a.pcr0), MAX_BOX_CONFIG_BYTES)
             .await?;
-        if Hash32::of(&cfg) != manifest.box_config_sha256 {
-            return Err("box config hash differs from the build manifest".into());
+        if Hash32::of(&cfg) != *signed {
+            return Err("box config hash differs from the signed release (§71.205)".into());
         }
         let routes = box_routes(&cfg).map_err(|e| e.to_string())?;
         let eif = self.eif_dir.join(format!("{}.eif", a.pcr0));

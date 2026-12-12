@@ -25,8 +25,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use pb_formats::canonical::{canonical_bytes, from_slice_checked};
 use pb_formats::common::{Hash32, UnixMillis, FORMAT_VERSION};
 use pb_formats::releaselog::{
-    EntryBody, ImageRef, KeySetMember, LogEntry, Pcr0AllowList, Pcr0AllowListV2, Pcr0Allowed, Pcrs,
-    Role, SigAlg, SwitchScope, PCR0_ALLOW_LIST_V2,
+    BoxMain, EntryBody, ImageRef, KeySetMember, LogEntry, Pcr0AllowList, Pcr0AllowListV2,
+    Pcr0Allowed, Pcrs, Role, SigAlg, SwitchScope, PCR0_ALLOW_LIST_V2,
 };
 use serde::Serialize;
 
@@ -139,6 +139,12 @@ pub enum Invalid {
     },
     #[error("malformed dev_passed: {reason}")]
     BadDevPassed { reason: &'static str },
+    #[error("malformed release: box_config_sha256 / box_main must be well-formed, come together, and only on a box release (§71.186/187)")]
+    BadReleaseBoxFields,
+    #[error("box release at seq {seq} lacks box_config_sha256 and box_main past this log's ceiling seq {ceiling} (§71.205)")]
+    BoxFieldsMissing { seq: u64, ceiling: u64 },
+    #[error("box_main lists the capdev-only feature dev-log on a log that is not the capdev log (§71.197)")]
+    DevLogOffCapdev,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -459,13 +465,56 @@ impl LogReport {
             .collect()
     }
 
+    /// FORMATS §71.205 + §71.160 l.2135: the box the door rolls back to if the newest activated
+    /// version `new_pcr0` fails. That is the newest OTHER activated version not switched off, as its newest
+    /// activation. `Ok(None)`: there is none, either because the old versions were retired by a
+    /// signed BoxVersion off_switch or because none was ever activated. `Ok(Some(seq))` is that
+    /// activation, whose release signs its box config. A target whose release signs no
+    /// `box_config_sha256` is refused: the door would not install it, so the switch would have no
+    /// rollback. The release gate (release-next.sh, SWITCH) and verify call this one rule.
+    pub fn rollback_target(&self, new_pcr0: &str) -> Result<Option<u64>, RollbackRefusal> {
+        let on = |p: &str| !self.box_versions_off.contains_key(p);
+        if !(self.activations.iter().any(|a| a.pcr0 == new_pcr0) && on(new_pcr0)) {
+            return Err(RollbackRefusal::NotActivated {
+                pcr0: new_pcr0.to_string(),
+            });
+        }
+        let Some(prev) = self
+            .activations
+            .iter()
+            .rev()
+            .find(|a| a.pcr0 != new_pcr0 && on(&a.pcr0))
+        else {
+            return Ok(None);
+        };
+        match self
+            .releases
+            .get(&prev.release_seq)
+            .and_then(|r| r.box_config_sha256.as_ref())
+        {
+            Some(_) => Ok(Some(prev.seq)),
+            None => Err(RollbackRefusal::UnsignedConfig {
+                pcr0: prev.pcr0.clone(),
+                activation_seq: prev.seq,
+                release_seq: prev.release_seq,
+            }),
+        }
+    }
+
     /// FORMATS §71.161: may this log's release `release_seq` run in staging? Both the signers'
     /// release command (before signing `run_staging`) and staging's installer (before running)
     /// call this on the staging log. Returns the seq of the admitting `dev_passed`.
     ///
-    /// A `dev_passed` admits the release when its `source_sha256` equals the release's and its
-    /// images equal the release's images minus the stand-in ones ([`STANDIN_IMAGE_NAMES`]), as a
-    /// set; the newest such entry counts. It is
+    /// A `dev_passed` admits the release when its `source_sha256` equals the release's and (the
+    /// newest such entry counts):
+    /// - pre-dev.13 entry: its images equal the release's images minus the stand-in ones
+    ///   ([`PRE_DEV13_SKIPPED_IMAGES`]), as a set;
+    /// - dev.13 entry (§71.186/187): every non-box image is digest-exact, and for a box release the
+    ///   box-main matches under [`BOX_MAIN_RULE`] (each env's box image differs by its baked config,
+    ///   which the release signs as `box_config_sha256`). A box release without those fields is
+    ///   refused once dev.13 entries exist for its source.
+    ///
+    /// It is
     /// refused if, after it by log position, an off_switch with scope All, or BoxVersion naming
     /// the release's pcr0, was applied (as §71.108 c; a later on_switch does not undo that: dev
     /// must pass again).
@@ -477,10 +526,11 @@ impl LogReport {
         if !box_image_ok(rel.pcr0.is_some(), &rel.images) {
             return Err(DevGateRefusal::BoxImage);
         }
-        let want: BTreeSet<_> = image_set(&rel.images)
-            .into_iter()
-            .filter(|(n, _, _)| !is_standin(n))
-            .collect();
+        let is_box = rel.images.iter().any(|i| i.name == BOX_IMAGE_NAME);
+        // dev.13 (§71.186/187): a box release must carry its signed config hash and box-main.
+        if is_box && (rel.box_main.is_some() != rel.box_config_sha256.is_some()) {
+            return Err(DevGateRefusal::BoxFields);
+        }
         let same_source: Vec<&DevPassedSeen> = self
             .dev_passed
             .iter()
@@ -489,11 +539,55 @@ impl LogReport {
         if same_source.is_empty() {
             return Err(DevGateRefusal::Missing);
         }
+        // Once dev.13 dev_passed entries exist, a box release without the dev.13 fields is never
+        // admitted (no quiet fallback to the stand-in comparison).
+        if is_box && rel.box_main.is_none() && same_source.iter().any(|d| d.v2) {
+            return Err(DevGateRefusal::BoxFields);
+        }
+        // pre-dev.13: the release's images minus the stand-ins equal dev's, as a set.
+        let want_v1: BTreeSet<_> = image_set(&rel.images)
+            .into_iter()
+            .filter(|(n, _, _)| !is_standin(n))
+            .collect();
+        // dev.13: every non-box image digest-exact; the box by box-main (BOX_MAIN_RULE), since each
+        // env's box image differs by its baked config (§71.186).
+        let non_box = |imgs: &[ImageRef]| -> BTreeSet<(String, String, String)> {
+            image_set(imgs)
+                .into_iter()
+                .filter(|(n, _, _)| *n != BOX_IMAGE_NAME)
+                .map(|(n, d, i)| (n.to_string(), d.to_string(), i.to_string()))
+                .collect()
+        };
+        if rel.box_main.as_ref().is_some_and(has_standin_feature) {
+            return Err(DevGateRefusal::StandinFeature);
+        }
+        let want_v2 = non_box(&rel.images);
+        let mut box_main_differs = false;
         let dev = same_source
             .into_iter()
             .rev()
-            .find(|d| image_set(&d.images) == want)
-            .ok_or(DevGateRefusal::ImageMismatch)?;
+            .find(|d| {
+                if !d.v2 {
+                    return rel.box_main.is_none() && image_set(&d.images) == want_v1;
+                }
+                if non_box(&d.images) != want_v2 {
+                    return false;
+                }
+                match (&rel.box_main, &d.box_main) {
+                    (None, None) => !is_box,
+                    (Some(r), Some(dm)) => {
+                        let ok = box_main_matches(BOX_MAIN_RULE, r, dm);
+                        box_main_differs |= !ok;
+                        ok
+                    }
+                    _ => false,
+                }
+            })
+            .ok_or(if box_main_differs {
+                DevGateRefusal::BoxMainMismatch
+            } else {
+                DevGateRefusal::ImageMismatch
+            })?;
         let off_box = rel
             .pcr0
             .as_ref()
@@ -530,6 +624,8 @@ struct ReleaseInfo {
     stored_at: UnixMillis,
     source_sha256: Hash32,
     images: Vec<ImageRef>,
+    box_config_sha256: Option<Hash32>,
+    box_main: Option<BoxMain>,
 }
 
 /// An applied `dev_passed` (FORMATS §71.161), kept for [`LogReport::dev_gate`].
@@ -539,6 +635,10 @@ pub struct DevPassedSeen {
     pub source_sha256: Hash32,
     pub images: Vec<ImageRef>,
     pub suite_sha256: Hash32,
+    /// dev.13 entries only (§71.187); `None` = a pre-dev.13 entry (stand-ins left out of `images`).
+    pub box_main: Option<BoxMain>,
+    /// A dev.13 entry (§71.187): no stand-in fields, `images` = all.
+    pub v2: bool,
 }
 
 /// A valid `release`, as [`LogReport::dev_gate`] compares it.
@@ -547,6 +647,82 @@ pub struct ReleaseSeen {
     pub source_sha256: Hash32,
     pub images: Vec<ImageRef>,
     pub pcr0: Option<String>,
+    /// §71.187, box Releases from dev.13 on.
+    pub box_config_sha256: Option<Hash32>,
+    /// §71.186, box Releases from dev.13 on.
+    pub box_main: Option<BoxMain>,
+}
+
+/// How dev_gate compares the box-main binary of a staging Release with the one dev tested
+/// (§71.186). ONE switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxMainRule {
+    /// The same executable: equal sha256, arch, build inputs and features (§71.186 as written).
+    SameBinary,
+    /// Librarian arch ruling (1) + user rule 2026-12-12 ("no stand-in code in any component; every
+    /// env runs identical code, the box differs only by arch"): one source and one build definition
+    /// built for two arch targets. Equal arch-independent `inputs_sha256` (commit, Cargo.lock,
+    /// resolved features, build definition) AND an identical `features` list; sha256 and arch may
+    /// differ. `source_sha256` equality is checked by dev_gate for every release anyway.
+    SameSourceTwoArch,
+}
+
+/// The rule in force. Change only with a FORMATS line.
+pub const BOX_MAIN_RULE: BoxMainRule = BoxMainRule::SameSourceTwoArch;
+
+/// §71.186: does the Release's box-main match the one dev tested, under `rule`? Never when either
+/// side names a stand-in feature (user rule: no stand-in code in any build).
+pub fn box_main_matches(rule: BoxMainRule, release: &BoxMain, dev: &BoxMain) -> bool {
+    if has_standin_feature(release) || has_standin_feature(dev) {
+        return false;
+    }
+    match rule {
+        BoxMainRule::SameBinary => release == dev,
+        BoxMainRule::SameSourceTwoArch => {
+            release.inputs_sha256 == dev.inputs_sha256 && release.features == dev.features
+        }
+    }
+}
+
+/// A feature name that betrays stand-in code (any case).
+pub fn has_standin_feature(b: &BoxMain) -> bool {
+    b.features
+        .iter()
+        .any(|f| f.to_ascii_lowercase().contains("standin"))
+}
+
+/// Shape of a `BoxMain`: hashes valid; arch a non-empty target triple without spaces; features
+/// sorted, unique, each a cargo feature name (1..=64 of [A-Za-z0-9_-]), at most 64 of them.
+fn box_main_ok(b: &BoxMain) -> bool {
+    let name_ok = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    };
+    b.sha256.is_valid()
+        && b.inputs_sha256.is_valid()
+        && !b.arch.is_empty()
+        && b.arch.len() <= 64
+        && b.arch
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || c == b'.')
+        && b.features.len() <= 64
+        && b.features.iter().all(|f| name_ok(f))
+        && b.features.windows(2).all(|w| w[0] < w[1])
+}
+
+/// Why [`LogReport::rollback_target`] refuses a SWITCH (FORMATS §71.205 with §71.160 l.2135).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RollbackRefusal {
+    #[error("the box version switched to ({pcr0}) is not activated")]
+    NotActivated { pcr0: String },
+    #[error("the rollback target {pcr0} (activation {activation_seq}, release {release_seq}) signs no box_config_sha256: sign a field-bearing rollback Release for it, or retire it with a BoxVersion off_switch")]
+    UnsignedConfig {
+        pcr0: String,
+        activation_seq: u64,
+        release_seq: u64,
+    },
 }
 
 /// Why [`LogReport::dev_gate`] refuses to run a release in staging (FORMATS §71.161).
@@ -562,18 +738,24 @@ pub enum DevGateRefusal {
     ImageMismatch,
     #[error("off switch at seq {off_seq} after dev_passed at seq {dev_seq}")]
     OffSwitchAfter { dev_seq: u64, off_seq: u64 },
+    #[error("box release without box_config_sha256 and box_main, or a non-box release carrying them (§71.186/187)")]
+    BoxFields,
+    #[error("dev_passed for this source tested another box-main build (§71.186)")]
+    BoxMainMismatch,
+    #[error("box-main names a stand-in cargo feature: no stand-in code ships in any build (user rule 2026-12-12)")]
+    StandinFeature,
 }
 
 /// The image named exactly this in `Release.images` is the box (FORMATS §71.162).
 pub const BOX_IMAGE_NAME: &str = "box";
 
-/// Images dev runs only as `local-standin` builds (the box and its verifier sidecar, §71.164):
-/// left out of the dev_passed comparison and never in `dev_passed.images`. A fixed list, never
-/// taken from the entry, so Kd cannot widen what the comparison skips.
-pub const STANDIN_IMAGE_NAMES: [&str; 2] = [BOX_IMAGE_NAME, "pb-box-client"];
+/// PRE-dev.13 only (§71.164, kept so already-signed entries still replay; dev.13 entries compare
+/// every image): the images a pre-dev.13 dev_passed left out of the comparison (the box and its
+/// verifier sidecar). A fixed list, never taken from the entry, so Kd cannot widen it.
+pub const PRE_DEV13_SKIPPED_IMAGES: [&str; 2] = [BOX_IMAGE_NAME, "pb-box-client"];
 
 fn is_standin(name: &str) -> bool {
-    STANDIN_IMAGE_NAMES.contains(&name)
+    PRE_DEV13_SKIPPED_IMAGES.contains(&name)
 }
 
 /// §71.162: a release with PCRs names exactly one image `box`, and one without PCRs names none (the
@@ -587,12 +769,386 @@ fn box_image_ok(has_pcrs: bool, images: &[ImageRef]) -> bool {
     count(BOX_IMAGE_NAME) == usize::from(has_pcrs) && count("pb-box-client") <= 1
 }
 
+/// Why the release tool refuses a box configuration (FORMATS §71.185/187; user rule + FINAL box
+/// design 2026-12-12: no stand-in code in any build; the box differs between envs by config VALUES
+/// only, so every env's config has the same shape and dev differs only in roots, accounts, buckets).
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum BoxConfigRefusal {
+    #[error("box config is not a JSON object")]
+    NotAnObject,
+    #[error("box config has a `standin` key at {path}: no stand-in settings exist in any build")]
+    StandinKey { path: String },
+    #[error("box config release_log_trust_root_sha256 must equal the log's trust root {trust_root} (got {got:?})")]
+    WrongLogRoot {
+        trust_root: String,
+        got: Option<String>,
+    },
+    #[error("box config `attestation` must be {{\"root_pem\": <one PEM certificate>}} and nothing else: {why}")]
+    AttestationShape { why: String },
+    #[error("box config attestation.root_pem is not the AWS Nitro root, and the log is not the capdev log")]
+    AttestationRootOffCapdev,
+    #[error("box config {path} is not a vsock route ({{\"kind\":\"vsock\",\"port\":N}}, no `addr`): {why}")]
+    NotVsock { path: String, why: String },
+    #[error("box config sets aws.extra_ca_pem, which no longer exists")]
+    ExtraCa,
+    #[error("box config {path} = {value} is not an Amazon endpoint (*.amazonaws.com)")]
+    NonAmazonEndpoint { path: String, value: String },
+    #[error("box config aws.roots_pem must be one PEM bundle of certificates: {why}")]
+    AwsRootsShape { why: String },
+    #[error("box config aws.roots_pem is not exactly Amazon Root CA 1-4, and the log is not the capdev log")]
+    AwsRootsOffCapdev,
+    #[error(
+        "box config pins a capdev-only root ({root}) at {path}, and the log is not the capdev log"
+    )]
+    CapdevRootOffCapdev { root: String, path: String },
+}
+
+/// FORMATS §71.197: no staging/prod build holds a capdev constant. The capdev release-log root exists
+/// in a binary only with the `dev-log` feature, as the build input `CAPHUB_BOX_DEV_LOG_ROOT`
+/// (release/trust-root.capdev.sha256; the build fails without it). Without the feature this crate
+/// knows capdev roots only by these fingerprints, SHA-256 of their 64-hex text, which identify a
+/// capdev root without containing one: the capdev release-log root, then ops' capdev attestation
+/// root CA (DER SHA-256).
+pub const CAPDEV_ROOT_FINGERPRINTS: [&str; 2] = [
+    "b0a005d1917905aa34d202e38e3388dbf9c28f1779bedb33346a8cf63dbc3aae",
+    "c6a3c513d4d5a1bd5dc90ae41b8e9ab0d0e650eddb79501835762bed522306d6",
+];
+
+/// Is `hex` (64 hex, any case) one of the capdev-only roots?
+pub fn is_capdev_root(hex: &str) -> bool {
+    hex.len() == 64
+        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        && CAPDEV_ROOT_FINGERPRINTS
+            .contains(&Hash32::of(hex.to_ascii_lowercase().as_bytes()).0.as_str())
+}
+
+#[cfg(feature = "dev-log")]
+const DEV_LOG_ROOT: &str = env!("CAPHUB_BOX_DEV_LOG_ROOT");
+#[cfg(feature = "dev-log")]
+const _: () = {
+    let b = DEV_LOG_ROOT.as_bytes();
+    assert!(
+        b.len() == 64,
+        "CAPHUB_BOX_DEV_LOG_ROOT must be 64 lowercase hex (release/trust-root.capdev.sha256)"
+    );
+    let mut i = 0;
+    while i < 64 {
+        assert!(
+            b[i].is_ascii_digit() || (b[i] >= b'a' && b[i] <= b'f'),
+            "CAPHUB_BOX_DEV_LOG_ROOT must be 64 lowercase hex (release/trust-root.capdev.sha256)"
+        );
+        i += 1;
+    }
+};
+
+/// Is `trust_root` the capdev log this `dev-log` build was made for? Always false without the
+/// feature; with it, only the build input root, and only if that is the capdev release-log root (a
+/// `dev-log` build pointed at any other log's root gets no capdev treatment).
+pub fn is_dev_log(trust_root: &Hash32) -> bool {
+    #[cfg(feature = "dev-log")]
+    {
+        trust_root.0 == DEV_LOG_ROOT
+            && Hash32::of(DEV_LOG_ROOT.as_bytes()).0 == CAPDEV_ROOT_FINGERPRINTS[0]
+    }
+    #[cfg(not(feature = "dev-log"))]
+    {
+        let _ = trust_root;
+        false
+    }
+}
+
+/// Staging's release-log trust root: the committed `release/trust-root.dev.sha256`.
+pub const STAGING_TRUST_ROOT: &str =
+    "f1402fc97f2adecbdf446f69bb8ccf0ec60003acd2c45a2d70732ae51b0f59b9";
+
+/// FORMATS §71.205: staging's log is complete at seq 44 with box entries written before
+/// `box_config_sha256`/`box_main` existed (l.2441).
+pub const STAGING_BOX_FIELDS_CEILING: u64 = 44;
+
+/// FORMATS §71.205: the capdev log's head at dev.13 (seq 24, head a2dd3478…, read 2026-12-12 from a
+/// trust-root-verified mirror).
+pub const CAPDEV_BOX_FIELDS_CEILING: u64 = 24;
+
+/// FORMATS §71.205: the last seq of a log at which a box release may lack `box_config_sha256` and
+/// `box_main`. Past it every reader refuses such a release. Pinned per log by its trust root, never
+/// a setting; every other log (prod, any new log) is 0, so the fields are always required there.
+pub fn box_fields_ceiling(trust_root: &Hash32) -> u64 {
+    if trust_root.0 == STAGING_TRUST_ROOT {
+        STAGING_BOX_FIELDS_CEILING
+    } else if is_dev_log(trust_root) {
+        CAPDEV_BOX_FIELDS_CEILING
+    } else {
+        0
+    }
+}
+
+/// SHA-256 of the DER of the AWS Nitro Enclaves root certificate (AWS_NitroEnclaves_Root-G1).
+pub const AWS_NITRO_ROOT_DER_SHA256: &str =
+    "641a0321a3e244efe456463195d606317ed7cdcc3c1756e09893f3c68f79bb5b";
+
+/// SHA-256 of the DER of Amazon Root CA 1, 2, 3 and 4 (box-main's roots/amazon-root-ca-1-4.pem):
+/// the exact TLS root set a staging/prod box config's `aws.roots_pem` must carry.
+pub const AMAZON_ROOT_CA_1_4_DER_SHA256: [&str; 4] = [
+    "8ecde6884f3d87b1125ba31ac3fcb13d7016de7f57cc904fe1cb97c6ae98196e",
+    "1ba5b2aa8c65401a82960118f80bec4f62304d83cec4713a19c39c011ea46db4",
+    "18ce6cfe7bf14e60b2e347b8dfe868cb31d02ebb3ada271569f50343b46db3a4",
+    "e35d28419ed02025cfa69038cd623962458da5c695fbdea3c22b0bfb25897092",
+];
+
+/// Create-time check for `sign pin box-config` and `sign draft release --box-config`: ONE rule
+/// shared by the release tool and verify (names: box, FINAL design 2026-12-12).
+///
+/// On EVERY log (capdev included; each a permanent negative test) it refuses: a key named `standin`
+/// anywhere; `release_log_trust_root_sha256` other than `trust_root`; an `attestation` that is not
+/// exactly `{"root_pem": <one PEM certificate>}`; a `listeners.<name>` or `outbound[].via` whose
+/// kind is not `vsock` or that has an `addr` (the TCP form); `aws.extra_ca_pem`; an `aws.*_host`
+/// that is not `*.amazonaws.com`; an `aws.roots_pem` that is missing or not a PEM bundle of
+/// certificates. Off the capdev log ([`is_dev_log`]) it also refuses: a capdev-only root
+/// ([`is_capdev_root`]) anywhere; `attestation.root_pem` other than the AWS Nitro root; and
+/// `aws.roots_pem` whose certificate set is not exactly Amazon Root CA 1-4.
+pub fn box_config_refusal(trust_root: &Hash32, config_json: &[u8]) -> Result<(), BoxConfigRefusal> {
+    use serde_json::Value;
+    let v: Value =
+        serde_json::from_slice(config_json).map_err(|_| BoxConfigRefusal::NotAnObject)?;
+    let obj = v.as_object().ok_or(BoxConfigRefusal::NotAnObject)?;
+    let capdev = is_dev_log(trust_root);
+    walk_box_config(&v, "$", capdev)?;
+    // log binding
+    let got = obj
+        .get("release_log_trust_root_sha256")
+        .and_then(|s| s.as_str());
+    if got != Some(trust_root.0.as_str()) {
+        return Err(BoxConfigRefusal::WrongLogRoot {
+            trust_root: trust_root.0.clone(),
+            got: got.map(str::to_string),
+        });
+    }
+    // attestation: {root_pem} only
+    let shape = |why: &str| BoxConfigRefusal::AttestationShape { why: why.into() };
+    let att = obj
+        .get("attestation")
+        .ok_or_else(|| shape("missing"))?
+        .as_object()
+        .ok_or_else(|| shape("not an object"))?;
+    if let Some(k) = att.keys().find(|k| *k != "root_pem") {
+        return Err(shape(&format!("unexpected key `{k}`")));
+    }
+    let root_pem = att
+        .get("root_pem")
+        .ok_or_else(|| shape("root_pem missing"))?
+        .as_str()
+        .ok_or_else(|| shape("root_pem is not a string"))?;
+    let att_root = match pem_certificates(root_pem).as_deref() {
+        Some([der]) => Hash32::of(der).0,
+        _ => return Err(shape("root_pem is not exactly one PEM certificate")),
+    };
+    if !capdev && att_root != AWS_NITRO_ROOT_DER_SHA256 {
+        return Err(BoxConfigRefusal::AttestationRootOffCapdev);
+    }
+    // listeners and outbound routes: vsock only
+    let vsock = |path: String, r: Option<&Value>| -> Result<(), BoxConfigRefusal> {
+        let nv = |why: &str| BoxConfigRefusal::NotVsock {
+            path: path.clone(),
+            why: why.into(),
+        };
+        let r = r
+            .and_then(|r| r.as_object())
+            .ok_or_else(|| nv("not an object"))?;
+        if r.get("kind").and_then(|k| k.as_str()) != Some("vsock") {
+            return Err(nv("kind is not \"vsock\""));
+        }
+        if r.contains_key("addr") {
+            return Err(nv("has an `addr` (TCP form)"));
+        }
+        Ok(())
+    };
+    if let Some(ls) = obj.get("listeners") {
+        let ls = ls.as_object().ok_or(BoxConfigRefusal::NotVsock {
+            path: "$.listeners".into(),
+            why: "not an object".into(),
+        })?;
+        for (name, l) in ls {
+            vsock(format!("$.listeners.{name}"), Some(l))?;
+        }
+    }
+    if let Some(out) = obj.get("outbound") {
+        let out = out.as_array().ok_or(BoxConfigRefusal::NotVsock {
+            path: "$.outbound".into(),
+            why: "not an array".into(),
+        })?;
+        for (i, o) in out.iter().enumerate() {
+            vsock(format!("$.outbound[{i}].via"), o.get("via"))?;
+        }
+    }
+    // aws: no extra CA, Amazon hosts, the TLS root set
+    let roots_shape = |why: &str| BoxConfigRefusal::AwsRootsShape { why: why.into() };
+    let aws = obj
+        .get("aws")
+        .and_then(|a| a.as_object())
+        .ok_or_else(|| roots_shape("no `aws` object"))?;
+    if aws.contains_key("extra_ca_pem") {
+        return Err(BoxConfigRefusal::ExtraCa);
+    }
+    for (k, x) in aws.iter().filter(|(k, _)| k.ends_with("_host")) {
+        let h = x.as_str().unwrap_or("");
+        let amazon = h.len() > ".amazonaws.com".len()
+            && h.ends_with(".amazonaws.com")
+            && !h.starts_with('.')
+            && !h.contains("..")
+            && h.bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'.' || c == b'-');
+        if !amazon {
+            return Err(BoxConfigRefusal::NonAmazonEndpoint {
+                path: format!("$.aws.{k}"),
+                value: x.to_string(),
+            });
+        }
+    }
+    let bundle = aws
+        .get("roots_pem")
+        .ok_or_else(|| roots_shape("roots_pem missing"))?
+        .as_str()
+        .ok_or_else(|| roots_shape("roots_pem is not a string"))?;
+    let ders = pem_certificates(bundle)
+        .filter(|d| !d.is_empty())
+        .ok_or_else(|| roots_shape("not a bundle of PEM certificates"))?;
+    if !capdev {
+        let got: BTreeSet<String> = ders.iter().map(|d| Hash32::of(d).0).collect();
+        let want: BTreeSet<String> = AMAZON_ROOT_CA_1_4_DER_SHA256
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        if got != want || ders.len() != want.len() {
+            return Err(BoxConfigRefusal::AwsRootsOffCapdev);
+        }
+    }
+    Ok(())
+}
+
+/// Every log: a key named `standin` anywhere. Off capdev: a capdev-only root anywhere.
+fn walk_box_config(
+    v: &serde_json::Value,
+    path: &str,
+    capdev: bool,
+) -> Result<(), BoxConfigRefusal> {
+    let pinned = |s: &str| {
+        if capdev {
+            return None;
+        }
+        // Every 64-character hex window, any case (a root embedded in a longer string included).
+        s.as_bytes()
+            .windows(64)
+            .filter(|w| w.iter().all(u8::is_ascii_hexdigit))
+            .filter_map(|w| std::str::from_utf8(w).ok())
+            .find(|w| is_capdev_root(w))
+            .map(str::to_ascii_lowercase)
+    };
+    let hit = |r: String, p: String| BoxConfigRefusal::CapdevRootOffCapdev { root: r, path: p };
+    match v {
+        serde_json::Value::String(s) => pinned(s).map_or(Ok(()), |r| Err(hit(r, path.into()))),
+        serde_json::Value::Array(a) => a
+            .iter()
+            .enumerate()
+            .try_for_each(|(i, x)| walk_box_config(x, &format!("{path}[{i}]"), capdev)),
+        serde_json::Value::Object(o) => o.iter().try_for_each(|(k, x)| {
+            let p = format!("{path}.{k}");
+            if k.eq_ignore_ascii_case("standin") {
+                return Err(BoxConfigRefusal::StandinKey { path: p });
+            }
+            match pinned(k) {
+                Some(r) => Err(hit(r, p)),
+                None => walk_box_config(x, &p, capdev),
+            }
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The DERs of a PEM bundle made only of `CERTIFICATE` blocks (strict standard base64, padding
+/// required; whitespace only between and around blocks). None for anything else.
+fn pem_certificates(pem: &str) -> Option<Vec<Vec<u8>>> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    let mut rest = pem.trim();
+    let mut out = Vec::new();
+    while !rest.is_empty() {
+        let after = rest.strip_prefix(BEGIN)?;
+        let end = after.find(END)?;
+        let body = &after[..end];
+        if body.contains("-----") {
+            return None;
+        }
+        out.push(b64_strict(body)?);
+        rest = after[end + END.len()..].trim_start();
+    }
+    Some(out)
+}
+
+fn b64_strict(body: &str) -> Option<Vec<u8>> {
+    let b64: Vec<u8> = body.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
+    if b64.is_empty() || !b64.len().is_multiple_of(4) {
+        return None;
+    }
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let n = b64.len() / 4;
+    let mut out = Vec::with_capacity(n * 3);
+    for (i, q) in b64.chunks(4).enumerate() {
+        let pad = q.iter().rev().take_while(|&&c| c == b'=').count();
+        if pad > 2 || (pad > 0 && i + 1 != n) {
+            return None;
+        }
+        let mut acc = 0u32;
+        for &c in &q[..4 - pad] {
+            acc = (acc << 6) | val(c)?;
+        }
+        acc <<= 6 * pad as u32;
+        let bytes = [(acc >> 16) as u8, (acc >> 8) as u8, acc as u8];
+        out.extend_from_slice(&bytes[..3 - pad]);
+    }
+    Some(out)
+}
+
 /// Create-time check for the release command: refuse to sign a `release` whose stand-in images
 /// break [`box_image_ok`] (§71.162). Any other entry kind passes.
+///
+/// From dev.13 on (§71.186/187) every NEW `release` is also checked here: a box release carries
+/// `box_config_sha256` and a well-formed `box_main`, and a non-box release carries neither. Old
+/// entries are never re-checked by this (replay accepts their absence).
 pub fn check_release_box_image(body: &EntryBody) -> Result<(), DevGateRefusal> {
     match body {
         EntryBody::Release { pcrs, images, .. } if !box_image_ok(pcrs.is_some(), images) => {
             Err(DevGateRefusal::BoxImage)
+        }
+        EntryBody::Release {
+            images,
+            box_config_sha256,
+            box_main,
+            ..
+        } => {
+            if box_main.as_ref().is_some_and(has_standin_feature) {
+                return Err(DevGateRefusal::StandinFeature);
+            }
+            let is_box = images.iter().any(|i| i.name == BOX_IMAGE_NAME);
+            let ok = if is_box {
+                box_config_sha256.as_ref().is_some_and(|h| h.is_valid())
+                    && box_main.as_ref().is_some_and(box_main_ok)
+            } else {
+                box_config_sha256.is_none() && box_main.is_none()
+            };
+            if ok {
+                Ok(())
+            } else {
+                Err(DevGateRefusal::BoxFields)
+            }
         }
         _ => Ok(()),
     }
@@ -613,6 +1169,10 @@ fn image_set(images: &[ImageRef]) -> BTreeSet<(&str, &str, &str)> {
 
 struct State {
     log_id: Hash32,
+    /// FORMATS §71.205: [`box_fields_ceiling`] of the trust root this log was read under.
+    box_fields_ceiling: u64,
+    /// FORMATS §71.197: [`is_dev_log`] of that trust root.
+    dev_log: bool,
     members: Vec<KeySetMember>,
     /// (first seq it governs, members): every key set, for §34.2.
     key_sets: Vec<(u64, Vec<KeySetMember>)>,
@@ -632,6 +1192,8 @@ struct State {
     releases: BTreeMap<u64, ReleaseInfo>,
     staging_passed: BTreeSet<u64>,
     dev_passed: Vec<DevPassedSeen>,
+    /// A dev.13 dev_passed (with box_main) was applied: pre-dev.13 ones are refused after it (§71.187).
+    dev_passed_v2_seen: bool,
     activations: Vec<Activation>,
     switched_off: Vec<SwitchScope>,
     /// seq of the first key set (entry 1 included) that registered a dev runner (Kd); never cleared.
@@ -1064,12 +1626,45 @@ impl State {
                 pcrs,
                 source_sha256,
                 images,
+                box_config_sha256,
+                box_main,
                 ..
             } => {
                 if let Some(p) = pcrs {
                     if ![&p.pcr0, &p.pcr1, &p.pcr2].iter().all(|s| is_pcr(s)) {
                         return Err(Invalid::BadPcrs);
                     }
+                }
+                // §71.186/187 fields: when present they must be well-formed and belong to a box
+                // release, and they come together. A box release is one with PCRs or a `box` image
+                // (the door installs by pcr0). §71.205: past this log's pinned ceiling a box release
+                // without them is refused by every reader; at or below it (entries written before
+                // the fields existed) absence stays valid.
+                let is_box = pcrs.is_some() || images.iter().any(|i| i.name == BOX_IMAGE_NAME);
+                let malformed = box_config_sha256.as_ref().is_some_and(|h| !h.is_valid())
+                    || box_main.as_ref().is_some_and(|b| !box_main_ok(b))
+                    || box_main.as_ref().is_some_and(has_standin_feature)
+                    || box_config_sha256.is_some() != box_main.is_some()
+                    || (!is_box && (box_main.is_some() || box_config_sha256.is_some()));
+                if malformed {
+                    return Err(Invalid::BadReleaseBoxFields);
+                }
+                // §71.197: a staging/prod box is never a dev-log build; only the capdev log may sign one.
+                if !self.dev_log
+                    && box_main
+                        .as_ref()
+                        .is_some_and(|b| b.features.iter().any(|f| f == "dev-log"))
+                {
+                    return Err(Invalid::DevLogOffCapdev);
+                }
+                if is_box
+                    && seq > self.box_fields_ceiling
+                    && (box_config_sha256.is_none() || box_main.is_none())
+                {
+                    return Err(Invalid::BoxFieldsMissing {
+                        seq,
+                        ceiling: self.box_fields_ceiling,
+                    });
                 }
                 self.releases.insert(
                     seq,
@@ -1078,6 +1673,8 @@ impl State {
                         stored_at,
                         source_sha256: source_sha256.clone(),
                         images: images.clone(),
+                        box_config_sha256: box_config_sha256.clone(),
+                        box_main: box_main.clone(),
                     },
                 );
             }
@@ -1088,7 +1685,8 @@ impl State {
                 suite_sha256,
                 counts,
                 standin_images,
-                ..
+                box_standin_fingerprint,
+                box_main,
             } => {
                 if counts.passed == 0
                     || counts.failed != 0
@@ -1113,22 +1711,56 @@ impl State {
                 if *dev_log_id == self.log_id {
                     return bad("dev_log_id is this log");
                 }
-                if images.iter().any(|i| is_standin(&i.name)) {
-                    return bad("a stand-in image is never in dev_passed.images");
-                }
-                if !standin_images.iter().all(|i| is_standin(&i.name)) {
-                    return bad("standin_images names an image that is not a stand-in");
-                }
                 let mut names = HashSet::new();
                 if !images.iter().all(|i| names.insert(i.name.as_str())) {
                     return bad("repeated image name");
                 }
-                // Only the newest per (source, image set) can admit (dev_gate takes the newest
-                // match), so older equal ones are dropped; and Kd is one software key, so the
-                // rest is capped. Dropping the oldest can only refuse, never admit.
+                // dev.13 (§71.187) = no stand-in fields: images = ALL (box and pb-box-client
+                // included) and box_main names the box-main binary exactly when a box image is
+                // listed. Pre-dev.13 entries always carry both stand-in fields.
+                let v2 = match (standin_images, box_standin_fingerprint) {
+                    (None, None) => true,
+                    (Some(_), Some(_)) => false,
+                    _ => {
+                        return bad(
+                            "stand-in fields come together (pre-dev.13) or not at all (dev.13)",
+                        )
+                    }
+                };
+                if v2 {
+                    let boxes = images.iter().filter(|i| i.name == BOX_IMAGE_NAME).count();
+                    match (boxes, box_main) {
+                        (0, None) => {}
+                        (1, Some(b)) if box_main_ok(b) && !has_standin_feature(b) => {}
+                        (1, Some(_)) => return bad("box_main is malformed"),
+                        _ => return bad(
+                            "a dev.13 dev_passed has box_main exactly when it lists one box image",
+                        ),
+                    }
+                    self.dev_passed_v2_seen = true;
+                } else {
+                    if self.dev_passed_v2_seen {
+                        return bad("a pre-dev.13 dev_passed after a dev.13 one");
+                    }
+                    if box_main.is_some() {
+                        return bad("box_main is a dev.13 field");
+                    }
+                    if images.iter().any(|i| is_standin(&i.name)) {
+                        return bad("a stand-in image is never in dev_passed.images");
+                    }
+                    if !standin_images.iter().flatten().all(|i| is_standin(&i.name)) {
+                        return bad("standin_images names an image that is not a stand-in");
+                    }
+                }
+                // Only the newest per (source, image set, box-main) can admit (dev_gate takes the
+                // newest match), so older equal ones are dropped; and Kd is one software key, so
+                // the rest is capped. Dropping the oldest can only refuse, never admit.
                 let key = image_set(images);
-                self.dev_passed
-                    .retain(|d| d.source_sha256 != *source_sha256 || image_set(&d.images) != key);
+                self.dev_passed.retain(|d| {
+                    d.source_sha256 != *source_sha256
+                        || image_set(&d.images) != key
+                        || d.box_main != *box_main
+                });
                 if self.dev_passed.len() == MAX_DEV_PASSED_KEPT {
                     self.dev_passed.remove(0);
                 }
@@ -1137,6 +1769,8 @@ impl State {
                     source_sha256: source_sha256.clone(),
                     images: images.clone(),
                     suite_sha256: suite_sha256.clone(),
+                    box_main: box_main.clone(),
+                    v2,
                 });
             }
             EntryBody::RunStaging { release_seq } | EntryBody::RunProduction { release_seq } => {
@@ -1300,6 +1934,8 @@ fn genesis(bytes: &[u8]) -> Result<State, Invalid> {
         return bad("entry 1 needs 2 of its own managers".into());
     }
     Ok(State {
+        box_fields_ceiling: 0,
+        dev_log: false,
         log_id: e.log_id.clone(),
         key_sets: vec![(1, members.clone())],
         box_off: BTreeMap::new(),
@@ -1312,6 +1948,7 @@ fn genesis(bytes: &[u8]) -> Result<State, Invalid> {
         releases: BTreeMap::new(),
         staging_passed: BTreeSet::new(),
         dev_passed: Vec::new(),
+        dev_passed_v2_seen: false,
         activations: Vec::new(),
         switched_off: Vec::new(),
         last_off_all: None,
@@ -1568,7 +2205,16 @@ impl LogVerifier {
             if *stored_hash != self.trust_root {
                 return Err(ignored(Invalid::BeforeGenesis));
             }
-            self.state = Some(genesis(bytes).map_err(ignored)?);
+            // FORMATS §71.197: a build without `dev-log` reads no capdev log at all (fail closed).
+            if is_capdev_root(&self.trust_root.0) && !is_dev_log(&self.trust_root) {
+                return Err(ignored(Invalid::BadGenesis {
+                    reason: "a capdev log; only a dev-log build reads it (FORMATS §71.197)".into(),
+                }));
+            }
+            let mut st = genesis(bytes).map_err(ignored)?;
+            st.box_fields_ceiling = box_fields_ceiling(&self.trust_root);
+            st.dev_log = is_dev_log(&self.trust_root);
+            self.state = Some(st);
             return Ok(());
         };
         let e = parse_entry(bytes).map_err(ignored)?;
@@ -1704,6 +2350,8 @@ impl LogVerifier {
                             source_sha256: r.source_sha256.clone(),
                             images: r.images.clone(),
                             pcr0: r.pcrs.as_ref().map(|p| p.pcr0.clone()),
+                            box_config_sha256: r.box_config_sha256.clone(),
+                            box_main: r.box_main.clone(),
                         },
                     )
                 })

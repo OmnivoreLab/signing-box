@@ -32,6 +32,12 @@ bytes = "1"
 base64.workspace = true
 aws-lc-rs = "=1.19.0"
 
+[features]
+# FORMATS §71.197/§71.205: the CAPDEV door only (ci/door/build.sh LOG=capdev, with CAPHUB_BOX_DEV_LOG_ROOT =
+# release/trust-root.capdev.sha256): pb-releaselog reads the capdev log. Never in a staging/prod door; the
+# release-set check (scripts/check-no-standin.sh) refuses it there.
+dev-log = ["pb-releaselog/dev-log"]
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "test-util"] }
 zeroize = "=1.9.2"

@@ -153,6 +153,11 @@ fn spec_formats_31_5_implementation_produces_the_v2_multi_vector() {
         enrolled_servers: Default::default(),
         break_glass: vec![],
         break_glass_total: 0,
+        releases: Default::default(),
+        dev_passed: vec![],
+        dev_runner_since: None,
+        last_off_all: None,
+        last_off_box_version: Default::default(),
     };
     let got = rep.pcr0_allow_list_v2(want.attestation_root_sha256.clone());
     assert_eq!(got, want);
