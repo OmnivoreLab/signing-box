@@ -30,7 +30,7 @@ use pb_box_client::gateway::handle_order;
 use pb_box_client::order::MAX_ORDER_BYTES;
 use pb_box_client::pin::PinStore;
 use pb_box_client::root::{self, AttestationRoot};
-use pb_box_client::{enforced, keys};
+use pb_box_client::{enforced, keys, keys_hosts};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::UnixListener;
@@ -111,6 +111,18 @@ async fn serve(
         );
         r
     };
+    // FORMATS §5 item 5: GET only, no body; any other method 405 and nothing is sent.
+    match keys_hosts::route(req.method().as_str(), req.uri().path()) {
+        Some(keys_hosts::Routed::Serve) => {
+            let answer = keys_hosts::handle(&client).await;
+            let out = serde_json::to_vec(&answer).unwrap_or_else(|_| b"{}".to_vec());
+            return Ok(reply(StatusCode::OK, out));
+        }
+        Some(keys_hosts::Routed::MethodNotAllowed) => {
+            return Ok(reply(StatusCode::METHOD_NOT_ALLOWED, b"{}".to_vec()));
+        }
+        None => {}
+    }
     match (req.method(), req.uri().path()) {
         (&Method::POST, "/v1/orders") => {
             let body = match Limited::new(req.into_body(), MAX_ORDER_BYTES)

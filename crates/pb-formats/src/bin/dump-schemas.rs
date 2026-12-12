@@ -86,6 +86,10 @@ fn main() {
             serde_json::to_value(schema_for!(api::WellKnownWebauthn)).unwrap(),
         ),
         (
+            "api.KeysHostsResponse",
+            serde_json::to_value(schema_for!(api::KeysHostsResponse)).unwrap(),
+        ),
+        (
             "api.ApiError",
             serde_json::to_value(schema_for!(api::ApiError)).unwrap(),
         ),

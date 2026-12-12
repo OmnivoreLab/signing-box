@@ -27,7 +27,7 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::header::{HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
-use pb_formats::api::{ApiError, ApiErrorCode, WellKnownWebauthn};
+use pb_formats::api::{ApiError, ApiErrorCode, KeysHostsResponse, WellKnownWebauthn};
 use pb_formats::canonical::CanonicalError;
 use pb_formats::FORMAT_VERSION;
 use serde::de::DeserializeOwned;
@@ -47,6 +47,9 @@ pub struct App<A> {
     well_known: Bytes,
     /// `/.well-known/keys-page`: `{"v":1,"link_callbacks":[...],"door_ips":[...]}` from the image config (empty until wired).
     keys_page: std::sync::OnceLock<Bytes>,
+    /// `GET /v1/keys-hosts` (PB listener, FORMATS §5 item 5): `KeysHostsResponse` of `BoxConfig.keys_hosts` in config
+    /// order, built once at start.
+    keys_hosts: Bytes,
     limits: Limits,
     detached_keys: Arc<Semaphore>,
     detached_orders: Arc<Semaphore>,
@@ -63,10 +66,14 @@ impl<A: BoxApi> App<A> {
         api: A,
         served_keys_host: &str,
         related_origins: &[String],
+        keys_hosts: &[String],
         limits: &Limits,
     ) -> Arc<Self> {
         let wk = WellKnownWebauthn {
             origins: related_origins.to_vec(),
+        };
+        let kh = KeysHostsResponse {
+            keys_hosts: keys_hosts.to_vec(),
         };
         Arc::new(App {
             api,
@@ -74,6 +81,7 @@ impl<A: BoxApi> App<A> {
             served_keys_host: served_keys_host.to_owned(),
             well_known: Bytes::from(serde_json::to_vec(&wk).expect("serialise well-known")),
             keys_page: std::sync::OnceLock::new(),
+            keys_hosts: Bytes::from(serde_json::to_vec(&kh).expect("serialise keys-hosts")),
             limits: limits.clone(),
             detached_keys: Arc::new(Semaphore::new(limits.max_detached_keys_page)),
             detached_orders: Arc::new(Semaphore::new(limits.max_detached_orders)),
@@ -470,6 +478,19 @@ async fn handle<A: BoxApi>(
                 body,
             ));
         }
+        // FORMATS §5 item 5: "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
+        // `api::KeysHostsResponse { keys_hosts: [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no
+        // other field (unknown fields are refused, as everywhere). The same path on the keys-host surface answers
+        // 404, any other method 405, and a non-PB client certificate is refused by the listener. There is no write
+        // route." The body is fixed at start from the measured config, so it is served before the box is ready.
+        Route::KeysHosts => {
+            return Ok(respond(
+                surface,
+                StatusCode::OK,
+                "application/json",
+                app.keys_hosts.clone(),
+            ));
+        }
         _ => {}
     }
     if !app.ready.load(Ordering::SeqCst) {
@@ -706,6 +727,7 @@ async fn handle<A: BoxApi>(
         Route::Static(_)
         | Route::WellKnownWebauthn
         | Route::KeysPageConfig
+        | Route::KeysHosts
         | Route::LoginAuthority => {
             unreachable!("answered above")
         }
@@ -781,6 +803,46 @@ pub async fn serve<A: BoxApi>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // FORMATS §5 item 5: the body is exactly `BoxConfig.keys_hosts` in config order, and nothing else.
+    #[test]
+    fn formats_5_5_keys_hosts_body_is_the_config_list_in_order() {
+        let hosts = [
+            "keys.tenant-c.example".to_string(),
+            "keys.capcore.dev".to_string(),
+            "keys.b.example".to_string(),
+        ];
+        let app = App::new(
+            crate::ports::NotWired,
+            "keys.capcore.dev",
+            &[],
+            &hosts,
+            &Limits::default(),
+        );
+        assert_eq!(
+            &app.keys_hosts[..],
+            br#"{"keys_hosts":["keys.tenant-c.example","keys.capcore.dev","keys.b.example"]}"#
+        );
+        let back: KeysHostsResponse = serde_json::from_slice(&app.keys_hosts).unwrap();
+        assert_eq!(back.keys_hosts, hosts);
+    }
+
+    // FORMATS §5 item 5: "with no other field (unknown fields are refused, as everywhere)".
+    #[test]
+    fn formats_5_5_keys_hosts_response_refuses_unknown_fields() {
+        for body in [
+            r#"{"keys_hosts":["keys.capcore.dev"],"v":1}"#,
+            r#"{"keys_hosts":["keys.capcore.dev"],"extra":null}"#,
+            r#"{}"#,
+            r#"{"keys_hosts":"keys.capcore.dev"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<KeysHostsResponse>(body).is_err(),
+                "{body}"
+            );
+        }
+        assert!(serde_json::from_str::<KeysHostsResponse>(r#"{"keys_hosts":[]}"#).is_ok());
+    }
 
     // FORMATS §12 (api.rs): 400 malformed, 404 not found, 503 starting / dependency unreachable / outcome unknown /
     // busy (§70.3: still loading state the request needs; retry).

@@ -54,6 +54,8 @@ pub enum Route {
     Key(Hash32),
     Enforced(Hash32),
     Orders,
+    /// FORMATS §5 item 5: PB mTLS listener only, `BoxConfig.keys_hosts` in config order.
+    KeysHosts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +93,12 @@ pub fn route(surface: Surface, method: &str, path: &str) -> Result<Route, RouteE
             }
             "/v1/link/challenge" => want(method, "POST", Route::LinkChallenge),
             "/v1/recovery/challenge" => want(method, "POST", Route::RecoveryChallenge),
+            // FORMATS §5 item 5: "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
+            // `api::KeysHostsResponse { keys_hosts: [string] }`, exactly `BoxConfig.keys_hosts` in config order, with
+            // no other field (unknown fields are refused, as everywhere). The same path on the keys-host surface
+            // answers 404, any other method 405, and a non-PB client certificate is refused by the listener. There is
+            // no write route."
+            "/v1/keys-hosts" => want(method, "GET", Route::KeysHosts),
             // PB's rule-book flow learns acceptance from the attested box (via its sidecar), not the
             // browser. Read-only, the same answer as on the keys host.
             p => match p
@@ -260,6 +268,46 @@ mod tests {
                 Err(RouteError::NotFound),
                 "{p}"
             );
+        }
+    }
+
+    // FORMATS §5 item 5: GET on the PB listener; any other method 405 there; 404 for every method on the keys host.
+    #[test]
+    fn formats_5_5_keys_hosts_only_get_on_the_pb_listener() {
+        let (pb, k) = (Surface::Pb, Surface::KeysHost);
+        assert_eq!(route(pb, "GET", "/v1/keys-hosts"), Ok(Route::KeysHosts));
+        for m in ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"] {
+            assert_eq!(
+                route(pb, m, "/v1/keys-hosts"),
+                Err(RouteError::MethodNotAllowed),
+                "{m}"
+            );
+        }
+        for m in ["GET", "POST", "PUT", "DELETE"] {
+            assert_eq!(
+                route(k, m, "/v1/keys-hosts"),
+                Err(RouteError::NotFound),
+                "{m}"
+            );
+        }
+        for p in ["/v1/keys-hosts/", "/v1/keys-hosts/x", "/v1/keys-host"] {
+            assert_eq!(route(pb, "GET", p), Err(RouteError::NotFound), "{p}");
+        }
+    }
+
+    // The keys host answers 404 for every /v1 path it does not serve, whatever the method.
+    #[test]
+    fn formats_5_5_keys_host_404s_unknown_v1_paths() {
+        let k = Surface::KeysHost;
+        for p in [
+            "/v1/keys-hosts",
+            "/v1/orders",
+            "/v1/nope",
+            "/v1/keys-hosts/x",
+        ] {
+            for m in ["GET", "POST"] {
+                assert_eq!(route(k, m, p), Err(RouteError::NotFound), "{m} {p}");
+            }
         }
     }
 

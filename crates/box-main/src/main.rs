@@ -125,6 +125,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         api.clone(),
         &cfg.served_keys_host,
         &cfg.related_origins,
+        &cfg.keys_hosts,
         &cfg.limits,
     );
     app.wire_keys_page(

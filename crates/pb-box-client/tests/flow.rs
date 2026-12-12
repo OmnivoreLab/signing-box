@@ -1737,3 +1737,315 @@ async fn registration_in_flight_is_a_box_error() {
         "{a:?}"
     );
 }
+
+// ---- The keys hosts the box serves (FORMATS §5 item 5) ----
+
+use pb_box_client::keys_hosts::{self as kh, KeysHostsAnswer};
+
+const HOSTS: [&str; 3] = [
+    "keys.tenant-c.example",
+    "keys.capcore.dev",
+    "keys.b.example",
+];
+
+/// A box PB listener answering `status` + `body` to GET /v1/keys-hosts, recording what it was asked.
+fn keys_hosts_box(status: u16, body: Vec<u8>, seen: Arc<Mutex<Vec<String>>>) -> Handler {
+    Arc::new(move |m, p, b| {
+        seen.lock().unwrap().push(format!("{m} {p} {}", b.len()));
+        (status, body.clone())
+    })
+}
+
+fn hosts_body(hosts: &[&str]) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({ "keys_hosts": hosts })).unwrap()
+}
+
+async fn keys_hosts_answer(status: u16, body: Vec<u8>) -> KeysHostsAnswer {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let w = world(Opts {
+        order_handler: keys_hosts_box(status, body, seen.clone()),
+        ..Opts::default()
+    })
+    .await;
+    let a = kh::handle(&w.client).await;
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        ["GET /v1/keys-hosts 0".to_string()],
+        "one GET, no body, on the PB listener"
+    );
+    a
+}
+
+fn unavailable_detail(a: &KeysHostsAnswer) -> &str {
+    match a {
+        KeysHostsAnswer::Unavailable { detail, .. } => detail,
+        other => panic!("expected unavailable, got {other:?}"),
+    }
+}
+
+// §5 item 5: the box's list comes back to PB unchanged, in the box's (config) order.
+#[tokio::test]
+async fn formats_5_5_keys_hosts_round_trip_keeps_order() {
+    let a = keys_hosts_answer(200, hosts_body(&HOSTS)).await;
+    assert_eq!(
+        a,
+        KeysHostsAnswer::Ok {
+            v: 1,
+            keys_hosts: HOSTS.map(String::from).to_vec(),
+        }
+    );
+    assert_eq!(
+        serde_json::to_string(&a).unwrap(),
+        r#"{"result":"ok","v":1,"keys_hosts":["keys.tenant-c.example","keys.capcore.dev","keys.b.example"]}"#
+    );
+    // One host, digits and inner hyphens, 63-byte labels and a 253-byte name are all valid.
+    let l63 = "a".repeat(63);
+    let long = format!("{l63}.{l63}.{l63}.{}", "b".repeat(61));
+    assert_eq!(long.len(), 253);
+    let l63_host = format!("{l63}.example");
+    for hosts in [
+        vec!["keys.capcore.dev"],
+        vec!["k-1.x9.example", "a.b"],
+        vec![long.as_str(), l63_host.as_str()],
+    ] {
+        assert!(
+            matches!(
+                keys_hosts_answer(200, hosts_body(&hosts)).await,
+                KeysHostsAnswer::Ok { .. }
+            ),
+            "{hosts:?}"
+        );
+    }
+}
+
+// §5 item 5 re-check: each broken rule is unavailable, and the detail names the rule.
+#[tokio::test]
+async fn formats_5_5_keys_hosts_rule_violations_are_unavailable() {
+    let l64 = "a".repeat(64);
+    let too_long = format!("{0}.{0}.{0}.{1}", "a".repeat(63), "b".repeat(62));
+    assert_eq!(too_long.len(), 254);
+    let cases: Vec<(&str, Vec<&str>, &str)> = vec![
+        ("empty list", vec![], "keys_hosts is empty"),
+        ("uppercase", vec!["Keys.capcore.dev"], "lowercase DNS name"),
+        (
+            "trailing dot",
+            vec!["keys.capcore.dev."],
+            "lowercase DNS name",
+        ),
+        ("port", vec!["keys.capcore.dev:443"], "lowercase DNS name"),
+        (
+            "scheme",
+            vec!["https://keys.capcore.dev"],
+            "lowercase DNS name",
+        ),
+        ("path", vec!["keys.capcore.dev/x"], "lowercase DNS name"),
+        ("one label", vec!["localhost"], "lowercase DNS name"),
+        (
+            "empty label",
+            vec!["keys..capcore.dev"],
+            "lowercase DNS name",
+        ),
+        (
+            "leading hyphen",
+            vec!["-keys.capcore.dev"],
+            "lowercase DNS name",
+        ),
+        (
+            "trailing hyphen",
+            vec!["keys-.capcore.dev"],
+            "lowercase DNS name",
+        ),
+        (
+            "underscore",
+            vec!["keys_1.capcore.dev"],
+            "lowercase DNS name",
+        ),
+        ("empty name", vec![""], "lowercase DNS name"),
+        (
+            "64-byte label",
+            vec![l64.as_str(), "keys.capcore.dev"],
+            "lowercase DNS name",
+        ),
+        ("254 bytes", vec![too_long.as_str()], "lowercase DNS name"),
+        (
+            "duplicate",
+            vec!["keys.capcore.dev", "keys.b.example", "keys.capcore.dev"],
+            "duplicate",
+        ),
+    ];
+    for (why, hosts, rule) in cases {
+        let a = keys_hosts_answer(200, hosts_body(&hosts)).await;
+        let d = unavailable_detail(&a);
+        assert!(d.contains(rule), "{why}: {d}");
+    }
+}
+
+// §5 item 5: "with no other field (unknown fields are refused, as everywhere)"; anything that is not the contract
+// type, or is larger than 16 KiB, is unavailable.
+#[tokio::test]
+async fn formats_5_5_keys_hosts_bad_bodies_are_unavailable() {
+    let mut extra: serde_json::Value = serde_json::from_slice(&hosts_body(&HOSTS)).unwrap();
+    extra["v"] = serde_json::json!(1);
+    let not_contract = "answer is not a KeysHostsResponse";
+    for (why, body, want) in [
+        (
+            "unknown field",
+            serde_json::to_vec(&extra).unwrap(),
+            not_contract,
+        ),
+        ("non-JSON", b"keys.capcore.dev".to_vec(), not_contract),
+        ("empty body", Vec::new(), not_contract),
+        ("missing field", b"{}".to_vec(), not_contract),
+        (
+            "duplicate key",
+            br#"{"keys_hosts":["a.b"],"keys_hosts":["c.d"]}"#.to_vec(),
+            not_contract,
+        ),
+    ] {
+        let a = keys_hosts_answer(200, body).await;
+        assert_eq!(unavailable_detail(&a), want, "{why}");
+    }
+    // Over 16 KiB: refused even though every entry is a valid, distinct name.
+    let many: Vec<String> = (0..1200).map(|i| format!("k{i}.example.com")).collect();
+    let big = serde_json::to_vec(&serde_json::json!({ "keys_hosts": many })).unwrap();
+    assert!(big.len() > kh::MAX_KEYS_HOSTS_ANSWER);
+    assert!(matches!(
+        keys_hosts_answer(200, big.clone()).await,
+        KeysHostsAnswer::Unavailable { .. }
+    ));
+    assert_eq!(
+        kh::classify(200, &big),
+        KeysHostsAnswer::Unavailable {
+            v: 1,
+            detail: "answer too large".into()
+        }
+    );
+}
+
+// §5 item 5: a non-2xx answer with an ApiError body is box_error; any other non-2xx answer is unavailable.
+#[tokio::test]
+async fn formats_5_5_keys_hosts_box_errors() {
+    for (status, code) in [
+        (503, ApiErrorCode::Starting),
+        (404, ApiErrorCode::NotFound),
+        (400, ApiErrorCode::Malformed),
+    ] {
+        let a = keys_hosts_answer(status, api_error(code)).await;
+        assert!(
+            matches!(&a, KeysHostsAnswer::BoxError { status: s, error, .. } if *s == status && error.code == code),
+            "{a:?}"
+        );
+        let json = serde_json::to_string(&a).unwrap();
+        assert!(
+            json.starts_with(&format!(
+                r#"{{"result":"box_error","v":1,"status":{status},"error":{{"#
+            )),
+            "{json}"
+        );
+    }
+    // A non-2xx answer whose body is not an ApiError (empty, plain text, another type) is unavailable.
+    for (status, body) in [
+        (405, Vec::new()),
+        (500, b"internal".to_vec()),
+        (502, hosts_body(&HOSTS)),
+    ] {
+        let a = keys_hosts_answer(status, body).await;
+        assert_eq!(
+            unavailable_detail(&a),
+            "error without an ApiError",
+            "{status}"
+        );
+    }
+}
+
+// The answer comes only from the attested box: once its PCR0 is switched off, nothing is read; an unreachable listener
+// is unavailable.
+#[tokio::test]
+async fn formats_5_5_keys_hosts_needs_a_live_pin() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let w = world(Opts {
+        order_handler: keys_hosts_box(200, hosts_body(&HOSTS), seen.clone()),
+        ..Opts::default()
+    })
+    .await;
+    assert!(matches!(
+        kh::handle(&w.client).await,
+        KeysHostsAnswer::Ok { .. }
+    ));
+    write_allow(&w.allow_path, &[[0x55; PCR]], 1);
+    assert!(matches!(
+        kh::handle(&w.client).await,
+        KeysHostsAnswer::Unavailable { .. }
+    ));
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "nothing sent without a live pin"
+    );
+    let w = world(Opts {
+        orders_down: true,
+        ..Opts::default()
+    })
+    .await;
+    assert!(matches!(
+        kh::handle(&w.client).await,
+        KeysHostsAnswer::Unavailable { .. }
+    ));
+}
+
+// Sidecar routing: GET /v1/keys-hosts is served; any other method is 405 (nothing sent); other paths are not this route.
+#[test]
+fn formats_5_5_keys_hosts_wrong_method_is_405() {
+    assert_eq!(kh::route("GET", "/v1/keys-hosts"), Some(kh::Routed::Serve));
+    for m in ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"] {
+        assert_eq!(
+            kh::route(m, "/v1/keys-hosts"),
+            Some(kh::Routed::MethodNotAllowed),
+            "{m}"
+        );
+    }
+    for p in [
+        "/v1/keys-hosts/",
+        "/v1/keys-hosts/x",
+        "/v1/keys-host",
+        "/v1/keys",
+    ] {
+        assert_eq!(kh::route("GET", p), None, "{p}");
+    }
+}
+
+// The answer envelope PB parses: flat, tagged by "result".
+#[test]
+fn formats_5_5_keys_hosts_answer_envelope_is_stable() {
+    let cases = [
+        (
+            KeysHostsAnswer::Ok {
+                v: 1,
+                keys_hosts: vec!["keys.capcore.dev".into(), "keys.b.example".into()],
+            },
+            r#"{"result":"ok","v":1,"keys_hosts":["keys.capcore.dev","keys.b.example"]}"#,
+        ),
+        (
+            KeysHostsAnswer::BoxError {
+                v: 1,
+                status: 503,
+                error: ApiError {
+                    v: 1,
+                    code: ApiErrorCode::Starting,
+                    detail: "box is starting".into(),
+                },
+            },
+            r#"{"result":"box_error","v":1,"status":503,"error":{"v":1,"code":"starting","detail":"box is starting"}}"#,
+        ),
+        (
+            KeysHostsAnswer::Unavailable {
+                v: 1,
+                detail: "d".into(),
+            },
+            r#"{"result":"unavailable","v":1,"detail":"d"}"#,
+        ),
+    ];
+    for (a, want) in cases {
+        assert_eq!(serde_json::to_string(&a).unwrap(), want);
+    }
+}

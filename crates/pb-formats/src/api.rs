@@ -12,6 +12,7 @@
 //!   GET  /v1/tenants/{tenant}/enforced       → BoxRecord (kind enforcing_version, signed)
 //! PB (mutual TLS, enrolled PB servers only):
 //!   POST /v1/orders                          OrderRequest → OrderResponse
+//!   GET  /v1/keys-hosts                      → KeysHostsResponse
 //! Status codes: 200 for every decided outcome (accepted or refused, see the outcome body);
 //! 400 + ApiError for malformed input; 503 + ApiError while starting or when S3 / ledger / KMS are unreachable.
 
@@ -163,6 +164,16 @@ pub enum RuleBookOutcome {
 pub struct WellKnownWebauthn {
     /// Related origins allowed to use this keys host's passkeys, e.g. `https://docs.example.com`.
     pub origins: Vec<String>,
+}
+
+/// FORMATS §5 item 5: "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
+/// `api::KeysHostsResponse { keys_hosts: [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no other
+/// field (unknown fields are refused, as everywhere). The same path on the keys-host surface answers 404, any other
+/// method 405, and a non-PB client certificate is refused by the listener. There is no write route."
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KeysHostsResponse {
+    pub keys_hosts: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

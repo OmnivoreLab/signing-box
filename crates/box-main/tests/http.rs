@@ -27,6 +27,12 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, Serve
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const KEYS_HOST: &str = "keys.capcore.dev";
+/// The config's `keys_hosts`, deliberately not sorted (FORMATS §5 item 5: config order is kept).
+const KEYS_HOSTS: [&str; 3] = [
+    "keys.tenant-c.example",
+    "keys.capcore.dev",
+    "keys.b.example",
+];
 const PB: &str = "pb-api.pb-local";
 const BOX: &str = "box.pb-local";
 const ORDER_VECTOR: &str = include_str!("../../pb-formats/vectors/order.request.json");
@@ -308,6 +314,7 @@ async fn serve_api_at<A: BoxApi>(
         api,
         KEYS_HOST,
         &["https://docs.capcore.dev".to_string()],
+        &KEYS_HOSTS.map(String::from),
         &limits,
     );
     if ready {
@@ -1506,4 +1513,123 @@ async fn my_events_cursor_with_a_duplicate_stream_is_malformed() {
         "{}",
         r.body
     );
+}
+
+// ---- GET /v1/keys-hosts (FORMATS §5 item 5) ----
+
+// "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers `api::KeysHostsResponse { keys_hosts:
+// [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no other field": 200, the exact body, config order
+// kept, and served while the box is still starting (the body comes from the measured config).
+#[tokio::test]
+async fn formats_5_5_pb_get_answers_the_config_keys_hosts_in_order() {
+    for ready in [false, true] {
+        let h = harness(Fake::default(), Limits::default(), ready).await;
+        let r = pb(&h, "GET", "/v1/keys-hosts", "").await;
+        assert_eq!(r.status, 200, "ready={ready}: {}", r.body);
+        assert!(
+            r.head.contains("content-type: application/json"),
+            "{}",
+            r.head
+        );
+        assert!(r.head.contains("cache-control: no-store"), "{}", r.head);
+        assert_eq!(
+            r.body,
+            r#"{"keys_hosts":["keys.tenant-c.example","keys.capcore.dev","keys.b.example"]}"#
+        );
+        let back: KeysHostsResponse = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(back.keys_hosts, KEYS_HOSTS.map(String::from));
+        let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(v.as_object().unwrap().len(), 1, "no other field");
+    }
+}
+
+// "any other method 405 ... There is no write route."
+#[tokio::test]
+async fn formats_5_5_pb_other_methods_are_405() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    for m in ["POST", "PUT", "DELETE", "PATCH"] {
+        let r = pb(
+            &h,
+            m,
+            "/v1/keys-hosts",
+            r#"{"keys_hosts":["evil.example"]}"#,
+        )
+        .await;
+        assert_eq!(r.status, 405, "{m}: {}", r.body);
+    }
+    // Nothing was written: the answer is unchanged.
+    let r = pb(&h, "GET", "/v1/keys-hosts", "").await;
+    let back: KeysHostsResponse = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(back.keys_hosts, KEYS_HOSTS.map(String::from));
+}
+
+// "The same path on the keys-host surface answers 404" (any method).
+#[tokio::test]
+async fn formats_5_5_keys_host_answers_404() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    for m in ["GET", "POST"] {
+        let r = keys(&h, m, "/v1/keys-hosts", "").await;
+        assert_eq!((r.status, code(&r)), (404, "NotFound".into()), "{m}");
+        assert!(!r.body.contains("keys.tenant-c.example"), "{m}");
+    }
+}
+
+/// GET /v1/keys-hosts on the PB listener presenting `client` (None: no certificate); 0 when the box refuses the
+/// caller during or right after the handshake.
+async fn pb_keys_hosts_with(
+    h: &Net,
+    client: Option<&(CertificateDer<'static>, Vec<u8>)>,
+) -> (u16, String) {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(h.ca.cert.clone()).unwrap();
+    let b = rustls::ClientConfig::builder_with_provider(tls::pq_only_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(roots);
+    let cfg = match client {
+        Some((c, k)) => b.with_client_auth_cert(vec![c.clone()], key(k)).unwrap(),
+        None => b.with_no_client_auth(),
+    };
+    let Ok(tcp) = tokio::net::TcpStream::connect(h.pb_addr).await else {
+        return (0, String::new());
+    };
+    let Ok(mut s) = tokio_rustls::TlsConnector::from(Arc::new(cfg))
+        .connect(ServerName::try_from(BOX).unwrap(), tcp)
+        .await
+    else {
+        return (0, String::new());
+    };
+    let req = format!("GET /v1/keys-hosts HTTP/1.1\r\nHost: {BOX}\r\nConnection: close\r\n\r\n");
+    if s.write_all(req.as_bytes()).await.is_err() {
+        return (0, String::new());
+    }
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out).await;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let status = text
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    (status, text)
+}
+
+// "a non-PB client certificate is refused by the listener": no certificate, a certificate from another CA, and a
+// certificate from the right CA naming another caller never get the list.
+#[tokio::test]
+async fn formats_5_5_non_pb_client_certificate_is_refused() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    assert_eq!(pb_keys_hosts_with(&h, Some(&h.pb_cert)).await.0, 200);
+    let other_ca = Ca::new().leaf(PB, ExtendedKeyUsagePurpose::ClientAuth);
+    let other_name =
+        h.ca.leaf("not-pb.pb-local", ExtendedKeyUsagePurpose::ClientAuth);
+    for (why, client) in [
+        ("no certificate", None),
+        ("another CA", Some(&other_ca)),
+        ("not an enrolled PB caller", Some(&other_name)),
+    ] {
+        let (status, text) = pb_keys_hosts_with(&h, client).await;
+        assert_eq!(status, 0, "{why}: {text}");
+        assert!(!text.contains("keys.tenant-c.example"), "{why}");
+    }
 }

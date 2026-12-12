@@ -12,6 +12,7 @@
 //!   compiled AWS Nitro root only; a `dev-log` (capdev) build `PBBC_ATTESTATION_ROOT_PEM`, required.
 //! - [`tls`]: TLS configs: the attestation fetch (possession only) and the order link (SPKI pin + OpenBao client cert).
 //! - [`client`]: one HTTP/1.1 exchange per connection with the box.
+//! - [`keys_hosts`]: the keys hosts the box serves (FORMATS §5 item 5), read over the order link.
 //! - [`gateway`]: the unix-socket service PB calls.
 
 #![forbid(unsafe_code)]
@@ -22,6 +23,7 @@ pub mod client;
 pub mod enforced;
 pub mod gateway;
 pub mod keys;
+pub mod keys_hosts;
 pub mod order;
 pub mod pin;
 pub mod root;
