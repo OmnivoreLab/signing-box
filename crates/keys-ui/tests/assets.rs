@@ -15,6 +15,7 @@ fn spec_keys_page_serves_exactly_its_assets_with_their_types() {
         let want = match p.rsplit('.').next() {
             Some("css") => "text/css",
             Some("js") => "text/javascript",
+            Some("png") => "image/png",
             _ => "text/html",
         };
         assert!(a.content_type.starts_with(want), "{p}: {}", a.content_type);
@@ -53,7 +54,7 @@ fn spec_keys_page_loads_nothing_from_elsewhere() {
         callbacks.iter().all(|c| c.ends_with("/box-link/callback")),
         "{callbacks:?}"
     );
-    for p in PATHS {
+    for p in PATHS.into_iter().filter(|p| !p.ends_with(".png")) {
         let mut t = text(p).to_owned();
         if p == "/core.js" {
             for c in &callbacks {
@@ -338,7 +339,7 @@ fn caphub_keys_naming_and_rp_id_unchanged() {
     let app = text("/app.js");
     let core = text("/core.js");
     assert!(index.contains("<title>Caphub keys</title>"));
-    assert!(index.contains("<h1>Caphub keys</h1>"));
+    assert!(index.contains("<h1><img src=\"/logo.png\" alt=\"\" width=\"24\" height=\"24\" class=\"logo\"> Caphub keys</h1>"));
     assert!(app.contains(r#"rp: { id: KEYS_HOST, name: "Caphub keys" },"#));
     assert!(app.contains(r#""Caphub keys recovery code\n\n""#));
     assert!(core.contains(r#"displayName: "Caphub keys, " + tag"#));
@@ -413,4 +414,24 @@ fn brand_tokens_in_one_file() {
         .filter(|c| c[1..].chars().all(|ch| ch.is_ascii_hexdigit()))
         .collect();
     assert_eq!(colours, ["#f0806e"], "style.css defines its own colours");
+}
+
+/// The Caphub logo is PB's own file, byte for byte (PB frontend src/assets/logo.png).
+#[test]
+fn caphub_logo_is_pbs_file_byte_exact() {
+    use sha2::{Digest, Sha256};
+    let logo = asset("/logo.png").expect("logo");
+    assert_eq!(logo.content_type, "image/png");
+    assert_eq!(logo.body.len(), 5046);
+    let hex: String = Sha256::digest(logo.body)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        hex,
+        "1652ecf0fc5dcf15da8c3c4870f99a07ae016f104bbcc1bc061ff00b7409dd50"
+    );
+    assert!(
+        text("/").contains(r#"<img src="/logo.png" alt="" width="24" height="24" class="logo">"#)
+    );
 }

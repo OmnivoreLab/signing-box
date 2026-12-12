@@ -27,6 +27,8 @@ pub fn asset(path: &str) -> Option<Asset> {
             "text/css; charset=utf-8",
             include_bytes!("../assets/brand.css"),
         ),
+        // The Caphub logo, byte-exact from PB's frontend (sha256 pinned in tests/assets.rs).
+        "/logo.png" => ("image/png", include_bytes!("../assets/logo.png")),
         "/style.css" => (
             "text/css; charset=utf-8",
             include_bytes!("../assets/style.css"),
@@ -50,10 +52,11 @@ pub fn asset(path: &str) -> Option<Asset> {
 }
 
 /// Every path [`asset`] serves.
-pub const PATHS: [&str; 7] = [
+pub const PATHS: [&str; 8] = [
     "/",
     "/index.html",
     "/brand.css",
+    "/logo.png",
     "/style.css",
     "/app.js",
     "/core.js",

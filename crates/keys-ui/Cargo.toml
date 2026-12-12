@@ -8,5 +8,8 @@ description = "The keys page the box serves: static HTML/CSS/JS assets, no frame
 
 [dependencies]
 
+[dev-dependencies]
+sha2 = { workspace = true }
+
 [lints]
 workspace = true

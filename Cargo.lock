@@ -1274,6 +1274,9 @@ dependencies = [
 [[package]]
 name = "keys-ui"
 version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "lazy_static"
