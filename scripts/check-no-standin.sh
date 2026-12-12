@@ -70,10 +70,11 @@ check() {
       if (index(p "/", tests) == 1) print $1 ": test crate (" p ")"
       if (NF <= pi || $NF ~ /^\(/) next
       n = split($NF, f, ",")
-      for (i = 1; i <= n; i++)
+      for (i = 1; i <= n; i++) {
         # `dev-log` (box-main, pb-box-client, any crate): refused unless ALLOW_DEV_LOG=1, listed or not (FORMATS 71.197).
         if (f[i] == "dev-log") { if (devok != "1") print $1 ": " f[i] " (dev builds only, FORMATS 71.197)"; continue }
         if (index(listed, " " $1 ":" f[i] " ") || f[i] ~ /^(harness|testing|test-util|vectors|test-.*)$/) print $1 ": " f[i]
+      }
     }' <<<"$out" | sort -u)"
   if [ -n "$bad" ]; then
     echo "$bad"
