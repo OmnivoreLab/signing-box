@@ -197,6 +197,8 @@ jobs:
       - name: "guard: the door's release set"
         run: scripts/check-no-standin.sh -p caphub-door
       - name: "guard: a staging/prod door refuses dev-log (FORMATS §71.197; negative, asserts the reason)"
+        # bash: the check uses here-strings, and container jobs default to sh.
+        shell: bash
         run: |
           if out="$(scripts/check-no-standin.sh -p caphub-door --features dev-log 2>&1)"; then
             echo "FAIL: the door's release set accepted dev-log"; exit 1
