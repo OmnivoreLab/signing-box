@@ -1,0 +1,122 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "IdentityRegistration": {
+      "additionalProperties": false,
+      "description": "First registration (WebAuthn create). The box issues the challenge; one first registration per identity.",
+      "properties": {
+        "attestation_object": {
+          "type": "string"
+        },
+        "challenge": {
+          "description": "Challenge the box issued for this ceremony (32 random bytes).",
+          "type": "string"
+        },
+        "client_data_json": {
+          "type": "string"
+        },
+        "credential_id": {
+          "type": "string"
+        },
+        "keys_host": {
+          "type": "string"
+        },
+        "possession": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WebAuthnAssertion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Proof of possession (contracts-v0.8, FORMATS §20.1): a webauthn.get() by the NEW credential over challenge = SHA-256(canonical registration with `possession` = null). Required; `null` only while the challenge is being computed."
+        },
+        "recovers": {
+          "description": "Which identity this registration recovers (contracts-v0.12, FORMATS §28.1). None for a first registration (stored seq 1); Some(identity) inside a RecoveryRequest for that same identity. Covered by `possession`, so a stored registration cannot be replayed into another identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recovery_code_hash": {
+          "description": "SHA-256 of a 128-bit random recovery code generated and shown in the user's browser.",
+          "type": "string"
+        },
+        "v": {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "attestation_object",
+        "challenge",
+        "client_data_json",
+        "credential_id",
+        "keys_host",
+        "recovery_code_hash",
+        "v"
+      ],
+      "type": "object"
+    },
+    "WebAuthnAssertion": {
+      "additionalProperties": false,
+      "description": "A WebAuthn assertion (navigator.credentials.get result), all fields base64url.",
+      "properties": {
+        "authenticator_data": {
+          "type": "string"
+        },
+        "client_data_json": {
+          "type": "string"
+        },
+        "credential_id": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "user_handle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "authenticator_data",
+        "client_data_json",
+        "credential_id",
+        "signature"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Recovery when every passkey is lost: the code plus a new passkey registration. Never via SSO or email.",
+  "properties": {
+    "identity": {
+      "type": "string"
+    },
+    "new_registration": {
+      "$ref": "#/definitions/IdentityRegistration"
+    },
+    "recovery_code": {
+      "description": "Sent once over TLS to the box and compared by hash. Never logged; stored only after it is spent, as the proof of the recovery transition (FORMATS §20.4).",
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "identity",
+    "new_registration",
+    "recovery_code",
+    "v"
+  ],
+  "title": "RecoveryRequest",
+  "type": "object"
+}

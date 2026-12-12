@@ -1,0 +1,43 @@
+[package]
+name = "caphub-door"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The door server (SPEC \"The door\"): inbound TCP to vsock relay, vsock-proxy allow-list, and the installer that runs only activated box versions, swapping at 00:00 UTC. Holds no keys."
+
+[[bin]]
+name = "caphub-door"
+path = "src/main.rs"
+
+[features]
+default = []
+# Local build only: the relay targets TCP instead of vsock. Release builds never enable it.
+local-standin = []
+
+[dependencies]
+pb-formats = { workspace = true }
+pb-releaselog = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "signal", "process", "fs"] }
+tokio-vsock = "0.7"
+box-aws = { path = "../crates/box-aws", version = "0.1.0" }
+box-freshness = { path = "../crates/box-freshness", version = "0.1.0" }
+box-main = { path = "../crates/box-main", version = "0.1.0" }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio-rustls = { version = "0.26", default-features = false }
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+base64.workspace = true
+aws-lc-rs = "=1.19.0"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "test-util"] }
+zeroize = "=1.9.2"
+
+[lints]
+workspace = true

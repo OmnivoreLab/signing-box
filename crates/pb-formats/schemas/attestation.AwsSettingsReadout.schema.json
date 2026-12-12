@@ -1,0 +1,78 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "AwsSettingsBody": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "description": "Sorted by (kind, arn).",
+          "items": {
+            "$ref": "#/definitions/AwsSettingsItem"
+          },
+          "type": "array"
+        },
+        "read_at": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "read_at"
+      ],
+      "type": "object"
+    },
+    "AwsSettingsItem": {
+      "additionalProperties": false,
+      "properties": {
+        "arn": {
+          "type": "string"
+        },
+        "document_sha256": {
+          "description": "SHA-256 of the normalized JSON document as read.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "e.g. `kms_key_policy`, `kms_grants`, `iam_role_policy`, `iam_trust_policy`, `ra_trust_anchor`, `ra_profile`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "arn",
+        "document_sha256",
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "GET /.well-known/aws-settings?nonce=<base64url 32 bytes> on the keys host (contracts-v0.24, FORMATS §43.6): what the box read from AWS at its last settings check. `user_data` = SHA-256(`AWS_SETTINGS_PREFIX` || canonical bytes of `AwsSettingsBody`).",
+  "properties": {
+    "body": {
+      "$ref": "#/definitions/AwsSettingsBody"
+    },
+    "document": {
+      "type": "string"
+    },
+    "local_standin": {
+      "type": "boolean"
+    },
+    "nonce": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "body",
+    "document",
+    "local_standin",
+    "nonce",
+    "v"
+  ],
+  "title": "AwsSettingsReadout",
+  "type": "object"
+}

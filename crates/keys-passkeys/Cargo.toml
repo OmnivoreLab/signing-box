@@ -1,0 +1,23 @@
+[package]
+name = "keys-passkeys"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Passkeys inside the box: WebAuthn registration and assertion checks, identity records, recovery, /.well-known/webauthn."
+
+[dependencies]
+pb-formats = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+# Same crypto provider as the box's rustls stack (ISC/Apache-2.0); used for signature checks and randomness.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+ciborium = { version = "0.2", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "ring-io"] }
+
+[lints]
+workspace = true

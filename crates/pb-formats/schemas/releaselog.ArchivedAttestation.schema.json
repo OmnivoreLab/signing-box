@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "One activated box version's attestation, archived at `attestations/<pcr0>.json` in the release-log bucket (FORMATS §71.95): public-read, create-only. `document` is the only authority; the rest is checked against it.",
+  "properties": {
+    "activation_seq": {
+      "description": "The Activation entry naming this pcr0 in the verified log.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "captured_at": {
+      "description": "Informational only, never verified.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "captured_by": {
+      "description": "Informational only (\"activation\" or \"backfill pb-ledger §19.5\"); at most 64 printable ASCII characters.",
+      "type": "string"
+    },
+    "document": {
+      "description": "The exact COSE_Sign1 attestation document bytes, as the box served them.",
+      "type": "string"
+    },
+    "document_sha256": {
+      "description": "SHA-256 of the decoded `document` bytes.",
+      "type": "string"
+    },
+    "log_id": {
+      "description": "The release log's id.",
+      "type": "string"
+    },
+    "pcr0": {
+      "description": "96 lowercase hex characters; equals the object key's pcr0 and the document's PCR0.",
+      "type": "string"
+    },
+    "v": {
+      "description": "Always 1.",
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "activation_seq",
+    "captured_at",
+    "captured_by",
+    "document",
+    "document_sha256",
+    "log_id",
+    "pcr0",
+    "v"
+  ],
+  "title": "ArchivedAttestation",
+  "type": "object"
+}

@@ -1,0 +1,34 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "GET /.well-known/attestation/login-authority?nonce=<base64url 32 bytes> on the keys host (contracts-v0.20, FORMATS §37). The document's `user_data` = SHA-256(`LOGIN_AUTHORITY_PREFIX` || ca_cert_der), 32 bytes.",
+  "properties": {
+    "ca_cert_der": {
+      "description": "The exact CA certificate bytes the managers register as the Roles Anywhere trust anchor.",
+      "type": "string"
+    },
+    "document": {
+      "type": "string"
+    },
+    "local_standin": {
+      "type": "boolean"
+    },
+    "nonce": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "ca_cert_der",
+    "document",
+    "local_standin",
+    "nonce",
+    "v"
+  ],
+  "title": "LoginAuthorityAttestation",
+  "type": "object"
+}

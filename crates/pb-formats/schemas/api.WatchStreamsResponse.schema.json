@@ -1,0 +1,66 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "WatchStream": {
+      "additionalProperties": false,
+      "properties": {
+        "latest_arrival": {
+          "description": "Arrival of the newest box.record.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "latest_seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "stream_ref": {
+          "description": "Pseudonymous stream id (64 lowercase hex); never the stream name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "latest_arrival",
+        "latest_seq",
+        "stream_ref"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "GET /v1/watch/streams (pb-ledger main mTLS API, role LEDGER_API_BOX_WATCHERS only; contracts-v0.31, FORMATS §71.31).",
+  "properties": {
+    "next_cursor": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "settled_below": {
+      "description": "No record with arrival below this can still appear.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "streams": {
+      "description": "Every stream with at least one box.record.",
+      "items": {
+        "$ref": "#/definitions/WatchStream"
+      },
+      "type": "array"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "settled_below",
+    "streams",
+    "v"
+  ],
+  "title": "WatchStreamsResponse",
+  "type": "object"
+}

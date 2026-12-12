@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "SealedBundle": {
+      "additionalProperties": false,
+      "description": "FORMATS §71.146: HPKE (RFC 9180 base, X25519/HKDF-SHA256/AES-256-GCM) seal of the bundle to the grant's `reader_pub`; info `\"caphub-ledger-my-events-v1\"`, aad = the grant nonce. The box never opens it.",
+      "properties": {
+        "ct": {
+          "type": "string"
+        },
+        "enc": {
+          "type": "string"
+        },
+        "v": {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ct",
+        "enc",
+        "v"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "FORMATS §71.146: box → page answer to `POST /v1/my-events`.",
+  "properties": {
+    "nonce": {
+      "type": "string"
+    },
+    "sealed": {
+      "$ref": "#/definitions/SealedBundle"
+    },
+    "streams": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "nonce",
+    "sealed",
+    "streams",
+    "v"
+  ],
+  "title": "MyEventsResponse",
+  "type": "object"
+}

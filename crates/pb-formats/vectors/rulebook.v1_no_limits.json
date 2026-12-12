@@ -1,0 +1,29 @@
+{
+  "canonical": "{\"accept_fast_lane\":true,\"accounts\":{},\"approvers\":{\"identities\":[\"7105b703807248dc0d049873204967df342c6c3fb380c2ba8ea7596e69cfd880\"],\"threshold\":1},\"defaults\":{\"daily_turnover_usd\":null,\"markets\":null,\"max_leverage\":null,\"max_order_notional_usd\":null,\"price_band_bps\":null},\"issued_at\":1796600000000,\"keys_host\":\"keys.example.com\",\"prev_hash\":null,\"rulebook_kms_key_arn\":null,\"tenant\":null,\"tenant_name\":\"Example Fund\",\"v\":1,\"version\":1}",
+  "object": {
+    "accept_fast_lane": true,
+    "accounts": {},
+    "approvers": {
+      "identities": [
+        "7105b703807248dc0d049873204967df342c6c3fb380c2ba8ea7596e69cfd880"
+      ],
+      "threshold": 1
+    },
+    "defaults": {
+      "daily_turnover_usd": null,
+      "markets": null,
+      "max_leverage": null,
+      "max_order_notional_usd": null,
+      "price_band_bps": null
+    },
+    "issued_at": 1796600000000,
+    "keys_host": "keys.example.com",
+    "prev_hash": null,
+    "rulebook_kms_key_arn": null,
+    "tenant": null,
+    "tenant_name": "Example Fund",
+    "v": 1,
+    "version": 1
+  },
+  "sha256": "0a1fa50cd6519a0ec98371a1c2f07d66364c5575af1422d9734b9ee0a677e6d2"
+}

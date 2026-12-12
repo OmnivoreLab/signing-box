@@ -1,0 +1,1604 @@
+//! PB → box order flow against fake box listeners (stand-in attestation, rustls servers).
+//! Each test names the SPEC / FORMATS rule it covers.
+
+use std::convert::Infallible;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use box_attest_seal::attest::attestation_response;
+use box_attest_seal::standin::StandinAttester;
+use box_attest_seal::verify::TrustAnchor;
+use box_transport::identity::{CertSlot, TlsIdentity};
+use box_transport::tls::pq_only_provider;
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::{Request, Response};
+use hyper_util::rt::TokioIo;
+use pb_box_client::allow::AllowFile;
+use pb_box_client::client::{BoxClient, Endpoint, Timeouts};
+use pb_box_client::gateway::{handle_order, GatewayAnswer};
+use pb_box_client::pin::{BoxPin, PinStore};
+use pb_formats::api::{ApiError, ApiErrorCode};
+use pb_formats::canonical::canonical_bytes;
+use pb_formats::order::{OrderOutcome, OrderResponse, RefusalReason};
+use pb_formats::releaselog::{Pcr0AllowList, Pcr0Allowed};
+use pb_formats::{Hash32, FORMAT_VERSION};
+use rustls::crypto::{aws_lc_rs, CryptoProvider};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::server::{ClientHello, ResolvesServerCert, WebPkiClientVerifier};
+use rustls::sign::CertifiedKey;
+use rustls::{RootCertStore, ServerConfig};
+use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
+
+const PCR: usize = 48;
+const BOX_NAME: &str = "box.test";
+const KEYS_NAME: &str = "keys.test";
+/// The canonical OrderRequest from pb-formats/vectors/order.request.json.
+const VECTOR: &str = include_str!("../../pb-formats/vectors/order.request.json");
+
+fn vector_bytes() -> Bytes {
+    let v: serde_json::Value = serde_json::from_str(VECTOR).unwrap();
+    Bytes::from(v["canonical"].as_str().unwrap().to_owned())
+}
+
+fn release_pcrs(b: u8) -> [[u8; PCR]; 3] {
+    [[b; PCR], [b.wrapping_add(1); PCR], [b.wrapping_add(2); PCR]]
+}
+
+fn standin_root() -> (String, String, Vec<u8>) {
+    let kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
+    let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+    p.distinguished_name.push(
+        rcgen::DnType::CommonName,
+        "PB LOCAL STAND-IN ROOT - NOT AWS (test)",
+    );
+    p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
+    p.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+    let c = p.self_signed(&kp).unwrap();
+    (c.pem(), kp.serialize_pem(), c.der().to_vec())
+}
+
+/// A P-256 key and a self-issued certificate over it (the box's mutual-TLS certificate, FORMATS §27.3).
+struct BoxKey {
+    cert: CertificateDer<'static>,
+    key_der: Vec<u8>,
+    spki_der: Vec<u8>,
+}
+
+fn box_key() -> BoxKey {
+    let kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let p =
+        rcgen::CertificateParams::new(vec![BOX_NAME.to_string(), KEYS_NAME.to_string()]).unwrap();
+    let c = p.self_signed(&kp).unwrap();
+    BoxKey {
+        cert: c.der().clone(),
+        key_der: kp.serialize_der(),
+        spki_der: rcgen::PublicKeyData::subject_public_key_info(&kp),
+    }
+}
+
+/// OpenBao stand-in: a CA and PB's client certificate.
+struct Bao {
+    ca_der: CertificateDer<'static>,
+    client: (CertificateDer<'static>, Vec<u8>),
+}
+
+fn bao() -> Bao {
+    let ca_kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut ca_p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    ca_p.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+    let ca = ca_p.self_signed(&ca_kp).unwrap();
+    let issuer = rcgen::Issuer::new(ca_p, ca_kp);
+    let kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut p = rcgen::CertificateParams::new(vec!["pb-1.pb.test".to_string()]).unwrap();
+    p.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+    let c = p.signed_by(&kp, &issuer).unwrap();
+    Bao {
+        ca_der: ca.der().clone(),
+        client: (c.der().clone(), kp.serialize_der()),
+    }
+}
+
+fn pkcs8(der: &[u8]) -> PrivateKeyDer<'static> {
+    PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(der.to_vec()))
+}
+
+/// Presents `cert` but signs with `key` (they may differ: the possession test, FORMATS §33.1).
+#[derive(Debug)]
+struct Fixed(Arc<CertifiedKey>);
+impl ResolvesServerCert for Fixed {
+    fn resolve(&self, _h: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        Some(self.0.clone())
+    }
+}
+
+fn certified(
+    provider: &CryptoProvider,
+    cert: &CertificateDer<'static>,
+    key_der: &[u8],
+) -> Arc<CertifiedKey> {
+    let signer = provider
+        .key_provider
+        .load_private_key(pkcs8(key_der))
+        .unwrap();
+    Arc::new(CertifiedKey::new(vec![cert.clone()], signer))
+}
+
+fn server_config(
+    provider: Arc<CryptoProvider>,
+    ck: Arc<CertifiedKey>,
+    client_ca: Option<&CertificateDer<'static>>,
+) -> Arc<ServerConfig> {
+    let b = ServerConfig::builder_with_provider(provider.clone())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap();
+    let b = match client_ca {
+        Some(ca) => {
+            let mut roots = RootCertStore::empty();
+            roots.add(ca.clone()).unwrap();
+            b.with_client_cert_verifier(
+                WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+                    .build()
+                    .unwrap(),
+            )
+        }
+        None => b.with_no_client_auth(),
+    };
+    Arc::new(b.with_cert_resolver(Arc::new(Fixed(ck))))
+}
+
+type Handler = Arc<dyn Fn(&str, &str, &[u8]) -> (u16, Vec<u8>) + Send + Sync>;
+
+/// A TLS + HTTP/1.1 server on 127.0.0.1; returns its address and a counter of requests that reached the handler.
+async fn spawn(cfg: Arc<ServerConfig>, h: Handler) -> (String, Arc<Mutex<u32>>) {
+    spawn_with_delay(cfg, h, None).await
+}
+
+/// As [`spawn`], answering only after `delay` (a box that hangs after the request arrived).
+async fn spawn_with_delay(
+    cfg: Arc<ServerConfig>,
+    h: Handler,
+    delay: Option<Duration>,
+) -> (String, Arc<Mutex<u32>>) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let hits = Arc::new(Mutex::new(0u32));
+    let hits2 = hits.clone();
+    tokio::spawn(async move {
+        let acceptor = TlsAcceptor::from(cfg);
+        loop {
+            let Ok((tcp, _)) = l.accept().await else {
+                return;
+            };
+            let (acceptor, h, hits) = (acceptor.clone(), h.clone(), hits2.clone());
+            tokio::spawn(async move {
+                let Ok(tls) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                let svc = hyper::service::service_fn(move |r: Request<hyper::body::Incoming>| {
+                    let (h, hits) = (h.clone(), hits.clone());
+                    async move {
+                        let m = r.method().to_string();
+                        let pq = r
+                            .uri()
+                            .path_and_query()
+                            .map(|p| p.to_string())
+                            .unwrap_or_default();
+                        let body = r.into_body().collect().await.unwrap().to_bytes();
+                        *hits.lock().unwrap() += 1;
+                        if let Some(d) = delay {
+                            tokio::time::sleep(d).await;
+                        }
+                        let (s, b) = h(&m, &pq, &body);
+                        let mut resp = Response::new(Full::new(Bytes::from(b)));
+                        *resp.status_mut() = hyper::StatusCode::from_u16(s).unwrap();
+                        Ok::<_, Infallible>(resp)
+                    }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(tls), svc)
+                    .await;
+            });
+        }
+    });
+    (addr, hits)
+}
+
+fn write_allow(path: &PathBuf, pcr0s: &[[u8; PCR]], bump: u64) {
+    let mut entries: Vec<Pcr0Allowed> = pcr0s
+        .iter()
+        .enumerate()
+        .map(|(i, p)| Pcr0Allowed {
+            pcr0: hex::encode(p),
+            activation_seq: i as u64 + 2,
+        })
+        .collect();
+    entries.sort_by(|a, b| a.pcr0.cmp(&b.pcr0));
+    let list = Pcr0AllowList {
+        v: FORMAT_VERSION,
+        log_id: Hash32::of(b"log"),
+        log_seq: 10 + bump,
+        log_head_hash: Hash32::of(b"head"),
+        entries,
+    };
+    std::fs::write(path, canonical_bytes(&list).unwrap()).unwrap();
+    // Distinct mtimes, so the re-read is not lost to timestamp granularity.
+    let f = std::fs::File::options().write(true).open(path).unwrap();
+    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 + bump))
+        .unwrap();
+}
+
+fn order_response(outcome: OrderOutcome) -> Vec<u8> {
+    let r = OrderResponse {
+        v: FORMAT_VERSION,
+        request_id: "019afc3e-0000-7000-8000-000000000001".into(),
+        outcome,
+        record_hash: Hash32::of(b"record"),
+    };
+    canonical_bytes(&r).unwrap()
+}
+
+fn api_error(code: ApiErrorCode) -> Vec<u8> {
+    canonical_bytes(&ApiError {
+        v: FORMAT_VERSION,
+        code,
+        detail: "x".into(),
+    })
+    .unwrap()
+}
+
+/// The world for one test.
+struct World {
+    client: BoxClient,
+    order_hits: Arc<Mutex<u32>>,
+    allow_path: PathBuf,
+    _dir: TempDir,
+}
+
+struct TempDir(PathBuf);
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_dir() -> TempDir {
+    let mut n = [0u8; 8];
+    ::aws_lc_rs::rand::fill(&mut n).unwrap();
+    let p = std::env::temp_dir().join(format!("pbbc-{}", hex::encode(n)));
+    std::fs::create_dir_all(&p).unwrap();
+    TempDir(p)
+}
+
+struct Opts {
+    /// The order listener presents this key instead of the attested one.
+    order_key: Option<BoxKey>,
+    /// The order listener signs with this key while presenting the attested certificate.
+    order_signer: Option<Vec<u8>>,
+    /// PCR0s on the allow-list (default: the attested one).
+    allow_pcrs: Option<Vec<[u8; PCR]>>,
+    /// Keys host attests this SPKI instead of the one it serves.
+    attest_spki: Option<Vec<u8>>,
+    /// Keys host echoes a different nonce.
+    wrong_nonce: bool,
+    /// PB presents no client certificate.
+    no_client_cert: bool,
+    /// Classic key exchange only on the order listener.
+    classic_order: bool,
+    order_handler: Handler,
+    /// Changes the attestation response after it is built (tampering).
+    tamper: Option<fn(&mut pb_formats::attestation::AttestationResponse)>,
+    /// The order listener answers only after this long.
+    order_delay: Option<Duration>,
+    /// Pins already in the store before the first order.
+    pre_pins: Vec<BoxPin>,
+    /// Dial a closed port instead of the order listener / the keys host.
+    orders_down: bool,
+    keys_down: bool,
+    /// Serves `/v1/keys/...` on the keys host.
+    keys_route: Option<Handler>,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts {
+            order_key: None,
+            order_signer: None,
+            allow_pcrs: None,
+            attest_spki: None,
+            wrong_nonce: false,
+            no_client_cert: false,
+            classic_order: false,
+            tamper: None,
+            order_delay: None,
+            pre_pins: Vec::new(),
+            orders_down: false,
+            keys_down: false,
+            keys_route: None,
+            order_handler: Arc::new(|_, _, _| {
+                (
+                    200,
+                    order_response(OrderOutcome::Sent {
+                        exchange_order_id: "ex-1".into(),
+                    }),
+                )
+            }),
+        }
+    }
+}
+
+async fn world(o: Opts) -> World {
+    let provider = pq_only_provider();
+    let (root_pem, root_key, root_der) = standin_root();
+    let pcrs = release_pcrs(7);
+    let attester = Arc::new(StandinAttester::new(&root_pem, &root_key, pcrs).unwrap());
+    let bk = box_key();
+    let record_pk = test_record_key().public_key().as_ref().to_vec();
+    let bao = bao();
+
+    // Keys host: serves the attested certificate and /.well-known/attestation.
+    let attest_spki = o.attest_spki.clone().unwrap_or(bk.spki_der.clone());
+    let wrong_nonce = o.wrong_nonce;
+    let tamper = o.tamper;
+    let keys_route = o.keys_route.clone();
+    let a2 = attester.clone();
+    let keys_handler: Handler = Arc::new(move |_m, pq, _b| {
+        if pq.starts_with("/v1/keys/") {
+            return match &keys_route {
+                Some(h) => h("GET", pq, &[]),
+                None => (404, api_error(ApiErrorCode::NotFound)),
+            };
+        }
+        let nonce = pq.split("nonce=").nth(1).unwrap_or("").to_string();
+        let nonce = if wrong_nonce {
+            pb_formats::B64u::encode(&[1u8; 32]).0
+        } else {
+            nonce
+        };
+        let mut r = attestation_response(a2.as_ref(), &nonce, &attest_spki, &record_pk).unwrap();
+        if let Some(t) = tamper {
+            t(&mut r);
+        }
+        (200, canonical_bytes(&r).unwrap())
+    });
+    let (keys_addr, _) = spawn(
+        server_config(
+            provider.clone(),
+            certified(&provider, &bk.cert, &bk.key_der),
+            None,
+        ),
+        keys_handler,
+    )
+    .await;
+
+    // Order listener: mutual TLS with the OpenBao CA.
+    let order_provider = if o.classic_order {
+        let base = aws_lc_rs::default_provider();
+        Arc::new(CryptoProvider {
+            kx_groups: vec![aws_lc_rs::kx_group::X25519],
+            ..base
+        })
+    } else {
+        provider.clone()
+    };
+    let (ocert, okey) = match (&o.order_key, &o.order_signer) {
+        (Some(k), _) => (k.cert.clone(), k.key_der.clone()),
+        (None, Some(signer)) => (bk.cert.clone(), signer.clone()),
+        (None, None) => (bk.cert.clone(), bk.key_der.clone()),
+    };
+    let (orders_addr, order_hits) = spawn_with_delay(
+        server_config(
+            order_provider.clone(),
+            certified(&order_provider, &ocert, &okey),
+            Some(&bao.ca_der),
+        ),
+        o.order_handler,
+        o.order_delay,
+    )
+    .await;
+
+    let dir = temp_dir();
+    let allow_path = dir.0.join("pcr0-allow.json");
+    write_allow(&allow_path, &o.allow_pcrs.unwrap_or(vec![pcrs[0]]), 0);
+
+    let slot = CertSlot::new();
+    if !o.no_client_cert {
+        slot.install_unattested(TlsIdentity {
+            cert_chain: vec![bao.client.0.clone()],
+            key: pkcs8(&bao.client.1),
+        })
+        .unwrap();
+    }
+    let pins = Arc::new(PinStore::new());
+    for p in o.pre_pins {
+        pins.insert(p).unwrap();
+    }
+    let closed = closed_port().await;
+    let orders_addr = if o.orders_down {
+        closed.clone()
+    } else {
+        orders_addr
+    };
+    let keys_addr = if o.keys_down { closed } else { keys_addr };
+    let client = BoxClient {
+        pins,
+        allow: Arc::new(AllowFile::open(&allow_path).unwrap()),
+        anchor: TrustAnchor::Standin(root_der),
+        client_cert: slot,
+        orders: Endpoint {
+            addr: orders_addr,
+            name: BOX_NAME.into(),
+        },
+        keys: Endpoint {
+            addr: keys_addr,
+            name: KEYS_NAME.into(),
+        },
+        timeouts: Timeouts {
+            connect: Duration::from_secs(2),
+            tls: Duration::from_secs(2),
+            exchange: Duration::from_secs(3),
+        },
+    };
+    World {
+        client,
+        order_hits,
+        allow_path,
+        _dir: dir,
+    }
+}
+
+fn hits(w: &World) -> u32 {
+    *w.order_hits.lock().unwrap()
+}
+
+fn not_sent(a: &GatewayAnswer) -> bool {
+    matches!(
+        a,
+        GatewayAnswer::Retry {
+            sent: false,
+            code: None,
+            ..
+        }
+    )
+}
+
+// SPEC "Connections" (PB → box mutual TLS 1.3, X25519MLKEM768) + FORMATS §9, §10, §27.3: pinned from a verified
+// attestation, the order goes through and the box's decision comes back.
+#[tokio::test]
+async fn sent_order_round_trip() {
+    let w = world(Opts::default()).await;
+    let a = handle_order(&w.client, vector_bytes()).await;
+    match a {
+        GatewayAnswer::Decided { response, .. } => {
+            assert_eq!(
+                response.outcome,
+                OrderOutcome::Sent {
+                    exchange_order_id: "ex-1".into()
+                }
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(hits(&w), 1);
+}
+
+// FORMATS §9: a refusal is a decided outcome (HTTP 200) and is passed through unchanged.
+#[tokio::test]
+async fn refusal_passes_through() {
+    let w = world(Opts {
+        order_handler: Arc::new(|_, _, _| {
+            (
+                200,
+                order_response(OrderOutcome::Refused {
+                    refusal: RefusalReason::RuleBookStale,
+                }),
+            )
+        }),
+        ..Opts::default()
+    })
+    .await;
+    match handle_order(&w.client, vector_bytes()).await {
+        GatewayAnswer::Decided { response, .. } => {
+            assert_eq!(
+                response.outcome,
+                OrderOutcome::Refused {
+                    refusal: RefusalReason::RuleBookStale
+                }
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+// FORMATS §23.4: 503 OutcomeUnknown → retry the same bytes; the order may be live.
+#[tokio::test]
+async fn outcome_unknown_is_retry_and_maybe_live() {
+    let w = world(Opts {
+        order_handler: Arc::new(|_, _, _| (503, api_error(ApiErrorCode::OutcomeUnknown))),
+        ..Opts::default()
+    })
+    .await;
+    let a = handle_order(&w.client, vector_bytes()).await;
+    assert!(
+        matches!(
+            a,
+            GatewayAnswer::Retry {
+                sent: true,
+                code: Some(ApiErrorCode::OutcomeUnknown),
+                ..
+            }
+        ),
+        "{a:?}"
+    );
+}
+
+// FORMATS §9, §23.2: 503 Starting / LedgerUnavailable → retry; nothing was decided.
+#[tokio::test]
+async fn starting_is_retry_not_live() {
+    let w = world(Opts {
+        order_handler: Arc::new(|_, _, _| (503, api_error(ApiErrorCode::Starting))),
+        ..Opts::default()
+    })
+    .await;
+    let a = handle_order(&w.client, vector_bytes()).await;
+    assert!(
+        matches!(
+            a,
+            GatewayAnswer::Retry {
+                sent: false,
+                code: Some(ApiErrorCode::Starting),
+                ..
+            }
+        ),
+        "{a:?}"
+    );
+}
+
+// FORMATS §40.1: 409 RequestIdConflict → conflict (final; PB alarms).
+#[tokio::test]
+async fn request_id_conflict() {
+    let w = world(Opts {
+        order_handler: Arc::new(|_, _, _| (409, api_error(ApiErrorCode::RequestIdConflict))),
+        ..Opts::default()
+    })
+    .await;
+    assert!(matches!(
+        handle_order(&w.client, vector_bytes()).await,
+        GatewayAnswer::Conflict { .. }
+    ));
+}
+
+// FORMATS §9: 400 → malformed (final, not sent).
+#[tokio::test]
+async fn box_malformed() {
+    let w = world(Opts {
+        order_handler: Arc::new(|_, _, _| (400, api_error(ApiErrorCode::Malformed))),
+        ..Opts::default()
+    })
+    .await;
+    assert!(matches!(
+        handle_order(&w.client, vector_bytes()).await,
+        GatewayAnswer::Malformed { .. }
+    ));
+}
+
+// FORMATS §23.4: an answer outside the contract may hide a live order → retry the same bytes, sent = true.
+#[tokio::test]
+async fn unexpected_answer_is_maybe_live() {
+    for (s, b) in [
+        (500u16, b"{}".to_vec()),
+        (200, b"{\"v\":1}".to_vec()),
+        (409, api_error(ApiErrorCode::Malformed)),
+    ] {
+        let w = world(Opts {
+            order_handler: Arc::new(move |_, _, _| (s, b.clone())),
+            ..Opts::default()
+        })
+        .await;
+        let a = handle_order(&w.client, vector_bytes()).await;
+        assert!(
+            matches!(
+                a,
+                GatewayAnswer::Retry {
+                    sent: true,
+                    code: None,
+                    ..
+                }
+            ),
+            "{s}: {a:?}"
+        );
+    }
+}
+
+// FORMATS §9: a 200 whose request_id is not ours is not an answer to this order.
+#[tokio::test]
+async fn answer_for_another_request_is_refused() {
+    let w = world(Opts {
+        order_handler: Arc::new(|_, _, _| {
+            let mut r: OrderResponse =
+                serde_json::from_slice(&order_response(OrderOutcome::Sent {
+                    exchange_order_id: "e".into(),
+                }))
+                .unwrap();
+            r.request_id = "019afc3e-0000-7000-8000-000000000002".into();
+            (200, canonical_bytes(&r).unwrap())
+        }),
+        ..Opts::default()
+    })
+    .await;
+    assert!(matches!(
+        handle_order(&w.client, vector_bytes()).await,
+        GatewayAnswer::Retry { sent: true, .. }
+    ));
+}
+
+// FORMATS §33.1: the attested certificate presented with a different private key is refused (possession, not
+// comparison). Nothing reaches the order handler.
+#[tokio::test]
+async fn attested_cert_with_other_private_key_is_refused() {
+    let other = box_key();
+    let w = world(Opts {
+        order_signer: Some(other.key_der),
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §27.3: an order listener with a key no attestation vouches for is refused, even after re-attesting.
+#[tokio::test]
+async fn unpinned_box_key_is_refused() {
+    let w = world(Opts {
+        order_key: Some(box_key()),
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §10, §31: a PCR0 the release log has not activated is never pinned.
+#[tokio::test]
+async fn pcr0_not_activated_is_refused() {
+    let w = world(Opts {
+        allow_pcrs: Some(vec![[0x55; PCR]]),
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §33.2: an off switch (PCR0 leaves the allow-list) cuts the box off on the next connection.
+#[tokio::test]
+async fn off_switch_takes_effect_on_next_order() {
+    let w = world(Opts::default()).await;
+    assert!(matches!(
+        handle_order(&w.client, vector_bytes()).await,
+        GatewayAnswer::Decided { .. }
+    ));
+    write_allow(&w.allow_path, &[[0x55; PCR]], 1);
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 1);
+}
+
+// FORMATS §10: user_data[0..32] must be the SPKI of the certificate on the same connection.
+#[tokio::test]
+async fn attestation_for_another_tls_key_is_refused() {
+    let w = world(Opts {
+        attest_spki: Some(box_key().spki_der),
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §10: the nonce must be ours (response and signed document).
+#[tokio::test]
+async fn wrong_nonce_is_refused() {
+    let w = world(Opts {
+        wrong_nonce: true,
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// SPEC "Connections" (mutual TLS): without PB's OpenBao client certificate the box's listener refuses.
+#[tokio::test]
+async fn no_client_certificate_is_refused() {
+    let w = world(Opts {
+        no_client_cert: true,
+        ..Opts::default()
+    })
+    .await;
+    let a = handle_order(&w.client, vector_bytes()).await;
+    assert!(matches!(a, GatewayAnswer::Retry { .. }), "{a:?}");
+    assert_eq!(hits(&w), 0);
+}
+
+// SPEC "Connections": links where both ends are ours refuse classic key exchange.
+#[tokio::test]
+async fn classic_key_exchange_is_refused() {
+    let w = world(Opts {
+        classic_order: true,
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §40.1: PB's bytes are checked before anything is sent; a non-canonical body never leaves.
+#[tokio::test]
+async fn non_canonical_body_is_rejected_locally() {
+    let w = world(Opts::default()).await;
+    let pretty = serde_json::to_vec_pretty(
+        &serde_json::from_slice::<serde_json::Value>(&vector_bytes()).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        handle_order(&w.client, Bytes::from(pretty)).await,
+        GatewayAnswer::Rejected { .. }
+    ));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §40.1: the box receives exactly PB's bytes, on every retry.
+#[tokio::test]
+async fn forwards_exact_bytes() {
+    let seen: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+    let s2 = seen.clone();
+    let w = world(Opts {
+        order_handler: Arc::new(move |m, p, b| {
+            assert_eq!((m, p), ("POST", "/v1/orders"));
+            s2.lock().unwrap().push(b.to_vec());
+            (503, api_error(ApiErrorCode::OutcomeUnknown))
+        }),
+        ..Opts::default()
+    })
+    .await;
+    handle_order(&w.client, vector_bytes()).await;
+    handle_order(&w.client, vector_bytes()).await;
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(seen.iter().all(|b| b.as_slice() == vector_bytes().as_ref()));
+}
+
+/// An address nothing listens on.
+async fn closed_port() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap().to_string();
+    drop(l);
+    a
+}
+
+const ATTESTED_PCR0: u8 = 7;
+
+fn pin_for(spki: &[u8], pcr: u8) -> BoxPin {
+    BoxPin {
+        spki_sha256: Hash32::of(spki),
+        pcr0: hex::encode([pcr; PCR]),
+        record_key_id: Hash32::of(b"rk"),
+        record_public_key: pb_formats::B64u::encode(b"pk"),
+        attestation_sha256: Hash32::of(b"doc"),
+    }
+}
+
+// FORMATS §10, §25: a document whose COSE signature was tampered with is never pinned.
+#[tokio::test]
+async fn tampered_attestation_signature_is_refused() {
+    let w = world(Opts {
+        tamper: Some(|r| {
+            let mut d = r.document.decode().unwrap();
+            let n = d.len();
+            d[n - 1] ^= 1;
+            r.document = pb_formats::B64u::encode(&d);
+        }),
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §10: record_key_id must be SHA-256(record_public_key) = user_data[32..64].
+#[tokio::test]
+async fn record_key_mismatch_is_refused() {
+    let w = world(Opts {
+        tamper: Some(|r| r.record_public_key = pb_formats::B64u::encode(&[8u8; 1952])),
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §10, §13.8: `local_standin` must match the root the document chained to.
+#[tokio::test]
+async fn standin_flag_mismatch_is_refused() {
+    let w = world(Opts {
+        tamper: Some(|r| r.local_standin = false),
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §10: a stand-in document is refused by a verifier anchored on the AWS root.
+#[tokio::test]
+async fn standin_document_under_aws_anchor_is_refused() {
+    let mut w = world(Opts::default()).await;
+    w.client.anchor = TrustAnchor::Aws;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// SPEC "Testing" (unreachable dependency → refuse): no order listener → not sent.
+#[tokio::test]
+async fn unreachable_order_listener_is_not_sent() {
+    let w = world(Opts {
+        orders_down: true,
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+}
+
+// SPEC "Testing" (unreachable dependency → refuse): no keys host → cannot pin → not sent.
+#[tokio::test]
+async fn unreachable_keys_host_is_not_sent() {
+    let w = world(Opts {
+        keys_down: true,
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §23.4: the box got the order and never answered → may be live (sent = true), retry the same bytes.
+#[tokio::test]
+async fn box_that_hangs_after_receiving_is_maybe_live() {
+    let w = world(Opts {
+        order_delay: Some(Duration::from_secs(30)),
+        ..Opts::default()
+    })
+    .await;
+    let a = handle_order(&w.client, vector_bytes()).await;
+    assert!(
+        matches!(
+            a,
+            GatewayAnswer::Retry {
+                sent: true,
+                code: None,
+                ..
+            }
+        ),
+        "{a:?}"
+    );
+    assert_eq!(hits(&w), 1);
+}
+
+// FORMATS §33.2: a new box version (new key, new activated PCR0) is pinned after one re-attestation, and the
+// order is sent exactly once.
+#[tokio::test]
+async fn new_box_version_is_repinned_once() {
+    let w = world(Opts {
+        allow_pcrs: Some(vec![[ATTESTED_PCR0; PCR], [0x42; PCR]]),
+        pre_pins: vec![pin_for(b"old box version", 0x42)],
+        ..Opts::default()
+    })
+    .await;
+    let a = handle_order(&w.client, vector_bytes()).await;
+    assert!(matches!(a, GatewayAnswer::Decided { .. }), "{a:?}");
+    assert_eq!(hits(&w), 1);
+}
+
+// FORMATS §33.2: a second TLS key for an already-pinned PCR0 is refused; the order never leaves.
+#[tokio::test]
+async fn second_key_for_pinned_pcr0_is_refused_end_to_end() {
+    let w = world(Opts {
+        pre_pins: vec![pin_for(b"the first key", ATTESTED_PCR0)],
+        ..Opts::default()
+    })
+    .await;
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §31.3: a bad allow-list file is refused and the previous list stays in force.
+#[tokio::test]
+async fn corrupt_allow_list_keeps_previous() {
+    let w = world(Opts::default()).await;
+    std::fs::write(&w.allow_path, b"{not json").unwrap();
+    let f = std::fs::File::options()
+        .write(true)
+        .open(&w.allow_path)
+        .unwrap();
+    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(2_000_000))
+        .unwrap();
+    assert!(w.client.allow.refresh().is_err());
+    assert!(matches!(
+        handle_order(&w.client, vector_bytes()).await,
+        GatewayAnswer::Decided { .. }
+    ));
+}
+
+// FORMATS §31: the sidecar does not start without a readable list.
+#[test]
+fn missing_allow_list_refuses_to_open() {
+    assert!(AllowFile::open(std::path::Path::new("/nonexistent/pcr0-allow.json")).is_err());
+}
+
+// The PB ↔ sidecar envelope. These exact strings are also asserted in PB's
+// backend/src/services/boxOrder.client.spec.ts ("gateway envelope"); change both together.
+#[test]
+fn gateway_envelope_is_stable() {
+    let decided = GatewayAnswer::Decided {
+        v: 1,
+        response: serde_json::from_slice(&order_response(OrderOutcome::Sent {
+            exchange_order_id: "ex-1".into(),
+        }))
+        .unwrap(),
+    };
+    let cases = [
+        (
+            decided,
+            r#"{"result":"decided","v":1,"response":{"v":1,"request_id":"019afc3e-0000-7000-8000-000000000001","outcome":{"outcome":"sent","exchange_order_id":"ex-1"},"record_hash":"70ce871f8a3d3fb449bc3c3ace6547cef02dfc74ffe48d912532a724bfdbe5b9"}}"#,
+        ),
+        (
+            GatewayAnswer::Retry {
+                v: 1,
+                code: Some(ApiErrorCode::OutcomeUnknown),
+                sent: true,
+                detail: "d".into(),
+            },
+            r#"{"result":"retry","v":1,"code":"outcome_unknown","sent":true,"detail":"d"}"#,
+        ),
+        (
+            GatewayAnswer::Retry {
+                v: 1,
+                code: None,
+                sent: false,
+                detail: "d".into(),
+            },
+            r#"{"result":"retry","v":1,"code":null,"sent":false,"detail":"d"}"#,
+        ),
+        (
+            GatewayAnswer::Malformed {
+                v: 1,
+                detail: "d".into(),
+            },
+            r#"{"result":"malformed","v":1,"detail":"d"}"#,
+        ),
+        (
+            GatewayAnswer::Conflict {
+                v: 1,
+                detail: "d".into(),
+            },
+            r#"{"result":"conflict","v":1,"detail":"d"}"#,
+        ),
+        (
+            GatewayAnswer::Rejected {
+                v: 1,
+                detail: "d".into(),
+            },
+            r#"{"result":"rejected","v":1,"detail":"d"}"#,
+        ),
+    ];
+    for (a, want) in cases {
+        assert_eq!(serde_json::to_string(&a).unwrap(), want);
+    }
+}
+
+// ---- PB-issued challenges (contracts-v0.40, FORMATS §71.43–71.48) ----
+
+use pb_box_client::challenge::{self as ch, ChallengeAnswer, ChallengeRoute};
+use pb_formats::api::{
+    RegistrationChallenge, RegistrationChallengeRequest, RegistrationChallengeStatus,
+    RegistrationChallengeStatusQuery,
+};
+
+fn reg_req() -> Bytes {
+    Bytes::from(
+        canonical_bytes(&RegistrationChallengeRequest {
+            v: 1,
+            keys_host: "keys.capcore.dev".into(),
+            pb_user: "pb-user-1".into(),
+        })
+        .unwrap(),
+    )
+}
+
+fn status_req() -> Bytes {
+    Bytes::from(
+        canonical_bytes(&RegistrationChallengeStatusQuery {
+            v: 1,
+            challenge: pb_formats::B64u::encode(&[1u8; 32]),
+            completion: pb_formats::B64u::encode(&[2u8; 32]),
+        })
+        .unwrap(),
+    )
+}
+
+fn challenge_answer(len: usize) -> Vec<u8> {
+    canonical_bytes(&RegistrationChallenge {
+        v: 1,
+        challenge: pb_formats::B64u::encode(&vec![5u8; len]),
+        expires_at: 1_800_000_000_000,
+    })
+    .unwrap()
+}
+
+/// A box that serves the challenge routes on its PB listener and records what it received.
+type Seen = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
+fn challenge_box(seen: Seen) -> Handler {
+    Arc::new(move |_m, p, b| {
+        seen.lock().unwrap().push((p.to_string(), b.to_vec()));
+        match p {
+            "/v1/registration/challenge" | "/v1/link/challenge" | "/v1/recovery/challenge" => {
+                (200, challenge_answer(32))
+            }
+            "/v1/registration/challenge/status" => (
+                200,
+                canonical_bytes(&RegistrationChallengeStatus {
+                    v: 1,
+                    consumed_by: Some(Hash32::of(b"identity")),
+                    credential_id: Some(pb_formats::B64u::encode(b"cred")),
+                    cose_public_key: Some(pb_formats::B64u::encode(b"cose")),
+                })
+                .unwrap(),
+            ),
+            _ => (404, api_error(ApiErrorCode::NotFound)),
+        }
+    })
+}
+
+// FORMATS §71.43, §71.45, §71.47: each challenge route reaches the same path on the PB listener with PB's exact
+// bytes, and the box's typed answer comes back.
+#[tokio::test]
+async fn challenge_routes_round_trip() {
+    let seen: Seen = Arc::default();
+    let w = world(Opts {
+        order_handler: challenge_box(seen.clone()),
+        ..Opts::default()
+    })
+    .await;
+    let lim = ch::new_limiter();
+    for (route, body) in [
+        (ChallengeRoute::Registration, reg_req()),
+        (ChallengeRoute::Link, reg_req()),
+        (ChallengeRoute::Status, status_req()),
+    ] {
+        let a = ch::handle(&w.client, &lim, route, body.clone()).await;
+        assert!(matches!(a, ChallengeAnswer::Ok { .. }), "{route:?}: {a:?}");
+        let (p, b) = seen.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(
+            (p.as_str(), b.as_slice()),
+            (route.box_path(), body.as_ref())
+        );
+    }
+    let ChallengeAnswer::Ok { response, .. } =
+        ch::handle(&w.client, &lim, ChallengeRoute::Status, status_req()).await
+    else {
+        panic!()
+    };
+    assert_eq!(
+        response["consumed_by"],
+        serde_json::json!(Hash32::of(b"identity").0)
+    );
+}
+
+// FORMATS §1, §71.48: non-canonical bodies, a missing completion or a short one never leave the sidecar.
+#[tokio::test]
+async fn bad_challenge_bodies_are_rejected_locally() {
+    let w = world(Opts::default()).await;
+    let lim = ch::new_limiter();
+    let pretty = Bytes::from(
+        serde_json::to_vec_pretty(
+            &serde_json::from_slice::<serde_json::Value>(&reg_req()).unwrap(),
+        )
+        .unwrap(),
+    );
+    let no_completion = Bytes::from(format!(
+        r#"{{"challenge":"{}","v":1}}"#,
+        pb_formats::B64u::encode(&[1u8; 32]).0
+    ));
+    let short = Bytes::from(
+        canonical_bytes(&RegistrationChallengeStatusQuery {
+            v: 1,
+            challenge: pb_formats::B64u::encode(&[1u8; 32]),
+            completion: pb_formats::B64u::encode(&[2u8; 8]),
+        })
+        .unwrap(),
+    );
+    for (r, b) in [
+        (ChallengeRoute::Registration, pretty),
+        (ChallengeRoute::Status, no_completion),
+        (ChallengeRoute::Status, short),
+        (
+            ChallengeRoute::Link,
+            Bytes::from_static(br#"{"keys_host":"","v":1}"#),
+        ),
+    ] {
+        assert!(matches!(
+            ch::handle(&w.client, &lim, r, b).await,
+            ChallengeAnswer::Rejected { .. }
+        ));
+    }
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §12: a box ApiError is passed through; an answer outside the contract is unavailable, not trusted.
+#[tokio::test]
+async fn challenge_box_errors_and_bad_answers() {
+    for (s, b, want_err) in [
+        (503u16, api_error(ApiErrorCode::Starting), true),
+        (200, challenge_answer(16), false),
+        (200, b"{\"v\":1}".to_vec(), false),
+        (500, b"{}".to_vec(), false),
+    ] {
+        let w = world(Opts {
+            order_handler: Arc::new(move |_, _, _| (s, b.clone())),
+            ..Opts::default()
+        })
+        .await;
+        let a = ch::handle(
+            &w.client,
+            &ch::new_limiter(),
+            ChallengeRoute::Registration,
+            reg_req(),
+        )
+        .await;
+        if want_err {
+            assert!(
+                matches!(a, ChallengeAnswer::BoxError { status: 503, .. }),
+                "{a:?}"
+            );
+        } else {
+            assert!(
+                matches!(a, ChallengeAnswer::Unavailable { .. }),
+                "{s}: {a:?}"
+            );
+        }
+    }
+}
+
+// FORMATS §71.43 (PB rate-limits per user; the sidecar caps globally): with every permit taken, nothing is sent.
+#[tokio::test]
+async fn challenge_cap_refuses_without_sending() {
+    let w = world(Opts::default()).await;
+    let lim = ch::new_limiter();
+    let _all = lim
+        .try_acquire_many(ch::MAX_CONCURRENT_CHALLENGES as u32)
+        .unwrap();
+    let a = ch::handle(&w.client, &lim, ChallengeRoute::Registration, reg_req()).await;
+    assert!(matches!(a, ChallengeAnswer::Unavailable { .. }));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §27.3: challenge calls use the same pinned link as orders; an unattested key gets nothing.
+#[tokio::test]
+async fn challenge_to_unpinned_box_is_refused() {
+    let w = world(Opts {
+        order_key: Some(box_key()),
+        ..Opts::default()
+    })
+    .await;
+    let a = ch::handle(
+        &w.client,
+        &ch::new_limiter(),
+        ChallengeRoute::Registration,
+        reg_req(),
+    )
+    .await;
+    assert!(matches!(a, ChallengeAnswer::Unavailable { .. }));
+    assert_eq!(hits(&w), 0);
+}
+
+// ---- Key records from the attested box (FORMATS §27.3; §71.51 link check) ----
+
+use pb_box_client::keys::{self as kr, KeyAnswer};
+use pb_formats::keys::{KeyRecord, KeyStatus};
+
+const KREF: &str = "da824329568320eb7302c062a808a05696cb80ddc5698150c339f74786963e06";
+
+fn key_record(key_ref: &str, status: KeyStatus) -> Vec<u8> {
+    canonical_bytes(&KeyRecord {
+        canary_role: None,
+        v: 1,
+        key_ref: Hash32(key_ref.into()),
+        kms_key_arn: "arn:aws:kms:eu-central-1:000000000000:key/test".into(),
+        seq: 3,
+        prev_hash: Some(Hash32::of(b"prev")),
+        owner: Hash32::of(b"owner"),
+        exchange: pb_formats::Exchange::Bybit,
+        exchange_key_id: Some("ex-key-1".into()),
+        key_spec: pb_formats::KeySpec::HmacSha256,
+        intake: pb_formats::statement::KeyIntake::Pasted,
+        tenant: Some(Hash32::of(b"tenant")),
+        status,
+        verification: None,
+        cause: Hash32::of(b"cause"),
+        at: 1,
+        passphrase: None,
+        public_key: None,
+    })
+    .unwrap()
+}
+
+fn serving(status: u16, body: Vec<u8>) -> Option<Handler> {
+    Some(Arc::new(move |_m, _p, _b| (status, body.clone())))
+}
+
+// §71.51: the newest record comes back as PB's view; nothing beyond it (no KMS ARN, no passphrase).
+#[tokio::test]
+async fn key_record_round_trip() {
+    let w = world(Opts {
+        keys_route: serving(
+            200,
+            key_record(
+                KREF,
+                KeyStatus::Refused {
+                    reason: "not trade-only".into(),
+                },
+            ),
+        ),
+        ..Opts::default()
+    })
+    .await;
+    let a = kr::handle(&w.client, KREF).await;
+    let KeyAnswer::Ok { record, .. } = &a else {
+        panic!("{a:?}")
+    };
+    assert_eq!(
+        (record.status, record.refused_reason.as_deref(), record.seq),
+        ("refused", Some("not trade-only"), 3)
+    );
+    assert_eq!(record.owner, Hash32::of(b"owner"));
+    let json = serde_json::to_string(&a).unwrap();
+    assert!(
+        !json.contains("arn:aws") && !json.contains("passphrase"),
+        "{json}"
+    );
+}
+
+// §71.51: an unknown key is not-found, not an error.
+#[tokio::test]
+async fn unknown_key_is_not_found() {
+    let w = world(Opts::default()).await;
+    assert!(matches!(
+        kr::handle(&w.client, KREF).await,
+        KeyAnswer::NotFound { .. }
+    ));
+}
+
+// A record for another key, or one outside the contract, is never trusted.
+#[tokio::test]
+async fn wrong_or_malformed_key_record_is_unavailable() {
+    let other = "aa".repeat(32);
+    // Redteam: unknown or extra fields are refused (KeyRecord is deny_unknown_fields).
+    let mut extra: serde_json::Value =
+        serde_json::from_slice(&key_record(KREF, KeyStatus::Active)).unwrap();
+    extra["admin"] = serde_json::json!(true);
+    let extra = serde_json::to_vec(&extra).unwrap();
+    for body in [
+        key_record(&other, KeyStatus::Active),
+        b"{\"v\":1}".to_vec(),
+        extra,
+    ] {
+        let w = world(Opts {
+            keys_route: serving(200, body),
+            ..Opts::default()
+        })
+        .await;
+        assert!(matches!(
+            kr::handle(&w.client, KREF).await,
+            KeyAnswer::Unavailable { .. }
+        ));
+    }
+}
+
+// A malformed key_ref never leaves the sidecar.
+#[tokio::test]
+async fn bad_key_ref_is_rejected() {
+    let w = world(Opts::default()).await;
+    for k in ["DA82", "../orders", &"A".repeat(64)] {
+        assert!(
+            matches!(kr::handle(&w.client, k).await, KeyAnswer::Rejected { .. }),
+            "{k}"
+        );
+    }
+    assert_eq!(kr::key_ref_of("/v1/keys/a/b"), None);
+}
+
+// FORMATS §27.3, §33.2: the record must come from the attested box; once its PCR0 is switched off, nothing is read.
+#[tokio::test]
+async fn key_record_needs_a_live_pin() {
+    let w = world(Opts {
+        keys_route: serving(200, key_record(KREF, KeyStatus::Active)),
+        ..Opts::default()
+    })
+    .await;
+    assert!(matches!(
+        kr::handle(&w.client, KREF).await,
+        KeyAnswer::Ok { .. }
+    ));
+    write_allow(&w.allow_path, &[[0x55; PCR]], 1);
+    assert!(matches!(
+        kr::handle(&w.client, KREF).await,
+        KeyAnswer::Unavailable { .. }
+    ));
+}
+
+// ---- Recovery challenges (contracts-v0.42, FORMATS §71.52–71.53) ----
+
+use pb_formats::api::RecoveryChallengeRequest;
+
+fn recovery_req(identity: &str) -> Bytes {
+    Bytes::from(
+        canonical_bytes(&RecoveryChallengeRequest {
+            v: 1,
+            keys_host: "keys.capcore.dev".into(),
+            identity: Hash32(identity.into()),
+        })
+        .unwrap(),
+    )
+}
+
+// §71.52–71.53: the recovery challenge reaches the PB listener with PB's exact bytes (identity included).
+#[tokio::test]
+async fn recovery_challenge_round_trip() {
+    let seen: Seen = Arc::default();
+    let w = world(Opts {
+        order_handler: challenge_box(seen.clone()),
+        ..Opts::default()
+    })
+    .await;
+    let body = recovery_req(&"e".repeat(64));
+    let a = ch::handle(
+        &w.client,
+        &ch::new_limiter(),
+        ChallengeRoute::Recovery,
+        body.clone(),
+    )
+    .await;
+    assert!(matches!(a, ChallengeAnswer::Ok { .. }), "{a:?}");
+    let (p, b) = seen.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        (p.as_str(), b.as_slice()),
+        ("/v1/recovery/challenge", body.as_ref())
+    );
+}
+
+// §71.53: one recovery in flight per identity: the box's 409 RecoveryInFlight is passed through as a box error.
+#[tokio::test]
+async fn recovery_in_flight_is_a_box_error() {
+    let w = world(Opts {
+        order_handler: Arc::new(|_, _, _| (409, api_error(ApiErrorCode::RecoveryInFlight))),
+        ..Opts::default()
+    })
+    .await;
+    let a = ch::handle(
+        &w.client,
+        &ch::new_limiter(),
+        ChallengeRoute::Recovery,
+        recovery_req(&"e".repeat(64)),
+    )
+    .await;
+    assert!(
+        matches!(&a, ChallengeAnswer::BoxError { status: 409, error, .. } if error.code == ApiErrorCode::RecoveryInFlight),
+        "{a:?}"
+    );
+}
+
+// §71.53: a recovery request without a well-formed identity (or a registration body on the recovery route) never
+// leaves the sidecar.
+#[tokio::test]
+async fn bad_recovery_bodies_are_rejected_locally() {
+    let w = world(Opts::default()).await;
+    let lim = ch::new_limiter();
+    let upper = Bytes::from(
+        String::from_utf8(recovery_req(&"e".repeat(64)).to_vec())
+            .unwrap()
+            .replace(&"e".repeat(64), &"E".repeat(64)),
+    );
+    for b in [upper, reg_req()] {
+        assert!(matches!(
+            ch::handle(&w.client, &lim, ChallengeRoute::Recovery, b).await,
+            ChallengeAnswer::Rejected { .. }
+        ));
+    }
+    assert_eq!(hits(&w), 0);
+}
+
+// ---- The enforced rule-book version, box-signed (FORMATS §71.62) ----
+
+use ::aws_lc_rs::signature::{KeyPair as _, PqdsaKeyPair, ML_DSA_65_SIGNING};
+use pb_box_client::enforced::{self as en, EnforcedAnswer};
+use pb_formats::record::{BoxRecord, RecordBody};
+
+/// The fake box's ML-DSA-65 record key (fixed seed; its public key is bound into every test attestation).
+fn test_record_key() -> PqdsaKeyPair {
+    PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &[7u8; 32]).unwrap()
+}
+
+const TENANT: &str = "f7d7cb21efa5de782d04163df2e574050adec2e331712280143cb06f08239933";
+
+fn enforcing(tenant: &str, kp: &PqdsaKeyPair) -> BoxRecord {
+    let pk = kp.public_key().as_ref().to_vec();
+    let mut r = BoxRecord {
+        v: 1,
+        at: 1_800_000_000_000,
+        box_pcr0: hex::encode([ATTESTED_PCR0; PCR]),
+        boot_id: pb_formats::B64u::encode(&[3u8; 16]),
+        seq: 4,
+        record_key_id: Hash32::of(&pk),
+        tenant: Some(Hash32(tenant.into())),
+        identity: None,
+        body: RecordBody::EnforcingVersion {
+            tenant: Hash32(tenant.into()),
+            version: 14,
+            rulebook_hash: Hash32::of(b"rulebook v14"),
+            rulebook_kms_key_arn: Some("arn:aws:kms:eu-central-1:000000000000:key/rb".into()),
+        },
+        sig: pb_formats::B64u(String::new()),
+    };
+    let msg = r.signing_bytes().unwrap();
+    let mut sig = vec![0u8; 3309];
+    let n = kp.sign(&msg, &mut sig).unwrap();
+    sig.truncate(n);
+    r.sig = pb_formats::B64u::encode(&sig);
+    r
+}
+
+fn serving_record(r: BoxRecord) -> Handler {
+    let body = canonical_bytes(&r).unwrap();
+    Arc::new(move |m, p, _b| {
+        assert_eq!(
+            (m, p),
+            ("GET", format!("/v1/tenants/{TENANT}/enforced").as_str())
+        );
+        (200, body.clone())
+    })
+}
+
+// §71.62: the signed enforcing_version record is verified against the attested record key and reduced to PB's view.
+#[tokio::test]
+async fn enforced_round_trip() {
+    let w = world(Opts {
+        order_handler: serving_record(enforcing(TENANT, &test_record_key())),
+        ..Opts::default()
+    })
+    .await;
+    let a = en::handle(&w.client, TENANT).await;
+    let EnforcedAnswer::Ok { enforced, .. } = &a else {
+        panic!("{a:?}")
+    };
+    assert_eq!(
+        (enforced.version, &enforced.rulebook_hash),
+        (14, &Hash32::of(b"rulebook v14"))
+    );
+    assert!(!serde_json::to_string(&a).unwrap().contains("arn:aws"));
+}
+
+// FORMATS §10, §16: a record whose signature does not verify, or signed by a key no attestation bound, is refused.
+#[tokio::test]
+async fn enforced_bad_or_foreign_signature_is_refused() {
+    let mut tampered = enforcing(TENANT, &test_record_key());
+    if let RecordBody::EnforcingVersion { version, .. } = &mut tampered.body {
+        *version = 15;
+    }
+    let foreign = enforcing(
+        TENANT,
+        &PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &[8u8; 32]).unwrap(),
+    );
+    for r in [tampered, foreign] {
+        let w = world(Opts {
+            order_handler: serving_record(r),
+            ..Opts::default()
+        })
+        .await;
+        assert!(matches!(
+            en::handle(&w.client, TENANT).await,
+            EnforcedAnswer::Unavailable { .. }
+        ));
+    }
+}
+
+// §71.62: a validly signed record about another tenant is not an answer for this one.
+#[tokio::test]
+async fn enforced_for_another_tenant_is_refused() {
+    let other = "ab".repeat(32);
+    let body = canonical_bytes(&enforcing(&other, &test_record_key())).unwrap();
+    let w = world(Opts {
+        order_handler: Arc::new(move |_, _, _| (200, body.clone())),
+        ..Opts::default()
+    })
+    .await;
+    assert!(matches!(
+        en::handle(&w.client, TENANT).await,
+        EnforcedAnswer::Unavailable { .. }
+    ));
+}
+
+// No rule book yet → not_found; a malformed tenant never leaves the sidecar.
+#[tokio::test]
+async fn enforced_not_found_and_bad_tenant() {
+    let w = world(Opts {
+        order_handler: Arc::new(|_, _, _| (404, api_error(ApiErrorCode::NotFound))),
+        ..Opts::default()
+    })
+    .await;
+    assert!(matches!(
+        en::handle(&w.client, TENANT).await,
+        EnforcedAnswer::NotFound { .. }
+    ));
+    assert!(matches!(
+        en::handle(&w.client, "F7").await,
+        EnforcedAnswer::Rejected { .. }
+    ));
+    assert_eq!(en::tenant_of("/v1/tenants/a/b/enforced"), None);
+}
+
+// ---- pb_user (contracts-v0.49, FORMATS §71.72–71.74) ----
+
+fn reg_req_user(pb_user: &str) -> Bytes {
+    Bytes::from(
+        canonical_bytes(&RegistrationChallengeRequest {
+            v: 1,
+            keys_host: "keys.capcore.dev".into(),
+            pb_user: pb_user.into(),
+        })
+        .unwrap(),
+    )
+}
+
+// §71.72: pb_user is 1..=64 of [A-Za-z0-9_-] (never an email); anything else never leaves the sidecar.
+#[tokio::test]
+async fn bad_pb_user_is_rejected_locally() {
+    let w = world(Opts::default()).await;
+    let lim = ch::new_limiter();
+    for u in ["", "alice@example.com", &"a".repeat(65), "a b"] {
+        for r in [ChallengeRoute::Registration, ChallengeRoute::Link] {
+            assert!(
+                matches!(
+                    ch::handle(&w.client, &lim, r, reg_req_user(u)).await,
+                    ChallengeAnswer::Rejected { .. }
+                ),
+                "{u:?}"
+            );
+        }
+    }
+    assert_eq!(hits(&w), 0);
+}
+
+// §71.72: one in-flight challenge per (pb_user, kind): the box's 409 RegistrationInFlight is passed through.
+#[tokio::test]
+async fn registration_in_flight_is_a_box_error() {
+    let w = world(Opts {
+        order_handler: Arc::new(|_, _, _| (409, api_error(ApiErrorCode::RegistrationInFlight))),
+        ..Opts::default()
+    })
+    .await;
+    let a = ch::handle(
+        &w.client,
+        &ch::new_limiter(),
+        ChallengeRoute::Registration,
+        reg_req_user(&"ab".repeat(32)),
+    )
+    .await;
+    assert!(
+        matches!(&a, ChallengeAnswer::BoxError { status: 409, error, .. } if error.code == ApiErrorCode::RegistrationInFlight),
+        "{a:?}"
+    );
+}

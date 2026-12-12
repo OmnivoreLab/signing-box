@@ -1,0 +1,22 @@
+[package]
+name = "box-rulebook"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The box's rule-book and identity-record store: accept passkey-signed rule-book versions, keep the S3 chains, stop a tenant on gap / duplicate / bad signature, publish the enforced version."
+
+[features]
+# In-memory stand-ins for S3, KMS, the passkey verifier and the ledger. For tests only (this crate and spec-tests).
+testing = []
+
+[dependencies]
+pb-formats = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+zeroize = "1"
+
+[lints]
+workspace = true

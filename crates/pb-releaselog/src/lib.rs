@@ -1,0 +1,1512 @@
+//! Release-log validation (SPEC "Release flow"; FORMATS.md §3, §7, §13.1, §13.9–13.10, §18.2–18.5,
+//! §19.2, §24). The one implementation shared by the box (box-freshness), the watcher and
+//! `caphub verify`. No I/O: callers list S3 object versions and hand each key over as a
+//! `StoredEntry`.
+//!
+//! §24, nothing anyone can write stops the log:
+//! - Objects live at `entries/<k:012>.json`, k = 1, 2, 3, … dense. A reader walks k upward and
+//!   reaches the end of the log at the first key with no versions.
+//! - `seq` counts VALID entries only. An object applies only if it is ≤ 1 MiB, parses, is
+//!   canonical, has `v == 1` and entry 1's `log_id`, `seq == last valid + 1`,
+//!   `prev_hash == SHA-256(last valid stored bytes)`, threshold signatures for its kind under the
+//!   key set in force, and its kind rules hold. Anything else is a no-op + alarm; a validly signed
+//!   entry that equivocates (next seq with a wrong prev_hash, or a used seq with other content) is
+//!   a high-severity `equivocation` alarm and still a no-op: first written wins.
+//! - Entry 1 is the first object, in key order, whose stored-bytes hash is the trust root.
+//! - The oldest version of a key is the object; extra versions and delete markers only alarm.
+//! - The only way a reader does not move forward is a transient pause: an object that cannot be
+//!   fetched (or fails its checksum) and caller errors. Pauses never latch.
+//!
+//! The 14 days for a normal activation count from S3's stored time of the `release` entry, never
+//! from `created_at`.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+
+use pb_formats::canonical::{canonical_bytes, from_slice_checked};
+use pb_formats::common::{Hash32, UnixMillis, FORMAT_VERSION};
+use pb_formats::releaselog::{
+    EntryBody, KeySetMember, LogEntry, Pcr0AllowList, Pcr0Allowed, Pcrs, Role, SigAlg, SwitchScope,
+};
+use serde::Serialize;
+
+pub mod sig;
+
+pub const FOURTEEN_DAYS_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1952;
+pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
+/// Objects above this size are unparseable no-ops (§18.5).
+pub const MAX_OBJECT_BYTES: usize = 1 << 20;
+/// Alarms kept in full in the report; the total is always counted (bounds memory under a junk flood).
+pub const MAX_ALARMS_KEPT: usize = 256;
+/// Applied `break_glass` entries kept in full in [`LogReport::break_glass`] (newest last); every one is counted in
+/// [`LogReport::break_glass_total`].
+pub const MAX_BREAK_GLASS_KEPT: usize = 256;
+
+/// One release-log key as S3's version listing reports it.
+#[derive(Clone, Debug)]
+pub struct StoredEntry {
+    /// S3 key, `entries/<k:012>.json`.
+    pub key: String,
+    /// S3's stored time (LastModified) of the OLDEST version, Unix ms. Authoritative for the 14 days.
+    pub stored_at: UnixMillis,
+    /// Object versions under this key. 0 = no object (end of the log); more than 1 = alarm.
+    pub versions: u32,
+    /// Delete markers under this key: ignored, alarm (§24.4).
+    pub delete_markers: u32,
+    /// The OLDEST version's bytes exactly as fetched (with checksum mode on), or why they could
+    /// not be used: a stored checksum that does not match the bytes, or a failed read, is `Err` (a
+    /// transient pause). A MISSING or composite checksum is not an error: give the bytes and set
+    /// `full_object_checksum = false` (a deterministic no-op, §34.1).
+    pub bytes: Result<Vec<u8>, String>,
+    /// The OLDEST version's stored metadata has a full-object `x-amz-checksum-sha256` (and the
+    /// fetched bytes matched it). False (none, or a multipart composite checksum) = a deterministic
+    /// no-op + alarm, the same for every reader (§34.1). A mismatch is `bytes: Err` (a pause).
+    pub full_object_checksum: bool,
+}
+
+/// The reader cannot move forward right now. Never latches: push the same key again later.
+#[derive(Clone, Debug, thiserror::Error, PartialEq)]
+pub enum Pause {
+    #[error("cannot fetch {key}: {reason}")]
+    Unfetchable { key: String, reason: String },
+    #[error("{key} is not the next key to read ({expected})")]
+    WrongKey { key: String, expected: String },
+    #[error("{key} is listed more than once by the caller")]
+    DuplicateListing { key: String },
+}
+
+/// Why an object is a no-op.
+#[derive(Clone, Debug, thiserror::Error, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Invalid {
+    #[error("before entry 1 (its hash is not the trust root)")]
+    BeforeGenesis,
+    #[error("matches the trust root but is not a valid entry 1: {reason}")]
+    BadGenesis { reason: String },
+    #[error("not parseable as a release-log entry: {msg}")]
+    Unparseable { msg: String },
+    #[error("not in canonical form (extra fields, whitespace or key order)")]
+    NonCanonical,
+    #[error("object larger than 1 MiB")]
+    TooLarge,
+    #[error("no full-object x-amz-checksum-sha256 in the object's metadata")]
+    MissingChecksum,
+    #[error("unknown format version {v}")]
+    UnknownVersion { v: u16 },
+    #[error("log_id is not this log's")]
+    ForeignLog,
+    #[error("seq {found} is not the next valid seq {expected}")]
+    SeqNotNext { found: u64, expected: u64 },
+    #[error("prev_hash is not the hash of the last valid entry")]
+    PrevHashMismatch,
+    #[error("key set is malformed: {reason}")]
+    BadKeySet { reason: String },
+    #[error("signer {signer} is not in the key set in force")]
+    UnknownSigner { signer: String },
+    #[error("signer {signer} signed more than once")]
+    RepeatedSigner { signer: String },
+    #[error("bad signature by {signer}")]
+    BadSignature { signer: String },
+    #[error("the watcher's off-only key may sign off_switch only")]
+    WatcherKeyMisuse,
+    #[error("not enough signatures ({rule})")]
+    Threshold { rule: &'static str },
+    #[error("release_seq {release_seq} is not an earlier valid release entry")]
+    NoSuchRelease { release_seq: u64 },
+    #[error("activation of release {release_seq} without staging_passed")]
+    StagingMissing { release_seq: u64 },
+    #[error("activation only {elapsed_ms} ms after the release was stored (14 days required)")]
+    TooEarly { elapsed_ms: i64 },
+    #[error("fast-lane activation without a reason")]
+    FastLaneNoReason,
+    #[error("release has no PCRs, malformed PCRs or all-zero PCRs")]
+    BadPcrs,
+    #[error("activation pcr0 does not equal the release's pcr0")]
+    Pcr0Mismatch,
+    #[error("malformed switch scope")]
+    BadScope,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AlarmKind {
+    /// The object took no effect.
+    Ignored { reason: Invalid },
+    /// HIGH SEVERITY: a validly signed entry for an existing position with other content, or the
+    /// next seq with a wrong prev_hash, carrying valid signatures of at least 2 distinct keys
+    /// (§69.6). People investigate. Still a no-op (first written wins).
+    Equivocation { seq: u64, what: &'static str },
+    /// The same fork signed by only one key (a 1-signer kind such as `off_switch`, §69.6): a
+    /// normal alarm, grouped per signing key (only the first per signer is kept in `alarms`; the
+    /// report counts all). Still a no-op.
+    SingleSignerFork {
+        seq: u64,
+        what: &'static str,
+        signer: String,
+        /// SHA-256 of the signing public key: forks are grouped by this (§69.6 "per signing key"),
+        /// whatever member id(s) the key is listed under.
+        key_id: Hash32,
+    },
+    /// An entry signed by enough keys for its kind but refused on its content (too early, no
+    /// staging, PCR0 mismatch, …), FORMATS §71.20/§71.22. `first` is true for the first entry with
+    /// this signing input (what the signatures cover): the signers' own act. Later entries with
+    /// the same signing input, however signed or encoded, are replays any uploader can make.
+    /// Still a no-op.
+    SignedRefused {
+        reason: Invalid,
+        signing_hash: Hash32,
+        first: bool,
+    },
+    /// Delete markers on a key (ignored, §24.4).
+    DeleteMarkers { count: u32 },
+    /// More than one version under a key; the oldest is the object (§24.4).
+    ExtraVersions { count: u32 },
+    /// A valid `server_enroll` or `server_revoke` that changed nothing in the enrolled set
+    /// (FORMATS §71.26). The entry still counts in the log (seq numbering is unchanged); only its
+    /// effect on enrolment is refused.
+    EnrolRefused {
+        seq: u64,
+        server_id: String,
+        reason: EnrolRefusal,
+    },
+}
+
+/// Why a `server_enroll` / `server_revoke` had no effect on the enrolled set (FORMATS §71.26).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum EnrolRefusal {
+    /// Not a DNS label `[a-z][a-z0-9-]{0,62}` without a trailing `-` (it becomes
+    /// `<server_id>.pb.internal`).
+    BadServerId,
+    /// `ip` is not an IP address in canonical text form (`std::net::IpAddr` round trip), or is an
+    /// IPv4-mapped IPv6 address (enrol an IPv4 server by its IPv4 address).
+    BadIp,
+    /// `public_key` is not the DER SubjectPublicKeyInfo of a valid uncompressed P-256 point.
+    BadPublicKey,
+    /// The server is already enrolled: revoke it first (re-keying = `server_revoke`, then a new
+    /// `server_enroll`).
+    AlreadyEnrolled,
+    /// Another enrolled server already has this key.
+    KeyInUse { by: String },
+    /// `server_revoke` of a server that is not enrolled.
+    NotEnrolled,
+}
+
+/// Something watchers alarm on.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Alarm {
+    /// The S3 key number k.
+    pub key: u64,
+    /// SHA-256 of the object's stored bytes, when there is one.
+    pub stored_hash: Option<Hash32>,
+    #[serde(flatten)]
+    pub kind: AlarmKind,
+}
+
+impl Alarm {
+    pub fn high_severity(&self) -> bool {
+        matches!(self.kind, AlarmKind::Equivocation { .. })
+    }
+}
+
+impl std::fmt::Display for Alarm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let k = &self.key;
+        match &self.kind {
+            AlarmKind::Ignored { reason } => write!(f, "key {k} ignored: {reason}"),
+            AlarmKind::Equivocation { seq, what } => {
+                write!(f, "EQUIVOCATION at key {k} (seq {seq}): {what}")
+            }
+            AlarmKind::SingleSignerFork {
+                seq,
+                what,
+                signer,
+                key_id,
+            } => {
+                write!(
+                    f,
+                    "key {k} (seq {seq}): {what}, signed by one key ({signer}, key {})",
+                    key_id.0
+                )
+            }
+            AlarmKind::SignedRefused { reason, first, .. } => {
+                let which = if *first { "signed" } else { "replayed signed" };
+                write!(f, "key {k}: {which} entry refused: {reason}")
+            }
+            AlarmKind::DeleteMarkers { count } => {
+                write!(f, "key {k}: {count} delete marker(s) ignored")
+            }
+            AlarmKind::ExtraVersions { count } => {
+                write!(f, "key {k}: {count} versions, the oldest counts")
+            }
+            AlarmKind::EnrolRefused {
+                seq,
+                server_id,
+                reason,
+            } => {
+                write!(
+                    f,
+                    "key {k} (seq {seq}): enrolment of {server_id} unchanged: {reason:?}"
+                )
+            }
+        }
+    }
+}
+
+/// What reading one key did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The object is the next valid entry.
+    Applied,
+    /// The object took no effect (see the alarms).
+    Ignored,
+    /// The key has no versions: the end of the log. The reader is caught up (fresh).
+    EndOfLog,
+}
+
+/// Result of one push.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pushed {
+    pub outcome: Outcome,
+    /// Alarms raised by this key (also kept, bounded, in the report).
+    pub alarms: Vec<Alarm>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Activation {
+    pub seq: u64,
+    pub release_seq: u64,
+    pub pcr0: String,
+    /// PCR0-2 of the activated release (FORMATS §10 compares all three).
+    pub pcrs: Pcrs,
+    pub fast_lane: bool,
+    pub stored_at: UnixMillis,
+}
+
+/// What the log says at the last valid entry.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct LogReport {
+    pub log_id: Hash32,
+    /// seq of the last valid entry.
+    pub head_seq: u64,
+    /// SHA-256 of the last valid entry's stored bytes (the next entry's prev_hash).
+    pub head_hash: Hash32,
+    /// Keys read so far (valid or not).
+    pub keys_read: u64,
+    pub key_set_version: u64,
+    pub activations: Vec<Activation>,
+    /// Off switches in force (an `on_switch` with an equal scope clears one).
+    pub switched_off: Vec<SwitchScope>,
+    /// The most recent MAX_ALARMS_KEPT alarms in full.
+    pub alarms: Vec<Alarm>,
+    pub alarms_total: u64,
+    pub equivocations_total: u64,
+    /// The first high-severity equivocation, kept however many alarms follow (§69.6).
+    pub first_equivocation: Option<Alarm>,
+    /// Single-signer forks per signing key (SHA-256 of the public key, hex; §69.6).
+    pub single_signer_forks: BTreeMap<String, u64>,
+    /// First occurrences of signed-but-refused entries (§71.20; replays are not counted here).
+    pub signed_refused_first: u64,
+    /// Keys under entries/ that are not entry keys (verify_log only).
+    pub stray_keys: Vec<String>,
+    /// Entry keys after the end of the log, i.e. after the first key with no versions (verify_log).
+    pub beyond_end: Vec<String>,
+    /// True if the reader reached the end of the log and is not paused.
+    pub fresh: bool,
+    /// pcr0 -> visible time (§36: latest S3 stored time up to its key) of its effective BoxVersion off_switch (the first one not later
+    /// reversed by an on_switch, §34.3).
+    pub box_versions_off: BTreeMap<String, UnixMillis>,
+    /// pcr0 -> visible-time periods `[from, to)` in which the version was activated and not
+    /// switched off (§69.8: box-file signatures count only for objects stored inside one);
+    /// `to` is None while the period is still open.
+    pub box_version_periods: BTreeMap<String, Vec<(UnixMillis, Option<UnixMillis>)>>,
+    /// server_id -> its enrolment in force (FORMATS §71.26): what OpenBao may issue certificates
+    /// for (pb-enroll). A `server_revoke` removes it.
+    pub enrolled_servers: BTreeMap<String, EnrolledServer>,
+    /// The newest [`MAX_BREAK_GLASS_KEPT`] applied `break_glass` entries, oldest first (report only; the door alarms on
+    /// those naming it, §71.24).
+    pub break_glass: Vec<BreakGlassSeen>,
+    /// Every applied `break_glass` entry, including those no longer kept in [`LogReport::break_glass`].
+    pub break_glass_total: u64,
+}
+
+/// An applied, validly signed `break_glass` entry (report only; nothing in the log acts on it). Its text fields are
+/// signed content: anything that prints them must pass them through alarm text cleaning first.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct BreakGlassSeen {
+    /// seq of the `break_glass` entry.
+    pub seq: u64,
+    /// Exactly as signed, cut to [`MAX_ALARM_TEXT`] characters.
+    pub server_id: String,
+    pub minutes: u32,
+    /// Cleaned like alarm text: control and invisible characters dropped, at most [`MAX_ALARM_TEXT`].
+    pub reason: String,
+    /// Visible time (§36), as for [`Activation::stored_at`].
+    pub stored_at: UnixMillis,
+}
+
+/// One enrolled server (FORMATS §71.26), checked when its `server_enroll` applied.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct EnrolledServer {
+    /// seq of the `server_enroll` entry.
+    pub seq: u64,
+    /// Canonical text form.
+    pub ip: std::net::IpAddr,
+    /// DER SubjectPublicKeyInfo of the server's mTLS key (P-256, 91 bytes).
+    pub spki_der: Vec<u8>,
+    /// Visible time (§36) of the `server_enroll` entry.
+    pub enrolled_at: UnixMillis,
+}
+
+/// DER prefix of a P-256 SubjectPublicKeyInfo (id-ecPublicKey, prime256v1, BIT STRING of 66
+/// bytes) up to the uncompressed point.
+const P256_SPKI_PREFIX: [u8; 26] = [
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+    0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+];
+
+/// `server_id` rule of FORMATS §71.26: one DNS label (it becomes `<server_id>.pb.internal`).
+pub fn server_id_ok(id: &str) -> bool {
+    let b = id.as_bytes();
+    !b.is_empty()
+        && b.len() <= 63
+        && b[0].is_ascii_lowercase()
+        && b[b.len() - 1] != b'-'
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// The SPKI is exactly a P-256 key whose uncompressed point is on the curve.
+pub fn p256_spki_ok(der: &[u8]) -> bool {
+    der.len() == 91
+        && der[..26] == P256_SPKI_PREFIX
+        && der[26] == 0x04
+        && aws_lc_rs::signature::ParsedPublicKey::new(
+            &aws_lc_rs::signature::ECDSA_P256_SHA256_ASN1,
+            &der[26..],
+        )
+        .is_ok()
+}
+
+impl LogReport {
+    /// FORMATS §31: box versions pb-ledger may accept. A PCR0 is allowed while a valid activation
+    /// names it and no unreversed BoxVersion off_switch covers it. Entries sorted by pcr0, each
+    /// with its latest activation seq.
+    pub fn pcr0_allow_list(&self) -> Pcr0AllowList {
+        let mut latest: BTreeMap<&str, u64> = BTreeMap::new();
+        for a in &self.activations {
+            let s = latest.entry(a.pcr0.as_str()).or_insert(a.seq);
+            *s = (*s).max(a.seq);
+        }
+        Pcr0AllowList {
+            v: FORMAT_VERSION,
+            log_id: self.log_id.clone(),
+            log_seq: self.head_seq,
+            log_head_hash: self.head_hash.clone(),
+            entries: latest
+                .into_iter()
+                .filter(|(p, _)| !self.box_versions_off.contains_key(*p))
+                .map(|(p, s)| Pcr0Allowed {
+                    pcr0: p.to_string(),
+                    activation_seq: s,
+                })
+                .collect(),
+        }
+    }
+
+    /// FORMATS §69.8 (refines §34.3): a box file signed by box version `pcr0` counts only if its
+    /// S3 LastModified falls inside a period in which that version was activated and not switched
+    /// off (visible times, §36): not before the first activation, and not during any off period,
+    /// even one later reversed by an on_switch. A never-activated version's files never count.
+    pub fn box_file_counts(&self, pcr0: &str, file_stored_at: UnixMillis) -> bool {
+        self.box_version_periods.get(pcr0).is_some_and(|periods| {
+            periods
+                .iter()
+                .any(|(from, to)| *from <= file_stored_at && to.is_none_or(|t| file_stored_at < t))
+        })
+    }
+}
+
+struct ReleaseInfo {
+    pcrs: Option<Pcrs>,
+    stored_at: UnixMillis,
+}
+
+struct State {
+    log_id: Hash32,
+    members: Vec<KeySetMember>,
+    /// (first seq it governs, members): every key set, for §34.2.
+    key_sets: Vec<(u64, Vec<KeySetMember>)>,
+    /// pcr0 -> visible time (§36) of its effective BoxVersion off_switch (§34.3).
+    box_off: BTreeMap<String, UnixMillis>,
+    /// pcr0 -> visible-time periods [from, to) during which the version was activated and not
+    /// switched off (§69.8); `to` is None while still open.
+    box_periods: BTreeMap<String, Vec<(UnixMillis, Option<UnixMillis>)>>,
+    /// Signing inputs of entries signed enough but refused on content (§71.22).
+    signed_refused_seen: HashMap<Hash32, Invalid>,
+    set_version: u64,
+    /// Stored-bytes hash of every valid entry, index seq - 1.
+    valid_hashes: Vec<Hash32>,
+    /// SHA-256 of each valid entry's signing bytes (signatures cleared), index seq - 1: "same
+    /// content" for equivocation ignores signature order or extra signatures.
+    valid_signing: Vec<Hash32>,
+    releases: BTreeMap<u64, ReleaseInfo>,
+    staging_passed: BTreeSet<u64>,
+    activations: Vec<Activation>,
+    switched_off: Vec<SwitchScope>,
+    /// Every applied on_switch with its seq (FORMATS §27.2: stops clear by log position).
+    on_switches: Vec<(SwitchScope, u64)>,
+    /// Enrolled servers (FORMATS §71.26).
+    servers: BTreeMap<String, EnrolledServer>,
+    /// Set by `apply` when a valid enrol/revoke entry changed nothing; drained into an alarm.
+    enrol_refused: Option<(u64, String, EnrolRefusal)>,
+    /// Applied `break_glass` entries (bounded) and their count (report only).
+    break_glass: VecDeque<BreakGlassSeen>,
+    break_glass_total: u64,
+}
+
+/// S3 key for key number k.
+pub fn entry_key(k: u64) -> String {
+    format!("entries/{k:012}.json")
+}
+
+/// Key number k, if the key has exactly the `entries/<12 digits>.json` shape and k ≥ 1.
+pub fn key_number(key: &str) -> Option<u64> {
+    let n = key.strip_prefix("entries/")?.strip_suffix(".json")?;
+    if n.len() != 12 || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Keys are numbered from 1: key 0 is never an entry key.
+    n.parse().ok().filter(|&s| s >= 1)
+}
+
+/// Longest error text kept in an alarm. Parser errors quote the object, so they are cut and
+/// stripped of control characters (bounded memory, nothing hostile reaches a terminal).
+pub const MAX_ALARM_TEXT: usize = 200;
+
+fn alarm_text(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() && !invisible_format(*c))
+        .take(MAX_ALARM_TEXT)
+        .collect()
+}
+
+/// Unicode format characters that reorder or hide text on screen (bidi overrides and isolates,
+/// zero-width characters, BOM, soft hyphen, interlinear annotation, line/paragraph separators,
+/// tag characters).
+fn invisible_format(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}'
+        | '\u{2028}' | '\u{2029}' | '\u{E0000}'..='\u{E007F}')
+}
+
+/// Parses stored bytes. The bytes must be exactly the entry's canonical encoding
+/// (`canonical(parse(bytes)) == bytes`, §24.2), so nothing is dropped or reinterpreted.
+pub fn parse_entry(bytes: &[u8]) -> Result<LogEntry, Invalid> {
+    if bytes.len() > MAX_OBJECT_BYTES {
+        return Err(Invalid::TooLarge);
+    }
+    // The one parse of log objects (contracts-v0.27, FORMATS §1, §62.5): integers beyond
+    // ±(2^53−1), floats and duplicate keys at any depth are refused here, before the typed parse,
+    // so values read from the verified log (seq, activation_seq, ...) need no later range check.
+    let entry: LogEntry = from_slice_checked(bytes).map_err(|e| Invalid::Unparseable {
+        msg: alarm_text(&e.to_string()),
+    })?;
+    match canonical_bytes(&entry) {
+        Ok(c) if c == bytes => Ok(entry),
+        _ => Err(Invalid::NonCanonical),
+    }
+}
+
+fn is_pcr(s: &str) -> bool {
+    s.len() == 96
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// PCRs usable for activation: all three well-formed and none all zeros (debug-mode enclave).
+fn pcrs_ok(p: &Pcrs) -> bool {
+    [&p.pcr0, &p.pcr1, &p.pcr2]
+        .iter()
+        .all(|s| is_pcr(s) && !s.bytes().all(|b| b == b'0'))
+}
+
+/// Ed25519 keys must be canonically encoded points of large order (§18.2): a small-order key
+/// (e.g. the identity) verifies forged signatures.
+fn ed25519_key_ok(pk: &[u8]) -> bool {
+    let Ok(c) = curve25519_dalek::edwards::CompressedEdwardsY::from_slice(pk) else {
+        return false;
+    };
+    match c.decompress() {
+        Some(p) => p.is_torsion_free() && !p.is_small_order() && p.compress().as_bytes() == pk,
+        None => false,
+    }
+}
+
+/// Key-set shape (§13.10, §18.2): unique non-empty ids; raw keys of exact length; at least 2
+/// engineers and 2 managers; a key is shared only by one engineer id and one manager id, never
+/// reused for staging_runner / watcher_off and never twice in one role.
+fn check_key_set(members: &[KeySetMember]) -> Result<(), Invalid> {
+    let bad = |reason: String| Err(Invalid::BadKeySet { reason });
+    let mut ids = HashSet::new();
+    let mut roles_by_key: BTreeMap<Vec<u8>, Vec<Role>> = BTreeMap::new();
+    for m in members {
+        if m.id.is_empty() || !ids.insert(m.id.as_str()) {
+            return bad(format!(
+                "empty or repeated member id {:?}",
+                alarm_text(&m.id)
+            ));
+        }
+        // Raw keys only, exact length: aws-lc-rs also accepts DER, and two encodings of one key
+        // must never count as two signers.
+        let want = match m.alg {
+            SigAlg::MlDsa65 => ML_DSA_65_PUBLIC_KEY_LEN,
+            SigAlg::Ed25519 => ED25519_PUBLIC_KEY_LEN,
+        };
+        let pk = match m.public_key.decode() {
+            Ok(k) if k.len() == want => k,
+            _ => {
+                return bad(format!(
+                    "member {} public key is not a raw {:?} key",
+                    alarm_text(&m.id),
+                    m.alg
+                ))
+            }
+        };
+        if m.alg == SigAlg::Ed25519 && !ed25519_key_ok(&pk) {
+            return bad(format!(
+                "member {} Ed25519 key is small-order or non-canonical",
+                alarm_text(&m.id)
+            ));
+        }
+        roles_by_key.entry(pk).or_default().push(m.role);
+    }
+    for roles in roles_by_key.values() {
+        let ok = match roles.as_slice() {
+            [_] => true,
+            [a, b] => matches!(
+                (a, b),
+                (Role::Engineer, Role::Manager) | (Role::Manager, Role::Engineer)
+            ),
+            _ => false,
+        };
+        if !ok {
+            return bad(format!("a key is shared by {roles:?}; only one engineer id and one manager id may share a key"));
+        }
+    }
+    let count = |r: Role| members.iter().filter(|m| m.role == r).count();
+    if count(Role::Engineer) < 2 || count(Role::Manager) < 2 {
+        return bad("a key set needs at least 2 engineers and 2 managers".into());
+    }
+    Ok(())
+}
+
+/// Switch scopes must name something that can match (§18.3).
+fn check_scope(s: &SwitchScope) -> Result<(), Invalid> {
+    let ok = match s {
+        SwitchScope::All | SwitchScope::Exchange { .. } => true,
+        SwitchScope::Tenant { tenant } => tenant.is_valid(),
+        SwitchScope::Account { key_ref } => key_ref.is_valid(),
+        SwitchScope::Identity { identity } => identity.is_valid(),
+        SwitchScope::BoxVersion { pcr0 } => is_pcr(pcr0),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(Invalid::BadScope)
+    }
+}
+
+#[derive(Default)]
+struct Counts {
+    engineer: usize,
+    manager: usize,
+    staging_runner: usize,
+    watcher_off: usize,
+    /// Distinct public keys that signed, over all roles (§69.6).
+    distinct: usize,
+    /// The watcher's off key validly signed a kind other than off_switch (§71.20).
+    watcher_misuse: bool,
+}
+
+/// Verifies every signature on `entry` against `members` and counts, per role, the distinct
+/// public keys that signed (§13.10). Any unknown, repeated or invalid signature makes the entry
+/// invalid. The watcher's off-only key may appear only on `off_switch`.
+fn signer_counts(entry: &LogEntry, members: &[KeySetMember]) -> Result<Counts, Invalid> {
+    let msg = entry.signing_bytes().map_err(|_| Invalid::NonCanonical)?;
+    let is_off = matches!(entry.body, EntryBody::OffSwitch { .. });
+    let mut seen_ids = HashSet::new();
+    let mut keys: [HashSet<Vec<u8>>; 4] = Default::default();
+    let mut watcher_misuse = false;
+    for s in &entry.signatures {
+        if !seen_ids.insert(s.signer.as_str()) {
+            return Err(Invalid::RepeatedSigner {
+                signer: alarm_text(&s.signer),
+            });
+        }
+        let m =
+            members
+                .iter()
+                .find(|m| m.id == s.signer)
+                .ok_or_else(|| Invalid::UnknownSigner {
+                    signer: alarm_text(&s.signer),
+                })?;
+        // The watcher's off key on another kind is misuse, but only once its signature verifies
+        // (below): an unverified "watcher-off" signature anyone can write is a bad signature.
+        let misuse = m.role == Role::WatcherOff && !is_off;
+        let bad = || Invalid::BadSignature {
+            signer: alarm_text(&s.signer),
+        };
+        if m.alg != s.alg {
+            return Err(bad());
+        }
+        let pk = m.public_key.decode().map_err(|_| bad())?;
+        let sg = s.sig.decode().map_err(|_| bad())?;
+        if !sig::verify(m.alg, &pk, &msg, &sg) {
+            return Err(bad());
+        }
+        if misuse {
+            watcher_misuse = true;
+            continue;
+        }
+        let slot = match m.role {
+            Role::Engineer => 0,
+            Role::Manager => 1,
+            Role::StagingRunner => 2,
+            Role::WatcherOff => 3,
+        };
+        keys[slot].insert(pk);
+    }
+    let distinct = keys.iter().flatten().collect::<HashSet<_>>().len();
+    Ok(Counts {
+        engineer: keys[0].len(),
+        manager: keys[1].len(),
+        staging_runner: keys[2].len(),
+        watcher_off: keys[3].len(),
+        distinct,
+        watcher_misuse,
+    })
+}
+
+/// Members other than engineers, compared as a set.
+fn non_engineers(ms: &[KeySetMember]) -> Vec<String> {
+    let mut v: Vec<String> = ms
+        .iter()
+        .filter(|m| m.role != Role::Engineer)
+        .map(|m| format!("{}|{:?}|{:?}|{}", m.id, m.role, m.alg, m.public_key.0))
+        .collect();
+    v.sort();
+    v
+}
+
+fn need(ok: bool, rule: &'static str) -> Result<(), Invalid> {
+    if ok {
+        Ok(())
+    } else {
+        Err(Invalid::Threshold { rule })
+    }
+}
+
+impl State {
+    /// Opens an activated-and-on period for `pcr0` at `at` unless one is open (§69.8).
+    fn open_period(&mut self, pcr0: &str, at: UnixMillis) {
+        let p = self.box_periods.entry(pcr0.to_string()).or_default();
+        if p.last().is_none_or(|l| l.1.is_some()) {
+            p.push((at, None));
+        }
+    }
+
+    fn release(&self, seq: u64, release_seq: u64) -> Result<&ReleaseInfo, Invalid> {
+        if release_seq >= seq {
+            return Err(Invalid::NoSuchRelease { release_seq });
+        }
+        self.releases
+            .get(&release_seq)
+            .ok_or(Invalid::NoSuchRelease { release_seq })
+    }
+
+    /// Valid signatures from the key set in force, meeting the §7 threshold for the entry's kind.
+    /// Also decides whether a conflicting validly signed entry raises an equivocation alarm (§24.2).
+    fn signed_enough(&self, e: &LogEntry) -> Result<(), Invalid> {
+        signed_enough_under(&self.members, e)
+    }
+
+    /// The key set that governed `seq` (§34.2: equivocation is judged under it).
+    fn members_at(&self, seq: u64) -> &[KeySetMember] {
+        self.key_sets
+            .iter()
+            .rev()
+            .find(|(from, _)| *from <= seq)
+            .map(|(_, m)| m.as_slice())
+            .unwrap_or(&self.members)
+    }
+}
+
+/// Valid signatures from `members` meeting the §7 threshold for the entry's kind.
+fn signed_enough_under(members_in_force: &[KeySetMember], e: &LogEntry) -> Result<(), Invalid> {
+    {
+        let c = signer_counts(e, members_in_force)?;
+        let (eng, mgr) = (c.engineer, c.manager);
+        let r = match &e.body {
+            EntryBody::KeySet { members, .. } => {
+                if non_engineers(members) == non_engineers(members_in_force) {
+                    need(
+                        eng >= 2 || mgr >= 2,
+                        "key_set changing engineer keys: 2 engineers or 2 managers",
+                    )
+                } else {
+                    need(mgr >= 2, "key_set reset: 2 managers")
+                }
+            }
+            EntryBody::Release { .. } => need(eng >= 2, "release: 2 engineers"),
+            EntryBody::RunStaging { .. } | EntryBody::RunProduction { .. } => {
+                need(eng >= 2, "run_staging / run_production: 2 engineers")
+            }
+            EntryBody::StagingPassed { .. } => {
+                need(c.staging_runner >= 1, "staging_passed: the staging runner")
+            }
+            EntryBody::Activation {
+                fast_lane: true, ..
+            } => need(
+                eng >= 2 && mgr >= 2,
+                "fast-lane activation: 2 engineers and 2 managers",
+            ),
+            EntryBody::Activation {
+                fast_lane: false, ..
+            } => need(mgr >= 2, "activation: 2 managers"),
+            EntryBody::WatcherVersion { .. } => need(mgr >= 2, "watcher_version: 2 managers"),
+            EntryBody::OffSwitch { .. } => need(
+                eng >= 1 || mgr >= 1 || c.watcher_off >= 1,
+                "off_switch: 1 engineer, 1 manager or the watcher's off key",
+            ),
+            EntryBody::OnSwitch { .. } => need(eng >= 2, "on_switch: 2 engineers"),
+            EntryBody::BreakGlass { .. } => need(eng >= 2, "break_glass: 2 engineers"),
+            EntryBody::ServerEnroll { .. } => need(eng >= 2, "server_enroll: 2 engineers"),
+            EntryBody::ServerRevoke { .. } => need(eng >= 1, "server_revoke: 1 engineer"),
+        };
+        r?;
+        // Signed enough by the others, and the watcher's off key validly signed too: misuse of
+        // that key, the signers' own act (§71.20), not junk.
+        if c.watcher_misuse {
+            return Err(Invalid::WatcherKeyMisuse);
+        }
+        Ok(())
+    }
+}
+
+impl State {
+    /// FORMATS §71.26. Called only once the entry is otherwise valid: a refusal changes the
+    /// enrolled set, never the log.
+    fn enrol(
+        &mut self,
+        seq: u64,
+        server_id: &str,
+        ip: &str,
+        public_key: &pb_formats::common::B64u,
+        stored_at: UnixMillis,
+    ) -> Result<(), EnrolRefusal> {
+        if !server_id_ok(server_id) {
+            return Err(EnrolRefusal::BadServerId);
+        }
+        let ip_addr: std::net::IpAddr = ip.parse().map_err(|_| EnrolRefusal::BadIp)?;
+        // Canonical text only, and an IPv4 server by its IPv4 address: "::ffff:a.b.c.d" would bind
+        // the login to a /128 that an IPv4 client never matches.
+        let mapped = matches!(ip_addr, std::net::IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some());
+        if ip_addr.to_string() != ip || mapped {
+            return Err(EnrolRefusal::BadIp);
+        }
+        let spki_der = public_key
+            .decode()
+            .ok()
+            .filter(|d| p256_spki_ok(d))
+            .ok_or(EnrolRefusal::BadPublicKey)?;
+        if self.servers.contains_key(server_id) {
+            return Err(EnrolRefusal::AlreadyEnrolled);
+        }
+        if let Some((by, _)) = self.servers.iter().find(|(_, s)| s.spki_der == spki_der) {
+            return Err(EnrolRefusal::KeyInUse { by: by.clone() });
+        }
+        self.servers.insert(
+            server_id.to_string(),
+            EnrolledServer {
+                seq,
+                ip: ip_addr,
+                spki_der,
+                enrolled_at: stored_at,
+            },
+        );
+        Ok(())
+    }
+
+    /// Applies a well-formed entry, or returns why it is a no-op. Checks everything before
+    /// changing anything, so a no-op leaves the state untouched.
+    fn apply(&mut self, e: &LogEntry, stored_at: UnixMillis) -> Result<(), Invalid> {
+        // Only this entry's own refusal may reach push_inner (never one left by an earlier apply).
+        self.enrol_refused = None;
+        let seq = e.seq;
+        self.signed_enough(e)?;
+        match &e.body {
+            EntryBody::KeySet {
+                set_version,
+                members,
+            } => {
+                check_key_set(members)?;
+                if Some(*set_version) != self.set_version.checked_add(1) {
+                    return Err(Invalid::BadKeySet {
+                        reason: format!(
+                            "set_version {set_version} does not follow {}",
+                            self.set_version
+                        ),
+                    });
+                }
+                self.members = members.clone();
+                self.set_version = *set_version;
+                self.key_sets.push((seq + 1, members.clone()));
+            }
+            EntryBody::Release { pcrs, .. } => {
+                if let Some(p) = pcrs {
+                    if ![&p.pcr0, &p.pcr1, &p.pcr2].iter().all(|s| is_pcr(s)) {
+                        return Err(Invalid::BadPcrs);
+                    }
+                }
+                self.releases.insert(
+                    seq,
+                    ReleaseInfo {
+                        pcrs: pcrs.clone(),
+                        stored_at,
+                    },
+                );
+            }
+            EntryBody::RunStaging { release_seq } | EntryBody::RunProduction { release_seq } => {
+                self.release(seq, *release_seq)?;
+            }
+            EntryBody::StagingPassed { release_seq, .. } => {
+                self.release(seq, *release_seq)?;
+                self.staging_passed.insert(*release_seq);
+            }
+            EntryBody::Activation {
+                release_seq,
+                pcr0,
+                fast_lane,
+                reason,
+            } => {
+                if *fast_lane && reason.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                    return Err(Invalid::FastLaneNoReason);
+                }
+                let rel = self.release(seq, *release_seq)?;
+                let pcrs = rel
+                    .pcrs
+                    .as_ref()
+                    .filter(|p| pcrs_ok(p))
+                    .ok_or(Invalid::BadPcrs)?;
+                if &pcrs.pcr0 != pcr0 {
+                    return Err(Invalid::Pcr0Mismatch);
+                }
+                if !self.staging_passed.contains(release_seq) {
+                    return Err(Invalid::StagingMissing {
+                        release_seq: *release_seq,
+                    });
+                }
+                let elapsed_ms = stored_at.saturating_sub(rel.stored_at);
+                if !*fast_lane && elapsed_ms < FOURTEEN_DAYS_MS {
+                    return Err(Invalid::TooEarly { elapsed_ms });
+                }
+                self.activations.push(Activation {
+                    seq,
+                    release_seq: *release_seq,
+                    pcr0: pcr0.clone(),
+                    pcrs: pcrs.clone(),
+                    fast_lane: *fast_lane,
+                    stored_at,
+                });
+                if !self.box_off.contains_key(pcr0.as_str()) {
+                    self.open_period(pcr0, stored_at);
+                }
+            }
+            EntryBody::WatcherVersion { release_seq } => {
+                self.release(seq, *release_seq)?;
+            }
+            EntryBody::OffSwitch { scope, .. } => {
+                check_scope(scope)?;
+                if !self.switched_off.contains(scope) {
+                    self.switched_off.push(scope.clone());
+                }
+                if let SwitchScope::BoxVersion { pcr0 } = scope {
+                    self.box_off.entry(pcr0.clone()).or_insert(stored_at);
+                    if let Some(p) = self.box_periods.get_mut(pcr0.as_str()) {
+                        if let Some(last) = p.last_mut().filter(|l| l.1.is_none()) {
+                            last.1 = Some(stored_at);
+                        }
+                    }
+                }
+            }
+            EntryBody::OnSwitch { scope } => {
+                check_scope(scope)?;
+                self.switched_off.retain(|s| s != scope);
+                self.on_switches.push((scope.clone(), seq));
+                if let SwitchScope::BoxVersion { pcr0 } = scope {
+                    self.box_off.remove(pcr0);
+                    if self.activations.iter().any(|a| &a.pcr0 == pcr0) {
+                        self.open_period(pcr0, stored_at);
+                    }
+                }
+            }
+            EntryBody::ServerEnroll {
+                server_id,
+                ip,
+                public_key,
+            } => {
+                self.enrol_refused = self
+                    .enrol(seq, server_id, ip, public_key, stored_at)
+                    .err()
+                    .map(|r| (seq, server_id.clone(), r));
+            }
+            EntryBody::ServerRevoke { server_id } => {
+                if self.servers.remove(server_id).is_none() {
+                    self.enrol_refused = Some((seq, server_id.clone(), EnrolRefusal::NotEnrolled));
+                }
+            }
+            EntryBody::BreakGlass {
+                server_id,
+                minutes,
+                reason,
+            } => {
+                // Report only (§71.24): recorded for consumers, honoured by nothing here.
+                if self.break_glass.len() == MAX_BREAK_GLASS_KEPT {
+                    self.break_glass.pop_front();
+                }
+                self.break_glass.push_back(BreakGlassSeen {
+                    seq,
+                    // Bounded memory (256 entries x small text): server_id is kept exactly up to
+                    // MAX_ALARM_TEXT characters (longer ids never equal a real one); reason is alarm text.
+                    server_id: server_id.chars().take(MAX_ALARM_TEXT).collect(),
+                    minutes: *minutes,
+                    reason: alarm_text(reason),
+                    stored_at,
+                });
+                self.break_glass_total += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// SHA-256 of an entry's signing bytes (canonical, signatures cleared).
+fn signing_hash(e: &LogEntry) -> Hash32 {
+    Hash32::of(&e.signing_bytes().unwrap_or_default())
+}
+
+/// Checks an object whose hash is the trust root as entry 1 (§13.9, §18.2).
+fn genesis(bytes: &[u8]) -> Result<State, Invalid> {
+    let bad = |reason: String| Err(Invalid::BadGenesis { reason });
+    let e = parse_entry(bytes).map_err(|i| Invalid::BadGenesis {
+        reason: i.to_string(),
+    })?;
+    if e.v != FORMAT_VERSION {
+        return bad(format!("format version {}", e.v));
+    }
+    if e.seq != 1 || e.prev_hash.is_some() {
+        return bad("entry 1 must have seq 1 and no prev_hash".into());
+    }
+    if !e.log_id.is_valid() {
+        return bad("log_id is not 64 lowercase hex".into());
+    }
+    let EntryBody::KeySet {
+        set_version,
+        members,
+    } = &e.body
+    else {
+        return bad("entry 1 must be a key_set".into());
+    };
+    check_key_set(members).map_err(|i| Invalid::BadGenesis {
+        reason: i.to_string(),
+    })?;
+    let c = signer_counts(&e, members).map_err(|i| Invalid::BadGenesis {
+        reason: i.to_string(),
+    })?;
+    if c.watcher_misuse {
+        return bad(Invalid::WatcherKeyMisuse.to_string());
+    }
+    if c.manager < 2 {
+        return bad("entry 1 needs 2 of its own managers".into());
+    }
+    Ok(State {
+        log_id: e.log_id.clone(),
+        key_sets: vec![(1, members.clone())],
+        box_off: BTreeMap::new(),
+        box_periods: BTreeMap::new(),
+        signed_refused_seen: HashMap::new(),
+        members: members.clone(),
+        set_version: *set_version,
+        valid_hashes: vec![Hash32::of(bytes)],
+        valid_signing: vec![signing_hash(&e)],
+        releases: BTreeMap::new(),
+        staging_passed: BTreeSet::new(),
+        activations: Vec::new(),
+        switched_off: Vec::new(),
+        on_switches: Vec::new(),
+        servers: BTreeMap::new(),
+        enrol_refused: None,
+        break_glass: VecDeque::new(),
+        break_glass_total: 0,
+    })
+}
+
+/// Incremental reader. The box (box-freshness) keeps one, lists exactly `next_key()` and pushes
+/// what it finds; `caphub verify` and the watcher replay a full listing through `verify_log`.
+pub struct LogVerifier {
+    trust_root: Hash32,
+    state: Option<State>,
+    /// Next key number to read.
+    next_key: u64,
+    /// The last push reached the end of the log.
+    caught_up: bool,
+    /// The last push paused.
+    paused: Option<Pause>,
+    alarms: VecDeque<Alarm>,
+    alarms_total: u64,
+    equivocations_total: u64,
+    first_equivocation: Option<Alarm>,
+    single_signer_forks: BTreeMap<String, u64>,
+    signed_refused_first: u64,
+    /// Delete markers already alarmed on (key, count): a polled end-of-log key alarms once.
+    markers_alarmed: Option<(u64, u32)>,
+    /// Latest S3 stored time of any object read so far (see push_inner).
+    visible_at: UnixMillis,
+}
+
+impl LogVerifier {
+    /// `trust_root` is the pinned SHA-256 of entry 1's stored bytes (release/trust-root.sha256).
+    pub fn new(trust_root: Hash32) -> Self {
+        LogVerifier {
+            trust_root,
+            state: None,
+            next_key: 1,
+            caught_up: false,
+            paused: None,
+            alarms: VecDeque::new(),
+            alarms_total: 0,
+            equivocations_total: 0,
+            first_equivocation: None,
+            single_signer_forks: BTreeMap::new(),
+            signed_refused_first: 0,
+            markers_alarmed: None,
+            visible_at: UnixMillis::MIN,
+        }
+    }
+
+    /// The S3 key to list next.
+    pub fn next_key(&self) -> String {
+        entry_key(self.next_key)
+    }
+
+    /// seq and stored-bytes hash of the last valid entry; None before entry 1.
+    pub fn head(&self) -> Option<(u64, &Hash32)> {
+        self.state.as_ref().map(|s| {
+            (
+                s.valid_hashes.len() as u64,
+                s.valid_hashes.last().expect("entry 1 is always there"),
+            )
+        })
+    }
+
+    pub fn paused(&self) -> Option<&Pause> {
+        self.paused.as_ref()
+    }
+
+    /// Entry 1 found, the end of the log reached by the newest push, and not paused. Anything
+    /// else means a newer entry (e.g. an off switch) may be unread: act as stopped (§24.8).
+    pub fn is_fresh(&self) -> bool {
+        self.state.is_some() && self.caught_up && self.paused.is_none()
+    }
+
+    /// FORMATS §27.2: true iff an applied `on_switch` with exactly this scope has seq > `after_seq`
+    /// (the release-log seq a stop record carries). False unless fresh.
+    pub fn on_switch_after(&self, scope: &SwitchScope, after_seq: u64) -> bool {
+        self.is_fresh()
+            && self.state.as_ref().is_some_and(|s| {
+                s.on_switches
+                    .iter()
+                    .any(|(sc, seq)| sc == scope && *seq > after_seq)
+            })
+    }
+
+    /// Off switches in force, or None when not fresh (then the caller must stop everything).
+    pub fn switched_off(&self) -> Option<&[SwitchScope]> {
+        if !self.is_fresh() {
+            return None;
+        }
+        self.state.as_ref().map(|s| s.switched_off.as_slice())
+    }
+
+    fn keep(&mut self, a: Alarm) {
+        self.alarms_total += 1;
+        if a.high_severity() {
+            self.equivocations_total += 1;
+            if self.first_equivocation.is_none() {
+                self.first_equivocation = Some(a.clone());
+            }
+        }
+        if matches!(a.kind, AlarmKind::SignedRefused { first: true, .. }) {
+            self.signed_refused_first += 1;
+        }
+        if let AlarmKind::SingleSignerFork { key_id, .. } = &a.kind {
+            let n = self
+                .single_signer_forks
+                .entry(key_id.0.clone())
+                .or_insert(0);
+            *n += 1;
+            if *n > 1 {
+                // Grouped per signing key: counted, not kept again.
+                return;
+            }
+        }
+        if self.alarms.len() == MAX_ALARMS_KEPT {
+            self.alarms.pop_front();
+        }
+        self.alarms.push_back(a);
+    }
+
+    /// Reads key `next_key()`. Pauses (transient) leave the position unchanged.
+    pub fn push(&mut self, se: &StoredEntry) -> Result<Pushed, Pause> {
+        let k = self.next_key;
+        let r = self.push_inner(k, se);
+        match &r {
+            Ok(p) => {
+                self.paused = None;
+                self.caught_up = p.outcome == Outcome::EndOfLog;
+                for a in &p.alarms {
+                    self.keep(a.clone());
+                }
+            }
+            Err(p) => self.paused = Some(p.clone()),
+        }
+        r
+    }
+
+    fn push_inner(&mut self, k: u64, se: &StoredEntry) -> Result<Pushed, Pause> {
+        if key_number(&se.key) != Some(k) {
+            return Err(Pause::WrongKey {
+                key: alarm_text(&se.key),
+                expected: entry_key(k),
+            });
+        }
+        // A pause must not consume anything: fetch first, record alarms only on success.
+        let bytes = match (se.versions, se.bytes.as_ref()) {
+            (0, _) => None,
+            (_, Ok(b)) => Some(b),
+            (_, Err(r)) => {
+                return Err(Pause::Unfetchable {
+                    key: se.key.clone(),
+                    reason: alarm_text(r),
+                })
+            }
+        };
+        let mut alarms = Vec::new();
+        // The box polls the end-of-log key repeatedly: alarm on a key's markers once per count.
+        if se.delete_markers > 0 && self.markers_alarmed != Some((k, se.delete_markers)) {
+            self.markers_alarmed = Some((k, se.delete_markers));
+            alarms.push(Alarm {
+                key: k,
+                stored_hash: None,
+                kind: AlarmKind::DeleteMarkers {
+                    count: se.delete_markers,
+                },
+            });
+        }
+        let Some(bytes) = bytes else {
+            return Ok(Pushed {
+                outcome: Outcome::EndOfLog,
+                alarms,
+            });
+        };
+        // The earliest moment this object could have been visible to a reader walking keys in
+        // order: the latest stored time of any key up to it. A release parked beyond the end of
+        // the log does not start its 14 days until the gap before it is filled.
+        self.visible_at = self.visible_at.max(se.stored_at);
+        if se.versions > 1 {
+            alarms.push(Alarm {
+                key: k,
+                stored_hash: None,
+                kind: AlarmKind::ExtraVersions { count: se.versions },
+            });
+        }
+        let stored_hash = Hash32::of(bytes);
+        // §34.1: decided from metadata alone, so every reader gives the same verdict.
+        if !se.full_object_checksum {
+            alarms.push(Alarm {
+                key: k,
+                stored_hash: Some(stored_hash),
+                kind: AlarmKind::Ignored {
+                    reason: Invalid::MissingChecksum,
+                },
+            });
+            self.next_key = k + 1;
+            return Ok(Pushed {
+                outcome: Outcome::Ignored,
+                alarms,
+            });
+        }
+        let outcome = match self.consider(bytes, &stored_hash, self.visible_at) {
+            Ok(()) => {
+                let st = self.state.as_mut().expect("applied, so entry 1 is there");
+                if let Some((seq, server_id, reason)) = st.enrol_refused.take() {
+                    alarms.push(Alarm {
+                        key: k,
+                        stored_hash: Some(stored_hash),
+                        kind: AlarmKind::EnrolRefused {
+                            seq,
+                            server_id: alarm_text(&server_id),
+                            reason,
+                        },
+                    });
+                }
+                Outcome::Applied
+            }
+            Err(kind) => {
+                // A refused entry enrols nothing: drop anything its apply may have recorded.
+                if let Some(st) = self.state.as_mut() {
+                    st.enrol_refused = None;
+                }
+                alarms.push(Alarm {
+                    key: k,
+                    stored_hash: Some(stored_hash),
+                    kind,
+                });
+                Outcome::Ignored
+            }
+        };
+        self.next_key = k + 1;
+        Ok(Pushed { outcome, alarms })
+    }
+
+    /// Applies the object or says why it is a no-op (§24.2, in that order).
+    fn consider(
+        &mut self,
+        bytes: &[u8],
+        stored_hash: &Hash32,
+        stored_at: UnixMillis,
+    ) -> Result<(), AlarmKind> {
+        let ignored = |reason| AlarmKind::Ignored { reason };
+        let Some(state) = self.state.as_mut() else {
+            if *stored_hash != self.trust_root {
+                return Err(ignored(Invalid::BeforeGenesis));
+            }
+            self.state = Some(genesis(bytes).map_err(ignored)?);
+            return Ok(());
+        };
+        let e = parse_entry(bytes).map_err(ignored)?;
+        if e.v != FORMAT_VERSION {
+            return Err(ignored(Invalid::UnknownVersion { v: e.v }));
+        }
+        if e.log_id != state.log_id {
+            return Err(ignored(Invalid::ForeignLog));
+        }
+        let last = state.valid_hashes.len() as u64;
+        let head = state
+            .valid_hashes
+            .last()
+            .expect("entry 1 is always there")
+            .clone();
+        if e.seq != last + 1 {
+            let reused = e.seq >= 1
+                && e.seq <= last
+                && state.valid_signing[(e.seq - 1) as usize] != signing_hash(&e);
+            if reused {
+                // A replay of an entry already refused on content (its seq since taken by the
+                // next valid entry) is the same replay as at the head, not an equivocation
+                // (§71.22): only the signers wrote it, and they did so once, before.
+                let h = signing_hash(&e);
+                // Only a copy that is itself signed enough: junk signatures stay junk (as at the
+                // head).
+                let signed_copy = matches!(
+                    signed_enough_under(state.members_at(e.seq), &e),
+                    Ok(()) | Err(Invalid::WatcherKeyMisuse)
+                );
+                if let Some(reason) = state.signed_refused_seen.get(&h).filter(|_| signed_copy) {
+                    return Err(AlarmKind::SignedRefused {
+                        reason: reason.clone(),
+                        signing_hash: h,
+                        first: false,
+                    });
+                }
+                if let Some(a) = fork_alarm(
+                    state.members_at(e.seq),
+                    &e,
+                    "validly signed entry for a used seq with other content",
+                ) {
+                    return Err(a);
+                }
+            }
+            return Err(ignored(Invalid::SeqNotNext {
+                found: e.seq,
+                expected: last + 1,
+            }));
+        }
+        if e.prev_hash.as_ref() != Some(&head) {
+            if let Some(a) = fork_alarm(
+                &state.members,
+                &e,
+                "validly signed next entry with a wrong prev_hash",
+            ) {
+                return Err(a);
+            }
+            return Err(ignored(Invalid::PrevHashMismatch));
+        }
+        // §71.20/§71.22: an entry signed enough but refused on content is the signers' own act
+        // the first time its signing input is seen; later copies are replays.
+        // A verified watcher-key misuse is reported only once the others meet the threshold.
+        let signed = matches!(
+            state.signed_enough(&e),
+            Ok(()) | Err(Invalid::WatcherKeyMisuse)
+        );
+        if let Err(reason) = state.apply(&e, stored_at) {
+            if !signed {
+                // Below the threshold it stays junk, but a VERIFIED watcher-off signature on another
+                // kind still names the misuse: only that key's holder can have made it.
+                let misuse = signer_counts(&e, &state.members).is_ok_and(|c| c.watcher_misuse);
+                return Err(ignored(if misuse {
+                    Invalid::WatcherKeyMisuse
+                } else {
+                    reason
+                }));
+            }
+            let signing_hash = signing_hash(&e);
+            let first = !state.signed_refused_seen.contains_key(&signing_hash);
+            if first {
+                state
+                    .signed_refused_seen
+                    .insert(signing_hash.clone(), reason.clone());
+            }
+            return Err(AlarmKind::SignedRefused {
+                reason,
+                signing_hash,
+                first,
+            });
+        }
+        state.valid_hashes.push(stored_hash.clone());
+        state.valid_signing.push(signing_hash(&e));
+        Ok(())
+    }
+
+    /// Summary at the last valid entry; None until entry 1 has been found.
+    pub fn report(&self) -> Option<LogReport> {
+        let st = self.state.as_ref()?;
+        Some(LogReport {
+            log_id: st.log_id.clone(),
+            head_seq: st.valid_hashes.len() as u64,
+            head_hash: st
+                .valid_hashes
+                .last()
+                .expect("entry 1 is always there")
+                .clone(),
+            keys_read: self.next_key - 1,
+            key_set_version: st.set_version,
+            activations: st.activations.clone(),
+            switched_off: st.switched_off.clone(),
+            alarms: self.alarms.iter().cloned().collect(),
+            alarms_total: self.alarms_total,
+            equivocations_total: self.equivocations_total,
+            first_equivocation: self.first_equivocation.clone(),
+            single_signer_forks: self.single_signer_forks.clone(),
+            signed_refused_first: self.signed_refused_first,
+            stray_keys: Vec::new(),
+            beyond_end: Vec::new(),
+            fresh: self.is_fresh(),
+            box_versions_off: st.box_off.clone(),
+            box_version_periods: st.box_periods.clone(),
+            enrolled_servers: st.servers.clone(),
+            break_glass: st.break_glass.iter().cloned().collect(),
+            break_glass_total: st.break_glass_total,
+        })
+    }
+}
+
+/// Why a full replay produced no report.
+#[derive(Clone, Debug, thiserror::Error, PartialEq)]
+pub enum ReplayError {
+    #[error("paused: {0}")]
+    Paused(Pause),
+    /// No object's hash is the trust root (or it is not a valid entry 1): nothing is trusted.
+    #[error("entry 1 (the trust root) is not in the log, or is not a valid entry 1")]
+    NoGenesis { alarms: Vec<Alarm> },
+}
+
+/// Replays a full listing (one item per key) from key 1 to the end of the log: the first entry
+/// key with no item or no versions. Keys that are not entry keys are `stray_keys`; entry keys after
+/// the end are `beyond_end` (watchers alarm on both). The box uses `LogVerifier` directly.
+pub fn verify_log(entries: &[StoredEntry], trust_root: &Hash32) -> Result<LogReport, ReplayError> {
+    let mut stray = Vec::new();
+    let mut by_k: BTreeMap<u64, &StoredEntry> = BTreeMap::new();
+    for se in entries {
+        match key_number(&se.key) {
+            Some(k) => {
+                if by_k.insert(k, se).is_some() {
+                    return Err(ReplayError::Paused(Pause::DuplicateListing {
+                        key: se.key.clone(),
+                    }));
+                }
+            }
+            None => stray.push(alarm_text(&se.key)),
+        }
+    }
+    let mut v = LogVerifier::new(trust_root.clone());
+    let mut k = 1u64;
+    loop {
+        let end = StoredEntry {
+            full_object_checksum: true,
+            key: entry_key(k),
+            stored_at: 0,
+            versions: 0,
+            delete_markers: 0,
+            bytes: Err("absent".into()),
+        };
+        let se = by_k.get(&k).copied().unwrap_or(&end);
+        let p = v.push(se).map_err(ReplayError::Paused)?;
+        if p.outcome == Outcome::EndOfLog {
+            break;
+        }
+        k += 1;
+    }
+    let Some(mut rep) = v.report() else {
+        return Err(ReplayError::NoGenesis {
+            alarms: v.alarms.iter().cloned().collect(),
+        });
+    };
+    stray.sort();
+    rep.stray_keys = stray;
+    rep.beyond_end = by_k.range(k + 1..).map(|(n, _)| entry_key(*n)).collect();
+    // Entries parked after the end are invisible to incremental readers: not a settled view.
+    rep.fresh = rep.fresh && rep.beyond_end.is_empty();
+    Ok(rep)
+}
+
+/// A validly signed fork (§24.2, §69.6): high-severity `Equivocation` when it carries valid
+/// signatures of at least 2 distinct keys, otherwise a `SingleSignerFork` of its one signer.
+/// `None` when it is not signed enough under `members` (then a plain no-op).
+fn fork_alarm(members: &[KeySetMember], e: &LogEntry, what: &'static str) -> Option<AlarmKind> {
+    signed_enough_under(members, e).ok()?;
+    let c = signer_counts(e, members).ok()?;
+    Some(if c.distinct >= 2 {
+        AlarmKind::Equivocation { seq: e.seq, what }
+    } else {
+        // signer_counts accepted every signature, so the first signer is a member with a valid key.
+        let id = e
+            .signatures
+            .first()
+            .map(|s| s.signer.as_str())
+            .unwrap_or("");
+        let pk = members
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| m.public_key.decode().ok())
+            .unwrap_or_default();
+        AlarmKind::SingleSignerFork {
+            seq: e.seq,
+            what,
+            signer: alarm_text(id),
+            key_id: Hash32::of(&pk),
+        }
+    })
+}

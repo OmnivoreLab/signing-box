@@ -1,0 +1,350 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "CanaryRole": {
+      "description": "FORMATS 71.140: a canary key's role. G (good) must be Active; W (withdrawals), X (IP lock elsewhere) and N (no IP lock) must be refused. Serialized as \"G\", \"W\", \"X\", \"N\".",
+      "enum": [
+        "G",
+        "W",
+        "X",
+        "N"
+      ],
+      "type": "string"
+    },
+    "Exchange": {
+      "description": "Exchanges wired.",
+      "enum": [
+        "bybit",
+        "okx",
+        "binance",
+        "deribit",
+        "coinbase"
+      ],
+      "type": "string"
+    },
+    "KeyIntake": {
+      "oneOf": [
+        {
+          "description": "KMS creates the key pair; the client registers the public half at the exchange.",
+          "enum": [
+            "bring_your_own"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Exchange-made secret pasted on the keys page, imported into KMS, wiped from the box.",
+          "enum": [
+            "pasted"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "KeySpec": {
+      "description": "How the exchange authenticates requests with this key.",
+      "enum": [
+        "ed25519",
+        "ecdsa_p256",
+        "rsa2048",
+        "rsa4096",
+        "hmac_sha256",
+        "hmac_sha512"
+      ],
+      "type": "string"
+    },
+    "KeyStatus": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "FORMATS §71.125: a bring-your-own key whose KMS key pair exists and whose public key was shown, but whose exchange key id is not set yet (`exchange_key_id` None). Counts as unverified for §52.3; never checked or used.",
+          "properties": {
+            "state": {
+              "enum": [
+                "awaiting_key_id"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "pending_verification"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "active"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "refused"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "removed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "KeyVerification": {
+      "additionalProperties": false,
+      "properties": {
+        "checked_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "ip_locked_to": {
+          "description": "IPs the exchange reports the key is locked to (empty when it doesn't report the list).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ip_restricted": {
+          "description": "Whether the exchange reports an IP restriction at all; None = the exchange doesn't report it (FORMATS §52.7).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "source_ip_refused": {
+          "description": "FORMATS 71.138: the exchange refused the check call itself because the box's egress IP is not in the key's list (Bybit 10010, OKX 50110). When set, every other field is a worst-case placeholder, never a fact read from the exchange; `ip_lock_acceptable` is false. Omitted when false, so existing bodies and hashes are unchanged.",
+          "type": "boolean"
+        },
+        "trade_only": {
+          "type": "boolean"
+        },
+        "withdrawals_disabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "checked_at",
+        "ip_locked_to",
+        "trade_only",
+        "withdrawals_disabled"
+      ],
+      "type": "object"
+    },
+    "PassphraseContext": {
+      "additionalProperties": false,
+      "description": "AAD and KMS EncryptionContext for a sealed exchange passphrase (contracts-v0.24, FORMATS §42.1): `{\"pb:kind\":\"passphrase\",\"pb:key_ref\":<hex>}`; AAD = canonical bytes of this struct.",
+      "properties": {
+        "key_ref": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`passphrase`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key_ref",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "SealedPassphrase": {
+      "additionalProperties": false,
+      "description": "Envelope for an exchange passphrase: KMS GenerateDataKey + Recipient under the passphrase key (ARN from the image), then AES-256-GCM. Only an attested, activated box can open it.",
+      "properties": {
+        "alg": {
+          "description": "`AES-256-GCM`.",
+          "type": "string"
+        },
+        "ciphertext": {
+          "type": "string"
+        },
+        "context": {
+          "$ref": "#/definitions/PassphraseContext"
+        },
+        "encrypted_data_key": {
+          "type": "string"
+        },
+        "kms_key_arn": {
+          "description": "Informational only; the box decrypts with the passphrase-key ARN from its image (§26.3).",
+          "type": "string"
+        },
+        "nonce": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "alg",
+        "ciphertext",
+        "context",
+        "encrypted_data_key",
+        "kms_key_arn",
+        "nonce"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "One version of a key's record. S3 key: `keys/<key_ref>/<seq zero-padded to 12>.json`.",
+  "properties": {
+    "at": {
+      "format": "int64",
+      "type": "integer"
+    },
+    "canary_role": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/CanaryRole"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "FORMATS 71.140: the role the connect statement named for a canary key, carried by every later version. None: expected refused (W/X/N), as before. Omitted when None."
+    },
+    "cause": {
+      "description": "Hash of the signed statement that produced this version.",
+      "type": "string"
+    },
+    "exchange": {
+      "$ref": "#/definitions/Exchange"
+    },
+    "exchange_key_id": {
+      "description": "The exchange's public key identifier (not secret). None only while `AwaitingKeyId` (FORMATS §71.125); `Some(x)` encodes exactly as the former plain field.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "intake": {
+      "$ref": "#/definitions/KeyIntake"
+    },
+    "key_ref": {
+      "type": "string"
+    },
+    "key_spec": {
+      "$ref": "#/definitions/KeySpec"
+    },
+    "kms_key_arn": {
+      "description": "The KMS key holding this exchange secret (our account in mode A, the tenant's in mode C). `key_ref` = SHA-256 of this string (contracts-v0.5).",
+      "type": "string"
+    },
+    "owner": {
+      "type": "string"
+    },
+    "passphrase": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/SealedPassphrase"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The exchange passphrase (e.g. OKX), sealed to the box (contracts-v0.24, FORMATS §42.1). Set at connect/replace, carried unchanged by other transitions, cleared on remove."
+    },
+    "prev_hash": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "public_key": {
+      "description": "FORMATS §71.125: for `bring_your_own`, the KMS public key (SubjectPublicKeyInfo DER) the user registers at the exchange. Omitted when None, so records without it encode exactly as before.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "seq": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "status": {
+      "$ref": "#/definitions/KeyStatus"
+    },
+    "tenant": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "verification": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/KeyVerification"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "at",
+    "cause",
+    "exchange",
+    "intake",
+    "key_ref",
+    "key_spec",
+    "kms_key_arn",
+    "owner",
+    "seq",
+    "status",
+    "v"
+  ],
+  "title": "KeyRecord",
+  "type": "object"
+}

@@ -1,0 +1,14 @@
+# Build context for crates/pb-box-client/Dockerfile (context = signing-box repo root). Everything else is kept, so a
+# new workspace member never goes missing; the Dockerfile's `cargo metadata --locked` stage proves it.
+.git
+.github
+target
+**/target
+**/*.rs.bk
+.env
+**/.env
+# Secret-shaped files, as in .gitignore (the stand-in root key lives in a git-ignored *.key).
+**/*.key
+**/*.pem
+!crates/box-main/roots/amazon-root-ca-1-4.pem
+!door/ami/amazon-roots.pem

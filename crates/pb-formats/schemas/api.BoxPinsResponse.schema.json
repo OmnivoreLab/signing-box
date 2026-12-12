@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "PinnedRecordKey": {
+      "additionalProperties": false,
+      "description": "A record key that a verifier may trust (FORMATS §16): a candidate key becomes a pin only if its SHA-256 equals user_data[32..64] of an attestation document verified per §25 whose PCR0 is activated.",
+      "properties": {
+        "attestation_sha256": {
+          "description": "SHA-256 of the attestation document the key was taken from.",
+          "type": "string"
+        },
+        "pcr0": {
+          "type": "string"
+        },
+        "pinned_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "record_key_id": {
+          "type": "string"
+        },
+        "record_public_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attestation_sha256",
+        "pcr0",
+        "pinned_at",
+        "record_key_id",
+        "record_public_key"
+      ],
+      "type": "object"
+    },
+    "RecordSigner": {
+      "additionalProperties": false,
+      "description": "A record key with the attestation it was pinned from, listed once per response.",
+      "properties": {
+        "attestation_document": {
+          "type": "string"
+        },
+        "pinned": {
+          "$ref": "#/definitions/PinnedRecordKey"
+        }
+      },
+      "required": [
+        "attestation_document",
+        "pinned"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "signers": {
+      "description": "Same order and length as the query; None = the ledger knows no such pin.",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/RecordSigner"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "signers",
+    "v"
+  ],
+  "title": "BoxPinsResponse",
+  "type": "object"
+}

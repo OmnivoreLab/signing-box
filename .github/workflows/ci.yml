@@ -1,0 +1,204 @@
+# CI for signing-box. No secrets; read-only token; actions pinned by commit; toolchain image pinned by digest.
+name: ci
+# Triggers ("don't waste money"): master pushes, and pull requests to master (fork PRs run only after a maintainer
+# approves them). No manual runs, no tag runs (they duplicated master), no
+# runs for docs-only pushes, no pb/* branch pushes. Master runs everything (§68.11). A newer run for the same ref
+# cancels the older one. The cheap guard job (release-scripts) runs first; every Rust job needs it, so a guard
+# failure stops the run in about a minute.
+on:
+  push:
+    branches: [master]
+    paths-ignore: ["**/*.md", "docs/**"]
+  pull_request:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_DENY_VERSION: "0.21.0" # newest that builds on the pinned rustc 1.94
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    needs: release-scripts
+    timeout-minutes: 45 # the stand-in feature sets rebuild from a clean target (below)
+    container:
+      image: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+      # The runner's preinstalled toolchains this job never uses, mounted so the first step can empty them
+      # (about 20 GB on the shared root disk; the job runs inside this container, which cannot see them otherwise).
+      volumes:
+        - /usr/share/dotnet:/unused/dotnet
+        - /usr/local/lib/android:/unused/android
+        - /opt/ghc:/unused/ghc
+        - /opt/hostedtoolcache/CodeQL:/unused/codeql
+    # The workspace test plus six stand-in feature sets filled the runner's disk ("No space left on device"
+    # linking caphub-box, 67506f9). Free the unused toolchains, build without debug info or incremental cache,
+    # and clean target/ between the two halves; the tests themselves are unchanged.
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - name: Free the runner's unused toolchains
+        run: |
+          df -h /__w
+          for d in /unused/*; do find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} +; done
+          df -h /__w
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Registry only: target/ is cleaned between the halves (disk), so caching it would not pay.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (MIT)
+        with:
+          path: |
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+          key: test-registry-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --workspace --locked --exclude pb-spec-tests # all of pb-spec-tests runs un-ignored in spec-gate
+      - run: df -h . && du -sh target && cargo clean && df -h .
+      - run: scripts/test-standin-features.sh
+        env:
+          REQUIRE_TRANSPORT: "1" # box-transport and box-main are in the workspace: a missing crate fails
+      - if: always()
+        run: df -h . && du -sh target
+  # The spec gate (tests/spec/spec-test.sh): every spec test including the `#[ignore = "spec gate"]` ones that
+  # `cargo test --workspace` skips. spec-tests' own exit rules: FAIL, NOT RUN or a test citing an unknown rule
+  # fail the job; PENDING is reported, not fatal. Without --stack: no local stack in CI. FORMATS §68.11 (staged):
+  # a test that only runs locally is not coverage.
+  spec-gate:
+    runs-on: ubuntu-24.04
+    needs: release-scripts
+    timeout-minutes: 45
+    container:
+      image: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (MIT)
+        with:
+          path: |
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+            target
+          key: spec-gate-rust1.94.1-${{ hashFiles('Cargo.lock') }}
+      - run: tests/spec/spec-test.sh
+        env:
+          PB_CARGO_DIRECT: "1" # already inside the pinned rust container: scripts/cargo.sh runs cargo directly
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: spec-gate-${{ github.run_id }}
+          path: tests/spec/out/
+          if-no-files-found: ignore
+  lint:
+    runs-on: ubuntu-24.04
+    needs: release-scripts
+    timeout-minutes: 30
+    container:
+      image: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Dependencies and build output, keyed on the toolchain and Cargo.lock (no rebuild from scratch every run).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (MIT)
+        with:
+          path: |
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+            target
+          key: lint-rust1.94.1-${{ hashFiles('Cargo.lock') }}
+      # Same line as ci/rust-tools/Dockerfile (local image for scripts/cargo.sh clippy / fmt).
+      - run: rustup component add --toolchain 1.94.1 clippy rustfmt
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Feature-gated code the default run never type-checks: the enclave set (what the EIF
+      # builds) and the local stand-in set. -p lints only the selected crates, so the gated crates are selected too.
+      # The enclave set. Once a trust-root file exists (after genesis), lint exactly the EIF build: box-main's
+      # own `nitro` with CAPHUB_BOX_LOG, whose build.rs compiles that trust root in (§71.39) and refuses without it.
+      # Without it only box-attest-seal/nitro is linted (box-main/nitro refuses to build without the trust root, §71.39).
+      - name: clippy, enclave feature set
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f release/trust-root.dev.sha256 ]; then log=dev; elif [ -f release/trust-root.sha256 ]; then log=prod; else log=""; fi
+          if [ -n "$log" ]; then
+            echo "trust root present: linting the EIF build (CAPHUB_BOX_LOG=$log, -p box-main --features nitro)"
+            CAPHUB_BOX_LOG="$log" cargo clippy -p box-main -p box-attest-seal --features box-main/nitro --all-targets --locked -- -D warnings
+          else
+            echo "no trust root yet: linting box-attest-seal/nitro alone (box-main/nitro needs the trust root, §71.39)"
+            cargo clippy -p box-attest-seal --features box-attest-seal/nitro --all-targets --locked -- -D warnings
+          fi
+      - run: cargo clippy -p box-main -p box-attest-seal -p box-transport --features box-main/local-standin,box-attest-seal/local-standin,box-transport/local-standin --all-targets --locked -- -D warnings
+      # The primary gate for the gated constructors (clippy.toml disallowed-methods, §71.13) proves itself.
+      - run: scripts/test-clippy-gates.sh
+      - run: cargo fmt --all -- --check
+  deny:
+    runs-on: ubuntu-24.04
+    needs: release-scripts
+    timeout-minutes: 30
+    container:
+      image: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: deny-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (MIT)
+        with:
+          path: /usr/local/cargo/bin/cargo-deny
+          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-rust1.94.1
+      - if: steps.deny-bin.outputs.cache-hit != 'true'
+        run: cargo install cargo-deny --locked --version "$CARGO_DENY_VERSION"
+      # Advisories (yanked / vulnerable crates) change without any commit here, so they run in advisories.yml
+      # (daily, opens an issue, never blocks): "CI can never be broken" (§71.77).
+      # The local merge gate still runs `cargo deny check advisories` BLOCKING before every merge.
+      - run: cargo deny --locked check bans licenses sources
+  no-standin-in-release:
+    runs-on: ubuntu-24.04
+    needs: release-scripts
+    timeout-minutes: 30
+    container:
+      image: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/test-standin-guard.sh
+      - run: scripts/check-no-standin.sh
+        env:
+          # The EIF feature set, fail-closed: box-main with its own `nitro` feature (the EIF build) must resolve without
+          # local-standin and without any test-only feature (box-limits harness, box-rulebook testing, box-records
+          # test-util, ...). cargo tree runs no build script, so this needs no trust root.
+          EIF_PACKAGE: box-main
+          EIF_FEATURES: nitro
+          REQUIRE_EIF: "1"
+  pb-box-client-image-context:
+    # The sidecar image's build context holds every workspace member: its `src` stage runs `cargo metadata --locked`
+    # on exactly what the image build copies, so a member added outside crates/ (door/ was the first) or an ignore
+    # rule that drops one fails here, not at release time. Copy + metadata only; no compile.
+    runs-on: ubuntu-24.04
+    needs: release-scripts
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f crates/pb-box-client/Dockerfile --target src .
+  release-scripts:
+    # Pinned-input fingerprinting, rebuild selection and the box EIF build script (fake tools; no Docker).
+    # Runs on the plain runner image, which has git and jq.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/test-image-inputs.sh
+      - run: scripts/test-nitro-blobs.sh
+      - run: scripts/check-blob-pins.sh
+      - run: scripts/test-cargo-direct.sh # in-container cases
+      - run: scripts/check-gated-constructors.sh # FORMATS §67.15: trusted-time and switched-off gates
+      - run: scripts/test-gated-constructors.sh

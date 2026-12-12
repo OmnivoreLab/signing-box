@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "HeadOwner": {
+      "description": "Whose stream a head lives in. The ledger looks heads up by HMAC(owner's stream tag key, chain || id), so it never stores tenant or identity ids in plaintext.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "identity": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "tenant": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tenant"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "description": "POST /v1/box-orders/query (box mTLS only; contracts-v0.22, FORMATS §40.3–40.4): the box's own order records for one account, used to rebuild turnover and the request_id index after a restart. Paged.",
+  "properties": {
+    "cursor": {
+      "description": "None for the first page; then the previous response's `next_cursor`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "key_ref": {
+      "type": "string"
+    },
+    "owner": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/HeadOwner"
+        }
+      ],
+      "description": "Always the tenant (its stream holds the records)."
+    },
+    "since_ms": {
+      "description": "Records with `at` >= this (the box's dedup window start, 00:00 UTC yesterday).",
+      "format": "int64",
+      "type": "integer"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "key_ref",
+    "owner",
+    "since_ms",
+    "v"
+  ],
+  "title": "BoxOrdersQuery",
+  "type": "object"
+}

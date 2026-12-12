@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "LedgerRootKey": {
+      "additionalProperties": false,
+      "description": "One root key of a [`LedgerRootKeyPin`] (FORMATS §71.49).",
+      "properties": {
+        "from_epoch": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "kms_key_arn": {
+          "description": "The KMS key ARN that holds it (operations account); informational.",
+          "type": "string"
+        },
+        "public_key": {
+          "description": "Raw ML-DSA-65 public key (FIPS 204 encoding).",
+          "type": "string"
+        },
+        "root_key_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from_epoch",
+        "kms_key_arn",
+        "public_key",
+        "root_key_id"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "`signing-box/release/ledger-root-key.<env>.json`: the pinned ledger root key for one environment.",
+  "properties": {
+    "keys": {
+      "description": "Every root key this log has used, oldest first (contracts-v0.41, FORMATS §71.49). The first has `from_epoch` 1; `from_epoch` strictly increases. A root for epoch n verifies only under the key with the largest `from_epoch` ≤ n.",
+      "items": {
+        "$ref": "#/definitions/LedgerRootKey"
+      },
+      "type": "array"
+    },
+    "log_id": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "keys",
+    "log_id",
+    "v"
+  ],
+  "title": "LedgerRootKeyPin",
+  "type": "object"
+}

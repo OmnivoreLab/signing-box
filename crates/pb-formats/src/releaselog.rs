@@ -1,0 +1,328 @@
+//! The public release log (operations account, S3 Object Lock). Entries are numbered and chained;
+//! uploads only if the name is new. S3 key: `entries/<seq zero-padded to 12>.json`.
+//! Signing input = canonical bytes of the entry with `signatures` set to an empty array.
+
+use crate::common::*;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SigAlg {
+    MlDsa65,
+    /// Interim classic signatures only where a hardware key cannot do ML-DSA yet (open item L4).
+    Ed25519,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntrySignature {
+    /// Role id from the key set, e.g. `engineer-1`, `manager-2`, `staging-runner`, `watcher-off`.
+    pub signer: String,
+    pub alg: SigAlg,
+    pub sig: B64u,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Engineer,
+    Manager,
+    StagingRunner,
+    /// The watcher's robot key: may sign `off_switch` only.
+    WatcherOff,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KeySetMember {
+    pub id: String,
+    pub role: Role,
+    pub alg: SigAlg,
+    pub public_key: B64u,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImageRef {
+    pub name: String,
+    /// OCI image config digest `sha256:<hex>` of the reproducible container image. For the box it is the
+    /// container nitro-cli takes as input; the .eif file itself is not reproducible, so PCR0–2 identify it
+    /// (FORMATS §46.2).
+    pub digest: String,
+    /// The input fingerprint (FORMATS §46.1).
+    pub inputs_sha256: Hash32,
+}
+
+/// SHA-384 measurements as 96 lowercase hex chars.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pcrs {
+    pub pcr0: String,
+    pub pcr1: String,
+    pub pcr2: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SwitchScope {
+    All,
+    Exchange {
+        exchange: Exchange,
+    },
+    /// Opaque ids only (no names) so the log reveals nothing about tenants.
+    Tenant {
+        tenant: TenantId,
+    },
+    Account {
+        key_ref: KeyRef,
+    },
+    /// An identity chain (contracts-v0.7).
+    Identity {
+        identity: IdentityId,
+    },
+    BoxVersion {
+        pcr0: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EntryBody {
+    /// Engineer entries may change only engineer keys; managers (2 of 3) may reset any key set.
+    KeySet {
+        set_version: u64,
+        members: Vec<KeySetMember>,
+    },
+    Release {
+        component: String,
+        version: String,
+        commit: String,
+        source_sha256: Hash32,
+        images: Vec<ImageRef>,
+        pcrs: Option<Pcrs>,
+        build_record: Option<String>,
+    },
+    RunStaging {
+        release_seq: u64,
+    },
+    RunProduction {
+        release_seq: u64,
+    },
+    StagingPassed {
+        release_seq: u64,
+        report_sha256: Hash32,
+    },
+    /// Names only the code fingerprint. Normal: after 14 days (counted from S3's stored time) and staging passed.
+    Activation {
+        release_seq: u64,
+        pcr0: String,
+        fast_lane: bool,
+        reason: Option<String>,
+    },
+    WatcherVersion {
+        release_seq: u64,
+    },
+    /// Off: any one engineer, any one manager, or the watcher's off-only key.
+    OffSwitch {
+        scope: SwitchScope,
+        reason_code: String,
+    },
+    /// On: 2 of 3 engineers.
+    OnSwitch {
+        scope: SwitchScope,
+    },
+    BreakGlass {
+        server_id: String,
+        minutes: u32,
+        reason: String,
+    },
+    ServerEnroll {
+        server_id: String,
+        ip: String,
+        public_key: B64u,
+    },
+    ServerRevoke {
+        server_id: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LogEntry {
+    pub v: u16,
+    /// 32 random bytes chosen at genesis and carried by every entry of that log (contracts-v0.10,
+    /// FORMATS §24.2). Entries from any other log (a rehearsal or an abandoned genesis, for example) never apply.
+    pub log_id: Hash32,
+    /// Number of this entry among the log's VALID entries (FORMATS §24); not the S3 key number.
+    pub seq: u64,
+    /// Hash of the stored bytes of the previous VALID entry (including its signatures); None only for seq 1.
+    pub prev_hash: Option<Hash32>,
+    /// Signer's claim only; S3's stored time is authoritative for the 14 days.
+    pub created_at: UnixMillis,
+    pub body: EntryBody,
+    pub signatures: Vec<EntrySignature>,
+}
+
+impl LogEntry {
+    pub fn signing_bytes(&self) -> Result<Vec<u8>, crate::canonical::CanonicalError> {
+        let mut unsigned = self.clone();
+        unsigned.signatures.clear();
+        crate::canonical::canonical_bytes(&unsigned)
+    }
+    pub fn hash(&self) -> Result<Hash32, crate::canonical::CanonicalError> {
+        crate::canonical::canonical_hash(self)
+    }
+}
+
+/// The box versions pb-ledger accepts on its box listener (contracts-v0.15, FORMATS §31). Derived ONLY from
+/// the verified release log by `caphub verify release`; never hand-edited.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pcr0AllowList {
+    pub v: u16,
+    pub log_id: Hash32,
+    /// Last valid release-log seq this list reflects, and that entry's stored-bytes hash.
+    pub log_seq: u64,
+    pub log_head_hash: Hash32,
+    /// Sorted by pcr0.
+    pub entries: Vec<Pcr0Allowed>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pcr0Allowed {
+    /// 96 lowercase hex characters.
+    pub pcr0: String,
+    pub activation_seq: u64,
+}
+
+/// `build-<log>.json` written by the reproducible build (ci-repro) and read by `caphub verify rebuild` and
+/// the release tooling (contracts-v0.24, FORMATS §46.3).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BuildManifest {
+    pub v: u16,
+    pub image: String,
+    /// `prod` (staging + production log) or `dev`.
+    pub log: String,
+    /// Git commit (40 hex) the build was made from.
+    pub commit: String,
+    pub trust_root_sha256: Hash32,
+    pub input_fingerprint: Hash32,
+    pub docker_image_id: String,
+    pub pcrs: Pcrs,
+    /// Build tools with their pinned versions and digests, sorted by name.
+    pub tools: Vec<BuildTool>,
+    /// SHA-256 of the committed `release/box-config.<log>.json` baked into the image (contracts-v0.29, FORMATS §71.18).
+    pub box_config_sha256: Hash32,
+    /// Every mode A rule-book key ARN, oldest first; the last is the encrypt key (FORMATS §71.17).
+    /// Check with [`check_mode_a_kms_arns`].
+    pub rulebook_mode_a_kms_arns: Vec<String>,
+}
+
+/// `release/historic-certs.<log>.json` (contracts-v0.29, FORMATS §71.19, §71.21): certificates covering a keys
+/// host that `caphub verify cert` treats as known. Written only by the release tool.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoricCerts {
+    pub v: u16,
+    /// `prod` or `dev`, as in [`BuildManifest::log`].
+    pub log: String,
+    /// SHA-256 of each certificate's DER: sorted, unique, lowercase hex.
+    pub cert_sha256: Vec<Hash32>,
+}
+
+/// One activated box version's attestation, archived at `attestations/<pcr0>.json` in the release-log bucket
+/// (FORMATS §71.95): public-read, create-only. `document` is the only authority; the rest is checked against it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArchivedAttestation {
+    /// Always 1.
+    pub v: u16,
+    /// The release log's id.
+    pub log_id: Hash32,
+    /// 96 lowercase hex characters; equals the object key's pcr0 and the document's PCR0.
+    pub pcr0: String,
+    /// The Activation entry naming this pcr0 in the verified log.
+    pub activation_seq: u64,
+    /// The exact COSE_Sign1 attestation document bytes, as the box served them.
+    pub document: B64u,
+    /// SHA-256 of the decoded `document` bytes.
+    pub document_sha256: Hash32,
+    /// Informational only, never verified.
+    pub captured_at: UnixMillis,
+    /// Informational only ("activation" or "backfill pb-ledger §19.5"); at most 64 printable ASCII characters.
+    pub captured_by: String,
+}
+
+/// True for a commercial-partition KMS **key** ARN `arn:aws:kms:<region>:<12 digits>:key/<id>` (FORMATS §71.18).
+/// Aliases, other partitions and uppercase key ids are refused (one spelling per key, so string compares
+/// are exact); `mrk-` multi-region ids pass.
+pub fn is_kms_key_arn(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("arn:aws:kms:") else {
+        return false;
+    };
+    let mut parts = rest.splitn(3, ':');
+    let (Some(region), Some(account), Some(resource)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let Some(id) = resource.strip_prefix("key/") else {
+        return false;
+    };
+    !region.is_empty()
+        && region
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && account.len() == 12
+        && account.bytes().all(|b| b.is_ascii_digit())
+        && !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Why a mode A key list is refused (FORMATS §71.17).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModeAListError {
+    Empty,
+    NotAKeyArn(String),
+    Duplicate(String),
+    /// The previously activated release's list is not a prefix of the new one.
+    DoesNotExtend,
+}
+
+/// Checks a mode A rule-book key list (FORMATS §71.17): non-empty, key ARNs only, no duplicates, and, when
+/// `previous` is given (the last activated release's list), `previous` is a prefix of `list`.
+pub fn check_mode_a_kms_arns(
+    list: &[String],
+    previous: Option<&[String]>,
+) -> Result<(), ModeAListError> {
+    if list.is_empty() {
+        return Err(ModeAListError::Empty);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for arn in list {
+        if !is_kms_key_arn(arn) {
+            return Err(ModeAListError::NotAKeyArn(arn.clone()));
+        }
+        if !seen.insert(arn.as_str()) {
+            return Err(ModeAListError::Duplicate(arn.clone()));
+        }
+    }
+    if let Some(prev) = previous {
+        if !list.starts_with(prev) {
+            return Err(ModeAListError::DoesNotExtend);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BuildTool {
+    pub name: String,
+    pub version: String,
+    pub sha256: Hash32,
+}

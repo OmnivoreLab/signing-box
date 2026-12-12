@@ -1,0 +1,45 @@
+[package]
+name = "pb-spec-tests"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "PB spec test suite: every rule in SPEC.md mapped to tests (positives and negatives). See RULES.md."
+
+[dependencies]
+pb-test-client = { path = "../pb-test-client", version = "0.1.0" }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+x509-parser = "0.18"
+pb-formats = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+# Test fixtures only: a software passkey (ES256 / EdDSA) and ML-DSA-65 signers for release-log entries and
+# box records. Independent implementations from the ones the box uses, so the suite cross-checks them.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+ed25519-dalek = { version = "3.0", default-features = false }
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
+# Components wired into the ports (src/sut/): the real readers and verifiers under test.
+pb-releaselog = { path = "../../crates/pb-releaselog", version = "0.1.0" }
+box-limits = { path = "../../crates/box-limits", version = "0.1.0" }
+box-records = { path = "../../crates/box-records", version = "0.1.0" }
+box-ex-core = { path = "../../crates/box-ex-core", version = "0.1.0" }
+box-ex-bybit = { path = "../../crates/box-ex-bybit", version = "0.1.0" }
+box-ex-binance = { path = "../../crates/box-ex-binance", version = "0.1.0" }
+box-ex-okx = { path = "../../crates/box-ex-okx", version = "0.1.0" }
+box-ex-deribit = { path = "../../crates/box-ex-deribit", version = "0.1.0" }
+box-ex-coinbase = { path = "../../crates/box-ex-coinbase", version = "0.1.0" }
+zeroize = "=1.9.2"
+
+[dev-dependencies]
+schemars.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+# Components under test (wired as they land on integration). box-records' test-util gives an in-memory
+# ledger; it is a dev-dependency only, never part of a release build.
+box-records = { path = "../../crates/box-records", version = "0.1.0", features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,46 @@
+{
+  "v": 1,
+  "image": "box-eif",
+  "log": "prod",
+  "commit": "de00469acc7c79b831530735f0cd458cca8033d1",
+  "trust_root_sha256": "694ff60b8fa08c3df3bc8acf79dd84ea9da54b66cf1597d9ecc4bd6d02d446c8",
+  "box_config_sha256": "ecec3eef80af0929a4b014429d5bac0b9337594769f098059a2c1bbfdf43bf3f",
+  "rulebook_mode_a_kms_arns": [
+    "arn:aws:kms:eu-central-1:111122223333:key/0b6a1f6e-1111-4222-8333-444455556666",
+    "arn:aws:kms:eu-central-1:111122223333:key/mrk-1234abcd12ab34cd56ef1234567890ab"
+  ],
+  "input_fingerprint": "f049451998402ea22255710678eaade278e65c9e6a630aaecacbc1493609ccc2",
+  "docker_image_id": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "pcrs": {
+    "pcr0": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pcr1": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "pcr2": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "tools": [
+    {
+      "name": "nitro-blobs-aarch64",
+      "version": "linux 6.6.164",
+      "sha256": "6b4621120f41a192fc63f771fbff6bc2311e561064ab3dc337958da590a46be0"
+    },
+    {
+      "name": "nitro-cli",
+      "version": "aws/aws-nitro-enclaves-cli@4444444444444444444444444444444444444444",
+      "sha256": "e4cc5e3e3db53e9de0c1d716643691b4977e69db7d7a4165b3813f5119a25c2e"
+    },
+    {
+      "name": "nix-image",
+      "version": "nixos/nix",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    {
+      "name": "runtime-image",
+      "version": "debian:bookworm-slim",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "name": "rust-image",
+      "version": "1.94.1",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "Answer to POST /v1/link (contracts-v0.40, FORMATS §71.48).",
+  "properties": {
+    "completion": {
+      "description": "32 random bytes; the keys page puts it in the return redirect to PB.",
+      "type": "string"
+    },
+    "identity": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "completion",
+    "identity",
+    "v"
+  ],
+  "title": "LinkAccepted",
+  "type": "object"
+}

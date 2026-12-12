@@ -1,0 +1,26 @@
+# cargo-deny policy (SESSIONS common rules: permissive licenses only, pinned deps, advisories checked).
+[graph]
+all-features = true # also check optional deps (the release EIF enables box-attest-seal/nitro)
+
+[advisories]
+version = 2
+yanked = "deny"
+# No ignore entries, ever (FORMATS §71.198): an advisory is fixed by a version change or by replacing the crate.
+
+[licenses]
+version = 2
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "PostgreSQL", "Unicode-3.0"] # Unicode-3.0: unicode-ident (via proc-macro2)
+confidence-threshold = 0.9
+unused-allowed-license = "warn"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# FORMATS §1 (v0.27): pb_formats::canonical::from_slice_checked relies on JSON numbers staying numbers;
+# serde_json's arbitrary_precision turns them into strings. Banned in this workspace.
+features = [{ crate = "serde_json", deny = ["arbitrary_precision"] }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

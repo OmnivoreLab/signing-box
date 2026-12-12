@@ -1,0 +1,5 @@
+#!/bin/sh
+# Loads the door's per-IP new-connection limit (a cost guard, FORMATS §71.24). Runs as root via the
+# caphub-door-nftables.service oneshot, never from the door's own (unprivileged) unit.
+set -eu
+/usr/local/bin/caphub-door nftables | nft -f -

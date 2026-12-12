@@ -1,0 +1,72 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "EncryptionContext": {
+      "additionalProperties": false,
+      "description": "Bound into both KMS (as EncryptionContext `pb:kind`, `pb:tenant`, `pb:seq`, all strings) and AES-GCM (as AAD = canonical bytes of this struct). A mismatch on decrypt → refuse.",
+      "properties": {
+        "kind": {
+          "description": "`rulebook`.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Rule-book version.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "tenant": {
+          "description": "The tenant id (for version 1, the id derived from that version's hash).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "seq",
+        "tenant"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "alg": {
+      "description": "`AES-256-GCM`.",
+      "type": "string"
+    },
+    "ciphertext": {
+      "description": "AES-256-GCM ciphertext with the 16-byte tag appended. Plaintext = canonical bytes of the object (for rule books: `RuleBookFile`). Hashes and chains are always over the plaintext, never this.",
+      "type": "string"
+    },
+    "context": {
+      "$ref": "#/definitions/EncryptionContext"
+    },
+    "encrypted_data_key": {
+      "description": "KMS CiphertextBlob of the data key.",
+      "type": "string"
+    },
+    "kms_key_arn": {
+      "type": "string"
+    },
+    "nonce": {
+      "description": "12 random bytes.",
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "alg",
+    "ciphertext",
+    "context",
+    "encrypted_data_key",
+    "kms_key_arn",
+    "nonce",
+    "v"
+  ],
+  "title": "EncryptedObject",
+  "type": "object"
+}

@@ -1,0 +1,57 @@
+# The door server (FORMATS §71.24, §71.30). Installed by caphub-aws-infra's user data; the door changes only by
+# instance redeploy. No shell path: there is no sshd or SSM agent on the door, and this unit takes no input.
+[Unit]
+Description=caphub door (relay, vsock-proxy, box installer)
+After=network-online.target nitro-enclaves-allocator.service caphub-door-nftables.service
+Wants=network-online.target
+Requires=nitro-enclaves-allocator.service caphub-door-nftables.service
+
+[Service]
+Type=simple
+# DOOR_ROLE_NAME, DOOR_SERVER_ID, DOOR_OPS_HOST, DOOR_OPS_ACCOUNT, DOOR_EXPECT_TRUST_ROOT, DOOR_ROOTS_PEM
+# (written by user data, root 0444).
+EnvironmentFile=/etc/caphub-door/door.env
+ExecStart=/usr/local/bin/caphub-door run
+Restart=always
+# No shell path, so the journal is unreadable on the door: alarms and status also go to the serial console,
+# which caphub-aws-infra reads with `ec2 get-console-output` (no secrets are ever logged).
+StandardOutput=journal+console
+StandardError=journal+console
+# The enclave process lives in this unit's cgroup, so a door restart also restarts the box (a trading pause,
+# like a swap); the installer starts the activated version again. KillMode stays control-group: no orphans.
+RestartSec=5
+
+# A dedicated user in the Nitro Enclaves group; binds 443/8443 without root.
+User=caphub-door
+Group=caphub-door
+SupplementaryGroups=ne
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+
+# EIFs and the vsock-proxy allow-list; /etc/caphub-door (door.env) stays read-only.
+StateDirectory=caphub-door
+StateDirectoryMode=0700
+# nitro-cli's own log and per-enclave sockets (created by the aws-nitro-enclaves-cli package, group ne).
+ReadWritePaths=/var/log/nitro_enclaves /run/nitro_enclaves
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+# vsock for the enclave, inet for clients and S3, unix for nitro-cli's enclave sockets.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_VSOCK AF_UNIX
+DeviceAllow=/dev/nitro_enclaves rw
+UMask=0077
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

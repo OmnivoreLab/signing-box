@@ -1,0 +1,12 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "RolesAnywhereFromAttestedAuthorities",
+      "Effect": "Allow",
+      "Principal": {"Service": "rolesanywhere.amazonaws.com"},
+      "Action": ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"],
+      "Condition": {"ArnEquals": {"aws:SourceArn": "{anchor_arns}"}}
+    }
+  ]
+}

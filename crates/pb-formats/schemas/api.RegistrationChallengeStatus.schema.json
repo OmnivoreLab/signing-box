@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "consumed_by": {
+      "description": "None = not (yet) consumed, expired, or not issued on the PB listener.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "cose_public_key": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "credential_id": {
+      "description": "The credential that registered (or, for a link challenge, signed): set together with consumed_by (contracts-v0.39, FORMATS §71.47). PB stores these for the docs gate (§71.42).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "v"
+  ],
+  "title": "RegistrationChallengeStatus",
+  "type": "object"
+}

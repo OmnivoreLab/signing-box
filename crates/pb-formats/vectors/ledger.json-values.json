@@ -1,0 +1,19 @@
+{
+  "format": "proof-ledger-json-values",
+  "note": "The JSON value cap, run by verify/bundle_test.go (TestJSONValuesFixture) and ts/packages/verify/test/bundle.test.ts. Every object, array, string, number, bool and null counts, object keys do not; the count is taken as each value starts, before its type is checked. Each json parses at a cap of exactly values (or, with error, fails with that error: syntax, depth or duplicate) and is refused for too many values at values - 1 (when that is at least 1; a cap of 0 is none). bundle_values is the count of the first bundle in bundle-cases.json, which parses at that cap and is refused at one fewer.",
+  "bundle_values": 180,
+  "cases": [
+    { "json": "0", "values": 1 },
+    { "json": "[]", "values": 1 },
+    { "json": "{}", "values": 1 },
+    { "json": "{\"a\":[1,2,{\"b\":null}],\"c\":\"x\",\"d\":true}", "values": 8 },
+    { "json": "[[],{},[[]],{\"k\":{}}]", "values": 7 },
+    { "json": " [ \"a\\\"b\\u00e9\" , -0 , 1e2 , false , null ] ", "values": 6 },
+    { "json": "{\"\":\"\",\"long key, short value\":0}", "values": 3 },
+    { "json": "[0,0,]", "values": 4, "error": "syntax" },
+    { "json": "{\"a\":0,\"b\":}", "values": 3, "error": "syntax" },
+    { "json": "[0] [0]", "values": 2, "error": "syntax" },
+    { "json": "{\"a\":0,\"a\":1}", "values": 2, "error": "duplicate" },
+    { "json": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[", "values": 65, "error": "depth" }
+  ]
+}

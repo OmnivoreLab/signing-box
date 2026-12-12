@@ -1,0 +1,121 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "WatchBoxRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "arrival": {
+          "description": "ledger_records.ingest_order: global and increasing; gaps are normal.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "epoch": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "event_jcs_b64u": {
+          "description": "The box.record event, canonical JSON, base64url.",
+          "type": "string"
+        },
+        "idx": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "leaf": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "tag": {
+          "description": "\"0x\" + 64 hex, as in the read API; with leaf, epoch and idx it proves inclusion in a signed epoch root.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "arrival",
+        "epoch",
+        "event_jcs_b64u",
+        "idx",
+        "leaf",
+        "seq",
+        "tag"
+      ],
+      "type": "object"
+    },
+    "WatchOther": {
+      "additionalProperties": false,
+      "description": "A record of another type at this seq; present only so contiguity can be proven. `other` is always true.",
+      "properties": {
+        "arrival": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "other": {
+          "type": "boolean"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "arrival",
+        "other",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "WatchRecord": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/WatchBoxRecord"
+        },
+        {
+          "$ref": "#/definitions/WatchOther"
+        }
+      ]
+    }
+  },
+  "description": "GET /v1/watch/streams/{stream_ref}/records (FORMATS §71.31).",
+  "properties": {
+    "next_cursor": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "records": {
+      "description": "Contiguous by seq: every seq in the page is present, as a box record or an `other` placeholder.",
+      "items": {
+        "$ref": "#/definitions/WatchRecord"
+      },
+      "type": "array"
+    },
+    "settled_below": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "records",
+    "settled_below",
+    "v"
+  ],
+  "title": "WatchRecordsResponse",
+  "type": "object"
+}

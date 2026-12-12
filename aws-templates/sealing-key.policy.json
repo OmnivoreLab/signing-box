@@ -1,0 +1,88 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AccountRead",
+      "Effect": "Allow",
+      "Principal": {"AWS": "arn:aws:iam::{account}:root"},
+      "Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:ListGrants", "kms:ListResourceTags", "kms:ListKeyPolicies"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AccountCreatesItsAlias",
+      "Effect": "Allow",
+      "Principal": {"AWS": "arn:aws:iam::{account}:root"},
+      "Action": ["kms:CreateAlias"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "KeyAdminRetiresVersion",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{key_admin_role_arn}"},
+      "Action": ["kms:ScheduleKeyDeletion"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BoxRead",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{box_role_arn}"},
+      "Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:ListGrants", "kms:ListResourceTags"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "NeverEncryptGrantOrRepolicy",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["kms:Encrypt", "kms:ReEncrypt*", "kms:CreateGrant", "kms:PutKeyPolicy", "kms:UpdateAlias", "kms:DeleteAlias"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DeletionOnlyByKeyAdmin",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["kms:ScheduleKeyDeletion"],
+      "Resource": "*",
+      "Condition": {"ArnNotEquals": {"aws:PrincipalArn": "{key_admin_role_arn}"}}
+    },
+    {
+      "Sid": "AttestedBoxOnly",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{box_role_arn}"},
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+      "Resource": "*",
+      "Condition": {
+        "StringEqualsIgnoreCase": {"kms:RecipientAttestation:PCR0": "{pcr0s}", "kms:EncryptionContext:pb:pcr0": "{pcr0s}"},
+        "StringEquals": {"kms:EncryptionContext:pb:kind": "box-seal"},
+        "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["pb:kind", "pb:pcr0"]}
+      }
+    },
+    {
+      "Sid": "DoorReadsKey",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{door_role_arn}"},
+      "Action": ["kms:DescribeKey", "kms:GetKeyPolicy"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:ec2InstanceSourceVPC": "{door_vpc_id}"}}
+    },
+    {
+      "Sid": "AttestedDoorUnseal",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{door_role_arn}"},
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+      "Resource": "*",
+      "Condition": {
+        "StringEqualsIgnoreCase": {"kms:RecipientAttestation:PCR0": "{pcr0s}", "kms:EncryptionContext:pb:pcr0": "{pcr0s}"},
+        "StringEquals": {"kms:EncryptionContext:pb:kind": "box-seal", "aws:ec2InstanceSourceVPC": "{door_vpc_id}"},
+        "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["pb:kind", "pb:pcr0"]}
+      }
+    },
+    {
+      "Sid": "NoDebugEnclave",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey*"],
+      "Resource": "*",
+      "Condition": {"StringEqualsIgnoreCase": {"kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}
+    }
+  ]
+}

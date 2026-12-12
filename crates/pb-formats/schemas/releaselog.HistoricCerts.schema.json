@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "`release/historic-certs.<log>.json` (contracts-v0.29, FORMATS §71.19, §71.21): certificates covering a keys host that `caphub verify cert` treats as known. Written only by the release tool.",
+  "properties": {
+    "cert_sha256": {
+      "description": "SHA-256 of each certificate's DER: sorted, unique, lowercase hex.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "log": {
+      "description": "`prod` or `dev`, as in [`BuildManifest::log`].",
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "cert_sha256",
+    "log",
+    "v"
+  ],
+  "title": "HistoricCerts",
+  "type": "object"
+}

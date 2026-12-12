@@ -1,0 +1,28 @@
+[package]
+name = "box-aws"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Sealed box: AWS client (SigV4 with the Roles Anywhere session; KMS, S3, IAM and Roles Anywhere reads). No I/O: requests go through the AwsHttp port box-main implements over box-transport."
+publish = false
+
+[features]
+# Opt-in live tests against aws-gate (turns on box-attest-seal's stand-in for that test build only).
+live = ["box-attest-seal/local-standin"]
+
+[dependencies]
+box-attest-seal = { path = "../box-attest-seal", version = "0.1.0" }
+box-awsrules = { path = "../box-awsrules", version = "0.1.0" }
+box-ex-core = { path = "../box-ex-core", version = "0.1.0" }
+pb-formats = { workspace = true }
+aws-lc-rs = "=1.19.0"
+base64.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time = { version = "0.3", features = ["parsing"] }
+zeroize = "=1.9.2"
+
+[lints]
+workspace = true

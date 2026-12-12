@@ -1,0 +1,64 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "SealContext": {
+      "additionalProperties": false,
+      "description": "AAD and KMS EncryptionContext for the sealed box keys (contracts-v0.10, FORMATS §26): `{\"pb:kind\":\"box-seal\",\"pb:pcr0\":<hex96>}`; AAD = canonical bytes of this struct.",
+      "properties": {
+        "kind": {
+          "description": "`box-seal`.",
+          "type": "string"
+        },
+        "pcr0": {
+          "description": "96 lowercase hex characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "pcr0"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Stored at `sealed/<pcr0 hex96>/box-keys-<n:04>.json` (signing account; Object Lock; If-None-Match; FORMATS §53.8), one valid file per box version. The plaintext layout is private to box-attest-seal.",
+  "properties": {
+    "alg": {
+      "description": "`AES-256-GCM`.",
+      "type": "string"
+    },
+    "ciphertext": {
+      "type": "string"
+    },
+    "context": {
+      "$ref": "#/definitions/SealContext"
+    },
+    "encrypted_data_key": {
+      "type": "string"
+    },
+    "kms_key_arn": {
+      "description": "Informational only: the box decrypts with the sealing-key ARN baked into its image, never this value.",
+      "type": "string"
+    },
+    "nonce": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "alg",
+    "ciphertext",
+    "context",
+    "encrypted_data_key",
+    "kms_key_arn",
+    "nonce",
+    "v"
+  ],
+  "title": "SealedBoxKeys",
+  "type": "object"
+}

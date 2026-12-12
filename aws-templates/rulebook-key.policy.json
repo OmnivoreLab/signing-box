@@ -1,0 +1,62 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AccountRead",
+      "Effect": "Allow",
+      "Principal": {"AWS": "arn:aws:iam::{account}:root"},
+      "Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:ListGrants", "kms:ListResourceTags", "kms:ListKeyPolicies"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "KeyAdminFollowsLiveVersions",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{key_admin_role_arn}"},
+      "Action": ["kms:PutKeyPolicy"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BoxRead",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{box_role_arn}"},
+      "Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:ListGrants", "kms:ListResourceTags"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "NeverEncryptGrantOrDelete",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["kms:Encrypt", "kms:ReEncrypt*", "kms:CreateGrant", "kms:ScheduleKeyDeletion"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PolicyOnlyByKeyAdmin",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["kms:PutKeyPolicy"],
+      "Resource": "*",
+      "Condition": {"ArnNotEquals": {"aws:PrincipalArn": "{key_admin_role_arn}"}}
+    },
+    {
+      "Sid": "AttestedBoxOnly",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{box_role_arn}"},
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+      "Resource": "*",
+      "Condition": {
+        "StringEqualsIgnoreCase": {"kms:RecipientAttestation:PCR0": "{pcr0s}"},
+        "StringEquals": {"kms:EncryptionContext:pb:kind": "rulebook"},
+        "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["pb:kind", "pb:tenant", "pb:seq"]},
+        "Null": {"kms:EncryptionContext:pb:tenant": "false", "kms:EncryptionContext:pb:seq": "false"}
+      }
+    },
+    {
+      "Sid": "NoDebugEnclave",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey*"],
+      "Resource": "*",
+      "Condition": {"StringEqualsIgnoreCase": {"kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+[package]
+name = "keys-ui"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The keys page the box serves: static HTML/CSS/JS assets, no framework (SPEC Exchange keys; FORMATS 4, 5, 13.3, 20.1, 28, 52.7, 65.1)."
+
+[dependencies]
+
+[lints]
+workspace = true

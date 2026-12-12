@@ -1,0 +1,5 @@
+{
+  "canonical": "{\"entries\":[],\"log_head_hash\":\"9f2e6d33a3717ee826353a404ba4618d1aeeb6879ad7936bce8ed5f46814924d\",\"log_id\":\"6a7481b8806e3356d0e371e5aeadbfb82b1b51822112d82e8536a12b482e4468\",\"log_seq\":3,\"v\":1}",
+  "object": {"entries":[],"log_head_hash":"9f2e6d33a3717ee826353a404ba4618d1aeeb6879ad7936bce8ed5f46814924d","log_id":"6a7481b8806e3356d0e371e5aeadbfb82b1b51822112d82e8536a12b482e4468","log_seq":3,"v":1},
+  "sha256": "5501d375bc27b248115f787fdee710c350f70394252398c024bbee274aae10a4"
+}

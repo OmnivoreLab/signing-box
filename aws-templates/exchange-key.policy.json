@@ -1,0 +1,65 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AccountRead",
+      "Effect": "Allow",
+      "Principal": {"AWS": "arn:aws:iam::{account}:root"},
+      "Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:ListGrants", "kms:ListResourceTags", "kms:ListKeyPolicies"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BoxUse",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{box_role_arn}"},
+      "Action": ["kms:Sign", "kms:GenerateMac", "kms:GetPublicKey", "kms:DescribeKey", "kms:GetKeyPolicy", "kms:ListGrants", "kms:ListResourceTags", "kms:GetParametersForImport"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BoxImportNeverExpires",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{box_role_arn}"},
+      "Action": ["kms:ImportKeyMaterial"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"kms:ExpirationModel": "KEY_MATERIAL_DOES_NOT_EXPIRE"}}
+    },
+    {
+      "Sid": "BoxRetiresAfter30Days",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{box_role_arn}"},
+      "Action": ["kms:ScheduleKeyDeletion"],
+      "Resource": "*",
+      "Condition": {"NumericGreaterThanEquals": {"kms:ScheduleKeyDeletionPendingWindowInDays": "30"}}
+    },
+    {
+      "Sid": "KeyAdminRestores",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{key_admin_role_arn}"},
+      "Action": ["kms:CancelKeyDeletion", "kms:EnableKey"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "KeyAdminDeletesOrphans",
+      "Effect": "Allow",
+      "Principal": {"AWS": "{key_admin_role_arn}"},
+      "Action": ["kms:ScheduleKeyDeletion"],
+      "Resource": "*",
+      "Condition": {"NumericGreaterThanEquals": {"kms:ScheduleKeyDeletionPendingWindowInDays": "30"}}
+    },
+    {
+      "Sid": "NoOtherUse",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:CreateGrant", "kms:Verify", "kms:VerifyMac", "kms:PutKeyPolicy", "kms:ReplicateKey"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DeletionOnlyByBoxAfter30Days",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["kms:ScheduleKeyDeletion"],
+      "Resource": "*",
+      "Condition": {"ArnNotEquals": {"aws:PrincipalArn": ["{box_role_arn}", "{key_admin_role_arn}"]}}
+    }
+  ]
+}

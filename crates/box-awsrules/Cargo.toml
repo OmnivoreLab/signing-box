@@ -1,0 +1,23 @@
+[package]
+name = "box-awsrules"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Sealed box: read the box's AWS settings (KMS key policies and grants, IAM role policies, Roles Anywhere) and refuse on any mismatch or failed read."
+publish = false
+
+[dependencies]
+pb-formats = { workspace = true }
+serde_json.workspace = true
+serde.workspace = true
+sha2.workspace = true
+hex.workspace = true
+box-attest-seal = { path = "../box-attest-seal", version = "0.1.0" }
+
+[dev-dependencies]
+base64.workspace = true
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+
+[lints]
+workspace = true

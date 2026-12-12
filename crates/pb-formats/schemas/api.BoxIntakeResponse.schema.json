@@ -1,0 +1,1061 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "BoxRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "body": {
+          "$ref": "#/definitions/RecordBody"
+        },
+        "boot_id": {
+          "description": "16 random bytes chosen at box start (contracts-v0.3).",
+          "type": "string"
+        },
+        "box_pcr0": {
+          "description": "PCR0 of the running box version.",
+          "type": "string"
+        },
+        "identity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "record_key_id": {
+          "description": "SHA-256 of the record key's public key (new for every box version).",
+          "type": "string"
+        },
+        "seq": {
+          "description": "1, 2, 3 … per boot, no gaps (contracts-v0.3). Verifiers alarm on a gap within a boot.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sig": {
+          "description": "ML-DSA-65 signature, base64url. Empty while computing the signing bytes.",
+          "type": "string"
+        },
+        "tenant": {
+          "description": "Ledger streams this record belongs to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "v": {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "body",
+        "boot_id",
+        "box_pcr0",
+        "record_key_id",
+        "seq",
+        "sig",
+        "v"
+      ],
+      "type": "object"
+    },
+    "Decision": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Written BEFORE the KMS call and the send (contracts-v0.3). Turnover counts approved notional.",
+          "properties": {
+            "decision": {
+              "enum": [
+                "approved"
+              ],
+              "type": "string"
+            },
+            "notional_usd": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "notional_usd"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "decision": {
+              "enum": [
+                "sent"
+              ],
+              "type": "string"
+            },
+            "exchange_order_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "exchange_order_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "decision": {
+              "enum": [
+                "refused"
+              ],
+              "type": "string"
+            },
+            "refusal": {
+              "$ref": "#/definitions/RefusalReason"
+            }
+          },
+          "required": [
+            "decision",
+            "refusal"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "KeyVerification": {
+      "additionalProperties": false,
+      "properties": {
+        "checked_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "ip_locked_to": {
+          "description": "IPs the exchange reports the key is locked to (empty when it doesn't report the list).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ip_restricted": {
+          "description": "Whether the exchange reports an IP restriction at all; None = the exchange doesn't report it (FORMATS §52.7).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "source_ip_refused": {
+          "description": "FORMATS 71.138: the exchange refused the check call itself because the box's egress IP is not in the key's list (Bybit 10010, OKX 50110). When set, every other field is a worst-case placeholder, never a fact read from the exchange; `ip_lock_acceptable` is false. Omitted when false, so existing bodies and hashes are unchanged.",
+          "type": "boolean"
+        },
+        "trade_only": {
+          "type": "boolean"
+        },
+        "withdrawals_disabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "checked_at",
+        "ip_locked_to",
+        "trade_only",
+        "withdrawals_disabled"
+      ],
+      "type": "object"
+    },
+    "KmsOp": {
+      "oneOf": [
+        {
+          "enum": [
+            "sign",
+            "generate_mac",
+            "decrypt",
+            "generate_data_key",
+            "encrypt",
+            "create_key",
+            "get_public_key",
+            "get_parameters_for_import",
+            "import_key_material"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Exchange keys only, after RemoveKey or an intake that ended without a stored key (FORMATS §52.4).",
+          "enum": [
+            "schedule_key_deletion"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "PinnedRecordKey": {
+      "additionalProperties": false,
+      "description": "A record key that a verifier may trust (FORMATS §16): a candidate key becomes a pin only if its SHA-256 equals user_data[32..64] of an attestation document verified per §25 whose PCR0 is activated.",
+      "properties": {
+        "attestation_sha256": {
+          "description": "SHA-256 of the attestation document the key was taken from.",
+          "type": "string"
+        },
+        "pcr0": {
+          "type": "string"
+        },
+        "pinned_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "record_key_id": {
+          "type": "string"
+        },
+        "record_public_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attestation_sha256",
+        "pcr0",
+        "pinned_at",
+        "record_key_id",
+        "record_public_key"
+      ],
+      "type": "object"
+    },
+    "RecordBody": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "activation_seq": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "startup"
+              ],
+              "type": "string"
+            },
+            "pcr0": {
+              "type": "string"
+            },
+            "prev_boot_id": {
+              "description": "The previous boot as the ledger reported it at start (contracts-v0.5).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prev_last_seq": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prev_verified": {
+              "description": "Whether the box could verify the ledger's previous-boot record (contracts-v0.14, FORMATS §30). The box starts either way; watchers alarm on false.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "activation_seq",
+            "kind",
+            "pcr0",
+            "prev_verified"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "decision": {
+              "$ref": "#/definitions/Decision"
+            },
+            "key_ref": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "order_decision"
+              ],
+              "type": "string"
+            },
+            "order_hash": {
+              "type": "string"
+            },
+            "request_id": {
+              "type": "string"
+            },
+            "rulebook_version": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "symbol": {
+              "description": "The instrument, so an unresolved order can be looked up after a restart (FORMATS §52.6).",
+              "type": "string"
+            },
+            "tenant": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "decision",
+            "key_ref",
+            "kind",
+            "order_hash",
+            "request_id",
+            "rulebook_version",
+            "symbol",
+            "tenant"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Every KMS call, with AWS's request id, so the watcher can match AWS's log to these records.",
+          "properties": {
+            "aws_request_id": {
+              "type": "string"
+            },
+            "client_nonce": {
+              "description": "32 lowercase hex chars (128 random bits), also sent in the request's User-Agent, so the watcher can match a call whose answer was lost via CloudTrail's userAgent (contracts-v0.27, FORMATS §61.1).",
+              "type": "string"
+            },
+            "key_ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "kms_call"
+              ],
+              "type": "string"
+            },
+            "kms_key_arn": {
+              "description": "Set on CreateKey only: the new key's ARN, so a resumed intake finds the same key after a restart (contracts-v0.26, FORMATS §55.1). Not secret.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "$ref": "#/definitions/KmsOp"
+            },
+            "order_request_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "statement_hash": {
+              "description": "The intake statement this call serves (key intake only; FORMATS §52.1).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "aws_request_id",
+            "client_nonce",
+            "kind",
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Written BEFORE any KMS call of a key intake: claims the statement (FORMATS §52.1).",
+          "properties": {
+            "identity": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "intake_started"
+              ],
+              "type": "string"
+            },
+            "statement_hash": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "kind",
+            "statement_hash"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "amount": {
+              "type": "string"
+            },
+            "asset": {
+              "type": "string"
+            },
+            "key_ref": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "balance"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "amount",
+            "asset",
+            "key_ref",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "checked_seq": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "exchange_key_id": {
+              "description": "The exchange API key id and the KeyRecord seq this check verified (contracts-v0.22, FORMATS §39.4).",
+              "type": "string"
+            },
+            "key_ref": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "key_check"
+              ],
+              "type": "string"
+            },
+            "verification": {
+              "$ref": "#/definitions/KeyVerification"
+            }
+          },
+          "required": [
+            "checked_seq",
+            "exchange_key_id",
+            "key_ref",
+            "kind",
+            "verification"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "FORMATS 71.139: a key check that did not conclude, written on the first failure of a streak, when the class changes, and once when the key leaves the rounds; the next `KeyCheck` ends the streak. `class` is \"unavailable\", \"rejected:<the exchange's numeric code>\" or \"internal\", never exchange text.",
+          "properties": {
+            "checked_seq": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "class": {
+              "type": "string"
+            },
+            "exchange_key_id": {
+              "type": "string"
+            },
+            "failures": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "key_ref": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "key_check_failing"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "checked_seq",
+            "class",
+            "exchange_key_id",
+            "failures",
+            "key_ref",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "backfilled": {
+              "description": "Written while adopting an S3 head that was ahead of the ledger (§21.3), not at live acceptance.",
+              "type": "boolean"
+            },
+            "head": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RecordHead"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The stored record this acceptance produced (contracts-v0.6), so a rolled-back S3 head is detectable."
+            },
+            "identity": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "statement_accepted"
+              ],
+              "type": "string"
+            },
+            "statement_hash": {
+              "type": "string"
+            },
+            "statement_kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "backfilled",
+            "identity",
+            "kind",
+            "statement_hash",
+            "statement_kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A tenant stopped by a chain/rule-book check (contracts-v0.7). Cleared only by a later on_switch.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "tenant_stopped"
+              ],
+              "type": "string"
+            },
+            "log_seq": {
+              "description": "Last valid release-log seq from a fresh read made after the stop decision (contracts-v0.11, FORMATS §27.2). Only an on_switch with a higher seq clears this stop.",
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "reason": {
+              "$ref": "#/definitions/StopReason"
+            },
+            "tenant": {
+              "type": "string"
+            },
+            "version": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "log_seq",
+            "reason",
+            "tenant",
+            "version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An identity or key chain stopped by a check (contracts-v0.7).",
+          "properties": {
+            "head": {
+              "$ref": "#/definitions/RecordHead"
+            },
+            "kind": {
+              "enum": [
+                "chain_stopped"
+              ],
+              "type": "string"
+            },
+            "log_seq": {
+              "description": "As for TenantStopped (contracts-v0.11).",
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "reason": {
+              "$ref": "#/definitions/StopReason"
+            }
+          },
+          "required": [
+            "head",
+            "kind",
+            "log_seq",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "enforcing_version"
+              ],
+              "type": "string"
+            },
+            "rulebook_hash": {
+              "type": "string"
+            },
+            "rulebook_kms_key_arn": {
+              "description": "The KMS key ARN the version is encrypted under (contracts-v0.29, FORMATS §71.14). Always set on new records; absent on older ones, which re-encode byte-identically.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tenant": {
+              "type": "string"
+            },
+            "version": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "rulebook_hash",
+            "tenant",
+            "version"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "RecordHead": {
+      "additionalProperties": false,
+      "description": "Which stored chain a box decision advanced, and to which number (contracts-v0.6).",
+      "properties": {
+        "chain": {
+          "description": "`identity`, `key` or `rulebook`.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chain",
+        "id",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "RecordSigner": {
+      "additionalProperties": false,
+      "description": "A record key with the attestation it was pinned from, listed once per response.",
+      "properties": {
+        "attestation_document": {
+          "type": "string"
+        },
+        "pinned": {
+          "$ref": "#/definitions/PinnedRecordKey"
+        }
+      },
+      "required": [
+        "attestation_document",
+        "pinned"
+      ],
+      "type": "object"
+    },
+    "RefusalReason": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "off_switch"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "rule_book_stale"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "rule_book_unavailable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "tenant_stopped"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "key_not_active"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "key_not_attached"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "market_not_allowed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "order_too_large"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "leverage_too_high"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "price_outside_band"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "daily_turnover_exceeded"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "turnover_not_yet_counted"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "ledger_unavailable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "s3_unavailable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "KMS failed after `approved` and `KmsCall` were written (contracts-v0.9, FORMATS §23.3).",
+          "properties": {
+            "reason": {
+              "enum": [
+                "kms_unavailable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The exchange could not be reached and the order was certainly not sent (FORMATS §70.2).",
+          "properties": {
+            "reason": {
+              "enum": [
+                "exchange_unavailable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "aws_rules_mismatch"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "reason": {
+              "enum": [
+                "exchange_rejected"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "reason": {
+              "enum": [
+                "malformed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "detail",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "enum": [
+                "internal"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "StopReason": {
+      "description": "Why a tenant or chain was stopped (contracts-v0.7).",
+      "enum": [
+        "gap",
+        "duplicate",
+        "deleted",
+        "unreadable",
+        "broken_chain",
+        "bad_approval",
+        "invalid_proof",
+        "rollback",
+        "replaced"
+      ],
+      "type": "string"
+    }
+  },
+  "properties": {
+    "next_cursor": {
+      "description": "A page may be short and still have a cursor; only None ends the listing.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "records": {
+      "description": "Only IntakeStarted and KmsCall{CreateKey | ScheduleKeyDeletion} records, in ledger order.",
+      "items": {
+        "$ref": "#/definitions/BoxRecord"
+      },
+      "type": "array"
+    },
+    "signers": {
+      "description": "Every signer of a record in `records`, once each.",
+      "items": {
+        "$ref": "#/definitions/RecordSigner"
+      },
+      "type": "array"
+    },
+    "skipped_streams": {
+      "description": "Streams in this page's range that were skipped because they are being or have been shredded (FORMATS §71.56). Never silent: 0 means none were skipped.",
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "records",
+    "signers",
+    "skipped_streams",
+    "v"
+  ],
+  "title": "BoxIntakeResponse",
+  "type": "object"
+}

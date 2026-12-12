@@ -1,0 +1,89 @@
+--- 0001-vsock-virtio-Remove-queued_replies-pushback-logic.patch	2026-12-07 19:45:06.187395924 +0000
++++ rebased.patch	2026-12-07 19:45:41.364722306 +0000
+@@ -32,11 +32,10 @@
+ Fixes: 0ea9e1d3a9e ("VSOCK: Introduce virtio_transport.ko")
+ Signed-off-by: Alexander Graf <graf@amazon.com>
+ ---
+- net/vmw_vsock/virtio_transport.c | 51 ++------------------------------
+- 1 file changed, 2 insertions(+), 49 deletions(-)
++Rebased for Linux 6.6.y (caphub): context lines only, code identical to AWS original
+ 
+ diff --git a/net/vmw_vsock/virtio_transport.c b/net/vmw_vsock/virtio_transport.c
+-index 64a07acfef12..53e79779886c 100644
++index 15b5a91..968416b 100644
+ --- a/net/vmw_vsock/virtio_transport.c
+ +++ b/net/vmw_vsock/virtio_transport.c
+ @@ -44,8 +44,6 @@ struct virtio_vsock {
+@@ -48,7 +47,7 @@
+  	/* The following fields are protected by rx_lock.  vqs[VSOCK_VQ_RX]
+  	 * must be accessed with rx_lock held.
+  	 */
+-@@ -171,17 +169,6 @@ virtio_transport_send_pkt_work(struct work_struct *work)
++@@ -129,17 +127,6 @@ virtio_transport_send_pkt_work(struct work_struct *work)
+  
+  		virtio_transport_deliver_tap_pkt(skb);
+  
+@@ -66,7 +65,7 @@
+  		added = true;
+  	}
+  
+-@@ -218,9 +205,6 @@ virtio_transport_send_pkt(struct sk_buff *skb)
++@@ -176,9 +163,6 @@ virtio_transport_send_pkt(struct sk_buff *skb)
+  		goto out_rcu;
+  	}
+  
+@@ -76,7 +75,7 @@
+  	virtio_vsock_skb_queue_tail(&vsock->send_pkt_queue, skb);
+  	queue_work(virtio_vsock_workqueue, &vsock->send_pkt_work);
+  
+-@@ -233,7 +217,7 @@ static int
++@@ -191,7 +175,7 @@ static int
+  virtio_transport_cancel_pkt(struct vsock_sock *vsk)
+  {
+  	struct virtio_vsock *vsock;
+@@ -85,7 +84,7 @@
+  
+  	rcu_read_lock();
+  	vsock = rcu_dereference(the_virtio_vsock);
+-@@ -242,17 +226,7 @@ virtio_transport_cancel_pkt(struct vsock_sock *vsk)
++@@ -200,17 +184,7 @@ virtio_transport_cancel_pkt(struct vsock_sock *vsk)
+  		goto out_rcu;
+  	}
+  
+@@ -104,7 +103,7 @@
+  
+  	ret = 0;
+  
+-@@ -323,18 +297,6 @@ static void virtio_transport_tx_work(struct work_struct *work)
++@@ -282,18 +256,6 @@ out:
+  		queue_work(virtio_vsock_workqueue, &vsock->send_pkt_work);
+  }
+  
+@@ -123,9 +122,9 @@
+  /* event_lock must be held */
+  static int virtio_vsock_event_fill_one(struct virtio_vsock *vsock,
+  				       struct virtio_vsock_event *event)
+-@@ -581,14 +543,6 @@ static void virtio_transport_rx_work(struct work_struct *work)
++@@ -502,14 +464,6 @@ static void virtio_transport_rx_work(struct work_struct *work)
++ 			struct virtio_vsock_hdr *hdr;
+  			struct sk_buff *skb;
+- 			unsigned int len;
+  
+ -			if (!virtio_transport_more_replies(vsock)) {
+ -				/* Stop rx until the device processes already
+@@ -138,7 +137,7 @@
+  			skb = virtqueue_get_buf(vq, &len);
+  			if (!skb)
+  				break;
+-@@ -735,7 +689,6 @@ static int virtio_vsock_probe(struct virtio_device *vdev)
++@@ -681,7 +635,6 @@ static int virtio_vsock_probe(struct virtio_device *vdev)
+  
+  	vsock->rx_buf_nr = 0;
+  	vsock->rx_buf_max_nr = 0;
+@@ -146,6 +145,3 @@
+  
+  	mutex_init(&vsock->tx_lock);
+  	mutex_init(&vsock->rx_lock);
+--- 
+-2.40.1
+-

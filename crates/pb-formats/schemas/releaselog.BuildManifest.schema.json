@@ -1,0 +1,111 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "BuildTool": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "sha256",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Pcrs": {
+      "additionalProperties": false,
+      "description": "SHA-384 measurements as 96 lowercase hex chars.",
+      "properties": {
+        "pcr0": {
+          "type": "string"
+        },
+        "pcr1": {
+          "type": "string"
+        },
+        "pcr2": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pcr0",
+        "pcr1",
+        "pcr2"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "`build-<log>.json` written by the reproducible build (ci-repro) and read by `caphub verify rebuild` and the release tooling (contracts-v0.24, FORMATS §46.3).",
+  "properties": {
+    "box_config_sha256": {
+      "description": "SHA-256 of the committed `release/box-config.<log>.json` baked into the image (contracts-v0.29, FORMATS §71.18).",
+      "type": "string"
+    },
+    "commit": {
+      "description": "Git commit (40 hex) the build was made from.",
+      "type": "string"
+    },
+    "docker_image_id": {
+      "type": "string"
+    },
+    "image": {
+      "type": "string"
+    },
+    "input_fingerprint": {
+      "type": "string"
+    },
+    "log": {
+      "description": "`prod` (staging + production log) or `dev`.",
+      "type": "string"
+    },
+    "pcrs": {
+      "$ref": "#/definitions/Pcrs"
+    },
+    "rulebook_mode_a_kms_arns": {
+      "description": "Every mode A rule-book key ARN, oldest first; the last is the encrypt key (FORMATS §71.17). Check with [`check_mode_a_kms_arns`].",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "tools": {
+      "description": "Build tools with their pinned versions and digests, sorted by name.",
+      "items": {
+        "$ref": "#/definitions/BuildTool"
+      },
+      "type": "array"
+    },
+    "trust_root_sha256": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "box_config_sha256",
+    "commit",
+    "docker_image_id",
+    "image",
+    "input_fingerprint",
+    "log",
+    "pcrs",
+    "rulebook_mode_a_kms_arns",
+    "tools",
+    "trust_root_sha256",
+    "v"
+  ],
+  "title": "BuildManifest",
+  "type": "object"
+}

@@ -1,0 +1,26 @@
+{
+  "canonical": "{\"body\":{\"kind\":\"off_switch\",\"reason_code\":\"advisory\",\"scope\":{\"exchange\":\"okx\",\"kind\":\"exchange\"}},\"created_at\":1796600000000,\"log_id\":\"cb1329a97fc5f10e272d492e4eb11535e713ba5f838b59bd07f155041874a768\",\"prev_hash\":\"3dd2f9221dc9323ea5e868705433d6c96378493953d06e330f1b73963d53fd2d\",\"seq\":57,\"signatures\":[{\"alg\":\"ml-dsa65\",\"sig\":\"ZXhhbXBsZQ\",\"signer\":\"engineer-1\"}],\"v\":1}",
+  "object": {
+    "body": {
+      "kind": "off_switch",
+      "reason_code": "advisory",
+      "scope": {
+        "exchange": "okx",
+        "kind": "exchange"
+      }
+    },
+    "created_at": 1796600000000,
+    "log_id": "cb1329a97fc5f10e272d492e4eb11535e713ba5f838b59bd07f155041874a768",
+    "prev_hash": "3dd2f9221dc9323ea5e868705433d6c96378493953d06e330f1b73963d53fd2d",
+    "seq": 57,
+    "signatures": [
+      {
+        "alg": "ml-dsa65",
+        "sig": "ZXhhbXBsZQ",
+        "signer": "engineer-1"
+      }
+    ],
+    "v": 1
+  },
+  "sha256": "cfa855e03d9829a6cb548cf5899e91059fa6e10a443e5ff266212df3379f8cde"
+}

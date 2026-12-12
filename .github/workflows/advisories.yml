@@ -1,0 +1,82 @@
+# Advisory check, daily and on every master push (RustSec via cargo deny; npm audit on every package-lock.json, §71.198) (FORMATS §71.77: "CI can never be broken").
+# A new advisory or a yanked crate appears without any commit here, so it must not turn master CI red: this
+# workflow never fails. On findings it opens (or comments on) one issue linking the run. It does NOT weaken the
+# merge path: the local merge gate keeps `cargo deny check advisories` blocking.
+name: advisories
+on:
+  push:
+    branches: [master]
+  schedule:
+    - cron: "17 5 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: advisories
+  cancel-in-progress: true
+env:
+  CARGO_DENY_VERSION: "0.21.0" # same as ci.yml
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+    outputs:
+      found: ${{ steps.deny.outputs.found }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: deny-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (MIT)
+        with:
+          path: /usr/local/cargo/bin/cargo-deny
+          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-rust1.94.1
+      - if: steps.deny-bin.outputs.cache-hit != 'true'
+        run: cargo install cargo-deny --locked --version "$CARGO_DENY_VERSION"
+      - id: deny
+        # The exit code becomes an output instead of a failed step, so the run stays green ("CI can never be
+        # broken") while every finding still reaches the report job. A cargo-deny that cannot run at all (no
+        # advisory DB, crash) also counts as found=yes: silence is never read as "no advisories".
+        run: |
+          if cargo deny --locked check advisories; then found=no; else found=yes; fi
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+  npm:
+    # FORMATS §71.198: npm advisories are fixed (bump or replace), never ignored. Every committed package-lock.json
+    # is audited with no install (lockfile only), at the lowest level. Like cargo deny above, the run stays green and
+    # a finding (or an audit that cannot run) reaches the report job.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      found: ${{ steps.audit.outputs.found }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: audit
+        run: |
+          found=no
+          for lock in $(git ls-files '*package-lock.json'); do
+            echo "== $lock"
+            (cd "$(dirname "$lock")" && npm audit --package-lock-only --audit-level=low) || found=yes
+          done
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+  report:
+    # Plain runner (has gh). Runs only when advisories were found; the run itself stays green.
+    needs: [check, npm]
+    if: needs.check.outputs.found == 'yes' || needs.npm.outputs.found == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          title="Advisories on master (cargo deny / npm audit)"
+          body="The daily advisory check found advisories or yanked crates (or could not run): $RUN_URL (see the check job log). Master CI is not blocked; the local merge gate is, until Cargo.lock or deny.toml is fixed."
+          n=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$title" --body "$body"; fi

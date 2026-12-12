@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "LedgerReadGrant": {
+      "additionalProperties": false,
+      "description": "FORMATS §71.146: the box's grant for one my-events read, verified by the ledger before any data read.",
+      "properties": {
+        "before": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "description": "FORMATS §71.149: copied byte-for-byte from the statement; present only when the statement has it. Each key a stream in `streams`, each value ≥ 1.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "expires_at": {
+          "description": "At most `issued_at` + [`READ_GRANT_MAX_TTL_MS`].",
+          "format": "int64",
+          "type": "integer"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "issued_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "log_id": {
+          "description": "`pb-ledger-<env>`.",
+          "type": "string"
+        },
+        "nonce": {
+          "description": "32 random bytes; single use at the ledger.",
+          "type": "string"
+        },
+        "reader_pub": {
+          "description": "From the `ReadMyEvents` statement: the page's X25519 HPKE key (32 bytes).",
+          "type": "string"
+        },
+        "record_key_id": {
+          "type": "string"
+        },
+        "scope": {
+          "description": "[`READ_GRANT_SCOPE`].",
+          "type": "string"
+        },
+        "sig": {
+          "description": "ML-DSA-65 over [`READ_GRANT_SIGNING_PREFIX`] || JCS(grant with `\"sig\": null`). `None` only while signing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "streams": {
+          "description": "`identity:<identity>` exactly once, then `tenant:<64 hex>` entries; decided by the box only.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "v": {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "expires_at",
+        "identity",
+        "issued_at",
+        "log_id",
+        "nonce",
+        "reader_pub",
+        "record_key_id",
+        "scope",
+        "streams",
+        "v"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "FORMATS §71.146: box → ledger `POST /v1/my-events` body. 200 [`SealedBundle`]; 404 any grant failure; 409 a reused nonce.",
+  "properties": {
+    "grant": {
+      "$ref": "#/definitions/LedgerReadGrant"
+    }
+  },
+  "required": [
+    "grant"
+  ],
+  "title": "LedgerMyEventsRequest",
+  "type": "object"
+}

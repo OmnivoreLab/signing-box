@@ -1,0 +1,25 @@
+[package]
+name = "keys-intake"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Connecting exchange keys: KMS create/import behind ports, key-record transitions, exchange key checks (SPEC Exchange keys; FORMATS 15.3, 17, 21, 29, 39.4, 41)."
+
+[dependencies]
+pb-formats = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+# RSA-OAEP-SHA256 wrapping of imported key material (same crypto provider as the rest of the box).
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
+# box-rulebook's own key-chain check runs on every file built here (tests only).
+box-rulebook = { path = "../box-rulebook", version = "0.1.0", features = ["testing"] }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+
+[lints]
+workspace = true

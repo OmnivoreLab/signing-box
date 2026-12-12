@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "EpochRootStatement": {
+      "additionalProperties": false,
+      "description": "The ledger's signed statement about one closed epoch.",
+      "properties": {
+        "anchor_hash": {
+          "type": "string"
+        },
+        "closed_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "epoch": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "epoch_root": {
+          "type": "string"
+        },
+        "leaf_count": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "leaf_set_hash": {
+          "type": "string"
+        },
+        "log_id": {
+          "description": "`pb-ledger-<env>` (`local`, `dev`, `staging`, `prod`).",
+          "type": "string"
+        },
+        "root_key_id": {
+          "description": "SHA-256 of the raw ML-DSA-65 public key of the ledger root key.",
+          "type": "string"
+        },
+        "v": {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "anchor_hash",
+        "closed_at",
+        "epoch",
+        "epoch_root",
+        "leaf_count",
+        "leaf_set_hash",
+        "log_id",
+        "root_key_id",
+        "v"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Stored publicly at `epochs/<n>.root.json`. `sig` = ML-DSA-65 (FIPS 204 pure, empty context) over `ROOT_SIGNING_PREFIX` || canonical bytes of `statement`.",
+  "properties": {
+    "sig": {
+      "type": "string"
+    },
+    "statement": {
+      "$ref": "#/definitions/EpochRootStatement"
+    }
+  },
+  "required": [
+    "sig",
+    "statement"
+  ],
+  "title": "EpochRoot",
+  "type": "object"
+}

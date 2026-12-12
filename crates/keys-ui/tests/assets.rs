@@ -1,0 +1,290 @@
+//! The keys page is self-contained and static (SPEC "Exchange keys": static assets only, no
+//! framework runtime in the enclave). Test names carry the rule they cover.
+
+use keys_ui::{asset, CONTENT_SECURITY_POLICY, PATHS};
+
+fn text(path: &str) -> &'static str {
+    std::str::from_utf8(asset(path).unwrap().body).unwrap()
+}
+
+#[test]
+fn spec_keys_page_serves_exactly_its_assets_with_their_types() {
+    for p in PATHS {
+        let a = asset(p).unwrap_or_else(|| panic!("{p}"));
+        assert!(!a.body.is_empty(), "{p}");
+        let want = match p.rsplit('.').next() {
+            Some("css") => "text/css",
+            Some("js") => "text/javascript",
+            _ => "text/html",
+        };
+        assert!(a.content_type.starts_with(want), "{p}: {}", a.content_type);
+    }
+    for p in [
+        "/x.js",
+        "/../Cargo.toml",
+        "/assets/app.js",
+        "",
+        "/index.htm",
+        "/APP.JS",
+    ] {
+        assert_eq!(asset(p), None, "{p}");
+    }
+}
+
+#[test]
+fn spec_keys_page_loads_nothing_from_elsewhere() {
+    // The only absolute URLs allowed: PB's link callbacks (navigation targets, never loaded), one per line inside
+    // core.js's LINK_CALLBACKS literal.
+    let core = text("/core.js");
+    let start = core
+        .find("export const LINK_CALLBACKS = {")
+        .expect("LINK_CALLBACKS");
+    let end = start + core[start..].find("\n};").expect("end of LINK_CALLBACKS");
+    let callbacks: Vec<String> = core[start..end]
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            l.strip_prefix('"')
+                .and_then(|r| r.strip_suffix("\","))
+                .map(str::to_owned)
+        })
+        .collect();
+    assert!(
+        callbacks.iter().all(|c| c.ends_with("/box-link/callback")),
+        "{callbacks:?}"
+    );
+    for p in PATHS {
+        let mut t = text(p).to_owned();
+        if p == "/core.js" {
+            for c in &callbacks {
+                t = t.replacen(&format!("\"{c}\""), "\"\"", 1);
+            }
+        }
+        for bad in ["http://", "https://", "//cdn", "@import", "url("] {
+            assert!(!t.contains(bad), "{p} contains {bad}");
+        }
+    }
+    // Every file the page references is one it serves.
+    let index = text("/");
+    for r in ["/style.css", "/app.js"] {
+        assert!(index.contains(&format!("\"{r}\"")), "{r}");
+    }
+    assert!(text("/app.js").contains("from \"./core.js\""));
+}
+
+/// An attribute like ` onclick=`: whitespace, `on`, letters, `=`.
+fn has_handler_attribute(html: &str) -> bool {
+    let b = html.as_bytes();
+    (1..b.len().saturating_sub(3)).any(|i| {
+        b[i - 1].is_ascii_whitespace() && b[i..].starts_with(b"on") && {
+            let rest = &b[i + 2..];
+            let n = rest.iter().take_while(|c| c.is_ascii_lowercase()).count();
+            n > 0 && rest.get(n) == Some(&b'=')
+        }
+    })
+}
+
+#[test]
+fn spec_keys_page_works_under_a_strict_csp() {
+    let index = text("/");
+    // No inline script or style, no handlers in attributes.
+    assert_eq!(index.matches("<script").count(), 1);
+    assert!(index.contains("<script type=\"module\" src=\"/app.js\"></script>"));
+    assert!(!index.contains("<style") && !index.contains(" style="));
+    assert!(!has_handler_attribute(index), "inline event handlers");
+    for p in ["/app.js", "/core.js"] {
+        let t = text(p);
+        for bad in [
+            "eval(",
+            "new Function",
+            "innerHTML",
+            "outerHTML",
+            "document.write",
+            "insertAdjacentHTML",
+        ] {
+            assert!(!t.contains(bad), "{p} uses {bad}");
+        }
+    }
+    assert!(CONTENT_SECURITY_POLICY.contains("script-src 'self'"));
+    assert!(!CONTENT_SECURITY_POLICY.contains("unsafe"));
+}
+
+#[test]
+fn formats_65_1_the_page_never_sends_a_label_and_never_stores_a_secret() {
+    let core = text("/core.js");
+    assert!(core.contains("label: null"));
+    let app = text("/app.js");
+    // Only credential id -> identity hints are kept in the browser (never a "current" identity).
+    assert_eq!(app.matches("localStorage.setItem").count(), 1);
+    // A statement from a link is flagged on the review screen.
+    assert!(app.contains("$(\"review-link\").hidden = !fromLink"));
+    assert!(app.contains("saveKnown(core.addKnown(known(), reg.credential_id, out.identity));"));
+    assert!(app.contains("credentials: \"omit\""));
+}
+
+#[test]
+fn formats_71_44_referrer_policy() {
+    assert_eq!(keys_ui::REFERRER_POLICY, "no-referrer");
+    assert!(text("/").contains("<meta name=\"referrer\" content=\"no-referrer\">"));
+}
+
+/// Firefox opens a passkey prompt only from a user gesture: each ceremony starts synchronously in its own click
+/// handler (nothing awaited before `create` / `get`), with its options prepared beforehand.
+#[test]
+fn webauthn_ceremonies_start_synchronously_in_their_click_handlers() {
+    let app = text("/app.js");
+    for (handler, call) in [
+        ("function register() {", "navigator.credentials.create("),
+        (
+            "function confirmRegistration() {",
+            "navigator.credentials.get(",
+        ),
+        ("function usePasskey() {", "navigator.credentials.get("),
+    ] {
+        let start = app.find(handler).unwrap_or_else(|| panic!("{handler}"));
+        assert!(
+            !app[..start].ends_with("async "),
+            "{handler} must not be async"
+        );
+        let body = &app[start..];
+        let at = body
+            .find(call)
+            .unwrap_or_else(|| panic!("{call} in {handler}"));
+        assert!(
+            !body[..at].contains("await"),
+            "nothing awaited before {call} in {handler}"
+        );
+    }
+    assert!(app.contains(r#"$("register").addEventListener("click", register);"#));
+    assert!(
+        app.contains(r#"$("register-confirm").addEventListener("click", confirmRegistration);"#)
+    );
+}
+
+/// The recovery code can be copied or downloaded (it is shown once).
+#[test]
+fn the_recovery_code_can_be_copied_or_downloaded() {
+    let html = text("/");
+    for id in ["copy-code", "download-code", "register-confirm"] {
+        assert!(html.contains(&format!(r#"id="{id}""#)), "{id}");
+    }
+    let app = text("/app.js");
+    assert!(app.contains("navigator.clipboard.writeText(pendingCode)"));
+    assert!(app.contains(r#"a.download = "caphub-recovery-code.txt";"#));
+    assert!(app.contains(r#"$("copy-code").addEventListener("click", copyCode);"#));
+    assert!(app.contains(r#"$("download-code").addEventListener("click", downloadCode);"#));
+}
+
+/// The page loads PB's callback URLs from the box (/.well-known/keys-page) before it reads a link, keeping only URLs
+/// it would return to, else its built-in list.
+#[test]
+fn link_callbacks_come_from_the_box_before_start() {
+    let app = text("/app.js");
+    assert!(app.contains(r#"fetch("/.well-known/keys-page""#));
+    assert!(app.contains("core.configCallbacks(j.link_callbacks, KEYS_HOST)"));
+    assert!(app.contains("core.parseLink(location.hash, linkCallbacks)"));
+    assert!(app
+        .trim_end()
+        .ends_with("loadLinkCallbacks().finally(start);"));
+}
+
+/// The page never treats a
+/// stored identity as "yours". A link from PB offers exactly "Use a passkey I already have" (a discoverable prompt, no
+/// allowCredentials) or "Create a new passkey"; an identity is shown, filled or sent only once a passkey was asserted
+/// in this visit (`proven`, memory only).
+#[test]
+fn a_stored_identity_is_never_preselected() {
+    let app = text("/app.js");
+    let html = text("/");
+    for id in ["choose", "use-passkey", "new-passkey", "choose-msg"] {
+        assert!(html.contains(&format!(r#"id="{id}""#)), "{id}");
+    }
+    assert!(html.contains("Use a passkey I already have"));
+    assert!(html.contains("Create a new passkey"));
+    // The old "Send my identity to PB" (sent the stored identity) is gone, and so is the stored "current identity".
+    assert!(!html.contains("link-identity") && !app.contains("link-identity"));
+    assert!(!app.contains("mine("));
+    assert!(!app.contains("localStorage.getItem(STORE)"));
+    // The only allowCredentials in the page's own code is the registration's possession proof of the passkey just
+    // created; statements and rule books go through core.provenGet (the passkey proved in this visit).
+    assert_eq!(app.matches("allowCredentials").count(), 1);
+    assert!(app.contains("allowCredentials: [{ type: \"public-key\", id: cred.rawId }]"));
+    assert_eq!(app.matches("core.provenGet(").count(), 3);
+    assert!(app.contains("core.discoverableGet("));
+    // Every identity use reads `proven`, set only after an assertion in this visit.
+    assert_eq!(app.matches("proven = {").count(), 2);
+    assert!(app.contains("let proven = null;"));
+    assert!(!app.contains("sessionStorage.setItem(KNOWN"));
+}
+
+/// "← Back to PB" on every screen, a plain link to PB's root. It sits in the
+/// header, outside every `main > section`, so no screen (choose, connect, review, done, My events, …) hides it; the
+/// static HTML carries no address (core.pbHome sets the root of the configured PB origin), and the CSP is unchanged.
+#[test]
+fn back_to_pb_is_a_plain_link_in_the_header_on_every_screen() {
+    let index = text("/");
+    let header =
+        &index[index.find("<header>").expect("header")..index.find("</header>").expect("/header")];
+    assert!(header.contains(
+        r#"<p id="pb-home-bar" hidden><a id="pb-home" rel="noreferrer">← Back to PB</a></p>"#
+    ));
+    assert_eq!(index.matches("id=\"pb-home\"").count(), 1);
+    let main = &index[index.find("<main>").expect("main")..];
+    assert!(!main.contains("pb-home"));
+    let app = text("/app.js");
+    assert!(app.contains("const home = core.pbHome(linkCallbacks, link);"));
+    assert!(app.contains("$(\"pb-home\").href = home;"));
+    assert!(app.contains("  showLink();\n  showPbHome();\n"));
+    assert_eq!(
+        CONTENT_SECURITY_POLICY,
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; \
+base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    );
+}
+
+/// Security pass (LOW): "← Back to PB" ends any link kept in the tab, so a later visit never resumes it.
+#[test]
+fn back_to_pb_ends_the_kept_link() {
+    let app = text("/app.js");
+    assert!(app.contains(
+        "$(\"pb-home\").addEventListener(\"click\", () => {\n  // Going back to PB ends any link in this tab: a later visit never resumes its state or challenge.\n  sessionStorage.removeItem(LINK_STORE);\n});"
+    ));
+}
+
+/// "Lock this key to exactly this IP: <door IP>" on the connect form, from the box's measured
+/// config (`/.well-known/keys-page` `door_ips`), never from PB or a link; hidden when none is configured; a copy button.
+#[test]
+fn the_connect_form_shows_the_door_ip_from_the_box_config_only() {
+    let index = text("/");
+    let form = &index[index
+        .find("<form id=\"connect-form\"")
+        .expect("connect form")..];
+    let form = &form[..form.find("</form>").expect("/form")];
+    assert!(form.contains(
+        r#"<p id="door-ip-bar" hidden><span id="door-ip"></span> <button type="button" id="copy-door-ip" class="quiet">Copy</button></p>"#
+    ));
+    let app = text("/app.js");
+    assert!(app.contains("doorIps = core.configDoorIps(j && j.door_ips);"));
+    // One source: the declaration (empty) and the config read, nothing else assigns it.
+    assert!(app.contains("let doorIps = [];"));
+    assert_eq!(
+        app.matches("doorIps = ").count(),
+        2,
+        "door_ips has one source"
+    );
+    assert!(app.contains("$(\"door-ip\").textContent = line;"));
+    assert!(app.contains("$(\"copy-door-ip\").addEventListener(\"click\", copyDoorIps);"));
+}
+
+/// "My events" is hidden by default and shown only when the measured
+/// config carries a valid ledger root-key pin, so a box that can't check records never offers them.
+#[test]
+fn my_events_is_hidden_without_a_pinned_ledger_key() {
+    let index = text("/");
+    assert!(index.contains(
+        r#"<p id="events-open-bar" hidden><button type="button" id="events-open" class="quiet">My events</button></p>"#
+    ));
+    let app = text("/app.js");
+    assert_eq!(app.matches("events-open-bar").count(), 1);
+    assert!(app.contains("$(\"events-open-bar\").hidden = !ledgerPin;"));
+}

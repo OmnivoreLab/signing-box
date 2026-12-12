@@ -1,0 +1,20 @@
+[package]
+name = "box-freshness"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The box's release-log freshness check (via pb-releaselog) before every order; rule-book keys are box-rulebook's (FORMATS 13.1, 24, 27.2, 34-36, 45, 47)."
+
+[dependencies]
+pb-formats = { workspace = true }
+pb-releaselog = { workspace = true }
+# Serialises release-log refreshes across awaits (FORMATS 45.3).
+tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "sync"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

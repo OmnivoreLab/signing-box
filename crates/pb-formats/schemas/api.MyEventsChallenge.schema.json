@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "FORMATS §71.146: page → box `POST /v1/my-events/challenge` answer. 32 random bytes, single use, 5 minutes.",
+  "properties": {
+    "challenge": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "challenge"
+  ],
+  "title": "MyEventsChallenge",
+  "type": "object"
+}

@@ -1,0 +1,4 @@
+# Local-only vectors that hold private test keys (e.g. aws-gate CMS vector). Never commit.
+vectors/local-only/
+# Public stand-in fixture root certificate (no key); the repo-wide *.pem rule would hide it.
+!vectors/standin/root.pem

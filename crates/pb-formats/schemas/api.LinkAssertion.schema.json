@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "WebAuthnAssertion": {
+      "additionalProperties": false,
+      "description": "A WebAuthn assertion (navigator.credentials.get result), all fields base64url.",
+      "properties": {
+        "authenticator_data": {
+          "type": "string"
+        },
+        "client_data_json": {
+          "type": "string"
+        },
+        "credential_id": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "user_handle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "authenticator_data",
+        "client_data_json",
+        "credential_id",
+        "signature"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "POST /v1/link (keys host; contracts-v0.38, FORMATS §71.45): an existing passkey proves itself against a PB-issued link challenge (from POST /v1/link/challenge on the PB mTLS listener). Nothing is stored in S3 or the ledger; the box only records which identity consumed the challenge, for RegistrationChallengeStatus.",
+  "properties": {
+    "assertion": {
+      "$ref": "#/definitions/WebAuthnAssertion"
+    },
+    "challenge": {
+      "type": "string"
+    },
+    "identity": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "assertion",
+    "challenge",
+    "identity",
+    "v"
+  ],
+  "title": "LinkAssertion",
+  "type": "object"
+}

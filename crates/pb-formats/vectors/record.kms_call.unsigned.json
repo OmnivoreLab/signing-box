@@ -1,0 +1,25 @@
+{
+  "canonical": "{\"at\":1796600000123,\"body\":{\"aws_request_id\":\"11111111-2222-3333-4444-555555555555\",\"client_nonce\":\"5f2b9c0e7a1d4e3f8b6a0c9d2e1f4a7b\",\"key_ref\":\"da824329568320eb7302c062a808a05696cb80ddc5698150c339f74786963e06\",\"kind\":\"kms_call\",\"kms_key_arn\":null,\"op\":\"generate_mac\",\"order_request_id\":\"pb-7f3a91\",\"statement_hash\":null},\"boot_id\":\"EREREREREREREREREREREQ\",\"box_pcr0\":\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"identity\":null,\"record_key_id\":\"d666806e11cee19a7c989f7445f90dd419cf4d2d51db8c0fdb4c0f0a542238c9\",\"seq\":7,\"sig\":\"\",\"tenant\":\"f7d7cb21efa5de782d04163df2e574050adec2e331712280143cb06f08239933\",\"v\":1}",
+  "object": {
+    "at": 1796600000123,
+    "body": {
+      "aws_request_id": "11111111-2222-3333-4444-555555555555",
+      "client_nonce": "5f2b9c0e7a1d4e3f8b6a0c9d2e1f4a7b",
+      "key_ref": "da824329568320eb7302c062a808a05696cb80ddc5698150c339f74786963e06",
+      "kind": "kms_call",
+      "kms_key_arn": null,
+      "op": "generate_mac",
+      "order_request_id": "pb-7f3a91",
+      "statement_hash": null
+    },
+    "boot_id": "EREREREREREREREREREREQ",
+    "box_pcr0": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "identity": null,
+    "record_key_id": "d666806e11cee19a7c989f7445f90dd419cf4d2d51db8c0fdb4c0f0a542238c9",
+    "seq": 7,
+    "sig": "",
+    "tenant": "f7d7cb21efa5de782d04163df2e574050adec2e331712280143cb06f08239933",
+    "v": 1
+  },
+  "sha256": "44404a689f33c32501c0c8c018e15a885cdb830ce97fdf90444774fdbf6f5db2"
+}

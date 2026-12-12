@@ -1,0 +1,17 @@
+# Loads the door's per-IP new-connection limit as root, before the unprivileged door starts.
+[Unit]
+Description=caphub door nftables limits
+Before=caphub-door.service
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# DOOR_PB_HOST_CIDRS: PB's pinned hosts, exempt from the :443 meter (same list as the :8443 security group).
+EnvironmentFile=/etc/caphub-door/door.env
+ExecStart=/usr/local/bin/caphub-door-nftables
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

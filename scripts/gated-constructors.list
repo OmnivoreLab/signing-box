@@ -1,0 +1,20 @@
+# Where the gated constructors may appear outside test code (scripts/check-gated-constructors.sh).
+# FORMATS §67.15: these constructors are the only gates for trusted time
+# and switched-off status, so a stray call would bypass them. Adding a line here is a reviewed change.
+#
+# <symbol> <path>      symbol: from_trusted_clock | VersionSnapshot::new
+#
+# box-records: the definition (signers.rs) and its test-util in-memory ledger (testing.rs, feature `test-util`).
+VersionSnapshot::new crates/box-records/src/signers.rs
+VersionSnapshot::new crates/box-records/src/testing.rs
+# box-main: its VersionStatus over the release log (§71.13; owner: box-transport).
+VersionSnapshot::new crates/box-main/src/adapters/version_status.rs
+# TrustedNow: its definition (pb-formats, contracts-v0.28) and box-main's trusted-clock module.
+from_trusted_clock crates/pb-formats/src/time.rs
+from_trusted_clock crates/box-main/src/trusted_time.rs
+# box-records' test-util FixedClock::now (feature `test-util`, which never reaches the box: check-no-standin.sh).
+from_trusted_clock crates/box-records/src/testing.rs
+# box-main's VersionStatus impl: add its file here in the commit that adds it (box-main wiring 3b-2).
+# box-rulebook's unit tests (src/tests.rs, a #[cfg(test)] module the text scan can't see as test code): tn(), the
+# stand-in for box-main's trusted clock.
+from_trusted_clock crates/box-rulebook/src/tests.rs

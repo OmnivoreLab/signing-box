@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = ["crates/pb-formats", "crates/box-records", "crates/pb-releaselog", "crates/keys-passkeys", "crates/box-transport", "crates/box-main", "crates/box-rulebook", "tests/spec", "tests/pb-test-client", "crates/box-attest-seal", "crates/box-awsrules", "crates/keys-intake", "crates/box-freshness", "crates/box-limits", "crates/box-aws", "crates/box-ex-core", "crates/box-ex-bybit", "crates/box-ex-binance", "crates/box-ex-okx", "crates/box-ex-deribit", "crates/box-ex-coinbase", "crates/keys-ui", "crates/pb-box-client", "crates/pb-enroll", "door"]
+
+[workspace.lints.rust]
+# No unsafe code anywhere (§71.13 gate): an unsafe transmute or ptr::read could build a
+# TrustedNow or VersionSnapshot without the gated constructor. Every member opts in with `[lints] workspace = true`
+# (scripts/check-gated-constructors.sh checks it). deny, not forbid: a test that truly needs unsafe can allow it,
+# visibly, under tests/.
+unsafe_code = "deny"
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.94"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+schemars = "0.8"
+# Shared contracts: members use `pb-formats = { workspace = true }`. The version is required because
+# cargo-deny (wildcards = "deny") treats a versionless path dependency as a wildcard.
+pb-formats = { path = "crates/pb-formats", version = "0.1.0" }
+# Shared release-log validation (box-freshness, caphub verify, watchers): `pb-releaselog = { workspace = true }`.
+pb-releaselog = { path = "crates/pb-releaselog", version = "0.1.0" }
+# Shared exchange-adapter contract (box-main, box-limits, keys-intake and the box-ex-* crates).
+box-ex-core = { path = "crates/box-ex-core", version = "0.1.0" }

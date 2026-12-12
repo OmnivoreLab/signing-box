@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "PassphraseContext": {
+      "additionalProperties": false,
+      "description": "AAD and KMS EncryptionContext for a sealed exchange passphrase (contracts-v0.24, FORMATS §42.1): `{\"pb:kind\":\"passphrase\",\"pb:key_ref\":<hex>}`; AAD = canonical bytes of this struct.",
+      "properties": {
+        "key_ref": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`passphrase`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key_ref",
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Envelope for an exchange passphrase: KMS GenerateDataKey + Recipient under the passphrase key (ARN from the image), then AES-256-GCM. Only an attested, activated box can open it.",
+  "properties": {
+    "alg": {
+      "description": "`AES-256-GCM`.",
+      "type": "string"
+    },
+    "ciphertext": {
+      "type": "string"
+    },
+    "context": {
+      "$ref": "#/definitions/PassphraseContext"
+    },
+    "encrypted_data_key": {
+      "type": "string"
+    },
+    "kms_key_arn": {
+      "description": "Informational only; the box decrypts with the passphrase-key ARN from its image (§26.3).",
+      "type": "string"
+    },
+    "nonce": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "alg",
+    "ciphertext",
+    "context",
+    "encrypted_data_key",
+    "kms_key_arn",
+    "nonce"
+  ],
+  "title": "SealedPassphrase",
+  "type": "object"
+}

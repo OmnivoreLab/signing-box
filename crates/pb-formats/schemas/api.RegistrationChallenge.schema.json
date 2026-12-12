@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "32 random bytes; single use; expires 5 minutes after issue.",
+  "properties": {
+    "challenge": {
+      "type": "string"
+    },
+    "expires_at": {
+      "format": "int64",
+      "type": "integer"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "challenge",
+    "expires_at",
+    "v"
+  ],
+  "title": "RegistrationChallenge",
+  "type": "object"
+}

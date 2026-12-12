@@ -1,0 +1,635 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "EntryBody": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Engineer entries may change only engineer keys; managers (2 of 3) may reset any key set.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "key_set"
+              ],
+              "type": "string"
+            },
+            "members": {
+              "items": {
+                "$ref": "#/definitions/KeySetMember"
+              },
+              "type": "array"
+            },
+            "set_version": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "members",
+            "set_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "build_record": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "commit": {
+              "type": "string"
+            },
+            "component": {
+              "type": "string"
+            },
+            "images": {
+              "items": {
+                "$ref": "#/definitions/ImageRef"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "enum": [
+                "release"
+              ],
+              "type": "string"
+            },
+            "pcrs": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Pcrs"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source_sha256": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commit",
+            "component",
+            "images",
+            "kind",
+            "source_sha256",
+            "version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "run_staging"
+              ],
+              "type": "string"
+            },
+            "release_seq": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "release_seq"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "run_production"
+              ],
+              "type": "string"
+            },
+            "release_seq": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "release_seq"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "staging_passed"
+              ],
+              "type": "string"
+            },
+            "release_seq": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "report_sha256": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "release_seq",
+            "report_sha256"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Names only the code fingerprint. Normal: after 14 days (counted from S3's stored time) and staging passed.",
+          "properties": {
+            "fast_lane": {
+              "type": "boolean"
+            },
+            "kind": {
+              "enum": [
+                "activation"
+              ],
+              "type": "string"
+            },
+            "pcr0": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "release_seq": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fast_lane",
+            "kind",
+            "pcr0",
+            "release_seq"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "watcher_version"
+              ],
+              "type": "string"
+            },
+            "release_seq": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "release_seq"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Off: any one engineer, any one manager, or the watcher's off-only key.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "off_switch"
+              ],
+              "type": "string"
+            },
+            "reason_code": {
+              "type": "string"
+            },
+            "scope": {
+              "$ref": "#/definitions/SwitchScope"
+            }
+          },
+          "required": [
+            "kind",
+            "reason_code",
+            "scope"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "On: 2 of 3 engineers.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "on_switch"
+              ],
+              "type": "string"
+            },
+            "scope": {
+              "$ref": "#/definitions/SwitchScope"
+            }
+          },
+          "required": [
+            "kind",
+            "scope"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "break_glass"
+              ],
+              "type": "string"
+            },
+            "minutes": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "server_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "minutes",
+            "reason",
+            "server_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ip": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "server_enroll"
+              ],
+              "type": "string"
+            },
+            "public_key": {
+              "type": "string"
+            },
+            "server_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ip",
+            "kind",
+            "public_key",
+            "server_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "server_revoke"
+              ],
+              "type": "string"
+            },
+            "server_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "server_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "EntrySignature": {
+      "additionalProperties": false,
+      "properties": {
+        "alg": {
+          "$ref": "#/definitions/SigAlg"
+        },
+        "sig": {
+          "type": "string"
+        },
+        "signer": {
+          "description": "Role id from the key set, e.g. `engineer-1`, `manager-2`, `staging-runner`, `watcher-off`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "alg",
+        "sig",
+        "signer"
+      ],
+      "type": "object"
+    },
+    "Exchange": {
+      "description": "Exchanges wired.",
+      "enum": [
+        "bybit",
+        "okx",
+        "binance",
+        "deribit",
+        "coinbase"
+      ],
+      "type": "string"
+    },
+    "ImageRef": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "OCI image config digest `sha256:<hex>` of the reproducible container image. For the box it is the container nitro-cli takes as input; the .eif file itself is not reproducible, so PCR0–2 identify it (FORMATS §46.2).",
+          "type": "string"
+        },
+        "inputs_sha256": {
+          "description": "The input fingerprint (FORMATS §46.1).",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "inputs_sha256",
+        "name"
+      ],
+      "type": "object"
+    },
+    "KeySetMember": {
+      "additionalProperties": false,
+      "properties": {
+        "alg": {
+          "$ref": "#/definitions/SigAlg"
+        },
+        "id": {
+          "type": "string"
+        },
+        "public_key": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/Role"
+        }
+      },
+      "required": [
+        "alg",
+        "id",
+        "public_key",
+        "role"
+      ],
+      "type": "object"
+    },
+    "Pcrs": {
+      "additionalProperties": false,
+      "description": "SHA-384 measurements as 96 lowercase hex chars.",
+      "properties": {
+        "pcr0": {
+          "type": "string"
+        },
+        "pcr1": {
+          "type": "string"
+        },
+        "pcr2": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pcr0",
+        "pcr1",
+        "pcr2"
+      ],
+      "type": "object"
+    },
+    "Role": {
+      "oneOf": [
+        {
+          "enum": [
+            "engineer",
+            "manager",
+            "staging_runner"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The watcher's robot key: may sign `off_switch` only.",
+          "enum": [
+            "watcher_off"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "SigAlg": {
+      "oneOf": [
+        {
+          "enum": [
+            "ml-dsa65"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Interim classic signatures only where a hardware key cannot do ML-DSA yet (open item L4).",
+          "enum": [
+            "ed25519"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "SwitchScope": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "exchange": {
+              "$ref": "#/definitions/Exchange"
+            },
+            "kind": {
+              "enum": [
+                "exchange"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "exchange",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Opaque ids only (no names) so the log reveals nothing about tenants.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "tenant"
+              ],
+              "type": "string"
+            },
+            "tenant": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "tenant"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key_ref": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "account"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "key_ref",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An identity chain (contracts-v0.7).",
+          "properties": {
+            "identity": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "identity"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "box_version"
+              ],
+              "type": "string"
+            },
+            "pcr0": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "pcr0"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "properties": {
+    "body": {
+      "$ref": "#/definitions/EntryBody"
+    },
+    "created_at": {
+      "description": "Signer's claim only; S3's stored time is authoritative for the 14 days.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "log_id": {
+      "description": "32 random bytes chosen at genesis and carried by every entry of that log (contracts-v0.10, FORMATS §24.2). Entries from any other log (a rehearsal or an abandoned genesis, for example) never apply.",
+      "type": "string"
+    },
+    "prev_hash": {
+      "description": "Hash of the stored bytes of the previous VALID entry (including its signatures); None only for seq 1.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "seq": {
+      "description": "Number of this entry among the log's VALID entries (FORMATS §24); not the S3 key number.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "signatures": {
+      "items": {
+        "$ref": "#/definitions/EntrySignature"
+      },
+      "type": "array"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "body",
+    "created_at",
+    "log_id",
+    "seq",
+    "signatures",
+    "v"
+  ],
+  "title": "LogEntry",
+  "type": "object"
+}

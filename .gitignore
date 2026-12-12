@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+.env
+*.pem
+# Public root certificates the box trusts (FORMATS §71.29): no key material, pinned by SHA-256 in box-main tests.
+!crates/box-main/roots/amazon-root-ca-1-4.pem
+*.key
+# Public Amazon Root CA 1-4 for the door AMI (no private key; fingerprints in door/README.md).
+!door/ami/amazon-roots.pem
+infra/scripts/live/aws_signing_helper
+infra/cdk.out/rachk/aws_signing_helper

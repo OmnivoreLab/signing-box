@@ -1,0 +1,90 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SealedList",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:ListBucketVersions"],
+      "Resource": "arn:aws:s3:::{signing_bucket}",
+      "Condition": {"StringLike": {"s3:prefix": "sealed/*"}, "StringEquals": {"aws:ec2InstanceSourceVPC": "{door_vpc_id}", "aws:SourceVpc": "{door_vpc_id}", "aws:SourceVpce": "{door_vpce_ids}"}}
+    },
+    {
+      "Sid": "SealedRead",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": "arn:aws:s3:::{signing_bucket}/sealed/*",
+      "Condition": {"StringEquals": {"aws:ec2InstanceSourceVPC": "{door_vpc_id}", "aws:SourceVpc": "{door_vpc_id}", "aws:SourceVpce": "{door_vpce_ids}"}}
+    },
+    {
+      "Sid": "EifRead",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": "arn:aws:s3:::{ops_bucket}/eif/*",
+      "Condition": {"StringEquals": {"aws:ec2InstanceSourceVPC": "{door_vpc_id}", "aws:SourceVpc": "{door_vpc_id}", "aws:SourceVpce": "{door_vpce_ids}"}}
+    },
+    {
+      "Sid": "SealedCreateOnly",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject"],
+      "Resource": "arn:aws:s3:::{signing_bucket}/sealed/*/box-keys-*.json",
+      "Condition": {"StringEquals": {"aws:ec2InstanceSourceVPC": "{door_vpc_id}", "aws:SourceVpc": "{door_vpc_id}", "aws:SourceVpce": "{door_vpce_ids}"}}
+    },
+    {
+      "Sid": "AttestationMandatoryForDecrypt",
+      "Effect": "Deny",
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey*"],
+      "Resource": "*",
+      "Condition": {"Null": {"kms:RecipientAttestation:PCR0": "true"}}
+    },
+    {
+      "Sid": "WritesNeedIfNoneMatch",
+      "Effect": "Deny",
+      "Action": "s3:PutObject",
+      "Resource": "*",
+      "Condition": {"Null": {"s3:if-none-match": "true"}}
+    },
+    {
+      "Sid": "WritesOnlyIfNoneMatchStar",
+      "Effect": "Deny",
+      "Action": "s3:PutObject",
+      "Resource": "*",
+      "Condition": {"StringNotEquals": {"s3:if-none-match": "*"}}
+    },
+    {
+      "Sid": "NothingOutsideSealed",
+      "Effect": "Deny",
+      "Action": "s3:*",
+      "NotResource": ["arn:aws:s3:::{signing_bucket}", "arn:aws:s3:::{signing_bucket}/sealed/*", "arn:aws:s3:::{ops_bucket}/eif/*"]
+    },
+    {
+      "Sid": "NeverChangeOrDelete",
+      "Effect": "Deny",
+      "Action": [
+        "kms:PutKeyPolicy", "kms:DisableKey", "kms:DeleteAlias", "kms:UpdateAlias", "kms:CreateGrant", "kms:Encrypt", "kms:ReEncrypt*", "kms:ReplicateKey", "kms:UpdatePrimaryRegion",
+        "s3:Delete*", "s3:BypassGovernanceRetention", "s3:PutBucket*", "s3:PutLifecycleConfiguration", "s3:PutObjectLegalHold", "s3:PutObjectRetention", "s3:PutObjectAcl", "s3:PutObjectVersionAcl", "s3:PutObjectTagging", "s3:PutObjectVersionTagging"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "OnlyFromTheDoorVpc",
+      "Effect": "Deny",
+      "Action": ["kms:*", "s3:*"],
+      "Resource": "*",
+      "Condition": {"StringNotEquals": {"aws:SourceVpc": "{door_vpc_id}"}}
+    },
+    {
+      "Sid": "OnlyThroughTheDoorEndpoints",
+      "Effect": "Deny",
+      "Action": ["kms:*", "s3:*"],
+      "Resource": "*",
+      "Condition": {"StringNotEquals": {"aws:SourceVpce": "{door_vpce_ids}"}}
+    },
+    {
+      "Sid": "NoDebugEnclave",
+      "Effect": "Deny",
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey*"],
+      "Resource": "*",
+      "Condition": {"StringEqualsIgnoreCase": {"kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}
+    }
+  ]
+}

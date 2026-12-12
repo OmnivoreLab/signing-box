@@ -1,0 +1,22 @@
+[package]
+name = "pb-formats"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Shared contracts: statements, identities, keys, rule books, release log, box records, order API, attestation."
+
+[features]
+# Embed vectors/*.json as `pb_formats::vectors` for consumers' tests. Dev-dependencies only.
+vectors = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+schemars.workspace = true
+
+[lints]
+workspace = true

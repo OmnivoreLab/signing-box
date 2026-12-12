@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "HeadOwner": {
+      "description": "Whose stream a head lives in. The ledger looks heads up by HMAC(owner's stream tag key, chain || id), so it never stores tenant or identity ids in plaintext.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "identity": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "tenant": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tenant"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HeadQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "chain": {
+          "description": "`identity`, `key` or `rulebook`.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "owner": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/HeadOwner"
+            }
+          ],
+          "description": "identity chain: the identity itself; rulebook chain: the tenant; key chain: the owning identity."
+        }
+      },
+      "required": [
+        "chain",
+        "id",
+        "owner"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "POST /v1/box-heads/query (box mTLS only), at most 256 entries.",
+  "properties": {
+    "heads": {
+      "items": {
+        "$ref": "#/definitions/HeadQuery"
+      },
+      "type": "array"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "heads",
+    "v"
+  ],
+  "title": "BoxHeadsQuery",
+  "type": "object"
+}

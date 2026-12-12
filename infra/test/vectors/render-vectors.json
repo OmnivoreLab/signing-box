@@ -1,0 +1,4517 @@
+{
+  "v": 1,
+  "vectors": [
+    {
+      "name": "box-role.permissions.json",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "DecryptAnyConfiguredKeyUnderAttestation",
+            "Effect": "Allow",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "AttestationMandatoryForDecrypt",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "kms:RecipientAttestation:PCR0": "true"
+              }
+            }
+          },
+          {
+            "Sid": "ImportNeverExpires",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ImportKeyMaterial"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "kms:ExpirationModel": "KEY_MATERIAL_DOES_NOT_EXPIRE"
+              }
+            }
+          },
+          {
+            "Sid": "DeleteOnlyExchangeKeys",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:ResourceTag/pb:purpose": "exchange-key"
+              }
+            }
+          },
+          {
+            "Sid": "DeleteOnlyAfter30Days",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "NumericLessThan": {
+                "kms:ScheduleKeyDeletionPendingWindowInDays": "30"
+              }
+            }
+          },
+          {
+            "Sid": "ReadSettings",
+            "Effect": "Allow",
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListAliases",
+              "iam:GetRole",
+              "iam:ListRolePolicies",
+              "iam:GetRolePolicy",
+              "iam:ListAttachedRolePolicies",
+              "rolesanywhere:ListTrustAnchors",
+              "rolesanywhere:GetTrustAnchor",
+              "rolesanywhere:ListProfiles",
+              "rolesanywhere:GetProfile"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "CreateExchangeKeysOnlyTagged",
+            "Effect": "Allow",
+            "Action": [
+              "kms:CreateKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "kms:KeySpec": [
+                  "ECC_NIST_EDWARDS25519",
+                  "ECC_NIST_P256",
+                  "RSA_2048",
+                  "RSA_4096",
+                  "HMAC_256",
+                  "HMAC_512"
+                ],
+                "kms:KeyUsage": [
+                  "SIGN_VERIFY",
+                  "GENERATE_VERIFY_MAC"
+                ],
+                "kms:KeyOrigin": [
+                  "AWS_KMS",
+                  "EXTERNAL"
+                ],
+                "aws:RequestTag/pb:purpose": "exchange-key"
+              },
+              "ForAllValues:StringEquals": {
+                "aws:TagKeys": "pb:purpose"
+              },
+              "Bool": {
+                "kms:BypassPolicyLockoutSafetyCheck": "true",
+                "kms:MultiRegion": "false"
+              }
+            }
+          },
+          {
+            "Sid": "TagExchangeKeys",
+            "Effect": "Allow",
+            "Action": [
+              "kms:TagResource"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "aws:RequestTag/pb:purpose": "exchange-key"
+              },
+              "ForAllValues:StringEquals": {
+                "aws:TagKeys": "pb:purpose"
+              }
+            }
+          },
+          {
+            "Sid": "SigningObjects",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion",
+              "s3:PutObject"
+            ],
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}/identities/*",
+              "arn:aws:s3:::{signing_bucket}/keys/*",
+              "arn:aws:s3:::{signing_bucket}/rulebooks/*",
+              "arn:aws:s3:::{signing_bucket}/sealed/*"
+            ]
+          },
+          {
+            "Sid": "ExtendRetention",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObjectRetention",
+              "s3:PutObjectRetention"
+            ],
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}/identities/*",
+              "arn:aws:s3:::{signing_bucket}/keys/*",
+              "arn:aws:s3:::{signing_bucket}/rulebooks/*"
+            ]
+          },
+          {
+            "Sid": "RetentionOnlyThere",
+            "Effect": "Deny",
+            "Action": [
+              "s3:PutObjectRetention"
+            ],
+            "NotResource": [
+              "arn:aws:s3:::{signing_bucket}/identities/*",
+              "arn:aws:s3:::{signing_bucket}/keys/*",
+              "arn:aws:s3:::{signing_bucket}/rulebooks/*"
+            ]
+          },
+          {
+            "Sid": "ReadSealedRetention",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObjectRetention"
+            ],
+            "Resource": "arn:aws:s3:::{signing_bucket}/sealed/*"
+          },
+          {
+            "Sid": "ListVersions",
+            "Effect": "Allow",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}",
+              "arn:aws:s3:::{ops_bucket}"
+            ]
+          },
+          {
+            "Sid": "ReadSigningBucketSettings",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetBucketPolicy",
+              "s3:GetEncryptionConfiguration",
+              "s3:GetBucketOwnershipControls",
+              "s3:GetLifecycleConfiguration",
+              "s3:GetBucketVersioning",
+              "s3:GetBucketObjectLockConfiguration"
+            ],
+            "Resource": "arn:aws:s3:::{signing_bucket}"
+          },
+          {
+            "Sid": "ReadReleaseLog",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/entries/*"
+          },
+          {
+            "Sid": "WritesOnlyIfNoneMatchHeader",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "s3:if-none-match": "true"
+              }
+            }
+          },
+          {
+            "Sid": "WritesOnlyIfNoneMatchStar",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              }
+            }
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Action": [
+              "kms:PutKeyPolicy",
+              "kms:DisableKey",
+              "kms:CreateAlias",
+              "kms:DeleteAlias",
+              "kms:UpdateAlias",
+              "kms:CreateGrant",
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:ReplicateKey",
+              "kms:UpdatePrimaryRegion",
+              "iam:Create*",
+              "iam:Put*",
+              "iam:Attach*",
+              "iam:Detach*",
+              "iam:Update*",
+              "iam:Delete*",
+              "iam:Add*",
+              "iam:Remove*",
+              "iam:Tag*",
+              "iam:Untag*",
+              "iam:PassRole",
+              "iam:Set*",
+              "iam:Upload*",
+              "rolesanywhere:Create*",
+              "rolesanywhere:Update*",
+              "rolesanywhere:Delete*",
+              "rolesanywhere:Enable*",
+              "rolesanywhere:Disable*",
+              "rolesanywhere:Put*",
+              "rolesanywhere:Import*",
+              "rolesanywhere:Reset*",
+              "s3:Delete*",
+              "s3:BypassGovernanceRetention",
+              "s3:PutBucket*",
+              "s3:PutLifecycleConfiguration",
+              "s3:PutObjectLegalHold",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "signing_bucket": "caphub-signing",
+        "ops_bucket": "caphub-releaselog"
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "DecryptAnyConfiguredKeyUnderAttestation",
+            "Effect": "Allow",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "AttestationMandatoryForDecrypt",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "kms:RecipientAttestation:PCR0": "true"
+              }
+            }
+          },
+          {
+            "Sid": "ImportNeverExpires",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ImportKeyMaterial"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "kms:ExpirationModel": "KEY_MATERIAL_DOES_NOT_EXPIRE"
+              }
+            }
+          },
+          {
+            "Sid": "DeleteOnlyExchangeKeys",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:ResourceTag/pb:purpose": "exchange-key"
+              }
+            }
+          },
+          {
+            "Sid": "DeleteOnlyAfter30Days",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "NumericLessThan": {
+                "kms:ScheduleKeyDeletionPendingWindowInDays": "30"
+              }
+            }
+          },
+          {
+            "Sid": "ReadSettings",
+            "Effect": "Allow",
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListAliases",
+              "iam:GetRole",
+              "iam:ListRolePolicies",
+              "iam:GetRolePolicy",
+              "iam:ListAttachedRolePolicies",
+              "rolesanywhere:ListTrustAnchors",
+              "rolesanywhere:GetTrustAnchor",
+              "rolesanywhere:ListProfiles",
+              "rolesanywhere:GetProfile"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "CreateExchangeKeysOnlyTagged",
+            "Effect": "Allow",
+            "Action": [
+              "kms:CreateKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "kms:KeySpec": [
+                  "ECC_NIST_EDWARDS25519",
+                  "ECC_NIST_P256",
+                  "RSA_2048",
+                  "RSA_4096",
+                  "HMAC_256",
+                  "HMAC_512"
+                ],
+                "kms:KeyUsage": [
+                  "SIGN_VERIFY",
+                  "GENERATE_VERIFY_MAC"
+                ],
+                "kms:KeyOrigin": [
+                  "AWS_KMS",
+                  "EXTERNAL"
+                ],
+                "aws:RequestTag/pb:purpose": "exchange-key"
+              },
+              "ForAllValues:StringEquals": {
+                "aws:TagKeys": "pb:purpose"
+              },
+              "Bool": {
+                "kms:BypassPolicyLockoutSafetyCheck": "true",
+                "kms:MultiRegion": "false"
+              }
+            }
+          },
+          {
+            "Sid": "TagExchangeKeys",
+            "Effect": "Allow",
+            "Action": [
+              "kms:TagResource"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "aws:RequestTag/pb:purpose": "exchange-key"
+              },
+              "ForAllValues:StringEquals": {
+                "aws:TagKeys": "pb:purpose"
+              }
+            }
+          },
+          {
+            "Sid": "SigningObjects",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion",
+              "s3:PutObject"
+            ],
+            "Resource": [
+              "arn:aws:s3:::caphub-signing/identities/*",
+              "arn:aws:s3:::caphub-signing/keys/*",
+              "arn:aws:s3:::caphub-signing/rulebooks/*",
+              "arn:aws:s3:::caphub-signing/sealed/*"
+            ]
+          },
+          {
+            "Sid": "ExtendRetention",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObjectRetention",
+              "s3:PutObjectRetention"
+            ],
+            "Resource": [
+              "arn:aws:s3:::caphub-signing/identities/*",
+              "arn:aws:s3:::caphub-signing/keys/*",
+              "arn:aws:s3:::caphub-signing/rulebooks/*"
+            ]
+          },
+          {
+            "Sid": "RetentionOnlyThere",
+            "Effect": "Deny",
+            "Action": [
+              "s3:PutObjectRetention"
+            ],
+            "NotResource": [
+              "arn:aws:s3:::caphub-signing/identities/*",
+              "arn:aws:s3:::caphub-signing/keys/*",
+              "arn:aws:s3:::caphub-signing/rulebooks/*"
+            ]
+          },
+          {
+            "Sid": "ReadSealedRetention",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObjectRetention"
+            ],
+            "Resource": "arn:aws:s3:::caphub-signing/sealed/*"
+          },
+          {
+            "Sid": "ListVersions",
+            "Effect": "Allow",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": [
+              "arn:aws:s3:::caphub-signing",
+              "arn:aws:s3:::caphub-releaselog"
+            ]
+          },
+          {
+            "Sid": "ReadSigningBucketSettings",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetBucketPolicy",
+              "s3:GetEncryptionConfiguration",
+              "s3:GetBucketOwnershipControls",
+              "s3:GetLifecycleConfiguration",
+              "s3:GetBucketVersioning",
+              "s3:GetBucketObjectLockConfiguration"
+            ],
+            "Resource": "arn:aws:s3:::caphub-signing"
+          },
+          {
+            "Sid": "ReadReleaseLog",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/entries/*"
+          },
+          {
+            "Sid": "WritesOnlyIfNoneMatchHeader",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "s3:if-none-match": "true"
+              }
+            }
+          },
+          {
+            "Sid": "WritesOnlyIfNoneMatchStar",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              }
+            }
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Action": [
+              "kms:PutKeyPolicy",
+              "kms:DisableKey",
+              "kms:CreateAlias",
+              "kms:DeleteAlias",
+              "kms:UpdateAlias",
+              "kms:CreateGrant",
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:ReplicateKey",
+              "kms:UpdatePrimaryRegion",
+              "iam:Create*",
+              "iam:Put*",
+              "iam:Attach*",
+              "iam:Detach*",
+              "iam:Update*",
+              "iam:Delete*",
+              "iam:Add*",
+              "iam:Remove*",
+              "iam:Tag*",
+              "iam:Untag*",
+              "iam:PassRole",
+              "iam:Set*",
+              "iam:Upload*",
+              "rolesanywhere:Create*",
+              "rolesanywhere:Update*",
+              "rolesanywhere:Delete*",
+              "rolesanywhere:Enable*",
+              "rolesanywhere:Disable*",
+              "rolesanywhere:Put*",
+              "rolesanywhere:Import*",
+              "rolesanywhere:Reset*",
+              "s3:Delete*",
+              "s3:BypassGovernanceRetention",
+              "s3:PutBucket*",
+              "s3:PutLifecycleConfiguration",
+              "s3:PutObjectLegalHold",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "box-role.trust.json",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "RolesAnywhereFromAttestedAuthorities",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "rolesanywhere.amazonaws.com"
+            },
+            "Action": [
+              "sts:AssumeRole",
+              "sts:TagSession",
+              "sts:SetSourceIdentity"
+            ],
+            "Condition": {
+              "ArnEquals": {
+                "aws:SourceArn": "{anchor_arns}"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "anchor_arns": [
+          "arn:aws:rolesanywhere:eu-central-1:111122223333:trust-anchor/none"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "RolesAnywhereFromAttestedAuthorities",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "rolesanywhere.amazonaws.com"
+            },
+            "Action": [
+              "sts:AssumeRole",
+              "sts:TagSession",
+              "sts:SetSourceIdentity"
+            ],
+            "Condition": {
+              "ArnEquals": {
+                "aws:SourceArn": [
+                  "arn:aws:rolesanywhere:eu-central-1:111122223333:trust-anchor/none"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "door-role.permissions.json",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "SealedList",
+            "Effect": "Allow",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": "arn:aws:s3:::{signing_bucket}",
+            "Condition": {
+              "StringLike": {
+                "s3:prefix": "sealed/*"
+              },
+              "StringEquals": {
+                "aws:ec2InstanceSourceVPC": "{door_vpc_id}",
+                "aws:SourceVpc": "{door_vpc_id}",
+                "aws:SourceVpce": "{door_vpce_ids}"
+              }
+            }
+          },
+          {
+            "Sid": "SealedRead",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::{signing_bucket}/sealed/*",
+            "Condition": {
+              "StringEquals": {
+                "aws:ec2InstanceSourceVPC": "{door_vpc_id}",
+                "aws:SourceVpc": "{door_vpc_id}",
+                "aws:SourceVpce": "{door_vpce_ids}"
+              }
+            }
+          },
+          {
+            "Sid": "EifRead",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/eif/*",
+            "Condition": {
+              "StringEquals": {
+                "aws:ec2InstanceSourceVPC": "{door_vpc_id}",
+                "aws:SourceVpc": "{door_vpc_id}",
+                "aws:SourceVpce": "{door_vpce_ids}"
+              }
+            }
+          },
+          {
+            "Sid": "SealedCreateOnly",
+            "Effect": "Allow",
+            "Action": [
+              "s3:PutObject"
+            ],
+            "Resource": "arn:aws:s3:::{signing_bucket}/sealed/*/box-keys-*.json",
+            "Condition": {
+              "StringEquals": {
+                "aws:ec2InstanceSourceVPC": "{door_vpc_id}",
+                "aws:SourceVpc": "{door_vpc_id}",
+                "aws:SourceVpce": "{door_vpce_ids}"
+              }
+            }
+          },
+          {
+            "Sid": "AttestationMandatoryForDecrypt",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "kms:RecipientAttestation:PCR0": "true"
+              }
+            }
+          },
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "s3:if-none-match": "true"
+              }
+            }
+          },
+          {
+            "Sid": "WritesOnlyIfNoneMatchStar",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              }
+            }
+          },
+          {
+            "Sid": "NothingOutsideSealed",
+            "Effect": "Deny",
+            "Action": "s3:*",
+            "NotResource": [
+              "arn:aws:s3:::{signing_bucket}",
+              "arn:aws:s3:::{signing_bucket}/sealed/*",
+              "arn:aws:s3:::{ops_bucket}/eif/*"
+            ]
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Action": [
+              "kms:PutKeyPolicy",
+              "kms:DisableKey",
+              "kms:DeleteAlias",
+              "kms:UpdateAlias",
+              "kms:CreateGrant",
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:ReplicateKey",
+              "kms:UpdatePrimaryRegion",
+              "s3:Delete*",
+              "s3:BypassGovernanceRetention",
+              "s3:PutBucket*",
+              "s3:PutLifecycleConfiguration",
+              "s3:PutObjectLegalHold",
+              "s3:PutObjectRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "OnlyFromTheDoorVpc",
+            "Effect": "Deny",
+            "Action": [
+              "kms:*",
+              "s3:*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpc": "{door_vpc_id}"
+              }
+            }
+          },
+          {
+            "Sid": "OnlyThroughTheDoorEndpoints",
+            "Effect": "Deny",
+            "Action": [
+              "kms:*",
+              "s3:*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpce": "{door_vpce_ids}"
+              }
+            }
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "signing_bucket": "caphub-signing",
+        "door_vpc_id": "vpc-0123456789abcdef0",
+        "door_vpce_ids": [
+          "vpce-0bbbbbbbbbbbbbbbb",
+          "vpce-0aaaaaaaaaaaaaaaa"
+        ],
+        "ops_bucket": "caphub-releaselog"
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "SealedList",
+            "Effect": "Allow",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": "arn:aws:s3:::caphub-signing",
+            "Condition": {
+              "StringLike": {
+                "s3:prefix": "sealed/*"
+              },
+              "StringEquals": {
+                "aws:ec2InstanceSourceVPC": "vpc-0123456789abcdef0",
+                "aws:SourceVpc": "vpc-0123456789abcdef0",
+                "aws:SourceVpce": [
+                  "vpce-0bbbbbbbbbbbbbbbb",
+                  "vpce-0aaaaaaaaaaaaaaaa"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "SealedRead",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::caphub-signing/sealed/*",
+            "Condition": {
+              "StringEquals": {
+                "aws:ec2InstanceSourceVPC": "vpc-0123456789abcdef0",
+                "aws:SourceVpc": "vpc-0123456789abcdef0",
+                "aws:SourceVpce": [
+                  "vpce-0bbbbbbbbbbbbbbbb",
+                  "vpce-0aaaaaaaaaaaaaaaa"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "EifRead",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/eif/*",
+            "Condition": {
+              "StringEquals": {
+                "aws:ec2InstanceSourceVPC": "vpc-0123456789abcdef0",
+                "aws:SourceVpc": "vpc-0123456789abcdef0",
+                "aws:SourceVpce": [
+                  "vpce-0bbbbbbbbbbbbbbbb",
+                  "vpce-0aaaaaaaaaaaaaaaa"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "SealedCreateOnly",
+            "Effect": "Allow",
+            "Action": [
+              "s3:PutObject"
+            ],
+            "Resource": "arn:aws:s3:::caphub-signing/sealed/*/box-keys-*.json",
+            "Condition": {
+              "StringEquals": {
+                "aws:ec2InstanceSourceVPC": "vpc-0123456789abcdef0",
+                "aws:SourceVpc": "vpc-0123456789abcdef0",
+                "aws:SourceVpce": [
+                  "vpce-0bbbbbbbbbbbbbbbb",
+                  "vpce-0aaaaaaaaaaaaaaaa"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "AttestationMandatoryForDecrypt",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "kms:RecipientAttestation:PCR0": "true"
+              }
+            }
+          },
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "s3:if-none-match": "true"
+              }
+            }
+          },
+          {
+            "Sid": "WritesOnlyIfNoneMatchStar",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              }
+            }
+          },
+          {
+            "Sid": "NothingOutsideSealed",
+            "Effect": "Deny",
+            "Action": "s3:*",
+            "NotResource": [
+              "arn:aws:s3:::caphub-signing",
+              "arn:aws:s3:::caphub-signing/sealed/*",
+              "arn:aws:s3:::caphub-releaselog/eif/*"
+            ]
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Action": [
+              "kms:PutKeyPolicy",
+              "kms:DisableKey",
+              "kms:DeleteAlias",
+              "kms:UpdateAlias",
+              "kms:CreateGrant",
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:ReplicateKey",
+              "kms:UpdatePrimaryRegion",
+              "s3:Delete*",
+              "s3:BypassGovernanceRetention",
+              "s3:PutBucket*",
+              "s3:PutLifecycleConfiguration",
+              "s3:PutObjectLegalHold",
+              "s3:PutObjectRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "OnlyFromTheDoorVpc",
+            "Effect": "Deny",
+            "Action": [
+              "kms:*",
+              "s3:*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpc": "vpc-0123456789abcdef0"
+              }
+            }
+          },
+          {
+            "Sid": "OnlyThroughTheDoorEndpoints",
+            "Effect": "Deny",
+            "Action": [
+              "kms:*",
+              "s3:*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpce": [
+                  "vpce-0bbbbbbbbbbbbbbbb",
+                  "vpce-0aaaaaaaaaaaaaaaa"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "door-role.trust.json",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "DoorInstanceOnly",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ec2.amazonaws.com"
+            },
+            "Action": [
+              "sts:AssumeRole"
+            ]
+          }
+        ]
+      },
+      "vars": {},
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "DoorInstanceOnly",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ec2.amazonaws.com"
+            },
+            "Action": [
+              "sts:AssumeRole"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "exchange-key.policy.json",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "AccountRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::{account}:root"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListKeyPolicies"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "BoxUse",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": [
+              "kms:Sign",
+              "kms:GenerateMac",
+              "kms:GetPublicKey",
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:GetParametersForImport"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "BoxImportNeverExpires",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": [
+              "kms:ImportKeyMaterial"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "kms:ExpirationModel": "KEY_MATERIAL_DOES_NOT_EXPIRE"
+              }
+            }
+          },
+          {
+            "Sid": "BoxRetiresAfter30Days",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "NumericGreaterThanEquals": {
+                "kms:ScheduleKeyDeletionPendingWindowInDays": "30"
+              }
+            }
+          },
+          {
+            "Sid": "KeyAdminRestores",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{key_admin_role_arn}"
+            },
+            "Action": [
+              "kms:CancelKeyDeletion",
+              "kms:EnableKey"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "KeyAdminDeletesOrphans",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{key_admin_role_arn}"
+            },
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "NumericGreaterThanEquals": {
+                "kms:ScheduleKeyDeletionPendingWindowInDays": "30"
+              }
+            }
+          },
+          {
+            "Sid": "NoOtherUse",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Encrypt",
+              "kms:Decrypt",
+              "kms:ReEncrypt*",
+              "kms:GenerateDataKey*",
+              "kms:CreateGrant",
+              "kms:Verify",
+              "kms:VerifyMac",
+              "kms:PutKeyPolicy",
+              "kms:ReplicateKey"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "DeletionOnlyByBoxAfter30Days",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": [
+                  "{box_role_arn}",
+                  "{key_admin_role_arn}"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "account": "111122223333",
+        "box_role_arn": "arn:aws:iam::111122223333:role/caphub-box",
+        "key_admin_role_arn": "arn:aws:iam::111122223333:role/caphub-key-admin"
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "AccountRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:root"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListKeyPolicies"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "BoxUse",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": [
+              "kms:Sign",
+              "kms:GenerateMac",
+              "kms:GetPublicKey",
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:GetParametersForImport"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "BoxImportNeverExpires",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": [
+              "kms:ImportKeyMaterial"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "kms:ExpirationModel": "KEY_MATERIAL_DOES_NOT_EXPIRE"
+              }
+            }
+          },
+          {
+            "Sid": "BoxRetiresAfter30Days",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "NumericGreaterThanEquals": {
+                "kms:ScheduleKeyDeletionPendingWindowInDays": "30"
+              }
+            }
+          },
+          {
+            "Sid": "KeyAdminRestores",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-key-admin"
+            },
+            "Action": [
+              "kms:CancelKeyDeletion",
+              "kms:EnableKey"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "KeyAdminDeletesOrphans",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-key-admin"
+            },
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "NumericGreaterThanEquals": {
+                "kms:ScheduleKeyDeletionPendingWindowInDays": "30"
+              }
+            }
+          },
+          {
+            "Sid": "NoOtherUse",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Encrypt",
+              "kms:Decrypt",
+              "kms:ReEncrypt*",
+              "kms:GenerateDataKey*",
+              "kms:CreateGrant",
+              "kms:Verify",
+              "kms:VerifyMac",
+              "kms:PutKeyPolicy",
+              "kms:ReplicateKey"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "DeletionOnlyByBoxAfter30Days",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": [
+                  "arn:aws:iam::111122223333:role/caphub-box",
+                  "arn:aws:iam::111122223333:role/caphub-key-admin"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ops-bucket.policy.json",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "PublicReadEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/entries/*"
+          },
+          {
+            "Sid": "PublicListEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}",
+            "Condition": {
+              "StringLike": {
+                "s3:prefix": "entries/*"
+              }
+            }
+          },
+          {
+            "Sid": "DoorReadsEif",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{door_role_arn}"
+            },
+            "Action": "s3:GetObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/eif/*"
+          },
+          {
+            "Sid": "PublisherCreatesEntries",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{release_publisher_role_arns}"
+            },
+            "Action": "s3:PutObject",
+            "Resource": [
+              "arn:aws:s3:::{ops_bucket}/entries/????????????.json",
+              "arn:aws:s3:::{ops_bucket}/eif/*"
+            ]
+          },
+          {
+            "Sid": "OnlyThePublisherWrites",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": "{release_publisher_role_arns}"
+              }
+            }
+          },
+          {
+            "Sid": "OnlyEntryNames",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "NotResource": [
+              "arn:aws:s3:::{ops_bucket}/entries/????????????.json",
+              "arn:aws:s3:::{ops_bucket}/eif/*"
+            ]
+          },
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectRetention",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/*"
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::{ops_bucket}",
+              "arn:aws:s3:::{ops_bucket}/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "ops_bucket": "caphub-releaselog",
+        "door_role_arn": "arn:aws:iam::111122223333:role/caphub-door",
+        "release_publisher_role_arns": [
+          "arn:aws:iam::444455556666:role/pb-release-publisher"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "PublicReadEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/entries/*"
+          },
+          {
+            "Sid": "PublicListEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog",
+            "Condition": {
+              "StringLike": {
+                "s3:prefix": "entries/*"
+              }
+            }
+          },
+          {
+            "Sid": "DoorReadsEif",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-door"
+            },
+            "Action": "s3:GetObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/eif/*"
+          },
+          {
+            "Sid": "PublisherCreatesEntries",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": [
+                "arn:aws:iam::444455556666:role/pb-release-publisher"
+              ]
+            },
+            "Action": "s3:PutObject",
+            "Resource": [
+              "arn:aws:s3:::caphub-releaselog/entries/????????????.json",
+              "arn:aws:s3:::caphub-releaselog/eif/*"
+            ]
+          },
+          {
+            "Sid": "OnlyThePublisherWrites",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": [
+                  "arn:aws:iam::444455556666:role/pb-release-publisher"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "OnlyEntryNames",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "NotResource": [
+              "arn:aws:s3:::caphub-releaselog/entries/????????????.json",
+              "arn:aws:s3:::caphub-releaselog/eif/*"
+            ]
+          },
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectRetention",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/*"
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::caphub-releaselog",
+              "arn:aws:s3:::caphub-releaselog/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "passphrase-key.policy.json",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "AccountRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::{account}:root"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListKeyPolicies"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "KeyAdminFollowsLiveVersions",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{key_admin_role_arn}"
+            },
+            "Action": [
+              "kms:PutKeyPolicy"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "BoxRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "NeverEncryptGrantOrDelete",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:CreateGrant",
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "PolicyOnlyByKeyAdmin",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:PutKeyPolicy"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": "{key_admin_role_arn}"
+              }
+            }
+          },
+          {
+            "Sid": "AttestedBoxOnly",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "{pcr0s}"
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:pb:kind": "passphrase"
+              },
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "pb:kind",
+                  "pb:key_ref"
+                ]
+              },
+              "Null": {
+                "kms:EncryptionContext:pb:key_ref": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "account": "111122223333",
+        "key_admin_role_arn": "arn:aws:iam::111122223333:role/caphub-key-admin",
+        "box_role_arn": "arn:aws:iam::111122223333:role/caphub-box",
+        "pcr0s": [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "AccountRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:root"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListKeyPolicies"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "KeyAdminFollowsLiveVersions",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-key-admin"
+            },
+            "Action": [
+              "kms:PutKeyPolicy"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "BoxRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "NeverEncryptGrantOrDelete",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:CreateGrant",
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "PolicyOnlyByKeyAdmin",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:PutKeyPolicy"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": "arn:aws:iam::111122223333:role/caphub-key-admin"
+              }
+            }
+          },
+          {
+            "Sid": "AttestedBoxOnly",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": [
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:pb:kind": "passphrase"
+              },
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "pb:kind",
+                  "pb:key_ref"
+                ]
+              },
+              "Null": {
+                "kms:EncryptionContext:pb:key_ref": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rulebook-key.policy.json",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "AccountRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::{account}:root"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListKeyPolicies"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "KeyAdminFollowsLiveVersions",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{key_admin_role_arn}"
+            },
+            "Action": [
+              "kms:PutKeyPolicy"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "BoxRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "NeverEncryptGrantOrDelete",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:CreateGrant",
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "PolicyOnlyByKeyAdmin",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:PutKeyPolicy"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": "{key_admin_role_arn}"
+              }
+            }
+          },
+          {
+            "Sid": "AttestedBoxOnly",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "{pcr0s}"
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:pb:kind": "rulebook"
+              },
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "pb:kind",
+                  "pb:tenant",
+                  "pb:seq"
+                ]
+              },
+              "Null": {
+                "kms:EncryptionContext:pb:tenant": "false",
+                "kms:EncryptionContext:pb:seq": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "account": "111122223333",
+        "key_admin_role_arn": "arn:aws:iam::111122223333:role/caphub-key-admin",
+        "box_role_arn": "arn:aws:iam::111122223333:role/caphub-box",
+        "pcr0s": [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "AccountRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:root"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListKeyPolicies"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "KeyAdminFollowsLiveVersions",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-key-admin"
+            },
+            "Action": [
+              "kms:PutKeyPolicy"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "BoxRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "NeverEncryptGrantOrDelete",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:CreateGrant",
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "PolicyOnlyByKeyAdmin",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:PutKeyPolicy"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": "arn:aws:iam::111122223333:role/caphub-key-admin"
+              }
+            }
+          },
+          {
+            "Sid": "AttestedBoxOnly",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": [
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:pb:kind": "rulebook"
+              },
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "pb:kind",
+                  "pb:tenant",
+                  "pb:seq"
+                ]
+              },
+              "Null": {
+                "kms:EncryptionContext:pb:tenant": "false",
+                "kms:EncryptionContext:pb:seq": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "sealing-key.policy.json",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "AccountRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::{account}:root"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListKeyPolicies"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "AccountCreatesItsAlias",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::{account}:root"
+            },
+            "Action": [
+              "kms:CreateAlias"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "KeyAdminRetiresVersion",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{key_admin_role_arn}"
+            },
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "BoxRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "NeverEncryptGrantOrRepolicy",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:CreateGrant",
+              "kms:PutKeyPolicy",
+              "kms:UpdateAlias",
+              "kms:DeleteAlias"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "DeletionOnlyByKeyAdmin",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": "{key_admin_role_arn}"
+              }
+            }
+          },
+          {
+            "Sid": "AttestedBoxOnly",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "{pcr0s}",
+                "kms:EncryptionContext:pb:pcr0": "{pcr0s}"
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:pb:kind": "box-seal"
+              },
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "pb:kind",
+                  "pb:pcr0"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "DoorReadsKey",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{door_role_arn}"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "aws:ec2InstanceSourceVPC": "{door_vpc_id}"
+              }
+            }
+          },
+          {
+            "Sid": "AttestedDoorUnseal",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{door_role_arn}"
+            },
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "{pcr0s}",
+                "kms:EncryptionContext:pb:pcr0": "{pcr0s}"
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:pb:kind": "box-seal",
+                "aws:ec2InstanceSourceVPC": "{door_vpc_id}"
+              },
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "pb:kind",
+                  "pb:pcr0"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "account": "111122223333",
+        "key_admin_role_arn": "arn:aws:iam::111122223333:role/caphub-key-admin",
+        "box_role_arn": "arn:aws:iam::111122223333:role/caphub-box",
+        "pcr0s": [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ],
+        "door_role_arn": "arn:aws:iam::111122223333:role/caphub-door",
+        "door_vpc_id": "vpc-0123456789abcdef0"
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "AccountRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:root"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListKeyPolicies"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "AccountCreatesItsAlias",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:root"
+            },
+            "Action": [
+              "kms:CreateAlias"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "KeyAdminRetiresVersion",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-key-admin"
+            },
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "BoxRead",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "NeverEncryptGrantOrRepolicy",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:CreateGrant",
+              "kms:PutKeyPolicy",
+              "kms:UpdateAlias",
+              "kms:DeleteAlias"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "DeletionOnlyByKeyAdmin",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": "arn:aws:iam::111122223333:role/caphub-key-admin"
+              }
+            }
+          },
+          {
+            "Sid": "AttestedBoxOnly",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": [
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ],
+                "kms:EncryptionContext:pb:pcr0": [
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:pb:kind": "box-seal"
+              },
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "pb:kind",
+                  "pb:pcr0"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "DoorReadsKey",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-door"
+            },
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "aws:ec2InstanceSourceVPC": "vpc-0123456789abcdef0"
+              }
+            }
+          },
+          {
+            "Sid": "AttestedDoorUnseal",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-door"
+            },
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": [
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ],
+                "kms:EncryptionContext:pb:pcr0": [
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:pb:kind": "box-seal",
+                "aws:ec2InstanceSourceVPC": "vpc-0123456789abcdef0"
+              },
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "pb:kind",
+                  "pb:pcr0"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "signing-bucket.policy.json",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverDeleteOrBypass",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::{signing_bucket}/*"
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}",
+              "arn:aws:s3:::{signing_bucket}/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "signing_bucket": "caphub-signing"
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverDeleteOrBypass",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::caphub-signing/*"
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::caphub-signing",
+              "arn:aws:s3:::caphub-signing/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge: whole-string single value stays a string (top-level Id)",
+      "template": {
+        "Version": "2012-10-17",
+        "Id": "{a}",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      },
+      "vars": {
+        "a": "x"
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Id": "x",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge: one-element list stays a list, order kept (custom key)",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*",
+            "X": "{l}",
+            "Y": "{m}"
+          }
+        ]
+      },
+      "vars": {
+        "l": [
+          "only"
+        ],
+        "m": [
+          "y",
+          "x"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*",
+            "X": [
+              "only"
+            ],
+            "Y": [
+              "y",
+              "x"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge: several placeholders in one string (Sid)",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*",
+            "Sid": "s{a}{b}t"
+          }
+        ]
+      },
+      "vars": {
+        "a": "x",
+        "b": "y"
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*",
+            "Sid": "sxyt"
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge: braces at both ends but not one placeholder",
+      "template": {
+        "Version": "2012-10-17",
+        "Id": "{a}{b}",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      },
+      "vars": {
+        "a": "x",
+        "b": "y"
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Id": "xy",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge: same placeholder twice",
+      "template": {
+        "Version": "2012-10-17",
+        "Id": "{a}-{a}",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      },
+      "vars": {
+        "a": "x"
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Id": "x-x",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge: nested arrays and objects",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*",
+            "Z": [
+              {
+                "K": [
+                  "{a}",
+                  "z-{a}"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "vars": {
+        "a": "x"
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*",
+            "Z": [
+              {
+                "K": [
+                  "x",
+                  "z-x"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge: no placeholders, non-string values pass through",
+      "template": {
+        "Version": "2012-10-17",
+        "Id": "plain",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*",
+            "N": 1,
+            "B": true,
+            "U": null
+          }
+        ]
+      },
+      "vars": {},
+      "expected": {
+        "Version": "2012-10-17",
+        "Id": "plain",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*",
+            "N": 1,
+            "B": true,
+            "U": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge: list expands in Resource (normalized on the Rust side)",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "{l}"
+          }
+        ]
+      },
+      "vars": {
+        "l": [
+          "y",
+          "x"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": [
+              "y",
+              "x"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "refuse: missing value",
+      "template": {
+        "Version": "2012-10-17",
+        "Id": "{a}",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      },
+      "vars": {},
+      "error": "no value for {a}"
+    },
+    {
+      "name": "refuse: list inside a longer string",
+      "template": {
+        "Version": "2012-10-17",
+        "Id": "p-{l}",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      },
+      "vars": {
+        "l": [
+          "x"
+        ]
+      },
+      "error": "inside a string"
+    },
+    {
+      "name": "refuse: empty list",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "{l}"
+          }
+        ]
+      },
+      "vars": {
+        "l": []
+      },
+      "error": "bad value for {l}"
+    },
+    {
+      "name": "refuse: brace in a value",
+      "template": {
+        "Version": "2012-10-17",
+        "Id": "{a}",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      },
+      "vars": {
+        "a": "x{y}"
+      },
+      "error": "bad value for {a}"
+    },
+    {
+      "name": "refuse: placeholder in a key",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*",
+            "{k}": "v"
+          }
+        ]
+      },
+      "vars": {
+        "k": "x"
+      },
+      "error": "placeholder in key"
+    },
+    {
+      "name": "refuse: unclosed brace",
+      "template": {
+        "Version": "2012-10-17",
+        "Id": "a{b",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      },
+      "vars": {
+        "b": "x"
+      },
+      "error": "unclosed placeholder"
+    },
+    {
+      "name": "refuse: unused value (TS only: it is stricter)",
+      "template": {
+        "Version": "2012-10-17",
+        "Id": "plain",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "*"
+          }
+        ]
+      },
+      "vars": {
+        "extra": "x"
+      },
+      "error": "not used",
+      "ts_only": true
+    },
+    {
+      "name": "box-role.permissions.json#2",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "DecryptAnyConfiguredKeyUnderAttestation",
+            "Effect": "Allow",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "AttestationMandatoryForDecrypt",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "kms:RecipientAttestation:PCR0": "true"
+              }
+            }
+          },
+          {
+            "Sid": "ImportNeverExpires",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ImportKeyMaterial"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "kms:ExpirationModel": "KEY_MATERIAL_DOES_NOT_EXPIRE"
+              }
+            }
+          },
+          {
+            "Sid": "DeleteOnlyExchangeKeys",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:ResourceTag/pb:purpose": "exchange-key"
+              }
+            }
+          },
+          {
+            "Sid": "DeleteOnlyAfter30Days",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "NumericLessThan": {
+                "kms:ScheduleKeyDeletionPendingWindowInDays": "30"
+              }
+            }
+          },
+          {
+            "Sid": "ReadSettings",
+            "Effect": "Allow",
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListAliases",
+              "iam:GetRole",
+              "iam:ListRolePolicies",
+              "iam:GetRolePolicy",
+              "iam:ListAttachedRolePolicies",
+              "rolesanywhere:ListTrustAnchors",
+              "rolesanywhere:GetTrustAnchor",
+              "rolesanywhere:ListProfiles",
+              "rolesanywhere:GetProfile"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "CreateExchangeKeysOnlyTagged",
+            "Effect": "Allow",
+            "Action": [
+              "kms:CreateKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "kms:KeySpec": [
+                  "ECC_NIST_EDWARDS25519",
+                  "ECC_NIST_P256",
+                  "RSA_2048",
+                  "RSA_4096",
+                  "HMAC_256",
+                  "HMAC_512"
+                ],
+                "kms:KeyUsage": [
+                  "SIGN_VERIFY",
+                  "GENERATE_VERIFY_MAC"
+                ],
+                "kms:KeyOrigin": [
+                  "AWS_KMS",
+                  "EXTERNAL"
+                ],
+                "aws:RequestTag/pb:purpose": "exchange-key"
+              },
+              "ForAllValues:StringEquals": {
+                "aws:TagKeys": "pb:purpose"
+              },
+              "Bool": {
+                "kms:BypassPolicyLockoutSafetyCheck": "true",
+                "kms:MultiRegion": "false"
+              }
+            }
+          },
+          {
+            "Sid": "TagExchangeKeys",
+            "Effect": "Allow",
+            "Action": [
+              "kms:TagResource"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "aws:RequestTag/pb:purpose": "exchange-key"
+              },
+              "ForAllValues:StringEquals": {
+                "aws:TagKeys": "pb:purpose"
+              }
+            }
+          },
+          {
+            "Sid": "SigningObjects",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion",
+              "s3:PutObject"
+            ],
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}/identities/*",
+              "arn:aws:s3:::{signing_bucket}/keys/*",
+              "arn:aws:s3:::{signing_bucket}/rulebooks/*",
+              "arn:aws:s3:::{signing_bucket}/sealed/*"
+            ]
+          },
+          {
+            "Sid": "ExtendRetention",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObjectRetention",
+              "s3:PutObjectRetention"
+            ],
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}/identities/*",
+              "arn:aws:s3:::{signing_bucket}/keys/*",
+              "arn:aws:s3:::{signing_bucket}/rulebooks/*"
+            ]
+          },
+          {
+            "Sid": "RetentionOnlyThere",
+            "Effect": "Deny",
+            "Action": [
+              "s3:PutObjectRetention"
+            ],
+            "NotResource": [
+              "arn:aws:s3:::{signing_bucket}/identities/*",
+              "arn:aws:s3:::{signing_bucket}/keys/*",
+              "arn:aws:s3:::{signing_bucket}/rulebooks/*"
+            ]
+          },
+          {
+            "Sid": "ReadSealedRetention",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObjectRetention"
+            ],
+            "Resource": "arn:aws:s3:::{signing_bucket}/sealed/*"
+          },
+          {
+            "Sid": "ListVersions",
+            "Effect": "Allow",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}",
+              "arn:aws:s3:::{ops_bucket}"
+            ]
+          },
+          {
+            "Sid": "ReadSigningBucketSettings",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetBucketPolicy",
+              "s3:GetEncryptionConfiguration",
+              "s3:GetBucketOwnershipControls",
+              "s3:GetLifecycleConfiguration",
+              "s3:GetBucketVersioning",
+              "s3:GetBucketObjectLockConfiguration"
+            ],
+            "Resource": "arn:aws:s3:::{signing_bucket}"
+          },
+          {
+            "Sid": "ReadReleaseLog",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/entries/*"
+          },
+          {
+            "Sid": "WritesOnlyIfNoneMatchHeader",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "s3:if-none-match": "true"
+              }
+            }
+          },
+          {
+            "Sid": "WritesOnlyIfNoneMatchStar",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              }
+            }
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Action": [
+              "kms:PutKeyPolicy",
+              "kms:DisableKey",
+              "kms:CreateAlias",
+              "kms:DeleteAlias",
+              "kms:UpdateAlias",
+              "kms:CreateGrant",
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:ReplicateKey",
+              "kms:UpdatePrimaryRegion",
+              "iam:Create*",
+              "iam:Put*",
+              "iam:Attach*",
+              "iam:Detach*",
+              "iam:Update*",
+              "iam:Delete*",
+              "iam:Add*",
+              "iam:Remove*",
+              "iam:Tag*",
+              "iam:Untag*",
+              "iam:PassRole",
+              "iam:Set*",
+              "iam:Upload*",
+              "rolesanywhere:Create*",
+              "rolesanywhere:Update*",
+              "rolesanywhere:Delete*",
+              "rolesanywhere:Enable*",
+              "rolesanywhere:Disable*",
+              "rolesanywhere:Put*",
+              "rolesanywhere:Import*",
+              "rolesanywhere:Reset*",
+              "s3:Delete*",
+              "s3:BypassGovernanceRetention",
+              "s3:PutBucket*",
+              "s3:PutLifecycleConfiguration",
+              "s3:PutObjectLegalHold",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "OnlyFromTheDoorVpc",
+            "Effect": "Deny",
+            "Action": [
+              "kms:*",
+              "s3:*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpc": "{door_vpc_id}"
+              }
+            }
+          },
+          {
+            "Sid": "OnlyThroughTheDoorEndpoints",
+            "Effect": "Deny",
+            "Action": [
+              "kms:*",
+              "s3:*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpce": "{door_vpce_ids}"
+              }
+            }
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "signing_bucket": "caphub-signing",
+        "ops_bucket": "caphub-releaselog",
+        "door_vpc_id": "vpc-0123456789abcdef0",
+        "door_vpce_ids": [
+          "vpce-0bbbbbbbbbbbbbbbb",
+          "vpce-0aaaaaaaaaaaaaaaa"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "DecryptAnyConfiguredKeyUnderAttestation",
+            "Effect": "Allow",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "AttestationMandatoryForDecrypt",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "kms:RecipientAttestation:PCR0": "true"
+              }
+            }
+          },
+          {
+            "Sid": "ImportNeverExpires",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ImportKeyMaterial"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "kms:ExpirationModel": "KEY_MATERIAL_DOES_NOT_EXPIRE"
+              }
+            }
+          },
+          {
+            "Sid": "DeleteOnlyExchangeKeys",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:ResourceTag/pb:purpose": "exchange-key"
+              }
+            }
+          },
+          {
+            "Sid": "DeleteOnlyAfter30Days",
+            "Effect": "Deny",
+            "Action": [
+              "kms:ScheduleKeyDeletion"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "NumericLessThan": {
+                "kms:ScheduleKeyDeletionPendingWindowInDays": "30"
+              }
+            }
+          },
+          {
+            "Sid": "ReadSettings",
+            "Effect": "Allow",
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:ListGrants",
+              "kms:ListResourceTags",
+              "kms:ListAliases",
+              "iam:GetRole",
+              "iam:ListRolePolicies",
+              "iam:GetRolePolicy",
+              "iam:ListAttachedRolePolicies",
+              "rolesanywhere:ListTrustAnchors",
+              "rolesanywhere:GetTrustAnchor",
+              "rolesanywhere:ListProfiles",
+              "rolesanywhere:GetProfile"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "CreateExchangeKeysOnlyTagged",
+            "Effect": "Allow",
+            "Action": [
+              "kms:CreateKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "kms:KeySpec": [
+                  "ECC_NIST_EDWARDS25519",
+                  "ECC_NIST_P256",
+                  "RSA_2048",
+                  "RSA_4096",
+                  "HMAC_256",
+                  "HMAC_512"
+                ],
+                "kms:KeyUsage": [
+                  "SIGN_VERIFY",
+                  "GENERATE_VERIFY_MAC"
+                ],
+                "kms:KeyOrigin": [
+                  "AWS_KMS",
+                  "EXTERNAL"
+                ],
+                "aws:RequestTag/pb:purpose": "exchange-key"
+              },
+              "ForAllValues:StringEquals": {
+                "aws:TagKeys": "pb:purpose"
+              },
+              "Bool": {
+                "kms:BypassPolicyLockoutSafetyCheck": "true",
+                "kms:MultiRegion": "false"
+              }
+            }
+          },
+          {
+            "Sid": "TagExchangeKeys",
+            "Effect": "Allow",
+            "Action": [
+              "kms:TagResource"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "aws:RequestTag/pb:purpose": "exchange-key"
+              },
+              "ForAllValues:StringEquals": {
+                "aws:TagKeys": "pb:purpose"
+              }
+            }
+          },
+          {
+            "Sid": "SigningObjects",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion",
+              "s3:PutObject"
+            ],
+            "Resource": [
+              "arn:aws:s3:::caphub-signing/identities/*",
+              "arn:aws:s3:::caphub-signing/keys/*",
+              "arn:aws:s3:::caphub-signing/rulebooks/*",
+              "arn:aws:s3:::caphub-signing/sealed/*"
+            ]
+          },
+          {
+            "Sid": "ExtendRetention",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObjectRetention",
+              "s3:PutObjectRetention"
+            ],
+            "Resource": [
+              "arn:aws:s3:::caphub-signing/identities/*",
+              "arn:aws:s3:::caphub-signing/keys/*",
+              "arn:aws:s3:::caphub-signing/rulebooks/*"
+            ]
+          },
+          {
+            "Sid": "RetentionOnlyThere",
+            "Effect": "Deny",
+            "Action": [
+              "s3:PutObjectRetention"
+            ],
+            "NotResource": [
+              "arn:aws:s3:::caphub-signing/identities/*",
+              "arn:aws:s3:::caphub-signing/keys/*",
+              "arn:aws:s3:::caphub-signing/rulebooks/*"
+            ]
+          },
+          {
+            "Sid": "ReadSealedRetention",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObjectRetention"
+            ],
+            "Resource": "arn:aws:s3:::caphub-signing/sealed/*"
+          },
+          {
+            "Sid": "ListVersions",
+            "Effect": "Allow",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": [
+              "arn:aws:s3:::caphub-signing",
+              "arn:aws:s3:::caphub-releaselog"
+            ]
+          },
+          {
+            "Sid": "ReadSigningBucketSettings",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetBucketPolicy",
+              "s3:GetEncryptionConfiguration",
+              "s3:GetBucketOwnershipControls",
+              "s3:GetLifecycleConfiguration",
+              "s3:GetBucketVersioning",
+              "s3:GetBucketObjectLockConfiguration"
+            ],
+            "Resource": "arn:aws:s3:::caphub-signing"
+          },
+          {
+            "Sid": "ReadReleaseLog",
+            "Effect": "Allow",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/entries/*"
+          },
+          {
+            "Sid": "WritesOnlyIfNoneMatchHeader",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "Null": {
+                "s3:if-none-match": "true"
+              }
+            }
+          },
+          {
+            "Sid": "WritesOnlyIfNoneMatchStar",
+            "Effect": "Deny",
+            "Action": "s3:PutObject",
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              }
+            }
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Action": [
+              "kms:PutKeyPolicy",
+              "kms:DisableKey",
+              "kms:CreateAlias",
+              "kms:DeleteAlias",
+              "kms:UpdateAlias",
+              "kms:CreateGrant",
+              "kms:Encrypt",
+              "kms:ReEncrypt*",
+              "kms:ReplicateKey",
+              "kms:UpdatePrimaryRegion",
+              "iam:Create*",
+              "iam:Put*",
+              "iam:Attach*",
+              "iam:Detach*",
+              "iam:Update*",
+              "iam:Delete*",
+              "iam:Add*",
+              "iam:Remove*",
+              "iam:Tag*",
+              "iam:Untag*",
+              "iam:PassRole",
+              "iam:Set*",
+              "iam:Upload*",
+              "rolesanywhere:Create*",
+              "rolesanywhere:Update*",
+              "rolesanywhere:Delete*",
+              "rolesanywhere:Enable*",
+              "rolesanywhere:Disable*",
+              "rolesanywhere:Put*",
+              "rolesanywhere:Import*",
+              "rolesanywhere:Reset*",
+              "s3:Delete*",
+              "s3:BypassGovernanceRetention",
+              "s3:PutBucket*",
+              "s3:PutLifecycleConfiguration",
+              "s3:PutObjectLegalHold",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "OnlyFromTheDoorVpc",
+            "Effect": "Deny",
+            "Action": [
+              "kms:*",
+              "s3:*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpc": "vpc-0123456789abcdef0"
+              }
+            }
+          },
+          {
+            "Sid": "OnlyThroughTheDoorEndpoints",
+            "Effect": "Deny",
+            "Action": [
+              "kms:*",
+              "s3:*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpce": [
+                  "vpce-0bbbbbbbbbbbbbbbb",
+                  "vpce-0aaaaaaaaaaaaaaaa"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "NoDebugEnclave",
+            "Effect": "Deny",
+            "Action": [
+              "kms:Decrypt",
+              "kms:GenerateDataKey*"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEqualsIgnoreCase": {
+                "kms:RecipientAttestation:PCR0": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "signing-bucket.policy.json#2",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverDeleteOrBypass",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::{signing_bucket}/*"
+          },
+          {
+            "Sid": "BoxOnlyThroughTheDoorEndpoints",
+            "Effect": "Deny",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}",
+              "arn:aws:s3:::{signing_bucket}/*"
+            ],
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpce": "{door_vpce_ids}"
+              }
+            }
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}",
+              "arn:aws:s3:::{signing_bucket}/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "signing_bucket": "caphub-signing",
+        "box_role_arn": "arn:aws:iam::111122223333:role/caphub-box",
+        "door_vpce_ids": [
+          "vpce-0bbbbbbbbbbbbbbbb",
+          "vpce-0aaaaaaaaaaaaaaaa"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverDeleteOrBypass",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::caphub-signing/*"
+          },
+          {
+            "Sid": "BoxOnlyThroughTheDoorEndpoints",
+            "Effect": "Deny",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::caphub-signing",
+              "arn:aws:s3:::caphub-signing/*"
+            ],
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpce": [
+                  "vpce-0bbbbbbbbbbbbbbbb",
+                  "vpce-0aaaaaaaaaaaaaaaa"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::caphub-signing",
+              "arn:aws:s3:::caphub-signing/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ops-bucket.policy.json#2",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "PublicReadEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/entries/*"
+          },
+          {
+            "Sid": "PublicReadAttestations",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json"
+          },
+          {
+            "Sid": "PublicListEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}",
+            "Condition": {
+              "StringLike": {
+                "s3:prefix": "entries/*"
+              }
+            }
+          },
+          {
+            "Sid": "DoorReadsEif",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{door_role_arn}"
+            },
+            "Action": "s3:GetObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/eif/*"
+          },
+          {
+            "Sid": "PublisherCreatesEntries",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{release_publisher_role_arns}"
+            },
+            "Action": "s3:PutObject",
+            "Resource": [
+              "arn:aws:s3:::{ops_bucket}/entries/????????????.json",
+              "arn:aws:s3:::{ops_bucket}/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json",
+              "arn:aws:s3:::{ops_bucket}/eif/*"
+            ]
+          },
+          {
+            "Sid": "OnlyThePublisherWrites",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": "{release_publisher_role_arns}"
+              }
+            }
+          },
+          {
+            "Sid": "OnlyEntryNames",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "NotResource": [
+              "arn:aws:s3:::{ops_bucket}/entries/????????????.json",
+              "arn:aws:s3:::{ops_bucket}/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json",
+              "arn:aws:s3:::{ops_bucket}/eif/*"
+            ]
+          },
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectRetention",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/*"
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::{ops_bucket}",
+              "arn:aws:s3:::{ops_bucket}/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "ops_bucket": "caphub-releaselog",
+        "door_role_arn": "arn:aws:iam::111122223333:role/caphub-door",
+        "release_publisher_role_arns": [
+          "arn:aws:iam::444455556666:role/pb-release-publisher"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "PublicReadEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/entries/*"
+          },
+          {
+            "Sid": "PublicReadAttestations",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json"
+          },
+          {
+            "Sid": "PublicListEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog",
+            "Condition": {
+              "StringLike": {
+                "s3:prefix": "entries/*"
+              }
+            }
+          },
+          {
+            "Sid": "DoorReadsEif",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-door"
+            },
+            "Action": "s3:GetObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/eif/*"
+          },
+          {
+            "Sid": "PublisherCreatesEntries",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": [
+                "arn:aws:iam::444455556666:role/pb-release-publisher"
+              ]
+            },
+            "Action": "s3:PutObject",
+            "Resource": [
+              "arn:aws:s3:::caphub-releaselog/entries/????????????.json",
+              "arn:aws:s3:::caphub-releaselog/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json",
+              "arn:aws:s3:::caphub-releaselog/eif/*"
+            ]
+          },
+          {
+            "Sid": "OnlyThePublisherWrites",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": [
+                  "arn:aws:iam::444455556666:role/pb-release-publisher"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "OnlyEntryNames",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "NotResource": [
+              "arn:aws:s3:::caphub-releaselog/entries/????????????.json",
+              "arn:aws:s3:::caphub-releaselog/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json",
+              "arn:aws:s3:::caphub-releaselog/eif/*"
+            ]
+          },
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectRetention",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/*"
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::caphub-releaselog",
+              "arn:aws:s3:::caphub-releaselog/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

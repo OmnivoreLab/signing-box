@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>CapHub keys</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+  <p id="pb-home-bar" hidden><a id="pb-home" rel="noreferrer">← Back to PB</a></p>
+  <h1>CapHub keys</h1>
+  <p class="note">This page is served by the attested box. Your passkey signs exactly what you review; secrets go only to the box.</p>
+  <div id="link-bar" class="warn" hidden>
+    <p id="link-what"></p>
+    <p><button type="button" id="link-back" class="quiet">Back to PB without a change</button></p>
+  </div>
+</header>
+<main>
+  <section id="choose" hidden>
+    <h2>Your passkey</h2>
+    <p>Use a passkey you already have, or create a new one. Your device shows the passkeys it holds; this page never picks one for you.</p>
+    <p><button type="button" id="use-passkey">Use a passkey I already have</button> <button type="button" id="new-passkey" class="quiet">Create a new passkey</button></p>
+    <p id="choose-msg" class="msg" role="status"></p>
+  </section>
+
+  <section id="register-step" hidden>
+    <h2>Create your passkey</h2>
+    <div id="recover-fields" hidden>
+      <p class="warn">Recovering identity <code id="recover-identity"></code>. Your new passkey replaces the old ones.</p>
+      <label>Your current recovery code <input id="old-code" type="password" autocomplete="one-time-code" spellcheck="false"></label>
+    </div>
+    <p>Write down your recovery code. It is the only way back in if you lose every passkey, and it is shown once.</p>
+    <p class="code" id="recovery-code"></p>
+    <p><button type="button" id="copy-code" class="quiet">Copy</button> <button type="button" id="download-code" class="quiet">Download</button> <button type="button" id="new-code" class="quiet">Another code</button></p>
+    <label class="check"><input type="checkbox" id="code-saved"> I saved the recovery code</label>
+    <p><button type="button" id="register" disabled>Create passkey</button> <button type="button" id="register-confirm" hidden>Confirm once more</button></p>
+    <p id="register-msg" class="msg" role="status"></p>
+  </section>
+
+  <section id="connect" hidden>
+    <h2>Connect an exchange key</h2>
+    <p class="note">Identity <code id="identity"></code></p>
+    <form id="connect-form">
+      <label>Exchange
+        <select id="connect-exchange">
+          <option value="bybit">Bybit</option><option value="okx">OKX</option>
+          <option value="binance">Binance</option><option value="deribit">Deribit</option>
+          <option value="coinbase">Coinbase</option>
+        </select></label>
+      <label>How
+        <select id="connect-intake">
+          <option value="pasted">Paste the secret the exchange made</option>
+        </select></label>
+      <label>Key type
+        <select id="connect-spec">
+          <option value="hmac_sha256">HMAC-SHA256</option>
+        </select></label>
+      <label>Exchange key id <input id="connect-key-id" autocomplete="off" spellcheck="false" maxlength="128" required></label>
+      <div id="pasted-fields" hidden>
+        <label>Secret <input id="connect-secret" type="password" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <label>Passphrase (only for exchanges that use one, e.g. OKX)
+        <input id="connect-passphrase" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="note">On the exchange: trading only, withdrawals off, and allow only the box's IP. The box checks all three before the key is used.</p>
+      <p id="door-ip-bar" hidden><span id="door-ip"></span> <button type="button" id="copy-door-ip" class="quiet">Copy</button></p>
+      <p><button type="submit">Review</button></p>
+    </form>
+    <p id="connect-msg" class="msg" role="status"></p>
+    <!-- My events (71.146) stays hidden until the real verifier is in: never a page of FAILED records. -->
+    <p id="events-open-bar" hidden><button type="button" id="events-open" class="quiet">My events</button></p>
+  </section>
+
+  <section id="review" hidden>
+    <h2>Review exactly what you sign</h2>
+    <p id="review-link" class="warn" hidden>This statement came from a link. Sign it only if you asked PB for exactly this change.</p>
+    <p>Your passkey signs this statement and nothing else. Check every field.</p>
+    <p id="review-time" class="note"></p>
+    <table class="fields"><tbody id="review-fields"></tbody></table>
+    <details><summary>The exact bytes (canonical JSON)</summary><pre id="review-canonical"></pre></details>
+    <div id="review-genesis" hidden>
+      <h3>No limits</h3>
+      <p>This is your fund's first key. Signing also creates its rule book, version 1, which sets no limits. You can add limits later.</p>
+      <table class="fields"><tbody id="review-rb-fields"></tbody></table>
+      <p id="review-rb-hash" class="note"></p>
+      <details><summary>The rule book's exact bytes (canonical JSON)</summary><pre id="review-rb-canonical"></pre></details>
+    </div>
+    <p><button type="button" id="sign">Sign with passkey</button> <button type="button" id="cancel" class="quiet">Cancel</button></p>
+    <p id="review-msg" class="msg" role="status"></p>
+  </section>
+
+  <section id="rulebook" hidden>
+    <h2>Approve a rule book</h2>
+    <p class="warn">PB asks you to approve this rule book. The box enforces exactly these limits on your accounts. Check every line before you sign.</p>
+    <table class="fields"><tbody id="rulebook-fields"></tbody></table>
+    <p id="rulebook-hash" class="note"></p>
+    <details><summary>The exact bytes (canonical JSON)</summary><pre id="rulebook-canonical"></pre></details>
+    <p><button type="button" id="rb-sign">Approve with passkey</button> <button type="button" id="rb-cancel" class="quiet">Cancel</button></p>
+    <p id="rulebook-msg" class="msg" role="status"></p>
+  </section>
+
+  <section id="events" hidden>
+    <h2>My events</h2>
+    <p>Your own ledger records, checked here in your browser against the ledger's signed roots. Nothing is stored.</p>
+    <p><button type="button" id="events-read" hidden>Read with passkey</button> <button type="button" id="events-older" hidden>Show older</button> <button type="button" id="events-close" class="quiet">Close</button></p>
+    <p id="events-msg" class="msg" role="status"></p>
+    <div id="events-list"></div>
+  </section>
+
+  <section id="done" hidden>
+    <h2>Done</h2>
+    <p id="done-msg" class="msg" role="status"></p>
+    <p><button type="button" id="again" class="quiet">Back</button></p>
+  </section>
+</main>
+</body>
+</html>

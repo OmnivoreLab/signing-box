@@ -1,0 +1,63 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "HeadOwner": {
+      "description": "Whose stream a head lives in. The ledger looks heads up by HMAC(owner's stream tag key, chain || id), so it never stores tenant or identity ids in plaintext.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "identity": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "tenant": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tenant"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "description": "POST /v1/box-keys/query (box mTLS only; contracts-v0.25, FORMATS §54): the newest head record of each key an identity owns, so box-main can rebuild its unverified-key state after a restart. Paged like BoxOrdersQuery.",
+  "properties": {
+    "cursor": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "owner": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/HeadOwner"
+        }
+      ],
+      "description": "Always the identity (its stream holds the key records)."
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "owner",
+    "v"
+  ],
+  "title": "BoxKeysQuery",
+  "type": "object"
+}

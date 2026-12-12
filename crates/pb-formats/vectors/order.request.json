@@ -1,0 +1,19 @@
+{
+  "canonical": "{\"exchange\":\"bybit\",\"key_ref\":\"da824329568320eb7302c062a808a05696cb80ddc5698150c339f74786963e06\",\"leverage\":null,\"order_type\":\"limit\",\"price\":\"64000\",\"qty\":\"0.01\",\"reduce_only\":false,\"request_id\":\"019afc3e-0000-7000-8000-000000000001\",\"rulebook_version_seen\":14,\"side\":\"buy\",\"symbol\":\"linear:BTCUSDT\",\"tenant\":\"f7d7cb21efa5de782d04163df2e574050adec2e331712280143cb06f08239933\",\"v\":1}",
+  "object": {
+    "exchange": "bybit",
+    "key_ref": "da824329568320eb7302c062a808a05696cb80ddc5698150c339f74786963e06",
+    "leverage": null,
+    "order_type": "limit",
+    "price": "64000",
+    "qty": "0.01",
+    "reduce_only": false,
+    "request_id": "019afc3e-0000-7000-8000-000000000001",
+    "rulebook_version_seen": 14,
+    "side": "buy",
+    "symbol": "linear:BTCUSDT",
+    "tenant": "f7d7cb21efa5de782d04163df2e574050adec2e331712280143cb06f08239933",
+    "v": 1
+  },
+  "sha256": "06a44ceddc6a3aaa3c57c3073749ba400477a7d7df7c0e26879f29a6c3105901"
+}

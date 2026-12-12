@@ -1,0 +1,29 @@
+{
+  "canonical": "{\"at\":1796600000123,\"body\":{\"checked_seq\":3,\"exchange_key_id\":\"XOUSqW9bh5WzQ1ekEY\",\"key_ref\":\"da824329568320eb7302c062a808a05696cb80ddc5698150c339f74786963e06\",\"kind\":\"key_check\",\"verification\":{\"checked_at\":1796600000000,\"ip_locked_to\":[],\"ip_restricted\":true,\"source_ip_refused\":true,\"trade_only\":false,\"withdrawals_disabled\":false}},\"boot_id\":\"EREREREREREREREREREREQ\",\"box_pcr0\":\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"identity\":null,\"record_key_id\":\"d666806e11cee19a7c989f7445f90dd419cf4d2d51db8c0fdb4c0f0a542238c9\",\"seq\":7,\"sig\":\"\",\"tenant\":\"f7d7cb21efa5de782d04163df2e574050adec2e331712280143cb06f08239933\",\"v\":1}",
+  "object": {
+    "at": 1796600000123,
+    "body": {
+      "checked_seq": 3,
+      "exchange_key_id": "XOUSqW9bh5WzQ1ekEY",
+      "key_ref": "da824329568320eb7302c062a808a05696cb80ddc5698150c339f74786963e06",
+      "kind": "key_check",
+      "verification": {
+        "checked_at": 1796600000000,
+        "ip_locked_to": [],
+        "ip_restricted": true,
+        "source_ip_refused": true,
+        "trade_only": false,
+        "withdrawals_disabled": false
+      }
+    },
+    "boot_id": "EREREREREREREREREREREQ",
+    "box_pcr0": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "identity": null,
+    "record_key_id": "d666806e11cee19a7c989f7445f90dd419cf4d2d51db8c0fdb4c0f0a542238c9",
+    "seq": 7,
+    "sig": "",
+    "tenant": "f7d7cb21efa5de782d04163df2e574050adec2e331712280143cb06f08239933",
+    "v": 1
+  },
+  "sha256": "dc66f7cd112e9122ce1b70e2e16c03e13bd008fe61a6fdb4461ddf77e14dec29"
+}

@@ -1,0 +1,19 @@
+{
+  "canonical": "{\"body\":{\"exchange\":\"bybit\",\"exchange_key_id\":null,\"intake\":\"bring_your_own\",\"key_spec\":\"rsa2048\",\"kind\":\"connect_key\",\"label\":\"Main account\"},\"identity\":\"7105b703807248dc0d049873204967df342c6c3fb380c2ba8ea7596e69cfd880\",\"issued_at\":1796600000000,\"keys_host\":\"keys.example.com\",\"nonce\":\"CQkJCQkJCQkJCQkJCQkJCQ\",\"v\":1}",
+  "object": {
+    "body": {
+      "exchange": "bybit",
+      "exchange_key_id": null,
+      "intake": "bring_your_own",
+      "key_spec": "rsa2048",
+      "kind": "connect_key",
+      "label": "Main account"
+    },
+    "identity": "7105b703807248dc0d049873204967df342c6c3fb380c2ba8ea7596e69cfd880",
+    "issued_at": 1796600000000,
+    "keys_host": "keys.example.com",
+    "nonce": "CQkJCQkJCQkJCQkJCQkJCQ",
+    "v": 1
+  },
+  "sha256": "bd72e47d001cc0078e3f2d4b237d3e3bcf0d1b5fda6979771cda686783b853ee"
+}

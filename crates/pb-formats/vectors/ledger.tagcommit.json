@@ -1,0 +1,1851 @@
+{
+  "leaf_domain": "pb-ledger-leaf-v1",
+  "tag_key_domain": "pb-ledger-tagkey-v1",
+  "hashes": [
+    {
+      "stream": "platform",
+      "tag_key_label": "tagcommit/hash platform",
+      "c": "0x1d60fb0a6728f0ee5f7350602d984f5f2e65acaaeae1f3cffcdf0a3c72fcf5b6"
+    },
+    {
+      "stream": "fund:0x9c2e",
+      "tag_key_label": "tagcommit/committed",
+      "c": "0x3055faae3d340162a5bdd0f7fa71db12f9ff783eddd64d29fbf148c01ee39b96"
+    },
+    {
+      "stream": "user:auth0|5f7c",
+      "tag_key_label": "tagcommit/hash user",
+      "c": "0x24cbed39d2801d4407b3990197082e937ee2ee127b50b2cdb25908e87c49bfe4"
+    }
+  ],
+  "epochs": [
+    {
+      "n": 1,
+      "leaf_set": "0x4c534554010000000000000001000000200000012c02000000200000004003f9ded69e82a32178bd5f5c6dce1f234433eefd00721697f95deea902e37d3d8dbe8e7cc6f45d04c9fac1aa0bfa2da3c15c4ca386efc818b6b4bebd36a9b4c509e48cf2c0f76b11bb59f4258bac8f1418c148a4efeea1113438e152204b09661f60ba07ca890a734c286dbd0a8ecde3087919371692dc3304c3c4780cfde1ae11254b24f1c8325b4754045cae92d0bfb446f487db584bb46e0e20d4c3daf2b20fb4e92f7629716a0fef942782494293c3d57ec443387092ceb2e4d76858855319ce7524e2f6237bc8a9497c9e21e8fcdcddfeb96e3347b1936680ead7da48d684c449979a505a83a297b6d9dc08709c20f02cd197e94b8b091129449f0bb4311b3eeac3b7bc1f6cb88a44ff42b8514c00756fd948a493fcc5c5e42a7edf8ec3f062d1632c5b695276609aa1f08d6c64d4d43481c44051f634d2f39c1b7977e01d8083654e5d78191986846b750056a6fc36a158633b5c72552674c95c40b15d36d22ae8d9fbc87187a1ec579716f738be1cfff76a6f46d7930efbe2f40e431823257b0f6e7591548e97b33eda8a1490ab046766cc4e49ec3b86ef0a3fab1b9eee9cb0ed6272a086f54f10cdae9bb895a116878550c2d8778bf8b067816d0686261dbac7440ec29d02a397f174e39e5a83858cb71f793c34698e7f57dd3128bdd3dfb70404fa8cd18e9451597ab95bbd18261c84a9bdf1e217a6ad076ab5547f35936125ca227f3d72d05d1b2ca0ff740508189a58b7316970720f6a4fa808f3cad3b44acc71ee0a12e9f3eb8217e5f3f872f9e4ad37480538a6401cb528febb3dc953d961874fbdd37b6346ff863493a90e44bbb1517b3f08bc4ed75f0e4be94397021f912fc1018752c16b4577b35e18a81968b02d9187c79158f9c78a5cff458fcdf314b4d086e139537fb5809c518bbe3a856e1e474776459e42279b640020122bba959bc52bc0d0348830622c0e42feed7adfb7b760d1568ece976cbe5945e425c791d01efd777334fc1528aa9dd2a6a08f849c4758f5808e030f0b2b447e9d5dccb7e5f5e72a93a5ac371babc4af828ae635655ac48343c341a8f063cc4c82af698b8e14d00e066000da4e96b449c030256dbbd086d7522807991494d97d405c52c4bbd623306668eb33d508e9b647a0ddfd4f304f2968c0337d4108505e23e22ff94e22319dc6753ddf03b7a883d39ab4bd8d83b07838b40cb4b0532bd69fbf8b97e395835d95aa117b494e3bf1d8e60c6697e67cd600212e93351213631a2cfd28481ad077ad67b9b7d19810da2124102f9deffc77c9381899e5e103a5b4b44d525ae4e23025683b72dacb79b5b0c1acac4bfa5d2e65a8a53547d52b63d9ba089802994037205a2dccd10559910d008858c2469e626604b88810abee002fc335cb4ed0157ab48360ac7d31a05425463ddcf14ee4ae1747dc1367b5546b06d982f391d83d6c6d9fbb811c6d944d4760edce83096377709f6cd61c188265ccda14be7c9cbf98e3014518e7d0bf761cd0ad15b391a79e4608206c4f0b7871b305ba77307350fd58209f0b931dfe0e9cb3c3d372bd61313ddbfc34126311b52ca68f3b03e7ee721f7323cc8cf14707e444ce9833e8e2b11b5ab0fd46afd88760b9b1522a313cbf1cef8b2b2039bf51daf94bf5f1f86ea9a3b1f844f49cf2c0006cd0a6d584b39b6b02c100d3762f4180dac0bb0dd9dcff92eb7d7b64b284a26ee4021fead58f3311150675903a3ec870a0bd60dad56a2f8dd806e75313e6a5e5c1fc3fadb945a2dcfbd486a85f0227c37d615d35865c9f2dcb70d1a5865ba28734662505aac0d43982bff841214a18b5547b7b5ff05edae20618edb297781990b1960d73d44850a66722848f8c81b8670c62b092aa054afc638095762c1da383a5a1712722072a2e26282e4cdb3dc27e1054f86d634de0067c0c7a95892d564d2d5ed9d249a65d182797e9409b0d87e7e25149c23656f3e2a8b79ef61744a5b80714e32d8177c40973091c423616e0d05510cad907ff16b8d6f1a16f4d6dae2d90b6ada155f01ecb29675506a8aa7115563508cb35dc1db675b61bd950b6a88303a52edc87e39dcc1d8cdc6777b99ac93def3a632d8be29162ed9611a9ab75bd613582a9201ed4f7de58d3971017dc81166604c3d6816b8a93f00a77f8e8b633273b7d9cbdbe4c5970dbd0b5aa83d4f7119f5bf7f489716a266b838bc027fefbd165a8b7e9f08bd14c0bc9141fdd6773d18f58e65322ccb5027d04049d59c91edd54820e55275f9b015a7a16e530729e56659e1c805da22031b4e71966881eb23d471a55318c1d578ad219e177d0a207655f3e0fc017b8d5b6ab7364362ed026a5306ae48c9deb650c5e2306659047aeff0002efee6b752e4310af6b3788f8d766cc6b8aa41b9419e80d5954886cf9fdf48259c917d9d6a6fd520ff92053d14b9395dcbacaa926e16d8e6d45d96b700654b50d08407a0886cd80a8ba9c0eb11fdfbc5c785a52c641b56534d7a1986157c71b2bc6d8c71b4324ae80f04372d535bb15d226bf1036601e643ece31de283fbe1dbe3a9a22f8deabc0af70208ca229c9d21c89236d75b0402874ccaa75479da91bf7b7555a41b0e9e9f3ca046feaf9e8dd7da779d24231db83cdcad17049541cc80405b3b3f461da39a480e45f28fb0786b1a4d63329e87cb166cc40052faa839c24a8e9f0b7eab1feef253954f4f773085a5424ce6ebfbf33bdd6d7a2d1d502dece29930135b1e214e8671062ec4e880fb219219df406f0bd5cd48320057a8b447ab1c99861b578a3ec48616dfd558a1d67541032068200ed69ae9ec5ecdb3b00aea9bc8f18ebc2b197cda878a5415f63588fc63be2e4f17adafcf561e46692ffdcfbcb0bf49f843735bff8f3",
+      "epoch_root": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+      "anchor_hash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c",
+      "leaf_count": 32
+    }
+  ],
+  "tags": [
+    {
+      "tag": "0x09e48cf2c0f76b11bb59f4258bac8f1418c148a4efeea1113438e152204b0966",
+      "epoch": 1,
+      "index": 1
+    },
+    {
+      "tag": "0x23257b0f6e7591548e97b33eda8a1490ab046766cc4e49ec3b86ef0a3fab1b9e",
+      "epoch": 1,
+      "index": 6
+    },
+    {
+      "tag": "0xc91edd54820e55275f9b015a7a16e530729e56659e1c805da22031b4e7196688",
+      "epoch": 1,
+      "index": 25
+    },
+    {
+      "tag": "0xa383a5a1712722072a2e26282e4cdb3dc27e1054f86d634de0067c0c7a95892d",
+      "epoch": 1,
+      "index": 21
+    },
+    {
+      "tag": "0x1d8083654e5d78191986846b750056a6fc36a158633b5c72552674c95c40b15d",
+      "epoch": 1,
+      "index": 5
+    },
+    {
+      "tag": "0x71b305ba77307350fd58209f0b931dfe0e9cb3c3d372bd61313ddbfc34126311",
+      "epoch": 1,
+      "index": 17
+    },
+    {
+      "tag": "0x8760b9b1522a313cbf1cef8b2b2039bf51daf94bf5f1f86ea9a3b1f844f49cf2",
+      "epoch": 1,
+      "index": 18
+    },
+    {
+      "tag": "0x35936125ca227f3d72d05d1b2ca0ff740508189a58b7316970720f6a4fa808f3",
+      "epoch": 1,
+      "index": 8
+    },
+    {
+      "tag": "0x4c82af698b8e14d00e066000da4e96b449c030256dbbd086d7522807991494d9",
+      "epoch": 1,
+      "index": 12
+    },
+    {
+      "tag": "0x19ce7524e2f6237bc8a9497c9e21e8fcdcddfeb96e3347b1936680ead7da48d6",
+      "epoch": 1,
+      "index": 3
+    },
+    {
+      "tag": "0x1b3eeac3b7bc1f6cb88a44ff42b8514c00756fd948a493fcc5c5e42a7edf8ec3",
+      "epoch": 1,
+      "index": 4
+    },
+    {
+      "tag": "0x458fcdf314b4d086e139537fb5809c518bbe3a856e1e474776459e42279b6400",
+      "epoch": 1,
+      "index": 10
+    },
+    {
+      "tag": "0x45e425c791d01efd777334fc1528aa9dd2a6a08f849c4758f5808e030f0b2b44",
+      "epoch": 1,
+      "index": 11
+    },
+    {
+      "tag": "0xd14b9395dcbacaa926e16d8e6d45d96b700654b50d08407a0886cd80a8ba9c0e",
+      "epoch": 1,
+      "index": 27
+    },
+    {
+      "tag": "0xa5b80714e32d8177c40973091c423616e0d05510cad907ff16b8d6f1a16f4d6d",
+      "epoch": 1,
+      "index": 22
+    },
+    {
+      "tag": "0x63d9ba089802994037205a2dccd10559910d008858c2469e626604b88810abee",
+      "epoch": 1,
+      "index": 15
+    },
+    {
+      "tag": "0x5e23e22ff94e22319dc6753ddf03b7a883d39ab4bd8d83b07838b40cb4b0532b",
+      "epoch": 1,
+      "index": 13
+    },
+    {
+      "tag": "0xb633273b7d9cbdbe4c5970dbd0b5aa83d4f7119f5bf7f489716a266b838bc027",
+      "epoch": 1,
+      "index": 24
+    },
+    {
+      "tag": "0xa26ee4021fead58f3311150675903a3ec870a0bd60dad56a2f8dd806e75313e6",
+      "epoch": 1,
+      "index": 19
+    },
+    {
+      "tag": "0x631a2cfd28481ad077ad67b9b7d19810da2124102f9deffc77c9381899e5e103",
+      "epoch": 1,
+      "index": 14
+    },
+    {
+      "tag": "0xf4f773085a5424ce6ebfbf33bdd6d7a2d1d502dece29930135b1e214e8671062",
+      "epoch": 1,
+      "index": 30
+    }
+  ],
+  "cases": [
+    {
+      "name": "committed",
+      "stream": "fund:0xa1",
+      "tag_key_label": "tagcommit/committed",
+      "legacy_before": 0,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M0R3HECZPG3VX6N65F",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "c0684d51c03121bff91ed885c1339ccc230a1f0279f99ed31e5654992631d61f",
+              "key_version": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xa1",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTBSM0hFQ1pQRzNWWDZONjVGIiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6ImMwNjg0ZDUxYzAzMTIxYmZmOTFlZDg4NWMxMzM5Y2NjMjMwYTFmMDI3OWY5OWVkMzFlNTY1NDk5MjYzMWQ2MWYiLCJrZXlfdmVyc2lvbiI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YTEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "Oqn7mXl7SwjG4A9ghpFroiFu7NLpZkVWoTt3Idr8D6g=",
+          "tag": "0x09e48cf2c0f76b11bb59f4258bac8f1418c148a4efeea1113438e152204b0966",
+          "leaf": "0x1f60ba07ca890a734c286dbd0a8ecde3087919371692dc3304c3c4780cfde1ae",
+          "epoch": 1,
+          "index": 1,
+          "proof": [
+            "0x8dbe8e7cc6f45d04c9fac1aa0bfa2da3c15c4ca386efc818b6b4bebd36a9b4c5",
+            "0x2bc995cdd14266484f575a27676ca2e2c75b08461d158f63ad672187907fc365",
+            "0x1f2d06a9a97b2287acf54ad43823c8bf8f4516fe72d8e85d371f7fcf652f6a62",
+            "0x5e21474fb9097f492c56a59878cd4c5542ce7eadfaa24d351dcbf29f7112ff75",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M07Y45T5K8EG459PWA",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xa1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wN1k0NVQ1SzhFRzQ1OVBXQSIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YTEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 2,
+          "prev": "0x1f60ba07ca890a734c286dbd0a8ecde3087919371692dc3304c3c4780cfde1ae",
+          "salt": "CHVJP4Obd9+j+nEAt1XfOhZGKHAINNPrktxeybm1eso=",
+          "tag": "0x23257b0f6e7591548e97b33eda8a1490ab046766cc4e49ec3b86ef0a3fab1b9e",
+          "leaf": "0xee9cb0ed6272a086f54f10cdae9bb895a116878550c2d8778bf8b067816d0686",
+          "epoch": 1,
+          "index": 6,
+          "proof": [
+            "0xd3dfb70404fa8cd18e9451597ab95bbd18261c84a9bdf1e217a6ad076ab5547f",
+            "0x1c7f503bbf2420568cf608fc0980d94eaca0855a8017ffbf6003a6de1274669e",
+            "0x5c8e65825bae0af0a4dafdcdb8c5f0a98149412f43475347a4c4d8c490aba7b4",
+            "0x5e21474fb9097f492c56a59878cd4c5542ce7eadfaa24d351dcbf29f7112ff75",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0TQV1E5WPGPAC9ETQ",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xa1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wVFFWMUU1V1BHUEFDOUVUUSIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YTEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 3,
+          "prev": "0xee9cb0ed6272a086f54f10cdae9bb895a116878550c2d8778bf8b067816d0686",
+          "salt": "a/drBW+0hhGzAWJO+y78RVHQFEwIBzVVa/751Ql6jdo=",
+          "tag": "0xc91edd54820e55275f9b015a7a16e530729e56659e1c805da22031b4e7196688",
+          "leaf": "0x1eb23d471a55318c1d578ad219e177d0a207655f3e0fc017b8d5b6ab7364362e",
+          "epoch": 1,
+          "index": 25,
+          "proof": [
+            "0xfefbd165a8b7e9f08bd14c0bc9141fdd6773d18f58e65322ccb5027d04049d59",
+            "0x5553296abb7c963645775a3b8ea48e7ad8be0b8d3c531b774af94721a2a41222",
+            "0x87009dc58f35edd813dbe96a0a0cad928eb7a53e216733133a9a970d8856129f",
+            "0x14dbdf7d3ba0763cdf0fff22d6d2736a220ca1f21bb49142d1670c9cb310c376",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "key_version": 1,
+        "commitments": [
+          1
+        ]
+      }
+    },
+    {
+      "name": "commitment for another key",
+      "stream": "fund:0xb1",
+      "tag_key_label": "tagcommit/mismatch",
+      "legacy_before": 0,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M0Z5EW69NRM02J1Z0Z",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "f970bb038708dac10a33a281ad60e23a4f2a91ef3500daecdcfe8462541231fa",
+              "key_version": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xb1",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTBaNUVXNjlOUk0wMkoxWjBaIiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6ImY5NzBiYjAzODcwOGRhYzEwYTMzYTI4MWFkNjBlMjNhNGYyYTkxZWYzNTAwZGFlY2RjZmU4NDYyNTQxMjMxZmEiLCJrZXlfdmVyc2lvbiI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YjEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "2qEJ6TtmOQ4ygq8XpkVZ2X+7ctjwn7ZalUpWjQ/zYC8=",
+          "tag": "0xa383a5a1712722072a2e26282e4cdb3dc27e1054f86d634de0067c0c7a95892d",
+          "leaf": "0x564d2d5ed9d249a65d182797e9409b0d87e7e25149c23656f3e2a8b79ef61744",
+          "epoch": 1,
+          "index": 21,
+          "proof": [
+            "0x1990b1960d73d44850a66722848f8c81b8670c62b092aa054afc638095762c1d",
+            "0xda09805acfe7aa236dcd122c15adc82e986db75d448f14aa4618a348f55965ca",
+            "0xe14fd865de61d77a2cccddbe19a4c08b1a5faffa90043aa1fac4ec688b1d9f73",
+            "0xd80800c872556b5a1c18f531be7a0041b79536def347646b1aaee453f4379cb3",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M057JWK72TT9GGN9EP",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xb1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wNTdKV0s3MlRUOUdHTjlFUCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YjEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 2,
+          "prev": "0x564d2d5ed9d249a65d182797e9409b0d87e7e25149c23656f3e2a8b79ef61744",
+          "salt": "Z6mLl6n43bLh7OG06/sm0O980NJJpQQmkTYBXCAsPE4=",
+          "tag": "0x1d8083654e5d78191986846b750056a6fc36a158633b5c72552674c95c40b15d",
+          "leaf": "0x36d22ae8d9fbc87187a1ec579716f738be1cfff76a6f46d7930efbe2f40e4318",
+          "epoch": 1,
+          "index": 5,
+          "proof": [
+            "0xf062d1632c5b695276609aa1f08d6c64d4d43481c44051f634d2f39c1b7977e0",
+            "0x87122ea083a377d328a9b018cf06f831d276e34c5ad8b6ce897dffe073d5ba78",
+            "0x5c8e65825bae0af0a4dafdcdb8c5f0a98149412f43475347a4c4d8c490aba7b4",
+            "0x5e21474fb9097f492c56a59878cd4c5542ce7eadfaa24d351dcbf29f7112ff75",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "check": "tag key",
+        "seq": 1
+      }
+    },
+    {
+      "name": "no commitment",
+      "stream": "fund:0xc1",
+      "tag_key_label": "tagcommit/missing",
+      "legacy_before": 0,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0H0RVA2XNGV9GVC0E",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xc1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wSDBSVkEyWE5HVjlHVkMwRSIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YzEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "Ez9pRCdvEChhCkw3qTvB8kYM74MZYFB29andHVfPjs4=",
+          "tag": "0x71b305ba77307350fd58209f0b931dfe0e9cb3c3d372bd61313ddbfc34126311",
+          "leaf": "0xb52ca68f3b03e7ee721f7323cc8cf14707e444ce9833e8e2b11b5ab0fd46afd8",
+          "epoch": 1,
+          "index": 17,
+          "proof": [
+            "0x65ccda14be7c9cbf98e3014518e7d0bf761cd0ad15b391a79e4608206c4f0b78",
+            "0x1b7120b16520f731dcf707db68671b07751b53ef277a0634ec31fe5b4c1d59a8",
+            "0x0eb61542e3ed654036bbc2d09bba032a8622c2f0ccc7363d2e270ebf3b5000bd",
+            "0xd80800c872556b5a1c18f531be7a0041b79536def347646b1aaee453f4379cb3",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0XF7MF9R5RBGK7PV7",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xc1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wWEY3TUY5UjVSQkdLN1BWNyIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YzEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 2,
+          "prev": "0xb52ca68f3b03e7ee721f7323cc8cf14707e444ce9833e8e2b11b5ab0fd46afd8",
+          "salt": "pidvtFATlBjfa9aUZ4u8YduVz29aRJHEd5xZ19QAEx4=",
+          "tag": "0x8760b9b1522a313cbf1cef8b2b2039bf51daf94bf5f1f86ea9a3b1f844f49cf2",
+          "leaf": "0xc0006cd0a6d584b39b6b02c100d3762f4180dac0bb0dd9dcff92eb7d7b64b284",
+          "epoch": 1,
+          "index": 18,
+          "proof": [
+            "0xa5e5c1fc3fadb945a2dcfbd486a85f0227c37d615d35865c9f2dcb70d1a5865b",
+            "0x7775851c7a3e08745998730e9b35c0edc44c3f7c941a6927fe9c2135beb71363",
+            "0x0eb61542e3ed654036bbc2d09bba032a8622c2f0ccc7363d2e270ebf3b5000bd",
+            "0xd80800c872556b5a1c18f531be7a0041b79536def347646b1aaee453f4379cb3",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "check": "tag key",
+        "seq": 1
+      }
+    },
+    {
+      "name": "second commitment for version 1",
+      "stream": "fund:0xd1",
+      "tag_key_label": "tagcommit/duplicate",
+      "legacy_before": 0,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M00XEC6MNN175MDEEM",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "41b2048144162fe47d40bc27e65d2fa448af6078923721d0166123d331d866e8",
+              "key_version": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xd1",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTAwWEVDNk1OTjE3NU1ERUVNIiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6IjQxYjIwNDgxNDQxNjJmZTQ3ZDQwYmMyN2U2NWQyZmE0NDhhZjYwNzg5MjM3MjFkMDE2NjEyM2QzMzFkODY2ZTgiLCJrZXlfdmVyc2lvbiI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4ZDEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "ol7/Z2BfGt9cn0BnSb7Z0gnF8axKtwiyWUEYMCNxn6Q=",
+          "tag": "0x35936125ca227f3d72d05d1b2ca0ff740508189a58b7316970720f6a4fa808f3",
+          "leaf": "0xcad3b44acc71ee0a12e9f3eb8217e5f3f872f9e4ad37480538a6401cb528febb",
+          "epoch": 1,
+          "index": 8,
+          "proof": [
+            "0x4397021f912fc1018752c16b4577b35e18a81968b02d9187c79158f9c78a5cff",
+            "0xcaf7fca35191108c71ad2ff802fc5c6241d6f589fddb02cfdf897cf578d759fe",
+            "0x504d28a872ebe434aec1e8365d67aed0119a98d6bbcac408607863bfa4ac1d0d",
+            "0x4f410e06f092791dee9010781c683cd9f857e6eefdfb3e7c19efb5c4995226b8",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M00FB66B2F3Q00KQXW",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xd1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wMEZCNjZCMkYzUTAwS1FYVyIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4ZDEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 2,
+          "prev": "0xcad3b44acc71ee0a12e9f3eb8217e5f3f872f9e4ad37480538a6401cb528febb",
+          "salt": "HR7lc5UoshHLtc4fk/LGuPyBrX3ahJsUJhZmJ3GYkEs=",
+          "tag": "0x4c82af698b8e14d00e066000da4e96b449c030256dbbd086d7522807991494d9",
+          "leaf": "0x7d405c52c4bbd623306668eb33d508e9b647a0ddfd4f304f2968c0337d410850",
+          "epoch": 1,
+          "index": 12,
+          "proof": [
+            "0xd69fbf8b97e395835d95aa117b494e3bf1d8e60c6697e67cd600212e93351213",
+            "0xd33bb849f4f90d1a78961d810dc0f9150bf62561e34ddb2e94f97b279b6f7405",
+            "0x54381ced9773c1b83114adb86b7db1220921189f63b0e5ea53f45d6e73666152",
+            "0x4f410e06f092791dee9010781c683cd9f857e6eefdfb3e7c19efb5c4995226b8",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M0MJ2K57GENR6EDZ0W",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "537f90434cabc4a3166e0ae4ca316c6fd9c922d997173bc4975b95c173d480d7",
+              "key_version": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xd1",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTBNSjJLNTdHRU5SNkVEWjBXIiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6IjUzN2Y5MDQzNGNhYmM0YTMxNjZlMGFlNGNhMzE2YzZmZDljOTIyZDk5NzE3M2JjNDk3NWI5NWMxNzNkNDgwZDciLCJrZXlfdmVyc2lvbiI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4ZDEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 3,
+          "prev": "0x7d405c52c4bbd623306668eb33d508e9b647a0ddfd4f304f2968c0337d410850",
+          "salt": "4Q2twNbAT4hX77tjXqe0Q5pqdOr8Pzrn23P65u92WUo=",
+          "tag": "0x19ce7524e2f6237bc8a9497c9e21e8fcdcddfeb96e3347b1936680ead7da48d6",
+          "leaf": "0x84c449979a505a83a297b6d9dc08709c20f02cd197e94b8b091129449f0bb431",
+          "epoch": 1,
+          "index": 3,
+          "proof": [
+            "0x0fb4e92f7629716a0fef942782494293c3d57ec443387092ceb2e4d768588553",
+            "0x7c3fee640e8257c3343b5eb3d377441c8e35db8ffe231fbcadfaf8321994d4b9",
+            "0x1f2d06a9a97b2287acf54ad43823c8bf8f4516fe72d8e85d371f7fcf652f6a62",
+            "0x5e21474fb9097f492c56a59878cd4c5542ce7eadfaa24d351dcbf29f7112ff75",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "check": "tag key",
+        "seq": 3
+      }
+    },
+    {
+      "name": "rotation",
+      "stream": "fund:0xe1",
+      "tag_key_label": "tagcommit/rotation",
+      "legacy_before": 0,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M01TMMQ2JBSHQJD6TA",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "d6bae29f7db99cb1ca55a14ee10e6b1d53e7103feb4a216b7d667e73c677b0b7",
+              "key_version": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xe1",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTAxVE1NUTJKQlNIUUpENlRBIiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6ImQ2YmFlMjlmN2RiOTljYjFjYTU1YTE0ZWUxMGU2YjFkNTNlNzEwM2ZlYjRhMjE2YjdkNjY3ZTczYzY3N2IwYjciLCJrZXlfdmVyc2lvbiI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4ZTEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "S7zCcZiiKlZpUZXjKwfUmwF1EO62ouVGNaNsjVqjE4w=",
+          "tag": "0x1b3eeac3b7bc1f6cb88a44ff42b8514c00756fd948a493fcc5c5e42a7edf8ec3",
+          "leaf": "0xf062d1632c5b695276609aa1f08d6c64d4d43481c44051f634d2f39c1b7977e0",
+          "epoch": 1,
+          "index": 4,
+          "proof": [
+            "0x36d22ae8d9fbc87187a1ec579716f738be1cfff76a6f46d7930efbe2f40e4318",
+            "0x87122ea083a377d328a9b018cf06f831d276e34c5ad8b6ce897dffe073d5ba78",
+            "0x5c8e65825bae0af0a4dafdcdb8c5f0a98149412f43475347a4c4d8c490aba7b4",
+            "0x5e21474fb9097f492c56a59878cd4c5542ce7eadfaa24d351dcbf29f7112ff75",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0F0DNKWKJ5B4H38A5",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xe1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wRjBETktXS0o1QjRIMzhBNSIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4ZTEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 2,
+          "prev": "0xf062d1632c5b695276609aa1f08d6c64d4d43481c44051f634d2f39c1b7977e0",
+          "salt": "Op6dJXUFEi0Mqo6Hm/8WVytRP8NQOFGp/XpIJYCj/GE=",
+          "tag": "0x458fcdf314b4d086e139537fb5809c518bbe3a856e1e474776459e42279b6400",
+          "leaf": "0x20122bba959bc52bc0d0348830622c0e42feed7adfb7b760d1568ece976cbe59",
+          "epoch": 1,
+          "index": 10,
+          "proof": [
+            "0x7e9d5dccb7e5f5e72a93a5ac371babc4af828ae635655ac48343c341a8f063cc",
+            "0x3dc90453f67120c122182b04885c2d71266742205a5ad48f5bdc550872281bdb",
+            "0x504d28a872ebe434aec1e8365d67aed0119a98d6bbcac408607863bfa4ac1d0d",
+            "0x4f410e06f092791dee9010781c683cd9f857e6eefdfb3e7c19efb5c4995226b8",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M0G0HFT75WY0HAVB46",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "35c096ad6d017c03d5a03bdaa6f0e0c4d114c7c7e144033c2c633fc3f85ecc62",
+              "key_version": 2
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xe1",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTBHMEhGVDc1V1kwSEFWQjQ2Iiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6IjM1YzA5NmFkNmQwMTdjMDNkNWEwM2JkYWE2ZjBlMGM0ZDExNGM3YzdlMTQ0MDMzYzJjNjMzZmMzZjg1ZWNjNjIiLCJrZXlfdmVyc2lvbiI6Mn0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4ZTEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 3,
+          "prev": "0x20122bba959bc52bc0d0348830622c0e42feed7adfb7b760d1568ece976cbe59",
+          "salt": "IhrAw90s6+wHRXjrURXY626JdmL0nJrt1oS35t1YnYs=",
+          "tag": "0x45e425c791d01efd777334fc1528aa9dd2a6a08f849c4758f5808e030f0b2b44",
+          "leaf": "0x7e9d5dccb7e5f5e72a93a5ac371babc4af828ae635655ac48343c341a8f063cc",
+          "epoch": 1,
+          "index": 11,
+          "proof": [
+            "0x20122bba959bc52bc0d0348830622c0e42feed7adfb7b760d1568ece976cbe59",
+            "0x3dc90453f67120c122182b04885c2d71266742205a5ad48f5bdc550872281bdb",
+            "0x504d28a872ebe434aec1e8365d67aed0119a98d6bbcac408607863bfa4ac1d0d",
+            "0x4f410e06f092791dee9010781c683cd9f857e6eefdfb3e7c19efb5c4995226b8",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M00T82EWD36AYPBX3S",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xe1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wMFQ4MkVXRDM2QVlQQlgzUyIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4ZTEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 4,
+          "prev": "0x7e9d5dccb7e5f5e72a93a5ac371babc4af828ae635655ac48343c341a8f063cc",
+          "salt": "a4bLGumQweu6FXLp7Yf74wY4pH/FZQ671dVVFs2/yeQ=",
+          "tag": "0xd14b9395dcbacaa926e16d8e6d45d96b700654b50d08407a0886cd80a8ba9c0e",
+          "leaf": "0xb11fdfbc5c785a52c641b56534d7a1986157c71b2bc6d8c71b4324ae80f04372",
+          "epoch": 1,
+          "index": 27,
+          "proof": [
+            "0xf8d766cc6b8aa41b9419e80d5954886cf9fdf48259c917d9d6a6fd520ff92053",
+            "0xf51671d6fcb3deebe2dc5924a9151df0956e5e504ac02322e49711612422643a",
+            "0x87009dc58f35edd813dbe96a0a0cad928eb7a53e216733133a9a970d8856129f",
+            "0x14dbdf7d3ba0763cdf0fff22d6d2736a220ca1f21bb49142d1670c9cb310c376",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "key_version": 1,
+        "commitments": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "name": "version skipped",
+      "stream": "fund:0xf1",
+      "tag_key_label": "tagcommit/skip",
+      "legacy_before": 0,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M0V5T72ET8ZYV769RN",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "4b962fc13a8071cf80505e3d421c6bc68b530048e70e7a54dac30773fd1e0bce",
+              "key_version": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xf1",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTBWNVQ3MkVUOFpZVjc2OVJOIiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6IjRiOTYyZmMxM2E4MDcxY2Y4MDUwNWUzZDQyMWM2YmM2OGI1MzAwNDhlNzBlN2E1NGRhYzMwNzczZmQxZTBiY2UiLCJrZXlfdmVyc2lvbiI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4ZjEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "+2fjFaMWf1KJ2gkNyRmXEqO0EbB/WurqACRvv6eIY7k=",
+          "tag": "0xa5b80714e32d8177c40973091c423616e0d05510cad907ff16b8d6f1a16f4d6d",
+          "leaf": "0xae2d90b6ada155f01ecb29675506a8aa7115563508cb35dc1db675b61bd950b6",
+          "epoch": 1,
+          "index": 22,
+          "proof": [
+            "0x75bd613582a9201ed4f7de58d3971017dc81166604c3d6816b8a93f00a77f8e8",
+            "0x16434d3bef87ebfd137efc54c760e1cc5ad84d6da9e900114b7cdd8018d2144a",
+            "0xe14fd865de61d77a2cccddbe19a4c08b1a5faffa90043aa1fac4ec688b1d9f73",
+            "0xd80800c872556b5a1c18f531be7a0041b79536def347646b1aaee453f4379cb3",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M02BRPVDQHV2K3VPVG",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "992dd40fc3b9a661975f11f34cd06a8db2355ed106905f3620eb1972246b1736",
+              "key_version": 3
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xf1",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTAyQlJQVkRRSFYySzNWUFZHIiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6Ijk5MmRkNDBmYzNiOWE2NjE5NzVmMTFmMzRjZDA2YThkYjIzNTVlZDEwNjkwNWYzNjIwZWIxOTcyMjQ2YjE3MzYiLCJrZXlfdmVyc2lvbiI6M30sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4ZjEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 2,
+          "prev": "0xae2d90b6ada155f01ecb29675506a8aa7115563508cb35dc1db675b61bd950b6",
+          "salt": "YXDmW/v58A/Fp7b5IT/G6S7TNY3/tCsWetuKSvLuL9s=",
+          "tag": "0x63d9ba089802994037205a2dccd10559910d008858c2469e626604b88810abee",
+          "leaf": "0x002fc335cb4ed0157ab48360ac7d31a05425463ddcf14ee4ae1747dc1367b554",
+          "epoch": 1,
+          "index": 15,
+          "proof": [
+            "0xa5b4b44d525ae4e23025683b72dacb79b5b0c1acac4bfa5d2e65a8a53547d52b",
+            "0x6dd9a10eda14e7f729c0724d3fcaf6fbbd8da1f93ce12f68e91f0a313d40be29",
+            "0x54381ced9773c1b83114adb86b7db1220921189f63b0e5ea53f45d6e73666152",
+            "0x4f410e06f092791dee9010781c683cd9f857e6eefdfb3e7c19efb5c4995226b8",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "check": "tag key",
+        "seq": 2
+      }
+    },
+    {
+      "name": "record 1 commits version 2",
+      "stream": "client:c1",
+      "tag_key_label": "tagcommit/first-v2",
+      "legacy_before": 0,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M0353SMVXR8B6WT72J",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "6ed9482f00a878808766eee2e2bf92699ee32ddd1e6a5f28f4e996b8db55ea94",
+              "key_version": 2
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "client:c1",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTAzNTNTTVZYUjhCNldUNzJKIiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6IjZlZDk0ODJmMDBhODc4ODA4NzY2ZWVlMmUyYmY5MjY5OWVlMzJkZGQxZTZhNWYyOGY0ZTk5NmI4ZGI1NWVhOTQiLCJrZXlfdmVyc2lvbiI6Mn0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJjbGllbnQ6YzEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "UobupUe2lg8v6EDjXUs44EAWu2BWrmniz+VoEBjCTBI=",
+          "tag": "0x5e23e22ff94e22319dc6753ddf03b7a883d39ab4bd8d83b07838b40cb4b0532b",
+          "leaf": "0xd69fbf8b97e395835d95aa117b494e3bf1d8e60c6697e67cd600212e93351213",
+          "epoch": 1,
+          "index": 13,
+          "proof": [
+            "0x7d405c52c4bbd623306668eb33d508e9b647a0ddfd4f304f2968c0337d410850",
+            "0xd33bb849f4f90d1a78961d810dc0f9150bf62561e34ddb2e94f97b279b6f7405",
+            "0x54381ced9773c1b83114adb86b7db1220921189f63b0e5ea53f45d6e73666152",
+            "0x4f410e06f092791dee9010781c683cd9f857e6eefdfb3e7c19efb5c4995226b8",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "check": "tag key",
+        "seq": 1
+      }
+    },
+    {
+      "name": "commitment not anchored yet",
+      "stream": "tenant:t1",
+      "tag_key_label": "tagcommit/pending",
+      "legacy_before": 0,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M0ED9AVBBZV5AKF1DQ",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "0f52a99635ec03587d855fa2e962c76bbc6e6641ced2b71d7442aa0bfaccedbd",
+              "key_version": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "tenant:t1",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTBFRDlBVkJCWlY1QUtGMURRIiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6IjBmNTJhOTk2MzVlYzAzNTg3ZDg1NWZhMmU5NjJjNzZiYmM2ZTY2NDFjZWQyYjcxZDc0NDJhYTBiZmFjY2VkYmQiLCJrZXlfdmVyc2lvbiI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJ0ZW5hbnQ6dDEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "/N22tGCpMp/7yV2Af+z/Irtu7OXh/Fd3FWB7idy9G7c=",
+          "tag": "0x08a2090cd60773aa8dce6497e05c4bd3372e89fd64b056f8f0eb2e3d59c03c08",
+          "leaf": "0x70f5b0ab2f99c2cae81371aa05d020a5d4d71862468131719bdd31e7f17017e0",
+          "index": 0
+        }
+      ],
+      "want": {
+        "pending": true
+      }
+    },
+    {
+      "name": "commitment later than record 1",
+      "stream": "fund:0x03",
+      "tag_key_label": "tagcommit/late",
+      "legacy_before": 0,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0WTCFBG6JPWFP3V40",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0x03",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wV1RDRkJHNkpQV0ZQM1Y0MCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4MDMiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "gObTHDTV3ttgGSV28g2Vz/uOMyHyV/fTO5nowT6u0BM=",
+          "tag": "0xb633273b7d9cbdbe4c5970dbd0b5aa83d4f7119f5bf7f489716a266b838bc027",
+          "leaf": "0xfefbd165a8b7e9f08bd14c0bc9141fdd6773d18f58e65322ccb5027d04049d59",
+          "epoch": 1,
+          "index": 24,
+          "proof": [
+            "0x1eb23d471a55318c1d578ad219e177d0a207655f3e0fc017b8d5b6ab7364362e",
+            "0x5553296abb7c963645775a3b8ea48e7ad8be0b8d3c531b774af94721a2a41222",
+            "0x87009dc58f35edd813dbe96a0a0cad928eb7a53e216733133a9a970d8856129f",
+            "0x14dbdf7d3ba0763cdf0fff22d6d2736a220ca1f21bb49142d1670c9cb310c376",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M0Q7T1FHY2SVZ1W2X9",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "404689d8d2d5495a42dbb9a9cbf147744b8252799f119288818093e91411b667",
+              "key_version": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0x03",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTBRN1QxRkhZMlNWWjFXMlg5Iiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6IjQwNDY4OWQ4ZDJkNTQ5NWE0MmRiYjlhOWNiZjE0Nzc0NGI4MjUyNzk5ZjExOTI4ODgxODA5M2U5MTQxMWI2NjciLCJrZXlfdmVyc2lvbiI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4MDMiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 2,
+          "prev": "0xfefbd165a8b7e9f08bd14c0bc9141fdd6773d18f58e65322ccb5027d04049d59",
+          "salt": "2mpK4AqfEoawo+JPOXYtxCAvPiIBSxnB0+07i9hyYH4=",
+          "tag": "0xa26ee4021fead58f3311150675903a3ec870a0bd60dad56a2f8dd806e75313e6",
+          "leaf": "0xa5e5c1fc3fadb945a2dcfbd486a85f0227c37d615d35865c9f2dcb70d1a5865b",
+          "epoch": 1,
+          "index": 19,
+          "proof": [
+            "0xc0006cd0a6d584b39b6b02c100d3762f4180dac0bb0dd9dcff92eb7d7b64b284",
+            "0x7775851c7a3e08745998730e9b35c0edc44c3f7c941a6927fe9c2135beb71363",
+            "0x0eb61542e3ed654036bbc2d09bba032a8622c2f0ccc7363d2e270ebf3b5000bd",
+            "0xd80800c872556b5a1c18f531be7a0041b79536def347646b1aaee453f4379cb3",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "check": "tag key",
+        "seq": 1
+      }
+    },
+    {
+      "name": "legacy stream, backfilled commitment",
+      "stream": "fund:0x03",
+      "tag_key_label": "tagcommit/late",
+      "legacy_before": 2,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0WTCFBG6JPWFP3V40",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0x03",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wV1RDRkJHNkpQV0ZQM1Y0MCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4MDMiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "gObTHDTV3ttgGSV28g2Vz/uOMyHyV/fTO5nowT6u0BM=",
+          "tag": "0xb633273b7d9cbdbe4c5970dbd0b5aa83d4f7119f5bf7f489716a266b838bc027",
+          "leaf": "0xfefbd165a8b7e9f08bd14c0bc9141fdd6773d18f58e65322ccb5027d04049d59",
+          "epoch": 1,
+          "index": 24,
+          "proof": [
+            "0x1eb23d471a55318c1d578ad219e177d0a207655f3e0fc017b8d5b6ab7364362e",
+            "0x5553296abb7c963645775a3b8ea48e7ad8be0b8d3c531b774af94721a2a41222",
+            "0x87009dc58f35edd813dbe96a0a0cad928eb7a53e216733133a9a970d8856129f",
+            "0x14dbdf7d3ba0763cdf0fff22d6d2736a220ca1f21bb49142d1670c9cb310c376",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "ledger-relay",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M0Q7T1FHY2SVZ1W2X9",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "404689d8d2d5495a42dbb9a9cbf147744b8252799f119288818093e91411b667",
+              "key_version": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0x03",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTBRN1QxRkhZMlNWWjFXMlg5Iiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6IjQwNDY4OWQ4ZDJkNTQ5NWE0MmRiYjlhOWNiZjE0Nzc0NGI4MjUyNzk5ZjExOTI4ODgxODA5M2U5MTQxMWI2NjciLCJrZXlfdmVyc2lvbiI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4MDMiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+          "seq": 2,
+          "prev": "0xfefbd165a8b7e9f08bd14c0bc9141fdd6773d18f58e65322ccb5027d04049d59",
+          "salt": "2mpK4AqfEoawo+JPOXYtxCAvPiIBSxnB0+07i9hyYH4=",
+          "tag": "0xa26ee4021fead58f3311150675903a3ec870a0bd60dad56a2f8dd806e75313e6",
+          "leaf": "0xa5e5c1fc3fadb945a2dcfbd486a85f0227c37d615d35865c9f2dcb70d1a5865b",
+          "epoch": 1,
+          "index": 19,
+          "proof": [
+            "0xc0006cd0a6d584b39b6b02c100d3762f4180dac0bb0dd9dcff92eb7d7b64b284",
+            "0x7775851c7a3e08745998730e9b35c0edc44c3f7c941a6927fe9c2135beb71363",
+            "0x0eb61542e3ed654036bbc2d09bba032a8622c2f0ccc7363d2e270ebf3b5000bd",
+            "0xd80800c872556b5a1c18f531be7a0041b79536def347646b1aaee453f4379cb3",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "key_version": 1,
+        "commitments": [
+          1
+        ]
+      }
+    },
+    {
+      "name": "legacy stream, no commitment",
+      "stream": "fund:0xc1",
+      "tag_key_label": "tagcommit/missing",
+      "legacy_before": 2,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0H0RVA2XNGV9GVC0E",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xc1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wSDBSVkEyWE5HVjlHVkMwRSIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YzEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "Ez9pRCdvEChhCkw3qTvB8kYM74MZYFB29andHVfPjs4=",
+          "tag": "0x71b305ba77307350fd58209f0b931dfe0e9cb3c3d372bd61313ddbfc34126311",
+          "leaf": "0xb52ca68f3b03e7ee721f7323cc8cf14707e444ce9833e8e2b11b5ab0fd46afd8",
+          "epoch": 1,
+          "index": 17,
+          "proof": [
+            "0x65ccda14be7c9cbf98e3014518e7d0bf761cd0ad15b391a79e4608206c4f0b78",
+            "0x1b7120b16520f731dcf707db68671b07751b53ef277a0634ec31fe5b4c1d59a8",
+            "0x0eb61542e3ed654036bbc2d09bba032a8622c2f0ccc7363d2e270ebf3b5000bd",
+            "0xd80800c872556b5a1c18f531be7a0041b79536def347646b1aaee453f4379cb3",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0XF7MF9R5RBGK7PV7",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xc1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wWEY3TUY5UjVSQkdLN1BWNyIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YzEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 2,
+          "prev": "0xb52ca68f3b03e7ee721f7323cc8cf14707e444ce9833e8e2b11b5ab0fd46afd8",
+          "salt": "pidvtFATlBjfa9aUZ4u8YduVz29aRJHEd5xZ19QAEx4=",
+          "tag": "0x8760b9b1522a313cbf1cef8b2b2039bf51daf94bf5f1f86ea9a3b1f844f49cf2",
+          "leaf": "0xc0006cd0a6d584b39b6b02c100d3762f4180dac0bb0dd9dcff92eb7d7b64b284",
+          "epoch": 1,
+          "index": 18,
+          "proof": [
+            "0xa5e5c1fc3fadb945a2dcfbd486a85f0227c37d615d35865c9f2dcb70d1a5865b",
+            "0x7775851c7a3e08745998730e9b35c0edc44c3f7c941a6927fe9c2135beb71363",
+            "0x0eb61542e3ed654036bbc2d09bba032a8622c2f0ccc7363d2e270ebf3b5000bd",
+            "0xd80800c872556b5a1c18f531be7a0041b79536def347646b1aaee453f4379cb3",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "key_legacy": true
+      }
+    },
+    {
+      "name": "not before the cutoff",
+      "stream": "fund:0xc1",
+      "tag_key_label": "tagcommit/missing",
+      "legacy_before": 1,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0H0RVA2XNGV9GVC0E",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xc1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wSDBSVkEyWE5HVjlHVkMwRSIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YzEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "Ez9pRCdvEChhCkw3qTvB8kYM74MZYFB29andHVfPjs4=",
+          "tag": "0x71b305ba77307350fd58209f0b931dfe0e9cb3c3d372bd61313ddbfc34126311",
+          "leaf": "0xb52ca68f3b03e7ee721f7323cc8cf14707e444ce9833e8e2b11b5ab0fd46afd8",
+          "epoch": 1,
+          "index": 17,
+          "proof": [
+            "0x65ccda14be7c9cbf98e3014518e7d0bf761cd0ad15b391a79e4608206c4f0b78",
+            "0x1b7120b16520f731dcf707db68671b07751b53ef277a0634ec31fe5b4c1d59a8",
+            "0x0eb61542e3ed654036bbc2d09bba032a8622c2f0ccc7363d2e270ebf3b5000bd",
+            "0xd80800c872556b5a1c18f531be7a0041b79536def347646b1aaee453f4379cb3",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0XF7MF9R5RBGK7PV7",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0xc1",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wWEY3TUY5UjVSQkdLN1BWNyIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4YzEiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 2,
+          "prev": "0xb52ca68f3b03e7ee721f7323cc8cf14707e444ce9833e8e2b11b5ab0fd46afd8",
+          "salt": "pidvtFATlBjfa9aUZ4u8YduVz29aRJHEd5xZ19QAEx4=",
+          "tag": "0x8760b9b1522a313cbf1cef8b2b2039bf51daf94bf5f1f86ea9a3b1f844f49cf2",
+          "leaf": "0xc0006cd0a6d584b39b6b02c100d3762f4180dac0bb0dd9dcff92eb7d7b64b284",
+          "epoch": 1,
+          "index": 18,
+          "proof": [
+            "0xa5e5c1fc3fadb945a2dcfbd486a85f0227c37d615d35865c9f2dcb70d1a5865b",
+            "0x7775851c7a3e08745998730e9b35c0edc44c3f7c941a6927fe9c2135beb71363",
+            "0x0eb61542e3ed654036bbc2d09bba032a8622c2f0ccc7363d2e270ebf3b5000bd",
+            "0xd80800c872556b5a1c18f531be7a0041b79536def347646b1aaee453f4379cb3",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "check": "tag key",
+        "seq": 1
+      }
+    },
+    {
+      "name": "dev: committed, SPIFFE actor (LEDGER_DEV=1 only)",
+      "stream": "fund:0x04",
+      "tag_key_label": "tagcommit/dev-spiffe",
+      "legacy_before": 0,
+      "records": [
+        {
+          "event": {
+            "actor": {
+              "key_id": "spiffe://example.test/svc/proof-ledger",
+              "kind": "service"
+            },
+            "event_id": "01M86CH3M0HYGA5RZT07GDT065",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "c": "5c87b8686147937b139403457cef30c135f14f9aa68586c7ef0987453ea5c7cc",
+              "key_version": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0x04",
+            "type": "ledger.tag_key_committed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJzcGlmZmU6Ly9leGFtcGxlLnRlc3Qvc3ZjL3Byb29mLWxlZGdlciIsImtpbmQiOiJzZXJ2aWNlIn0sImV2ZW50X2lkIjoiMDFNODZDSDNNMEhZR0E1UlpUMDdHRFQwNjUiLCJvY2N1cnJlZF9hdCI6IjIwMjYtMTEtMjRUMDk6MDA6MDBaIiwicGF5bG9hZCI6eyJjIjoiNWM4N2I4Njg2MTQ3OTM3YjEzOTQwMzQ1N2NlZjMwYzEzNWYxNGY5YWE2ODU4NmM3ZWYwOTg3NDUzZWE1YzdjYyIsImtleV92ZXJzaW9uIjoxfSwicmVjb3JkZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAxWiIsInJlZnMiOnsiY2hhaW5faWQiOm51bGwsImV4Y2hhbmdlX29yZGVyX2lkIjpudWxsLCJsb2dfaW5kZXgiOm51bGwsInJlbGF0ZWRfZXZlbnRzIjpbXSwicmVxdWVzdF9pZCI6bnVsbCwidHgiOm51bGx9LCJzb3VyY2UiOiJleGVjdXRlZCIsInN0cmVhbSI6ImZ1bmQ6MHgwNCIsInR5cGUiOiJsZWRnZXIudGFnX2tleV9jb21taXR0ZWQiLCJ2IjoxfQ",
+          "seq": 1,
+          "prev": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "salt": "w+ymb81oTgESJ5axjG3NNdbSQzYzujSryZ4inJEzaSI=",
+          "tag": "0x631a2cfd28481ad077ad67b9b7d19810da2124102f9deffc77c9381899e5e103",
+          "leaf": "0xa5b4b44d525ae4e23025683b72dacb79b5b0c1acac4bfa5d2e65a8a53547d52b",
+          "epoch": 1,
+          "index": 14,
+          "proof": [
+            "0x002fc335cb4ed0157ab48360ac7d31a05425463ddcf14ee4ae1747dc1367b554",
+            "0x6dd9a10eda14e7f729c0724d3fcaf6fbbd8da1f93ce12f68e91f0a313d40be29",
+            "0x54381ced9773c1b83114adb86b7db1220921189f63b0e5ea53f45d6e73666152",
+            "0x4f410e06f092791dee9010781c683cd9f857e6eefdfb3e7c19efb5c4995226b8",
+            "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        },
+        {
+          "event": {
+            "actor": {
+              "key_id": "0x51a",
+              "kind": "member"
+            },
+            "event_id": "01M86CH3M0XQXH1VXXXXDQXY6T",
+            "occurred_at": "2026-11-24T09:00:00Z",
+            "payload": {
+              "action_id": "ar_01k5p7zjq1kj8s7gjnvv7t2x3a",
+              "action_key": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "action_type": 4,
+              "checkpoint": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "checkpoint_time": "2026-11-24T08:59:00Z",
+              "deadline": "2026-11-24T09:59:00Z",
+              "decision": "approve",
+              "digest": "0x910ff7e5d770569caf321d591e8ed0691818145c77fcaff22412600b23ea0c6d",
+              "key_id": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "nonce": "18446744073709551616",
+              "seat": "0x51a0000000000000000000000000000000000000000000000000000000000c02",
+              "sig": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b",
+              "stage": 1
+            },
+            "recorded_at": "2026-11-24T09:00:01Z",
+            "refs": {
+              "chain_id": null,
+              "exchange_order_id": null,
+              "log_index": null,
+              "related_events": [],
+              "request_id": null,
+              "tx": null
+            },
+            "source": "executed",
+            "stream": "fund:0x04",
+            "type": "fund.approval_signed",
+            "v": 1
+          },
+          "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiIweDUxYSIsImtpbmQiOiJtZW1iZXIifSwiZXZlbnRfaWQiOiIwMU04NkNIM00wWFFYSDFWWFhYWERRWFk2VCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMFoiLCJwYXlsb2FkIjp7ImFjdGlvbl9pZCI6ImFyXzAxazVwN3pqcTFrajhzN2dqbnZ2N3QyeDNhIiwiYWN0aW9uX2tleSI6IjB4OTEwZmY3ZTVkNzcwNTY5Y2FmMzIxZDU5MWU4ZWQwNjkxODE4MTQ1Yzc3ZmNhZmYyMjQxMjYwMGIyM2VhMGM2ZCIsImFjdGlvbl90eXBlIjo0LCJjaGVja3BvaW50IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwiY2hlY2twb2ludF90aW1lIjoiMjAyNi0xMS0yNFQwODo1OTowMFoiLCJkZWFkbGluZSI6IjIwMjYtMTEtMjRUMDk6NTk6MDBaIiwiZGVjaXNpb24iOiJhcHByb3ZlIiwiZGlnZXN0IjoiMHg5MTBmZjdlNWQ3NzA1NjljYWYzMjFkNTkxZThlZDA2OTE4MTgxNDVjNzdmY2FmZjIyNDEyNjAwYjIzZWEwYzZkIiwia2V5X2lkIjoiMHg1MWEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYzAyIiwibm9uY2UiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNlYXQiOiIweDUxYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBjMDIiLCJzaWciOiIweGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiMWIiLCJzdGFnZSI6MX0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4MDQiLCJ0eXBlIjoiZnVuZC5hcHByb3ZhbF9zaWduZWQiLCJ2IjoxfQ",
+          "seq": 2,
+          "prev": "0xa5b4b44d525ae4e23025683b72dacb79b5b0c1acac4bfa5d2e65a8a53547d52b",
+          "salt": "pLREvxU5qwJaW8Qe/ypApKeObKKXz7BdvlGdiJrE1cI=",
+          "tag": "0xf4f773085a5424ce6ebfbf33bdd6d7a2d1d502dece29930135b1e214e8671062",
+          "leaf": "0xec4e880fb219219df406f0bd5cd48320057a8b447ab1c99861b578a3ec48616d",
+          "epoch": 1,
+          "index": 30,
+          "proof": [
+            "0xa5415f63588fc63be2e4f17adafcf561e46692ffdcfbcb0bf49f843735bff8f3",
+            "0xe624edff50ad422a8f59a2144b9fb85f7fe4969cd936a310dc15838604134ea8",
+            "0x686edd9fa7be38419ef6c748ea97e27fad3380811e9573dc2940bb09f57fcc1f",
+            "0x14dbdf7d3ba0763cdf0fff22d6d2736a220ca1f21bb49142d1670c9cb310c376",
+            "0xfe2f8fe69ddc9a055810f625ea41d30eaadd21dd35c81e333c4790d414a7f0b9"
+          ],
+          "anchor": {
+            "chain_id": 137,
+            "tx": "0x01",
+            "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+            "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+          }
+        }
+      ],
+      "want": {
+        "key_version": 1,
+        "commitments": [
+          1
+        ]
+      }
+    }
+  ],
+  "rotation": {
+    "stream": "fund:0xe1",
+    "tag_key_label": "tagcommit/rotation v2",
+    "record_tag_key_label": "tagcommit/rotation",
+    "record": {
+      "event": {
+        "actor": {
+          "key_id": "ledger-relay",
+          "kind": "service"
+        },
+        "event_id": "01M86CH3M0G0HFT75WY0HAVB46",
+        "occurred_at": "2026-11-24T09:00:00Z",
+        "payload": {
+          "c": "35c096ad6d017c03d5a03bdaa6f0e0c4d114c7c7e144033c2c633fc3f85ecc62",
+          "key_version": 2
+        },
+        "recorded_at": "2026-11-24T09:00:01Z",
+        "refs": {
+          "chain_id": null,
+          "exchange_order_id": null,
+          "log_index": null,
+          "related_events": [],
+          "request_id": null,
+          "tx": null
+        },
+        "source": "executed",
+        "stream": "fund:0xe1",
+        "type": "ledger.tag_key_committed",
+        "v": 1
+      },
+      "event_jcs_b64u": "eyJhY3RvciI6eyJrZXlfaWQiOiJsZWRnZXItcmVsYXkiLCJraW5kIjoic2VydmljZSJ9LCJldmVudF9pZCI6IjAxTTg2Q0gzTTBHMEhGVDc1V1kwSEFWQjQ2Iiwib2NjdXJyZWRfYXQiOiIyMDI2LTExLTI0VDA5OjAwOjAwWiIsInBheWxvYWQiOnsiYyI6IjM1YzA5NmFkNmQwMTdjMDNkNWEwM2JkYWE2ZjBlMGM0ZDExNGM3YzdlMTQ0MDMzYzJjNjMzZmMzZjg1ZWNjNjIiLCJrZXlfdmVyc2lvbiI6Mn0sInJlY29yZGVkX2F0IjoiMjAyNi0xMS0yNFQwOTowMDowMVoiLCJyZWZzIjp7ImNoYWluX2lkIjpudWxsLCJleGNoYW5nZV9vcmRlcl9pZCI6bnVsbCwibG9nX2luZGV4IjpudWxsLCJyZWxhdGVkX2V2ZW50cyI6W10sInJlcXVlc3RfaWQiOm51bGwsInR4IjpudWxsfSwic291cmNlIjoiZXhlY3V0ZWQiLCJzdHJlYW0iOiJmdW5kOjB4ZTEiLCJ0eXBlIjoibGVkZ2VyLnRhZ19rZXlfY29tbWl0dGVkIiwidiI6MX0",
+      "seq": 3,
+      "prev": "0x20122bba959bc52bc0d0348830622c0e42feed7adfb7b760d1568ece976cbe59",
+      "salt": "IhrAw90s6+wHRXjrURXY626JdmL0nJrt1oS35t1YnYs=",
+      "tag": "0x45e425c791d01efd777334fc1528aa9dd2a6a08f849c4758f5808e030f0b2b44",
+      "leaf": "0x7e9d5dccb7e5f5e72a93a5ac371babc4af828ae635655ac48343c341a8f063cc",
+      "epoch": 1,
+      "index": 11,
+      "proof": [
+        "0x20122bba959bc52bc0d0348830622c0e42feed7adfb7b760d1568ece976cbe59",
+        "0x3dc90453f67120c122182b04885c2d71266742205a5ad48f5bdc550872281bdb",
+        "0x504d28a872ebe434aec1e8365d67aed0119a98d6bbcac408607863bfa4ac1d0d",
+        "0x4f410e06f092791dee9010781c683cd9f857e6eefdfb3e7c19efb5c4995226b8",
+        "0x29b75412db3fa4fe816365491ba8531ecaa4b99ab57a4c874a25c26c40870049"
+      ],
+      "anchor": {
+        "chain_id": 137,
+        "tx": "0x01",
+        "epochRoot": "0x82bab23128602e77e1a87b1e2aa4b19ccfa2acd112acf32f7a0bbd45cd902f02",
+        "anchorHash": "0x0b1f7101f08d56b321499d4351093f5358aa11739af5f438b8ff7a613bb6f52c"
+      }
+    },
+    "want_version": 2
+  }
+}

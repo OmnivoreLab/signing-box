@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "AnchorDeployment": {
+      "additionalProperties": false,
+      "description": "One anchor contract of a [`LedgerAnchorPin`] (FORMATS §71.25).",
+      "properties": {
+        "chain_id": {
+          "description": "The chain this deployment lives on (contracts-v0.47, FORMATS §71.61): 31337 local (anvil), 80002 Polygon Amoy, 137 Polygon PoS. A cut-over may move chains.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "contract": {
+          "description": "0x-prefixed, EIP-55 checksummed contract address.",
+          "type": "string"
+        },
+        "from_epoch": {
+          "description": "First epoch anchored on this contract; strictly increasing across `deployments`, the first is 1.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chain_id",
+        "contract",
+        "from_epoch"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "`signing-box/release/ledger-anchor.<env>.json`: where an environment's roots are anchored.",
+  "properties": {
+    "deployments": {
+      "description": "Every anchor contract this log has used, oldest first (contracts-v0.29, FORMATS §71.25). The first has `from_epoch` 1; each later one starts where the previous one stops being trusted.",
+      "items": {
+        "$ref": "#/definitions/AnchorDeployment"
+      },
+      "type": "array"
+    },
+    "log_id": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "deployments",
+    "log_id",
+    "v"
+  ],
+  "title": "LedgerAnchorPin",
+  "type": "object"
+}

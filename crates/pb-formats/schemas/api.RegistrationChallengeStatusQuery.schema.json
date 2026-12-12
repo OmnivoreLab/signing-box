@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "POST /v1/registration/challenge/status (PB mTLS listener only; contracts-v0.37, FORMATS §71.44): which identity, if any, consumed a PB-issued registration challenge.",
+  "properties": {
+    "challenge": {
+      "type": "string"
+    },
+    "completion": {
+      "description": "The completion code the box minted when the challenge was consumed (FORMATS §71.48). It reaches PB only through the keys page return redirect in the completing browser. The box answers consumed only on a match.",
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "challenge",
+    "completion",
+    "v"
+  ],
+  "title": "RegistrationChallengeStatusQuery",
+  "type": "object"
+}

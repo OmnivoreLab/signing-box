@@ -1,0 +1,12 @@
+{
+  "name": "keys-ui-verify",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@noble/hashes": "2.0.1",
+    "@noble/post-quantum": "0.7.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10"
+  }
+}

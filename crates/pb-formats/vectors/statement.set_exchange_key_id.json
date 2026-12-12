@@ -1,0 +1,16 @@
+{
+  "canonical": "{\"body\":{\"exchange_key_id\":\"XBAPIKEY-EXAMPLE\",\"key_ref\":\"da824329568320eb7302c062a808a05696cb80ddc5698150c339f74786963e06\",\"kind\":\"set_exchange_key_id\"},\"identity\":\"7105b703807248dc0d049873204967df342c6c3fb380c2ba8ea7596e69cfd880\",\"issued_at\":1796600060000,\"keys_host\":\"keys.example.com\",\"nonce\":\"CgoKCgoKCgoKCgoKCgoKCg\",\"v\":1}",
+  "object": {
+    "body": {
+      "exchange_key_id": "XBAPIKEY-EXAMPLE",
+      "key_ref": "da824329568320eb7302c062a808a05696cb80ddc5698150c339f74786963e06",
+      "kind": "set_exchange_key_id"
+    },
+    "identity": "7105b703807248dc0d049873204967df342c6c3fb380c2ba8ea7596e69cfd880",
+    "issued_at": 1796600060000,
+    "keys_host": "keys.example.com",
+    "nonce": "CgoKCgoKCgoKCgoKCgoKCg",
+    "v": 1
+  },
+  "sha256": "2652029d1c77f9b893ed76b9563bf8bd08b70a49e9d52708d09ebbeabb8f6823"
+}

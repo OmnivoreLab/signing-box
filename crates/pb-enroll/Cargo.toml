@@ -1,0 +1,23 @@
+[package]
+name = "pb-enroll"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Server certificates from the release log (FORMATS §71.26): turns the enrolled set into OpenBao CEL sign roles and IP-bound AppRole logins. Plans only; pb-enroll.sh applies. No I/O in the library."
+
+[lints]
+workspace = true
+
+[dependencies]
+pb-formats = { workspace = true }
+pb-releaselog = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+# examples/testlog.rs builds signed test logs with the spec suite's fixtures (test keys only).
+pb-spec-tests = { path = "../../tests/spec", version = "0.1.0" }
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "alloc"] }

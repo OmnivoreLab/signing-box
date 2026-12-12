@@ -1,0 +1,60 @@
+# Pinned inputs of the box enclave image (EIF, aarch64). SPEC "Release flow": each image lists its pinned
+# inputs (source, lockfiles, base-image digests, tool versions); only images whose inputs changed are
+# rebuilt. Fingerprint: scripts/image-inputs.sh (committed bytes of every path + every pin).
+# Kinds: path (must exist) | optional (may be absent until it lands) | pin <name> <value>.
+# Change this list together with the build definition it describes.
+
+# Rust workspace and lockfile
+path Cargo.toml
+path Cargo.lock
+path crates
+optional rust-toolchain.toml
+# These change what `git archive` / the Docker build context contain
+optional .gitattributes
+optional .dockerignore
+optional .cargo
+# Static keys page assets built into the image (caphub-keys-ui)
+optional crates/keys-ui
+# Door software ships only inside box releases (SPEC Release flow "Other rules")
+optional door
+# Release-log trust roots (FORMATS §16), baked in so PCR0 covers them; written only by the release CLI
+optional release/trust-root.sha256
+optional release/trust-root.dev.sha256
+optional release/box-config.prod.json
+optional release/box-config.dev.json
+# Build definition and the scripts it runs
+path ci/images/box-eif
+path scripts/check-no-standin.sh
+path scripts/image-inputs.sh
+
+pin rust-image rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+pin runtime-image debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+pin rust-toolchain 1.94.1
+pin cargo-features box-main/nitro
+pin nitro-cli aws/aws-nitro-enclaves-cli@3e87565ead9fe3485aab39ef480d5e6f0635352e
+# Platform blobs (GPL-2.0 kernel and nsm.ko are platform components): built from
+# aws-nitro-enclaves-sdk-bootstrap with its Nix recipe, kernel point release overridden to the newest 6.6.y
+# (ci/images/nitro-blobs/blobs.nix, built by .github/workflows/nitro-blobs.yml and box-eif.yml). Kernel,
+# cmdline, init and nsm.ko are measured into PCR0/1. build.sh refuses blobs that differ from these pins.
+# A pin change needs one from-source rebuild (no binary cache) with identical hashes (nitro-blobs.yml).
+path ci/images/nitro-blobs
+pin sdk-bootstrap aws/aws-nitro-enclaves-sdk-bootstrap@f718dea60a9d9bb8b8682fd852ad793912f3c5db
+pin kernel 6.6.164 sha256-CN+MP+lcGGxEoIIFROhOt5bMrGc2b64AlfQ9V/kn0p4=
+pin nix-image nixos/nix@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
+pin blob-aarch64-Image 1831280a191fa81ede9b6c3986d83239fa05ec41177f6807310890790dd3563d
+pin blob-aarch64-Image.config 9523d5c7dfd1670b38e988b8bab3c14a7083ff6af58ba06cccf92597f0e146b5
+pin blob-aarch64-cmdline b2863fac918fe57e9083ef434e8ac09a01ab97673f3d14c0afc1c017758ceb44
+pin blob-aarch64-init 95a121381b409fd5d55bbc9b63dcb69006a4d1a59e4ea804146c44bcb112433f
+pin blob-aarch64-linuxkit 55788f344d5405e0b8db1e15bf3100141acb8434e25a5584fd2b86986d5d12aa
+pin blob-aarch64-nsm.ko b1acda2b1e1ac1f90eb73b9152d0eed018fc3ecc70f438e4e0964ff2dfb8351d
+# `dev` log only (§71.69): until the from-source blobs are accepted, the
+# `dev` box image may use AWS's PUBLISHED aarch64 blobs, pinned here by SHA-256 (aws-nitro-enclaves-cli v1.5.4).
+# build.sh uses them for the `dev` log only, prints that they are not source-accepted, and never for `prod` (`prod`
+# still needs blobs-accepted above). The activation of such an image states that its blobs are not source-accepted.
+pin dev-blobs-source https://github.com/aws/aws-nitro-enclaves-cli/tree/3e87565ead9fe3485aab39ef480d5e6f0635352e/blobs/aarch64
+pin dev-blob-aarch64-Image 03808bbf031a6f27178b35657e6b4b8cdf11820c349396407995ceeec82ec9b9
+pin dev-blob-aarch64-Image.config 424e97785438d01e1436e738df0192142d81657a7b11d008f2cb9e5637b6354b
+pin dev-blob-aarch64-cmdline e3a26db3f0375d58ed9756cb986a717a6286f38c6e54e82b457527467fc5ae4c
+pin dev-blob-aarch64-init c478b57a645ec594df9c355824f571bb684ca559d35ab380bb0cda81a0dc590d
+pin dev-blob-aarch64-linuxkit 426cb1685ccd35e89b49abd3eb6357494436663606254c37315a8399105ddf16
+pin dev-blob-aarch64-nsm.ko fa5475cbe0506ff3b7353b8ffa056da95eacd36626562f27326d73f384e8e49a

@@ -1,0 +1,25 @@
+[package]
+name = "box-ex-bybit"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Bybit v5 adapter for the box: request building, signing, answer parsing"
+
+[dependencies]
+box-ex-core = { workspace = true }
+pb-formats = { workspace = true }
+serde_json = { workspace = true }
+hex = { workspace = true }
+base64 = { workspace = true }
+rust_decimal = { version = "=1.43.0", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+box-ex-core = { workspace = true, features = ["local-standin"] }
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
+zeroize = "=1.9.2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+
+[lints]
+workspace = true
