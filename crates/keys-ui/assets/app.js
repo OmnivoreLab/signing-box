@@ -80,10 +80,11 @@ function newCode() {
 // Secret fields are text fields shown as dots, never type=password (no browser offers to save them). Where the browser
 // can't dot a text field (no -webkit-text-security), core.maskedField keeps the secret in memory only.
 const NATIVE_MASK = Boolean(window.CSS && CSS.supports && CSS.supports("-webkit-text-security", "disc"));
+// Composing (an input method) is refused in them, with this plain line where the field is.
 const secrets = {
-  oldCode: core.maskedField($("old-code"), NATIVE_MASK),
-  secret: core.maskedField($("connect-secret"), NATIVE_MASK),
-  passphrase: core.maskedField($("connect-passphrase"), NATIVE_MASK),
+  oldCode: core.maskedField($("old-code"), NATIVE_MASK, (t) => say("register-msg", t, true)),
+  secret: core.maskedField($("connect-secret"), NATIVE_MASK, (t) => say("connect-msg", t, true)),
+  passphrase: core.maskedField($("connect-passphrase"), NATIVE_MASK, (t) => say("connect-msg", t, true)),
 };
 
 const STEPS = ["Save your recovery code", "Create it", "Confirm it once more"];

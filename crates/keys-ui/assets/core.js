@@ -1181,26 +1181,46 @@ export function maskEdit(secret, shown, caret) {
   return { secret: next, shown: MASK.repeat(next.length), caret: head + (end - head) };
 }
 
+/** Shown when someone starts an input-method composition in a secret field: composing is refused there. */
+export const NO_COMPOSING = "Type this with a standard keyboard layout.";
+
 /**
  * A secret field. Where the browser masks text fields natively (CSS -webkit-text-security), the field holds the
  * secret as any field does. Elsewhere the secret lives only in this closure: the field's value is dots, rewritten in
- * the same input event, so the clear text is never painted. While an IME composes, its own candidate shows; the
- * committed text is masked at compositionend. `el` needs value, selectionEnd, setSelectionRange, addEventListener.
+ * the same input event, so the clear text is never painted. Input-method composition is refused on both paths (its
+ * candidate window would show the text in clear): the field is put back as it was, left so the composition ends, and
+ * `onRefuse` is told. `el` needs value, selectionStart/End, setSelectionRange, addEventListener, blur.
  */
-export function maskedField(el, native) {
-  if (native) {
-    return { get value() { return el.value; }, clear() { el.value = ""; }, native: true };
-  }
+export function maskedField(el, native, onRefuse = () => {}) {
   let secret = "";
   let composing = false;
-  const sync = () => {
-    const out = maskEdit(secret, String(el.value), el.selectionEnd == null ? String(el.value).length : el.selectionEnd);
-    secret = out.secret;
-    el.value = out.shown;
-    el.setSelectionRange(out.caret, out.caret);
+  let before = null; // the field as it was when a composition started: { value, start, end }
+  const restore = () => {
+    if (!before) return;
+    el.value = before.value;
+    el.setSelectionRange(before.start, before.end);
   };
-  el.addEventListener("compositionstart", () => { composing = true; });
-  el.addEventListener("compositionend", () => { composing = false; sync(); });
-  el.addEventListener("input", (e) => { if (!composing && !(e && e.isComposing)) sync(); });
-  return { get value() { return secret; }, clear() { secret = ""; el.value = ""; }, native: false };
+  el.addEventListener("compositionstart", () => {
+    composing = true;
+    before = { value: String(el.value), start: el.selectionStart, end: el.selectionEnd };
+    onRefuse(NO_COMPOSING);
+    if (typeof el.blur === "function") el.blur(); // ends the composition: no candidate window over a secret
+  });
+  el.addEventListener("compositionend", () => {
+    composing = false;
+    restore(); // whatever the composition committed is dropped
+    before = null;
+  });
+  el.addEventListener("input", (e) => {
+    if (composing || (e && e.isComposing)) return restore();
+    if (!native) {
+      const out = maskEdit(secret, String(el.value), el.selectionEnd == null ? String(el.value).length : el.selectionEnd);
+      secret = out.secret;
+      el.value = out.shown;
+      el.setSelectionRange(out.caret, out.caret);
+    }
+  });
+  return native
+    ? { get value() { return el.value; }, clear() { el.value = ""; }, native: true }
+    : { get value() { return secret; }, clear() { secret = ""; el.value = ""; }, native: false };
 }

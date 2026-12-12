@@ -55,21 +55,33 @@ test("fallback: typing, paste, backspace, delete, replace and cut keep only dots
   assert.equal(el.value, "");
 });
 
-test("fallback: an IME composition is masked once committed, and its candidates never reach the secret", () => {
-  const el = fakeInput();
-  const f = core.maskedField(el, false);
-  el.edit("a");
-  el.fire("compositionstart");
-  el.edit("k", 1, 1, { isComposing: true }); // candidate text: the IME's own, not yet the secret
-  el.edit("か", 1, 2, { isComposing: true });
-  assert.equal(f.value, "a");
-  el.fire("compositionend");
-  assert.equal(f.value, "aか");
-  assert.equal(el.value, M + M);
-  el.edit("b");
-  assert.equal(f.value, "aかb");
-  assert.ok(onlyDots(el.value));
-});
+for (const native of [false, true]) {
+  test(`input-method composition is refused (${native ? "native" : "fallback"}): the field is unchanged and the line is shown`, () => {
+    const el = fakeInput();
+    let blurred = 0;
+    el.blur = () => blurred++;
+    const said = [];
+    const f = core.maskedField(el, native, (t) => said.push(t));
+    if (native) { el.value = "ab"; el.setSelectionRange(2, 2); } else { el.edit("a"); el.edit("b"); }
+    const shownBefore = el.value;
+    el.fire("compositionstart");
+    assert.deepEqual(said, ["Type this with a standard keyboard layout."]);
+    assert.equal(core.NO_COMPOSING, "Type this with a standard keyboard layout.");
+    assert.equal(blurred, 1, "the field is left so the composition ends");
+    el.edit("k", 2, 2, { isComposing: true }); // a candidate the browser put in anyway
+    assert.equal(el.value, shownBefore, "a candidate stayed in the field");
+    el.edit("か", 2, 2, { isComposing: true });
+    assert.equal(el.value, shownBefore);
+    el.edit("か", 2, 2); // the commit (input before compositionend)
+    el.fire("compositionend");
+    assert.equal(el.value, shownBefore, "the committed text stayed");
+    assert.equal(f.value, "ab");
+    assert.ok(el.painted.every((v) => !/[kか]/.test(v)), "a composed character was left in the field");
+    // After the refusal, ordinary typing works again.
+    el.edit("c");
+    assert.equal(f.value, "abc");
+  });
+}
 
 test("fallback: characters outside the BMP (two code units) stay whole", () => {
   const el = fakeInput();
@@ -95,7 +107,7 @@ test("app.js: secrets are read only through maskedField, and never reach an attr
   const html = readFileSync(new URL("../../assets/index.html", import.meta.url), "utf8");
   assert.match(app, /const NATIVE_MASK = Boolean\(window\.CSS && CSS\.supports && CSS\.supports\("-webkit-text-security", "disc"\)\);/);
   for (const id of ["old-code", "connect-secret", "connect-passphrase"]) {
-    assert.ok(app.includes(`core.maskedField($("${id}"), NATIVE_MASK)`), id);
+    assert.ok(app.includes(`core.maskedField($("${id}"), NATIVE_MASK, (t) => say(`), id);
     assert.ok(!new RegExp(`\\$\\("${id}"\\)\\.value`).test(app), id + " read directly");
     // No name: a native form submission can never carry it into a URL.
     assert.match(html, new RegExp(`<input id="${id}" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off">`));
