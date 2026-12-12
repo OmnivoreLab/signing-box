@@ -15,6 +15,8 @@ pass=0; failed=0
 # case <name> <expect: pass|fail> <env assignments or -> <seal [features] body> <boxbin manifest tail> [extra]
 case_() {
   local name="$1" expect="$2" envs="$3" seal_features="$4" boxbin_tail="$5" extra="${6:-}"
+  # extra "args:<words>" runs the guard with those arguments (one explicit release set) instead of none.
+  local gargs=""; case "$extra" in args:*) gargs="${extra#args:}"; extra="" ;; esac
   local d="$WORK/$name"
   mkdir -p "$d/crates/box-attest-seal/src" "$d/crates/boxbin/src"
   printf '[workspace]\nresolver = "2"\nmembers = ["crates/box-attest-seal", "crates/boxbin"]\n' > "$d/Cargo.toml"
@@ -83,7 +85,7 @@ case_() {
   esac
   (cd "$d" && cargo generate-lockfile --offline -q)
   local rc=0
-  (cd "$d" && if [ "$envs" = - ]; then "$GUARD"; else env $envs "$GUARD"; fi) >"$d.log" 2>&1 || rc=$?
+  (cd "$d" && if [ "$envs" = - ]; then "$GUARD" $gargs; else env $envs "$GUARD" $gargs; fi) >"$d.log" 2>&1 || rc=$?
   # A refusal must be the guard's own: exit 1 with a "FAIL:" line (the guard wraps cargo errors/panics).
   local got=pass
   if [ "$rc" != 0 ]; then
@@ -200,6 +202,39 @@ $DEP }
 $BM }
 [dev-dependencies]
 $BM, features = [\"dev-log\"] }" devlog
+# Loop scope (a regression once accepted every test-only feature): the guard visits EVERY feature field. cargo tree
+# lists a crate's features sorted (here with `nitro` from EIF_FEATURES), so a test-only feature is refused FIRST
+# (harness < nitro), in the MIDDLE and LAST of the list, and next to an allowed `dev-log` (ALLOW_DEV_LOG=1 lifts the
+# `dev-log` rule only, never the test-only one). A release set with no feature field at all is refused: nothing checked.
+case_ test-only-first              fail "REQUIRE_EIF=1 EIF_PACKAGE=boxbin" "harness = []
+nitro = []
+zzz-a = []" "[dependencies]
+$DEP, features = [\"harness\", \"zzz-a\"] }"
+case_ test-only-middle             fail "REQUIRE_EIF=1 EIF_PACKAGE=boxbin" "aaa-a = []
+nitro = []
+testing = []
+zzz-a = []" "[dependencies]
+$DEP, features = [\"aaa-a\", \"testing\", \"zzz-a\"] }"
+case_ test-only-last               fail "REQUIRE_EIF=1 EIF_PACKAGE=boxbin" "aaa-a = []
+aaa-b = []
+nitro = []
+test-util = []" "[dependencies]
+$DEP, features = [\"aaa-a\", \"aaa-b\", \"test-util\"] }"
+case_ no-feature-field-at-all      fail - "" "[dependencies]
+$DEP }" "args:-p boxbin"
+# ...and refused for that reason (a refusal for anything else would hide a guard that checks nothing).
+if grep -q "nothing checked" "$WORK/no-feature-field-at-all.log"; then echo "ok   no-feature-field-at-all says: nothing checked"; pass=$((pass + 1))
+else echo "FAIL no-feature-field-at-all: refused, but not as 'nothing checked'"; failed=$((failed + 1)); fi
+case_ one-plain-feature-field-ok   pass - "plain = []" "[dependencies]
+$DEP, features = [\"plain\"] }" "args:-p boxbin"
+case_ test-only-next-to-dev-log    fail "REQUIRE_EIF=1 EIF_PACKAGE=boxbin ALLOW_DEV_LOG=1" "dev-log = []
+nitro = []
+testing = []" "[dependencies]
+$DEP, features = [\"dev-log\", \"testing\"] }"
+case_ dev-log-alone-allowed-ok     pass "REQUIRE_EIF=1 EIF_PACKAGE=boxbin ALLOW_DEV_LOG=1" "dev-log = []
+nitro = []
+zzz-a = []" "[dependencies]
+$DEP, features = [\"dev-log\", \"zzz-a\"] }"
 case_ other-box-main-feature-ok    pass "REQUIRE_EIF=1 EIF_PACKAGE=boxbin" "$SEAL" "[dependencies]
 $DEP }
 $BM, features = [\"nitro\"] }" devlog

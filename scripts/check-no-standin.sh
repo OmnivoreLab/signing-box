@@ -71,11 +71,18 @@ check() {
       if (NF <= pi || $NF ~ /^\(/) next
       n = split($NF, f, ",")
       for (i = 1; i <= n; i++) {
+        seen++
         # `dev-log` (box-main, pb-box-client, any crate): refused unless ALLOW_DEV_LOG=1, listed or not (FORMATS 71.197).
         if (f[i] == "dev-log") { if (devok != "1") print $1 ": " f[i] " (dev builds only, FORMATS 71.197)"; continue }
         if (index(listed, " " $1 ":" f[i] " ") || f[i] ~ /^(harness|testing|test-util|vectors|test-.*)$/) print $1 ": " f[i]
       }
-    }' <<<"$out" | sort -u)"
+    }
+    # Fail closed: a set in which no feature field was visited proves nothing (a parse or loop-scope regression).
+    END { if (seen == 0) print "NOTHING-CHECKED" }' <<<"$out" | sort -u)"
+  if [ "$bad" = NOTHING-CHECKED ]; then
+    echo "FAIL: no feature field of a workspace crate was checked in release feature set [$*]; nothing checked, refusing (fail-closed)" >&2
+    exit 1
+  fi
   if [ -n "$bad" ]; then
     echo "$bad"
     echo "FAIL: test-only or capdev-build-only crate(s) or feature(s) in release feature set [$*] (never in a staging/prod box image)" >&2
