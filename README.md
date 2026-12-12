@@ -89,9 +89,9 @@ Two clean builds of the same commit must give the same PCR0-2. CI checks this on
 
 Apache-2.0. See [LICENSE](LICENSE).
 
-The JetBrains Mono font files in `crates/keys-ui/assets/fonts/` keep their SIL Open Font License 1.1.
-
 Except the Linux kernel patches in `ci/images/nitro-blobs/patches/`: they come from AWS's Nitro Enclaves kernel build, adjusted to apply to Linux 6.6, and keep the kernel's GPL-2.0 licence.
+
+The JetBrains Mono font files in `crates/keys-ui/assets/fonts/` keep their SIL Open Font License 1.1.
 
 ## Security
 
