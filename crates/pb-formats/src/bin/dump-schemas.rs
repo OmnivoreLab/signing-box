@@ -118,6 +118,10 @@ fn main() {
             serde_json::to_value(schema_for!(releaselog::Pcr0AllowList)).unwrap(),
         ),
         (
+            "releaselog.Pcr0AllowListV2",
+            serde_json::to_value(schema_for!(releaselog::Pcr0AllowListV2)).unwrap(),
+        ),
+        (
             "attestation.LoginAuthorityAttestation",
             serde_json::to_value(schema_for!(attestation::LoginAuthorityAttestation)).unwrap(),
         ),

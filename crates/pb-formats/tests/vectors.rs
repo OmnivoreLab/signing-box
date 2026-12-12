@@ -26,6 +26,8 @@ fn vectors_are_stable() {
     check::<releaselog::LogEntry>("releaselog.off_switch.signing_input");
     check::<record::BoxRecord>("record.kms_call.unsigned");
     check::<order::OrderRequest>("order.request");
+    check::<releaselog::Pcr0AllowListV2>("releaselog.pcr0_allow_list_v2.empty");
+    check::<releaselog::Pcr0AllowListV2>("releaselog.pcr0_allow_list_v2.multi");
 }
 
 #[test]

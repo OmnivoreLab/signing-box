@@ -127,6 +127,11 @@ fn rust_reproduces_every_pb_formats_vector() {
         if name.ends_with(".signed") {
             continue; // signed vectors: see signed_box_record_vector_verifies_with_an_independent_ml_dsa
         }
+        if name.starts_with("releaselog.pcr0_allow_list_v2.") {
+            check::<releaselog::Pcr0AllowListV2>(name); // FORMATS §31.5
+            checked += 1;
+            continue;
+        }
         match name.split('.').next().unwrap() {
             "statement" => check::<statement::Statement>(name),
             "rulebook" => check::<rulebook::RuleBook>(name),
@@ -402,6 +407,10 @@ fn json_schemas_match_the_rust_types() {
         (
             "attestation.AttestationResponse",
             serde_json::to_value(schema_for!(attestation::AttestationResponse)).unwrap(),
+        ),
+        (
+            "releaselog.Pcr0AllowListV2",
+            serde_json::to_value(schema_for!(releaselog::Pcr0AllowListV2)).unwrap(),
         ),
     ];
     let mapped: Vec<String> = expected

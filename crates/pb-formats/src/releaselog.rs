@@ -197,6 +197,103 @@ pub struct Pcr0Allowed {
     pub activation_seq: u64,
 }
 
+/// `v` of a [`Pcr0AllowListV2`] (FORMATS §31.5).
+pub const PCR0_ALLOW_LIST_V2: u16 = 2;
+
+/// FORMATS §31.5: the PCR0 allow-list bound to an attestation root. §31.2's fields plus a REQUIRED
+/// `attestation_root_sha256`. `caphub verify release --pcr0-allow-out` writes it; pb-ledger enforces a
+/// list only when `v == 2` and its root equals the ledger's own configured root. v1 ([`Pcr0AllowList`])
+/// keeps its bytes. Parse external bytes with [`parse_pcr0_allow_list_v2`], never with serde alone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pcr0AllowListV2 {
+    /// Always [`PCR0_ALLOW_LIST_V2`].
+    pub v: u16,
+    pub log_id: Hash32,
+    /// Last valid release-log seq this list reflects, and that entry's stored-bytes hash.
+    pub log_seq: u64,
+    pub log_head_hash: Hash32,
+    /// SHA-256 of the DER of the attestation root that the activated release's signed box config pins,
+    /// or of the AWS Nitro root when it pins none. Required: a list without it is refused.
+    pub attestation_root_sha256: Hash32,
+    /// Sorted by pcr0, strictly (no duplicates).
+    pub entries: Vec<Pcr0Allowed>,
+}
+
+/// Why bytes are not a valid [`Pcr0AllowListV2`].
+#[derive(Debug)]
+pub enum Pcr0AllowListError {
+    /// Not JSON, a missing or unknown field, a wrong type, or a §1 number/duplicate-key violation.
+    Parse(crate::canonical::CanonicalError),
+    /// `v` is not 2.
+    Version(u16),
+    /// The named hash is not 64 lowercase hex characters.
+    BadHash(&'static str),
+    /// Entry `i`'s pcr0 is not 96 lowercase hex characters.
+    BadPcr0(usize),
+    /// Entries are not strictly sorted by pcr0 (out of order or duplicated).
+    Unsorted,
+    /// The bytes are not the canonical form of the list they parse to.
+    NotCanonical,
+}
+
+impl std::fmt::Display for Pcr0AllowListError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Parse(e) => write!(f, "pcr0 allow-list v2: {e:?}"),
+            Self::Version(v) => write!(f, "pcr0 allow-list v2: v is {v}, not 2"),
+            Self::BadHash(n) => write!(f, "pcr0 allow-list v2: {n} is not 64 lowercase hex"),
+            Self::BadPcr0(i) => {
+                write!(
+                    f,
+                    "pcr0 allow-list v2: entry {i} pcr0 is not 96 lowercase hex"
+                )
+            }
+            Self::Unsorted => write!(f, "pcr0 allow-list v2: entries not strictly sorted by pcr0"),
+            Self::NotCanonical => write!(f, "pcr0 allow-list v2: bytes are not canonical"),
+        }
+    }
+}
+
+impl std::error::Error for Pcr0AllowListError {}
+
+fn lower_hex(s: &str, len: usize) -> bool {
+    s.len() == len
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// FORMATS §31.5: the one rule set for reading a v2 allow-list (pb-ledger's port mirrors it). Refuses a
+/// missing or unknown field, `v != 2`, a malformed log id / head hash / root, a malformed pcr0, entries
+/// not strictly sorted by pcr0, and bytes that are not the list's canonical form.
+pub fn parse_pcr0_allow_list_v2(bytes: &[u8]) -> Result<Pcr0AllowListV2, Pcr0AllowListError> {
+    let l: Pcr0AllowListV2 =
+        crate::canonical::from_slice_checked(bytes).map_err(Pcr0AllowListError::Parse)?;
+    if l.v != PCR0_ALLOW_LIST_V2 {
+        return Err(Pcr0AllowListError::Version(l.v));
+    }
+    for (name, h) in [
+        ("log_id", &l.log_id),
+        ("log_head_hash", &l.log_head_hash),
+        ("attestation_root_sha256", &l.attestation_root_sha256),
+    ] {
+        if !h.is_valid() {
+            return Err(Pcr0AllowListError::BadHash(name));
+        }
+    }
+    if let Some(i) = l.entries.iter().position(|e| !lower_hex(&e.pcr0, 96)) {
+        return Err(Pcr0AllowListError::BadPcr0(i));
+    }
+    if !l.entries.windows(2).all(|w| w[0].pcr0 < w[1].pcr0) {
+        return Err(Pcr0AllowListError::Unsorted);
+    }
+    match crate::canonical::canonical_bytes(&l) {
+        Ok(c) if c == bytes => Ok(l),
+        Ok(_) => Err(Pcr0AllowListError::NotCanonical),
+        Err(e) => Err(Pcr0AllowListError::Parse(e)),
+    }
+}
+
 /// `build-<log>.json` written by the reproducible build (ci-repro) and read by `caphub verify rebuild` and
 /// the release tooling (contracts-v0.24, FORMATS §46.3).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

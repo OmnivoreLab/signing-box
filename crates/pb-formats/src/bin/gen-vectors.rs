@@ -213,5 +213,22 @@ fn main() {
         reduce_only: false,
     };
     write(&dir, "order.request", &req);
+
+    // FORMATS §31.5: Pcr0AllowList v2 (v1's vectors in crates/pb-releaselog/vectors keep their bytes).
+    let allowed = |pcr0: &str, activation_seq| releaselog::Pcr0Allowed {
+        pcr0: pcr0.repeat(48),
+        activation_seq,
+    };
+    let mut allow_v2 = releaselog::Pcr0AllowListV2 {
+        v: releaselog::PCR0_ALLOW_LIST_V2,
+        log_id: h("log-genesis-random"),
+        log_seq: 12,
+        log_head_hash: h("entry-12"),
+        attestation_root_sha256: h("attestation-root-der"),
+        entries: vec![],
+    };
+    write(&dir, "releaselog.pcr0_allow_list_v2.empty", &allow_v2);
+    allow_v2.entries = vec![allowed("5a", 4), allowed("a1", 7), allowed("c3", 12)];
+    write(&dir, "releaselog.pcr0_allow_list_v2.multi", &allow_v2);
     eprintln!("wrote vectors to {dir}");
 }

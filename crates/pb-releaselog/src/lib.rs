@@ -25,7 +25,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use pb_formats::canonical::{canonical_bytes, from_slice_checked};
 use pb_formats::common::{Hash32, UnixMillis, FORMAT_VERSION};
 use pb_formats::releaselog::{
-    EntryBody, KeySetMember, LogEntry, Pcr0AllowList, Pcr0Allowed, Pcrs, Role, SigAlg, SwitchScope,
+    EntryBody, KeySetMember, LogEntry, Pcr0AllowList, Pcr0AllowListV2, Pcr0Allowed, Pcrs, Role,
+    SigAlg, SwitchScope, PCR0_ALLOW_LIST_V2,
 };
 use serde::Serialize;
 
@@ -393,25 +394,43 @@ impl LogReport {
     /// names it and no unreversed BoxVersion off_switch covers it. Entries sorted by pcr0, each
     /// with its latest activation seq.
     pub fn pcr0_allow_list(&self) -> Pcr0AllowList {
-        let mut latest: BTreeMap<&str, u64> = BTreeMap::new();
-        for a in &self.activations {
-            let s = latest.entry(a.pcr0.as_str()).or_insert(a.seq);
-            *s = (*s).max(a.seq);
-        }
         Pcr0AllowList {
             v: FORMAT_VERSION,
             log_id: self.log_id.clone(),
             log_seq: self.head_seq,
             log_head_hash: self.head_hash.clone(),
-            entries: latest
-                .into_iter()
-                .filter(|(p, _)| !self.box_versions_off.contains_key(*p))
-                .map(|(p, s)| Pcr0Allowed {
-                    pcr0: p.to_string(),
-                    activation_seq: s,
-                })
-                .collect(),
+            entries: self.pcr0_allowed(),
         }
+    }
+
+    /// FORMATS §31.5: the v2 list, the same entries as [`Self::pcr0_allow_list`] bound to an attestation
+    /// root. The caller passes the root (the activated release's signed box config pins it, or the AWS
+    /// Nitro root when it pins none); the log does not carry it.
+    pub fn pcr0_allow_list_v2(&self, attestation_root_sha256: Hash32) -> Pcr0AllowListV2 {
+        Pcr0AllowListV2 {
+            v: PCR0_ALLOW_LIST_V2,
+            log_id: self.log_id.clone(),
+            log_seq: self.head_seq,
+            log_head_hash: self.head_hash.clone(),
+            attestation_root_sha256,
+            entries: self.pcr0_allowed(),
+        }
+    }
+
+    fn pcr0_allowed(&self) -> Vec<Pcr0Allowed> {
+        let mut latest: BTreeMap<&str, u64> = BTreeMap::new();
+        for a in &self.activations {
+            let s = latest.entry(a.pcr0.as_str()).or_insert(a.seq);
+            *s = (*s).max(a.seq);
+        }
+        latest
+            .into_iter()
+            .filter(|(p, _)| !self.box_versions_off.contains_key(*p))
+            .map(|(p, s)| Pcr0Allowed {
+                pcr0: p.to_string(),
+                activation_seq: s,
+            })
+            .collect()
     }
 
     /// FORMATS §69.8 (refines §34.3): a box file signed by box version `pcr0` counts only if its
