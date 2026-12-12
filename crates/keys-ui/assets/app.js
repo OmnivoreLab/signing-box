@@ -77,6 +77,15 @@ function newCode() {
   $("start-again-bar").hidden = true;
 }
 
+// Secret fields are text fields shown as dots, never type=password (no browser offers to save them). Where the browser
+// can't dot a text field (no -webkit-text-security), core.maskedField keeps the secret in memory only.
+const NATIVE_MASK = Boolean(window.CSS && CSS.supports && CSS.supports("-webkit-text-security", "disc"));
+const secrets = {
+  oldCode: core.maskedField($("old-code"), NATIVE_MASK),
+  secret: core.maskedField($("connect-secret"), NATIVE_MASK),
+  passphrase: core.maskedField($("connect-passphrase"), NATIVE_MASK),
+};
+
 const STEPS = ["Save your recovery code", "Create it", "Confirm it once more"];
 /** The registration heading: which of the three steps the person is on (keys-page ruling, exact words). */
 function setStep(n) {
@@ -99,7 +108,7 @@ function register() {
     // 71.52: or PB's recovery challenge, for the identity PB asked to recover.
     recovering = Boolean(link && link.op === "recover");
     ch = link && (link.op === "identity" || recovering) && link.challenge ? { challenge: link.challenge } : null;
-    oldCode = $("old-code").value;
+    oldCode = secrets.oldCode.value;
     if (recovering && !oldCode) throw new Error("enter your current recovery code");
     if (!ch) throw new Error("start from PB: it gives this page the one-time registration challenge");
     options = {
@@ -127,7 +136,7 @@ function register() {
   }
   // Called synchronously in the click: nothing is waited on before it.
   const creating = navigator.credentials.create(options);
-  $("old-code").value = "";
+  secrets.oldCode.clear();
   // Single use: kept in this function only, never again in the tab's storage (a retry starts from PB).
   link.challenge = null;
   sessionStorage.setItem(LINK_STORE, JSON.stringify(link));
@@ -338,8 +347,8 @@ async function sign() {
     if (first) submit.rulebook = genesis.rulebook;
     const out = await post("/v1/statements", submit);
     pending = null;
-    $("connect-secret").value = "";
-    $("connect-passphrase").value = "";
+    secrets.secret.clear();
+    secrets.passphrase.clear();
     if (out.outcome !== "accepted") throw plain(refusalText(out.refusal));
     accepted(statement, out);
   } catch (e) {
@@ -391,8 +400,8 @@ function connect(ev) {
     const body = genesis
       ? core.connectKeyNewTenantBody({ ...fields, rulebookHash: genesis.hash })
       : core.connectKeyBody(fields);
-    const secret = $("connect-secret").value;
-    const passphrase = $("connect-passphrase").value;
+    const secret = secrets.secret.value;
+    const passphrase = secrets.passphrase.value;
     if (intake === "pasted" && !secret) throw new Error("paste the secret the exchange gave you");
     const pasted = intake === "pasted" || passphrase
       ? { secret: intake === "pasted" ? secret : "", passphrase: passphrase || null }

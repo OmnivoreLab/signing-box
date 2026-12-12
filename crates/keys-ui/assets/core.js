@@ -1153,3 +1153,48 @@ export function plainDeviceError(e) {
 
 /** Where an unused passkey is left when the browser can't be told (no Signal API). */
 export const UNUSED_PASSKEY = "Your device may list an unused Caphub keys passkey; you can delete it.";
+
+// ---------------------------------------------------------------- masked secret fields (no type=password)
+
+/** What a masked field shows in place of each character (one per UTF-16 code unit, so positions map 1:1). */
+export const MASK = "•";
+
+/**
+ * One edit of a masked field, from what the browser left in it: `shown` is the field's text after the edit (the old
+ * dots plus whatever was typed, pasted or committed), `caret` the caret after it. The text after the caret is the
+ * unchanged tail; the dots before the first new character are the unchanged head. Returns the new secret and the
+ * dots to show; the secret itself is never shown.
+ */
+export function maskEdit(secret, shown, caret) {
+  const oldLen = secret.length;
+  const end = Math.max(0, Math.min(caret, shown.length));
+  const tail = Math.min(shown.length - end, oldLen);
+  let head = 0;
+  while (head < end && head < oldLen - tail && shown[head] === MASK) head++;
+  const next = secret.slice(0, head) + shown.slice(head, end) + secret.slice(oldLen - tail);
+  return { secret: next, shown: MASK.repeat(next.length), caret: head + (end - head) };
+}
+
+/**
+ * A secret field. Where the browser masks text fields natively (CSS -webkit-text-security), the field holds the
+ * secret as any field does. Elsewhere the secret lives only in this closure: the field's value is dots, rewritten in
+ * the same input event, so the clear text is never painted. While an IME composes, its own candidate shows; the
+ * committed text is masked at compositionend. `el` needs value, selectionEnd, setSelectionRange, addEventListener.
+ */
+export function maskedField(el, native) {
+  if (native) {
+    return { get value() { return el.value; }, clear() { el.value = ""; }, native: true };
+  }
+  let secret = "";
+  let composing = false;
+  const sync = () => {
+    const out = maskEdit(secret, String(el.value), el.selectionEnd == null ? String(el.value).length : el.selectionEnd);
+    secret = out.secret;
+    el.value = out.shown;
+    el.setSelectionRange(out.caret, out.caret);
+  };
+  el.addEventListener("compositionstart", () => { composing = true; });
+  el.addEventListener("compositionend", () => { composing = false; sync(); });
+  el.addEventListener("input", (e) => { if (!composing && !(e && e.isComposing)) sync(); });
+  return { get value() { return secret; }, clear() { secret = ""; el.value = ""; }, native: false };
+}
