@@ -432,7 +432,7 @@ async fn check_door_role(
     )?)
     .map_err(pol("door-trust"))?;
     let want =
-        policy::render(templates::DOOR_ROLE_TRUST, &base_vars(exp)).map_err(pol("door-trust"))?;
+        render_template(templates::DOOR_ROLE_TRUST, &base_vars(exp)).map_err(pol("door-trust"))?;
     let d = compare("door-trust", arn, &trust, &want)?;
     report.items.push(Item {
         kind: KIND_TRUST_POLICY,
@@ -456,7 +456,7 @@ async fn check_door_role(
             .await,
     )?)
     .map_err(pol("door-permissions"))?;
-    let want = policy::render(templates::DOOR_ROLE_PERMISSIONS, &base_vars(exp))
+    let want = render_template(templates::DOOR_ROLE_PERMISSIONS, &base_vars(exp))
         .map_err(pol("door-permissions"))?;
     let d = compare("door-permissions", arn, &perm, &want)?;
     report.items.push(Item {
@@ -467,6 +467,120 @@ async fn check_door_role(
     Ok(())
 }
 
+/// One image template and the variables its placeholders use (FORMATS §43 item 2). The names are
+/// listed here, not read from the template, so a template that loses a placeholder is rendered
+/// with a value nothing uses, which `policy::render` refuses.
+#[derive(Debug)]
+pub struct TemplateVars {
+    /// The file name under `aws-templates/`.
+    pub file: &'static str,
+    pub template: &'static str,
+    pub vars: &'static [&'static str],
+}
+
+impl TemplateVars {
+    /// Exactly this template's variables out of `all` (a name missing from `all` stays missing,
+    /// and rendering refuses it).
+    pub fn select(&self, all: &Vars) -> Vars {
+        Vars(
+            all.0
+                .iter()
+                .filter(|(k, _)| self.vars.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        )
+    }
+}
+
+/// Every template in `aws-templates/` with its variables.
+pub const TEMPLATE_VARS: [TemplateVars; 10] = [
+    TemplateVars {
+        file: "box-role.permissions.json",
+        template: templates::BOX_ROLE_PERMISSIONS,
+        vars: &[
+            "door_vpc_id",
+            "door_vpce_ids",
+            "ops_bucket",
+            "signing_bucket",
+        ],
+    },
+    TemplateVars {
+        file: "box-role.trust.json",
+        template: templates::BOX_ROLE_TRUST,
+        vars: &["anchor_arns"],
+    },
+    TemplateVars {
+        file: "door-role.permissions.json",
+        template: templates::DOOR_ROLE_PERMISSIONS,
+        vars: &[
+            "door_vpc_id",
+            "door_vpce_ids",
+            "ops_bucket",
+            "signing_bucket",
+        ],
+    },
+    TemplateVars {
+        file: "door-role.trust.json",
+        template: templates::DOOR_ROLE_TRUST,
+        vars: &[],
+    },
+    TemplateVars {
+        file: "exchange-key.policy.json",
+        template: templates::EXCHANGE_KEY,
+        vars: &["account", "box_role_arn", "key_admin_role_arn"],
+    },
+    TemplateVars {
+        file: "ops-bucket.policy.json",
+        template: templates::OPS_BUCKET,
+        vars: &["door_role_arn", "ops_bucket", "release_publisher_role_arns"],
+    },
+    TemplateVars {
+        file: "passphrase-key.policy.json",
+        template: templates::PASSPHRASE_KEY,
+        vars: &["account", "box_role_arn", "key_admin_role_arn", "pcr0s"],
+    },
+    TemplateVars {
+        file: "rulebook-key.policy.json",
+        template: templates::RULEBOOK_KEY,
+        vars: &["account", "box_role_arn", "key_admin_role_arn", "pcr0s"],
+    },
+    TemplateVars {
+        file: "sealing-key.policy.json",
+        template: templates::SEALING_KEY,
+        vars: &[
+            "account",
+            "box_role_arn",
+            "door_role_arn",
+            "door_vpc_id",
+            "key_admin_role_arn",
+            "pcr0s",
+        ],
+    },
+    TemplateVars {
+        file: "signing-bucket.policy.json",
+        template: templates::SIGNING_BUCKET,
+        vars: &["box_role_arn", "door_vpce_ids", "signing_bucket"],
+    },
+];
+
+/// The [`TEMPLATE_VARS`] entry of an image template.
+pub fn template_vars(template: &str) -> Result<&'static TemplateVars, policy::PolicyError> {
+    TEMPLATE_VARS
+        .iter()
+        .find(|t| t.template == template)
+        .ok_or_else(|| policy::PolicyError::Template("template has no variable list".into()))
+}
+
+/// Render an image template with exactly its own variables taken from `all`.
+pub fn render_template(
+    template: &str,
+    all: &Vars,
+) -> Result<serde_json::Value, policy::PolicyError> {
+    policy::render(template, &template_vars(template)?.select(all))
+}
+
+/// Every value the box's templates take from the expectations; each template is rendered with
+/// only its own share ([`TEMPLATE_VARS`]).
 fn base_vars(exp: &Expectations) -> Vars {
     Vars::default()
         .one("account", exp.account.clone())
@@ -585,11 +699,16 @@ async fn check_own_key(
         arn: arn.into(),
         reason: e.to_string(),
     })?;
+    let spec = template_vars(template).map_err(|e| Refusal::Policy {
+        kind,
+        arn: arn.into(),
+        reason: e.to_string(),
+    })?;
     let mut vars = base_vars(exp);
     for (k, v) in extra.0 {
         vars.0.insert(k, v);
     }
-    if template.contains("{pcr0s}") {
+    if spec.vars.contains(&"pcr0s") {
         let listed = listed_pcr0s(&deployed);
         // The sealing key is per box version (§26.2, §42.1): exactly this box's PCR0. A second
         // PCR0 there would let that version decrypt this version's sealed keys.
@@ -605,7 +724,7 @@ async fn check_own_key(
         judge_pcr0s(arn, &listed, view, report)?;
         vars = vars.many("pcr0s", listed);
     }
-    let expected = policy::render(template, &vars).map_err(|e| Refusal::Policy {
+    let expected = policy::render(template, &spec.select(&vars)).map_err(|e| Refusal::Policy {
         kind,
         arn: arn.into(),
         reason: e.to_string(),
@@ -640,7 +759,7 @@ async fn check_role(
         arn: exp.box_role_arn.clone(),
         reason: e.to_string(),
     })?;
-    let want = policy::render(templates::BOX_ROLE_TRUST, &vars).map_err(|e| Refusal::Policy {
+    let want = render_template(templates::BOX_ROLE_TRUST, &vars).map_err(|e| Refusal::Policy {
         kind: "role-trust",
         arn: exp.box_role_arn.clone(),
         reason: e.to_string(),
@@ -669,7 +788,7 @@ async fn check_role(
         arn: exp.box_role_arn.clone(),
         reason: e.to_string(),
     })?;
-    let want = policy::render(templates::BOX_ROLE_PERMISSIONS, &base_vars(exp)).map_err(|e| {
+    let want = render_template(templates::BOX_ROLE_PERMISSIONS, &base_vars(exp)).map_err(|e| {
         Refusal::Policy {
             kind: "role-permissions",
             arn: exp.box_role_arn.clone(),
@@ -783,7 +902,13 @@ async fn check_signing_bucket(
     exp: &Expectations,
 ) -> Result<(), Refusal> {
     // The template names the box role and the door endpoints too (redteam M1).
-    let vars = base_vars(exp);
+    let vars = template_vars(templates::SIGNING_BUCKET)
+        .map_err(|e| Refusal::Policy {
+            kind: "signing-bucket",
+            arn: exp.signing_bucket.clone(),
+            reason: e.to_string(),
+        })?
+        .select(&base_vars(exp));
     let rules = crate::bucket::BucketRules {
         template: templates::SIGNING_BUCKET,
         vars: &vars,
@@ -908,7 +1033,7 @@ pub async fn find_sealing_key(
         reason: e.to_string(),
     })?;
     let vars = base_vars(exp).many("pcr0s", vec![own_pcr0.to_string()]);
-    let expected = policy::render(templates::SEALING_KEY, &vars).map_err(|e| Refusal::Policy {
+    let expected = render_template(templates::SEALING_KEY, &vars).map_err(|e| Refusal::Policy {
         kind: KIND,
         arn: arn.clone(),
         reason: e.to_string(),
@@ -1031,7 +1156,7 @@ pub fn check_mode_c_key_arn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::{render, Vars};
+    use crate::policy::Vars;
     use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
     /// RefCell-shaped wrapper that is Sync (the port's futures must be Send).
@@ -1142,7 +1267,7 @@ mod tests {
     }
 
     fn text(t: &str, v: &Vars) -> String {
-        render(t, v).unwrap().to_string()
+        render_template(t, v).unwrap().to_string()
     }
 
     /// (enabled, policy, grant ids, tags) per key.
@@ -2498,5 +2623,123 @@ mod tests {
                 count: 1
             })
         );
+    }
+
+    /// Every value any template takes, as the check passes them.
+    fn all_template_vars() -> Vars {
+        vars()
+            .many("pcr0s", vec![own(), other()])
+            .many("anchor_arns", vec![ANCHOR.into()])
+            .many(
+                "release_publisher_role_arns",
+                vec!["arn:aws:iam::444455556666:role/pb-release-publisher".into()],
+            )
+    }
+
+    /// The `{name}` placeholders in a template's string values.
+    fn placeholders(v: &serde_json::Value, out: &mut BTreeSet<String>) {
+        match v {
+            serde_json::Value::String(s) => {
+                let mut rest = s.as_str();
+                while let Some(open) = rest.find('{') {
+                    let close = rest[open..].find('}').expect("closed placeholder") + open;
+                    out.insert(rest[open + 1..close].to_string());
+                    rest = &rest[close + 1..];
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| placeholders(x, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|x| placeholders(x, out)),
+            _ => {}
+        }
+    }
+
+    // FORMATS §43 item 2: for every template, removing all occurrences of one placeholder makes the
+    // check's render of that template refuse the value nothing uses any more; a template with no
+    // placeholders refuses any value.
+    #[test]
+    fn formats_43_2_every_template_fails_when_it_loses_a_placeholder() {
+        let all = all_template_vars();
+        for t in &TEMPLATE_VARS {
+            render_template(t.template, &all).unwrap_or_else(|e| panic!("{}: {e}", t.file));
+            for name in t.vars {
+                let lost = t.template.replace(&format!("{{{name}}}"), "removed");
+                assert_ne!(lost, t.template, "{}: no {{{name}}}", t.file);
+                assert_eq!(
+                    policy::render(&lost, &t.select(&all)),
+                    Err(policy::PolicyError::Unused(format!(
+                        "no placeholder uses {{{name}}}"
+                    ))),
+                    "{} without {{{name}}}",
+                    t.file
+                );
+            }
+            if t.vars.is_empty() {
+                assert_eq!(
+                    policy::render(t.template, &Vars::default().one("account", ACCT)),
+                    Err(policy::PolicyError::Unused(
+                        "no placeholder uses {account}".into()
+                    )),
+                    "{}",
+                    t.file
+                );
+            }
+        }
+        // The check itself: a sealing key template without its {door_vpc_id} refuses, so the
+        // deployed policy is never compared against a template that rendered quietly.
+        let spec = template_vars(templates::SEALING_KEY).unwrap();
+        let lost = spec
+            .template
+            .replace("{door_vpc_id}", "vpc-0123456789abcdef0");
+        assert!(matches!(
+            policy::render(&lost, &spec.select(&all)),
+            Err(policy::PolicyError::Unused(m)) if m.contains("{door_vpc_id}")
+        ));
+    }
+
+    // FORMATS §43 item 2: the per-template variable lists are exactly the placeholders found in each
+    // file under aws-templates/, and every file there has a list, so the table cannot drift.
+    #[test]
+    fn formats_43_2_template_vars_are_exactly_each_templates_placeholders() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../aws-templates");
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.ends_with(".json"))
+            .collect();
+        files.sort();
+        let listed: Vec<String> = TEMPLATE_VARS.iter().map(|t| t.file.to_string()).collect();
+        assert_eq!(files, listed, "one entry per template file, in file order");
+        for t in &TEMPLATE_VARS {
+            let text = std::fs::read_to_string(format!("{dir}/{}", t.file)).unwrap();
+            assert_eq!(t.template, text, "{}: compiled-in text", t.file);
+            let mut found = BTreeSet::new();
+            placeholders(&serde_json::from_str(&text).unwrap(), &mut found);
+            let table: BTreeSet<String> = t.vars.iter().map(|v| v.to_string()).collect();
+            assert_eq!(table.len(), t.vars.len(), "{}: duplicate name", t.file);
+            assert_eq!(found, table, "{}", t.file);
+        }
+    }
+
+    // FORMATS §43 item 2: each template is rendered with exactly its own variables, never the
+    // whole set.
+    #[test]
+    fn formats_43_2_each_template_renders_with_exactly_its_own_variables() {
+        let all = all_template_vars();
+        for t in &TEMPLATE_VARS {
+            let selected = t.select(&all);
+            let got: Vec<&str> = selected.0.keys().map(String::as_str).collect();
+            let mut want = t.vars.to_vec();
+            want.sort();
+            assert_eq!(got, want, "{}", t.file);
+            assert!(
+                policy::render(t.template, &all).is_err(),
+                "{}: the whole set has values it does not use",
+                t.file
+            );
+        }
+        assert!(matches!(
+            render_template("{}", &all),
+            Err(policy::PolicyError::Template(_))
+        ));
     }
 }

@@ -24,7 +24,8 @@ mod tests {
     //! bad edit here would pass every check test; these pin each rule from FORMATS §26.4, §42.1,
     //! §43, §50–§53 directly.
     use super::*;
-    use crate::policy::{render, Vars};
+    use crate::check::render_template;
+    use crate::policy::Vars;
     use serde_json::{json, Value};
 
     const ALL: [&str; 8] = [
@@ -245,7 +246,7 @@ mod tests {
             }
         }
         let rendered: Value = serde_json::from_str(
-            &render(SEALING_KEY, &vars().many("pcr0s", vec!["0a".repeat(48)]))
+            &render_template(SEALING_KEY, &vars().many("pcr0s", vec!["0a".repeat(48)]))
                 .unwrap()
                 .to_string(),
         )
@@ -352,11 +353,11 @@ mod tests {
         );
     }
 
-    // §43.1: every template renders with the documented placeholders only and has no duplicate keys.
+    // §43.1: every template renders with its own placeholders' values and has no duplicate keys.
     #[test]
     fn templates_render() {
         for t in ALL {
-            render(t, &vars()).unwrap();
+            render_template(t, &vars()).unwrap();
         }
     }
 

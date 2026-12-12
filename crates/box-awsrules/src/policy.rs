@@ -15,7 +15,7 @@
 use pb_formats::canonical::canonical_bytes;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +24,8 @@ pub enum PolicyError {
     Malformed(&'static str),
     /// A template placeholder has no value, or a list value is used inside a longer string.
     Template(String),
+    /// A value no placeholder of the template uses (FORMATS §43 item 2), named.
+    Unused(String),
 }
 
 impl fmt::Display for PolicyError {
@@ -263,10 +265,15 @@ impl Vars {
     }
 }
 
-fn substitute(s: &str, vars: &Vars) -> Result<Value, PolicyError> {
+fn substitute<'t>(
+    s: &'t str,
+    vars: &Vars,
+    used: &mut BTreeSet<&'t str>,
+) -> Result<Value, PolicyError> {
     // Whole-string placeholder: may expand to a list.
     if let Some(name) = s.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
         if !name.contains(['{', '}']) {
+            used.insert(name);
             return match vars.0.get(name) {
                 Some(Var::One(v)) => Ok(Value::String(v.clone())),
                 Some(Var::Many(v)) => {
@@ -286,6 +293,7 @@ fn substitute(s: &str, vars: &Vars) -> Result<Value, PolicyError> {
             .ok_or_else(|| PolicyError::Template(format!("unclosed placeholder in {s:?}")))?
             + open;
         let name = &rest[open + 1..close];
+        used.insert(name);
         match vars.0.get(name) {
             Some(Var::One(v)) => out.push_str(v),
             Some(Var::Many(_)) => {
@@ -301,12 +309,16 @@ fn substitute(s: &str, vars: &Vars) -> Result<Value, PolicyError> {
     Ok(Value::String(out))
 }
 
-fn render_value(v: &Value, vars: &Vars) -> Result<Value, PolicyError> {
+fn render_value<'t>(
+    v: &'t Value,
+    vars: &Vars,
+    used: &mut BTreeSet<&'t str>,
+) -> Result<Value, PolicyError> {
     Ok(match v {
-        Value::String(s) => substitute(s, vars)?,
+        Value::String(s) => substitute(s, vars, used)?,
         Value::Array(a) => Value::Array(
             a.iter()
-                .map(|x| render_value(x, vars))
+                .map(|x| render_value(x, vars, used))
                 .collect::<Result<_, _>>()?,
         ),
         Value::Object(o) => {
@@ -315,7 +327,7 @@ fn render_value(v: &Value, vars: &Vars) -> Result<Value, PolicyError> {
                 if k.contains(['{', '}']) {
                     return Err(PolicyError::Template(format!("placeholder in key {k:?}")));
                 }
-                m.insert(k.clone(), render_value(x, vars)?);
+                m.insert(k.clone(), render_value(x, vars, used)?);
             }
             Value::Object(m)
         }
@@ -325,7 +337,8 @@ fn render_value(v: &Value, vars: &Vars) -> Result<Value, PolicyError> {
 
 /// Render a template (JSON text with `{name}` placeholders in string values) and normalize it.
 /// Values are inserted after parsing, so they can never change the JSON structure. Values must
-/// not contain braces.
+/// not contain braces. Every value must be used by at least one placeholder (FORMATS §43 item 2):
+/// a template that lost a placeholder fails here instead of rendering without it.
 pub fn render(template: &str, vars: &Vars) -> Result<Value, PolicyError> {
     for (k, v) in &vars.0 {
         let bad = match v {
@@ -338,7 +351,12 @@ pub fn render(template: &str, vars: &Vars) -> Result<Value, PolicyError> {
     }
     let t: Value =
         parse_strict(template).map_err(|_| PolicyError::Malformed("template not JSON"))?;
-    normalize(&render_value(&t, vars)?)
+    let mut used = BTreeSet::new();
+    let rendered = render_value(&t, vars, &mut used)?;
+    if let Some(k) = vars.0.keys().find(|k| !used.contains(k.as_str())) {
+        return Err(PolicyError::Unused(format!("no placeholder uses {{{k}}}")));
+    }
+    normalize(&rendered)
 }
 
 #[cfg(test)]
@@ -495,6 +513,48 @@ mod tests {
         );
         assert!(render(r#"{"Statement":[{"Action":"{x"}]}"#, &vars()).is_err());
         assert!(render(r#"{"Statement":[{"{k}":"v"}]}"#, &vars()).is_err());
+    }
+
+    // FORMATS §43 item 2: a single value no placeholder uses is refused, naming it.
+    #[test]
+    fn formats_43_2_render_refuses_an_unused_single_value() {
+        assert_eq!(
+            render(TEMPLATE, &vars().one("region", "eu-central-1")),
+            Err(PolicyError::Unused("no placeholder uses {region}".into()))
+        );
+        // The same template without its only {account} placeholder: {account} is now unused.
+        let lost = TEMPLATE.replace("arn:aws:iam::{account}:root", "arn:aws:iam::111:root");
+        assert_eq!(
+            render(&lost, &vars()),
+            Err(PolicyError::Unused("no placeholder uses {account}".into()))
+        );
+        render(
+            &lost,
+            &Vars::default()
+                .one("box_role_arn", "r")
+                .many("pcr0s", vec!["a".into()]),
+        )
+        .unwrap();
+    }
+
+    // FORMATS §43 item 2: a list value counts as used where its whole-string placeholder appears,
+    // and is refused once no placeholder uses it.
+    #[test]
+    fn formats_43_2_render_refuses_an_unused_list_value() {
+        assert_eq!(
+            render(TEMPLATE, &vars().many("anchor_arns", vec!["a".into()])),
+            Err(PolicyError::Unused(
+                "no placeholder uses {anchor_arns}".into()
+            ))
+        );
+        let lost = TEMPLATE.replace(r#""{pcr0s}""#, r#""aa""#);
+        assert_eq!(
+            render(&lost, &vars()),
+            Err(PolicyError::Unused("no placeholder uses {pcr0s}".into()))
+        );
+        // One remaining occurrence is enough.
+        let one_left = TEMPLATE.replacen(r#""{pcr0s}""#, r#""aa""#, 1);
+        render(&one_left, &vars()).unwrap();
     }
 
     // A value with JSON syntax stays a plain string (substitution happens after parsing).

@@ -3176,7 +3176,7 @@
       "error": "unclosed placeholder"
     },
     {
-      "name": "refuse: unused value (TS only: it is stricter)",
+      "name": "refuse: unused value",
       "template": {
         "Version": "2012-10-17",
         "Id": "plain",
@@ -3191,8 +3191,7 @@
       "vars": {
         "extra": "x"
       },
-      "error": "not used",
-      "ts_only": true
+      "error": "not used"
     },
     {
       "name": "box-role.permissions.json#2",
