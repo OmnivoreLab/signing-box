@@ -22,7 +22,8 @@ nitro = []
 # constant: the box trusts only the compiled Amazon Root CA 1-4 and AWS Nitro root. Not in `default`, not enabled by
 # `nitro`; scripts/check-no-standin.sh refuses it in the release set, ci/images/box-eif/Dockerfile enables it only for
 # LOG=capdev, scripts/check-binary-no-standin.sh refuses its marker in a `prod`/`dev` binary.
-dev-log = []
+# §71.205: the dev-log build also gives pb-releaselog the capdev log (its box-fields ceiling) via the same input.
+dev-log = ["pb-releaselog/dev-log"]
 
 [dependencies]
 pb-formats = { workspace = true }
