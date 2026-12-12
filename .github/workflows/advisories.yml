@@ -12,7 +12,7 @@ permissions:
   contents: read
 concurrency:
   group: advisories
-  cancel-in-progress: true
+  cancel-in-progress: false # a running scan is never cancelled: a cancelled scan would read as a finding
 env:
   CARGO_DENY_VERSION: "0.21.0" # same as ci.yml
 jobs:
@@ -62,9 +62,10 @@ jobs:
           done
           echo "found=$found" >> "$GITHUB_OUTPUT"
   report:
-    # Plain runner (has gh). Runs only when advisories were found; the run itself stays green.
+    # Plain runner (has gh). Runs unless both scans reported found=no: a finding, or a scan that failed before
+    # reporting, opens or comments on the issue. The run itself stays green.
     needs: [check, npm]
-    if: needs.check.outputs.found == 'yes' || needs.npm.outputs.found == 'yes'
+    if: always() && (needs.check.outputs.found != 'no' || needs.npm.outputs.found != 'no')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
