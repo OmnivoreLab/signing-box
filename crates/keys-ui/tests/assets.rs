@@ -498,3 +498,125 @@ fn the_recovery_sentence_sits_above_create_passkey() {
     assert!(at < create);
     assert!(!index[at..create].contains("<section"));
 }
+
+/// style.css without its comments.
+fn style_rules() -> String {
+    let mut s = text("/style.css").to_owned();
+    while let Some(a) = s.find("/*") {
+        let b = s[a..].find("*/").expect("closed comment") + a + 2;
+        s.replace_range(a..b, "");
+    }
+    s
+}
+
+/// WCAG 2 relative luminance of `#rrggbb`.
+fn luminance(hex: &str) -> f64 {
+    let c = |i: usize| {
+        let v = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0;
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * c(1) + 0.7152 * c(3) + 0.0722 * c(5)
+}
+
+fn brand_token(name: &str) -> &'static str {
+    let b = text("/brand.css");
+    let at = b
+        .find(&format!("--{name}: "))
+        .unwrap_or_else(|| panic!("{name}"));
+    let v = &b[at + name.len() + 4..];
+    &v[..v.find(';').unwrap()]
+}
+
+/// Brand: every font is the brand font, every colour a brand token (the one exception: --bad, the
+/// page's own error red), links in the light accent, readable on the background (WCAG AA 4.5:1).
+#[test]
+fn style_uses_only_brand_fonts_and_colours() {
+    let css = style_rules();
+    // Every font family: `font-family: var(--brand-font)`, or a `font:` shorthand ending in it or `inherit`.
+    for (at, _) in css.match_indices("font") {
+        let rest = &css[at..];
+        let decl = &rest[..rest.find([';', '}']).unwrap()];
+        if decl.starts_with("font-family:") {
+            assert_eq!(decl, "font-family: var(--brand-font)");
+        } else if decl.starts_with("font:") {
+            assert!(
+                decl.ends_with("var(--brand-font)") || decl == "font: inherit",
+                "{decl}"
+            );
+        }
+    }
+    for gone in ["ui-monospace", "monospace", "sans-serif", "serif"] {
+        assert!(!css.contains(gone), "{gone}");
+    }
+    // The UA gives code and pre a monospace face of its own: overridden.
+    assert!(css.contains("pre, code { font-family: var(--brand-font); }"));
+    // Colours: no literal except the documented error red.
+    let literal = css.replace("--bad: #f0806e;", "");
+    assert!(!literal.contains('#'), "a colour literal outside brand.css");
+    for f in ["rgb(", "rgba(", "hsl(", "hsla(", "color("] {
+        assert!(!literal.contains(f), "{f}");
+    }
+    // Links: the light accent, visited too.
+    assert!(css.contains("a, a:visited { color: var(--accent-light); }"));
+    assert!(css.contains("--accent-light: var(--brand-accent-light);"));
+    let bg = luminance(brand_token("brand-bg"));
+    for fg in [brand_token("brand-accent-light"), "#f0806e"] {
+        let ratio = (luminance(fg) + 0.05) / (bg + 0.05);
+        assert!(ratio >= 4.5, "{fg} on the background: {ratio:.2}");
+    }
+}
+
+/// The secret inputs keep exactly their font and colour (the masking proof stays valid): they
+/// inherit the body's brand font and text colour (font: inherit; color: inherit).
+#[test]
+fn inputs_keep_their_font_and_colour() {
+    let css = style_rules();
+    assert!(css.contains("body { margin: 0 auto; max-width: 44rem; padding: 1.5rem 1rem 3rem; font: 15px/1.55 var(--brand-font); color: var(--fg); background: var(--bg); }"));
+    assert!(css.contains("input:not([type=checkbox]), select { display: block; width: 100%; margin-top: .25rem; padding: .5rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 0; }"));
+    // No other rule names an input.
+    assert_eq!(
+        css.matches("input").count(),
+        2,
+        "input:not(…) and input.masked only"
+    );
+}
+
+/// Librarian ruling: every text field (inputs and selects) has square corners, so the field is
+/// rasterised identically before and after the first keystroke (no anti-aliased arc); buttons keep
+/// 6px. Only one rule styles fields, and nothing else rounds them.
+#[test]
+fn fields_have_square_corners_and_buttons_round_ones() {
+    let css = style_rules();
+    let rules: Vec<&str> = css
+        .split('}')
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .collect();
+    let fields: Vec<&&str> = rules
+        .iter()
+        .filter(|r| {
+            let sel = &r[..r.find('{').unwrap()];
+            sel.contains("input") || sel.contains("select") || sel.contains("textarea")
+        })
+        .collect();
+    assert_eq!(fields.len(), 2, "{fields:?}");
+    for r in &fields {
+        let radius = r.matches("border-radius").count();
+        if r.starts_with("input:not([type=checkbox]), select {") {
+            assert_eq!(radius, 1);
+            assert!(r.contains("border-radius: 0;"), "{r}");
+        } else {
+            assert_eq!(radius, 0, "{r}");
+        }
+    }
+    let button = rules.iter().find(|r| r.starts_with("button {")).unwrap();
+    assert!(button.contains("border-radius: 6px;"));
+    // No rule for every element (`*`) rounds anything.
+    for r in rules.iter().filter(|r| r.starts_with('*')) {
+        assert!(!r.contains("border-radius"), "{r}");
+    }
+}

@@ -1,23 +1,26 @@
 /* Colours come from brand.css (loaded first); --bad is the page's own error red, readable on the brand background. */
-:root { color-scheme: dark; --fg: var(--brand-text); --bg: var(--brand-bg); --surface: var(--brand-surface); --muted: var(--brand-muted); --line: var(--brand-border); --accent: var(--brand-accent); --ink: var(--brand-ink); --bad: #f0806e; }
+:root { color-scheme: dark; --fg: var(--brand-text); --bg: var(--brand-bg); --surface: var(--brand-surface); --muted: var(--brand-muted); --line: var(--brand-border); --accent: var(--brand-accent); --accent-light: var(--brand-accent-light); --ink: var(--brand-ink); --bad: #f0806e; }
 * { box-sizing: border-box; }
 body { margin: 0 auto; max-width: 44rem; padding: 1.5rem 1rem 3rem; font: 15px/1.55 var(--brand-font); color: var(--fg); background: var(--bg); }
 h1 { font-size: 1.4rem; margin: 0 0 .25rem; color: var(--ink); display: flex; align-items: center; gap: .5rem; }
+a, a:visited { color: var(--accent-light); }
 h2 { font-size: 1.15rem; margin: 1.5rem 0 .5rem; }
 .note { color: var(--muted); font-size: .92rem; }
 label { display: block; margin: .75rem 0; }
 label.check { display: flex; gap: .5rem; align-items: center; }
-input:not([type=checkbox]), select { display: block; width: 100%; margin-top: .25rem; padding: .5rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+/* Fields have square corners: a 1px border on whole pixels has no anti-aliased arc, so a field is drawn the same whatever was typed into it. */
+input:not([type=checkbox]), select { display: block; width: 100%; margin-top: .25rem; padding: .5rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 0; }
 button { font: inherit; padding: .55rem 1rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
 button.quiet { background: transparent; color: var(--accent); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 /* Secrets are typed into text fields shown as dots: no password field, so no browser offers to save them. */
 input.masked { -webkit-text-security: disc; text-security: disc; }
-.code { font: 1.3rem/1.4 ui-monospace, monospace; letter-spacing: .05em; padding: .75rem; border: 1px dashed var(--line); border-radius: 6px; word-break: break-all; }
+.code { font: 1.3rem/1.4 var(--brand-font); letter-spacing: .05em; padding: .75rem; border: 1px dashed var(--line); border-radius: 6px; word-break: break-all; }
 .fields { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .fields td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 .fields td:first-child { color: var(--muted); white-space: nowrap; }
-.fields td:last-child { font-family: ui-monospace, monospace; word-break: break-all; white-space: pre-wrap; }
+.fields td:last-child { font-family: var(--brand-font); word-break: break-all; white-space: pre-wrap; }
+pre, code { font-family: var(--brand-font); }
 pre { white-space: pre-wrap; word-break: break-all; font-size: .85rem; }
 .msg { min-height: 1.5em; }
 .msg.bad { color: var(--bad); }
