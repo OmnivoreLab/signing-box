@@ -276,10 +276,9 @@ test("formats_71_44_a_new_person_gets_no_link_challenge_and_only_creates", () =>
     () => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, link_challenge: LC }), DEV),
     /never carries a link challenge/,
   );
-  assert.throws(
-    () => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB }), DEV),
-    /needs its registration challenge/,
-  );
+  // PB's first hop (FORMATS 71.43): no challenge yet; still a new person.
+  const first = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB }), DEV);
+  assert.deepEqual([first.newUser, first.challenge, first.linkChallenge], [true, null, null]);
 });
 
 test("app.js: a new person goes straight to creating; the passkey picker is only behind \"Use a passkey I already have\"", () => {
