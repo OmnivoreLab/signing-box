@@ -1,6 +1,6 @@
 //! `caphub-box`: start order (SPEC "Checks the box runs"). Read the config baked into the image; bring up both
 //! listeners (TLS handshakes fail closed until the boot installs the box's keys); run the boot (`boot::boot`: heartbeat,
-//! door session, sealing key, sealed keys, install, retention, release log, AWS settings, recorder start); then serve.
+//! door session, own activation (§71.207), sealing key, sealed keys, install, retention, release log, AWS settings, recorder start); then serve.
 //! Any boot stop exits non-zero, so the door restarts the box and a later boot retries. Order routes stay NotWired
 //! until the order ports are wired.
 

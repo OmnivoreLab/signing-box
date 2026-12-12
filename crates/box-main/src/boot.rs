@@ -3,6 +3,9 @@
 //!
 //! 1. Heartbeat: trusted time starts moving with the first AWS reply and keeps moving.
 //! 2. The door's bootstrap session from IMDS (§63). IMDS never feeds trusted time (§67.5).
+//!    Then (FORMATS §71.207) the release log, read anonymously and verified against the trust root, must activate
+//!    this box's own PCR0. Otherwise, and when the log can't be read or verified, the boot stops here: nothing is
+//!    generated, sealed, unsealed or emitted for an unactivated PCR0 (no KMS call, no S3 PUT, no Roles Anywhere).
 //! 3. The sealing key's ARN from `find_sealing_key` (§71.32), checked through the door's reads. That ARN, never the
 //!    alias, is used from here on.
 //! 4. The sealed-keys step (`sealed::obtain_box_keys`), driven to completion. The door session is finished afterwards
@@ -10,7 +13,7 @@
 //! 5. Install the box's keys: TLS certificates and the box's own AWS session (Roles Anywhere, §37).
 //! 6. §71.27 F2: the retention of the sealed version opened or written must be COMPLIANCE ≥ write + 10 years. If it
 //!    isn't, or can't be read, an alarm is raised; the step itself already passed, so it never stops the boot.
-//! 7. The release log is fresh (box-freshness).
+//! 7. The release log is fresh (box-freshness): a re-check of step 2's read.
 //! 8. The box's AWS settings pass box-awsrules' check (§53), with the sealing key from step 3.
 //! 9. The recorder starts: box-attest (§64.11), box-boots/latest (§64.3), then the Startup record with the unseal's
 //!    KMS calls (§61 rule 13).
@@ -35,6 +38,9 @@ pub trait BootPorts: Send + Sync {
     fn start_heartbeat(&self);
     /// Step 2.
     fn door(&self) -> impl Future<Output = Result<Self::Door, String>> + Send;
+    /// Step 2, second half (FORMATS §71.207): refresh the release log (anonymous read, verified against the trust
+    /// root) and require an activation of this box's own PCR0. Called before anything is sealed or unsealed.
+    fn own_activation(&self) -> impl Future<Output = Result<(), String>> + Send;
     /// Step 3: the sealing key's ARN for this box's PCR0.
     fn sealing_key(&self, door: &Self::Door)
         -> impl Future<Output = Result<String, String>> + Send;
@@ -85,6 +91,8 @@ pub enum BootAlarm {
 #[derive(Debug)]
 pub enum BootStop {
     Door(String),
+    /// §71.207: the release log does not activate this box's PCR0, or could not be read or verified.
+    NotActivated(String),
     SealingKey(String),
     /// The sealed-keys step stopped. Its KMS calls are kept for the operators: no recorder exists to record them.
     Sealed {
@@ -101,6 +109,10 @@ pub enum BootStop {
 pub async fn boot<P: BootPorts>(ports: &P) -> Result<StartDecision, BootStop> {
     ports.start_heartbeat();
     let door = ports.door().await.map_err(BootStop::Door)?;
+    if let Err(e) = ports.own_activation().await {
+        ports.finish_door(door);
+        return Err(BootStop::NotActivated(e));
+    }
     let sealing_key_arn = match ports.sealing_key(&door).await {
         Ok(arn) => arn,
         Err(e) => {
@@ -171,6 +183,8 @@ mod tests {
         calls: Mutex<Vec<String>>,
         alarms: Mutex<Vec<BootAlarm>>,
         door_fails: bool,
+        not_activated: bool,
+        log_unreadable: bool,
         key_fails: bool,
         unseal_stops: bool,
         retention: Option<Result<bool, String>>,
@@ -205,6 +219,16 @@ mod tests {
                 Err("IMDS refused".into())
             } else {
                 Ok("door")
+            }
+        }
+        async fn own_activation(&self) -> Result<(), String> {
+            self.log("activation");
+            if self.log_unreadable {
+                Err("release log paused: entry 1 is not the trust root".into())
+            } else if self.not_activated {
+                Err("this box version is not activated in the release log".into())
+            } else {
+                Ok(())
             }
         }
         async fn sealing_key(&self, door: &&'static str) -> Result<String, String> {
@@ -280,9 +304,10 @@ mod tests {
         }
     }
 
-    const ALL: [&str; 10] = [
+    const ALL: [&str; 11] = [
         "heartbeat",
         "door",
+        "activation",
         "sealing_key",
         "unseal",
         "finish_door",
@@ -306,6 +331,27 @@ mod tests {
         );
     }
 
+    // FORMATS §71.207 permanent negative: an unactivated PCR0 (even with a KMS policy that wrongly allows it) or a
+    // release log that can't be read or verified stops the boot right after the door: no sealing-key lookup, no
+    // unseal (no GenerateDataKey/Decrypt, no sealed PUT), no install (no login-CA line, no Roles Anywhere), no start.
+    // Anchor: boots_in_order (activated → the full chain to Serve).
+    #[tokio::test]
+    async fn an_unactivated_pcr0_stops_before_anything_is_sealed() {
+        for (not_activated, log_unreadable) in [(true, false), (false, true), (true, true)] {
+            let f = Fake {
+                not_activated,
+                log_unreadable,
+                ..Fake::default()
+            };
+            assert!(matches!(boot(&f).await, Err(BootStop::NotActivated(_))));
+            assert_eq!(
+                f.calls(),
+                ["heartbeat", "door", "activation", "finish_door"]
+            );
+            assert!(f.alarms.lock().unwrap().is_empty());
+        }
+    }
+
     // §63 + §71.32: the door session is finished on every path once it exists, including a failed sealing-key
     // lookup and a stopped sealed step; no later step runs after a stop.
     #[tokio::test]
@@ -324,7 +370,13 @@ mod tests {
         assert!(matches!(boot(&f).await, Err(BootStop::SealingKey(_))));
         assert_eq!(
             f.calls(),
-            ["heartbeat", "door", "sealing_key", "finish_door"]
+            [
+                "heartbeat",
+                "door",
+                "activation",
+                "sealing_key",
+                "finish_door"
+            ]
         );
 
         let f = Fake {
@@ -332,7 +384,7 @@ mod tests {
             ..Fake::default()
         };
         assert!(matches!(boot(&f).await, Err(BootStop::Sealed { .. })));
-        assert_eq!(f.calls(), ALL[..5]);
+        assert_eq!(f.calls(), ALL[..6]);
         assert_eq!(
             f.alarms.lock().unwrap().len(),
             1,
@@ -377,7 +429,7 @@ mod tests {
             ..Fake::default()
         };
         assert!(matches!(boot(&f).await, Err(BootStop::Settings(_))));
-        assert_eq!(f.calls(), ALL[..9]);
+        assert_eq!(f.calls(), ALL[..10]);
 
         let f = Fake {
             never_serve: true,

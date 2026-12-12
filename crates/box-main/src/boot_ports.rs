@@ -427,6 +427,15 @@ impl BootPorts for RealBoot {
         Ok(r.mode == "COMPLIANCE" && r.retain_until_ms >= written_ms.saturating_add(TEN_YEARS_MS))
     }
 
+    async fn own_activation(&self) -> Result<(), String> {
+        // FORMATS §71.207: the same anonymous, trust-root-verified read as step 7, before anything is sealed.
+        self.release_log_fresh().await?;
+        match self.release_log.activation_of(&self.pcr0) {
+            Some(_) => Ok(()),
+            None => Err("this box version is not activated in the release log".into()),
+        }
+    }
+
     async fn release_log_fresh(&self) -> Result<(), String> {
         let b = self.cfg.aws.release_log_bucket();
         let store = crate::release_store::ReleaseLogStore {
