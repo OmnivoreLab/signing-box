@@ -1259,11 +1259,19 @@ fn spec_recovery_written_to_s3_with_ledger_down_kills_the_old_code() {
     let head = &chain.last().unwrap().record;
     assert_eq!(head.recovery_code_hash, recovery_code_hash("new-code"));
     assert_ne!(head.recovery_code_hash, recovery_code_hash("CODE-1"));
-    // (a) The OLD code is refused against the new head, ledger still down and after it is back.
+    // (a) The OLD code is refused against the new head, ledger still down and after it is back, and refused as a
+    // wrong code (the same refusal as a code that never existed), not merely as a write that collided.
     for ledger_down in [true, false] {
         w.ledger.refuse_heads.store(ledger_down, Ordering::SeqCst);
-        let again = recovery("CODE-1", &passkey(10), head, "another-code");
-        assert!(append(&w, &again).is_err(), "old code accepted (ledger down: {ledger_down})");
+        let wrong = append(&w, &recovery("never-a-code", &passkey(12), head, "x-code")).unwrap_err();
+        let old = append(&w, &recovery("CODE-1", &passkey(10), head, "another-code"));
+        let old = old.expect_err("old code accepted");
+        assert_eq!(
+            std::mem::discriminant(&old),
+            std::mem::discriminant(&wrong),
+            "old code (ledger down: {ledger_down}) refused as {old:?}, not as a wrong code ({wrong:?})"
+        );
+        assert!(!matches!(old, RuleBookError::VersionTaken { .. } | RuleBookError::RecordExists(_)), "{old:?}");
     }
     // The head record was backfilled once the ledger was back (§21.3), and the new code still works.
     assert!(w.ledger.bodies().iter().any(|b| matches!(b, RecordBody::StatementAccepted { head: Some(h), .. } if h.chain == "identity" && h.seq == 2)));
