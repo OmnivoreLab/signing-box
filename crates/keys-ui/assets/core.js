@@ -1061,3 +1061,95 @@ export function eventLinks(item, bases) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------- plain words for every refusal and box error
+
+/** The box's registration challenge ran out (FORMATS 71.43: single use, 5 minutes): start again from PB. */
+export const TOOK_TOO_LONG = "This took too long. Start again: nothing was registered.";
+
+const REFUSAL_TEXT = {
+  unknown_identity: "This governance key isn't registered with Caphub.",
+  unknown_credential: "This passkey isn't registered with Caphub.",
+  keys_host_mismatch: "Your device answered for another site. Nothing was changed.",
+  bad_client_data: "Your device's answer couldn't be read. Nothing was changed.",
+  challenge_mismatch: "This doesn't match what Caphub started. Start again: nothing was changed.",
+  challenge_expired: TOOK_TOO_LONG,
+  origin_mismatch: "Your device answered for another site. Nothing was changed.",
+  rp_id_mismatch: "Your device answered for another site. Nothing was changed.",
+  user_not_present_or_verified: "Your device didn't confirm it was you. Try again and approve on your device.",
+  unsupported_algorithm: "This passkey type isn't supported here.",
+  bad_signature: "The passkey's signature didn't check out. Nothing was changed.",
+  statement_expired: "This took too long. Review it again, then sign.",
+  nonce_reused: "This was already submitted once. Nothing more was changed.",
+  not_allowed_for_identity: "Your governance key isn't allowed to do this.",
+  registration_exists: "This governance key is already registered.",
+  bad_recovery_code: "That recovery code isn't right. Check it and try again.",
+  rule_book_version_mismatch: "Your rule book changed in the meantime. Go back to PB and start again.",
+  rule_book_prev_hash_mismatch: "Your rule book changed in the meantime. Go back to PB and start again.",
+  rule_book_tenant_mismatch: "This rule book belongs to another fund.",
+  approval_threshold_not_met: "This rule book needs more approvals than yours.",
+  approver_not_authorized: "Your governance key can't approve this rule book.",
+  key_check_failed: "The exchange key didn't pass the box's checks.",
+  exchange_rejected: "The exchange refused this key.",
+  tenant_stopped: "This fund is stopped. Contact Caphub.",
+  chain_stopped: "This governance key is stopped. Contact Caphub.",
+  key_pending: "Another exchange key is still waiting for its check.",
+  key_not_awaiting_id: "This exchange key isn't waiting for an id.",
+  malformed: "The box couldn't read this request. Nothing was changed.",
+  internal: "The box had a problem. Nothing was changed: try again later.",
+};
+
+const API_ERROR_TEXT = {
+  malformed: "The box couldn't read this request. Nothing was changed.",
+  unsupported_version: "This page is out of date. Reload it and try again.",
+  starting: "The box is starting. Try again in a minute.",
+  s3_unavailable: "The box can't reach its storage right now. Try again later.",
+  ledger_unavailable: "The box can't reach the ledger right now. Try again later.",
+  kms_unavailable: "The box can't reach its key service right now. Try again later.",
+  not_found: "The box doesn't know this. Go back to PB and start again.",
+  outcome_unknown: "The box couldn't confirm the outcome. Try the same request again.",
+  request_id_conflict: "This request was already used for something else. Nothing was done.",
+  exchange_unavailable: "The exchange can't be reached right now. Try again later.",
+  recovery_in_flight: "A recovery is already in progress for this governance key.",
+  registration_in_flight: "Another registration is already in progress. Finish it, or start again from PB.",
+  busy: "The box is busy. Try again in a moment.",
+};
+
+/** A refusal ({ reason, detail?, code? }) in plain words; never the raw reason or code. */
+export function plainRefusal(refusal) {
+  const r = refusal && typeof refusal.reason === "string" ? refusal.reason : null;
+  const d = r === "key_check_failed" && refusal.detail ? sentence(refusal.detail) : "";
+  if (d) return REFUSAL_TEXT.key_check_failed + " " + d;
+  return (r && Object.hasOwn(REFUSAL_TEXT, r) && REFUSAL_TEXT[r]) || "The box refused this. Nothing was changed.";
+}
+
+/** A non-200 box answer ({ code, detail }) in plain words; never the raw code. */
+export function plainApiError(body, status) {
+  const c = body && typeof body.code === "string" ? body.code : null;
+  if (c && Object.hasOwn(API_ERROR_TEXT, c)) return API_ERROR_TEXT[c];
+  return status >= 500 ? "The box had a problem. Try again later." : "The box couldn't do this. Nothing was changed.";
+}
+
+// The box's key-check detail is written for people ("withdrawals are enabled"); shown only as a whole sentence.
+const sentence = (s) => {
+  const t = String(s).trim().slice(0, 200);
+  return /^[\x20-\x7e]+$/.test(t) && !/^[a-z0-9_]+$/.test(t) ? t.charAt(0).toUpperCase() + t.slice(1).replace(/[.]?$/, ".") : "";
+};
+
+const DEVICE_ERROR_TEXT = {
+  NotAllowedError: "Your device didn't approve: it was cancelled or timed out. Nothing was changed.",
+  AbortError: "Your device's prompt was closed. Nothing was changed.",
+  SecurityError: "Your device refused this site for passkeys. Nothing was changed.",
+  NotSupportedError: "Your device can't make this kind of passkey.",
+  ConstraintError: "Your device can't verify you (no screen lock, PIN or biometrics set up).",
+  NetworkError: "The box couldn't be reached. Check your connection and try again.",
+};
+
+/** A passkey (WebAuthn) or network error in plain words, by its name; null for this page's own errors. */
+export function plainDeviceError(e) {
+  if (e && e.name === "TypeError" && /fetch/i.test(String(e.message))) return DEVICE_ERROR_TEXT.NetworkError;
+  return e && Object.hasOwn(DEVICE_ERROR_TEXT, e.name) ? DEVICE_ERROR_TEXT[e.name] : null;
+}
+
+/** Where an unused passkey is left when the browser can't be told (no Signal API). */
+export const UNUSED_PASSKEY = "Your device may list an unused Caphub keys passkey; you can delete it.";

@@ -47,12 +47,20 @@ async function post(path, body) {
     cache: "no-store",
   });
   const json = await r.json().catch(() => null);
-  if (!r.ok) throw new Error((json && (json.detail || json.code)) || "the box answered " + r.status);
+  if (!r.ok) throw plain(core.plainApiError(json, r.status));
   return json;
 }
 
-const refusalText = (refusal) =>
-  refusal.reason + (refusal.detail ? ": " + refusal.detail : refusal.code ? ": " + refusal.code : "");
+// Every message the user sees is in plain words: refusals and box errors through core's tables, never a raw code.
+// Errors already written as a whole sentence for the user are marked plain and shown as they are.
+function plain(text) {
+  const e = new Error(text);
+  e.plain = true;
+  return e;
+}
+const refusalText = (refusal) => core.plainRefusal(refusal);
+/** What to show for an error: a plain sentence as it is, else this page's own short reason after `prefix`. */
+const why = (prefix, e) => core.plainDeviceError(e) || (e.plain ? e.message : prefix + e.message);
 
 // ---------------------------------------------------------------- registration (4, 13.3, 20.1)
 
@@ -66,6 +74,7 @@ function newCode() {
   pendingReg = null;
   $("register").hidden = false;
   $("register-confirm").hidden = true;
+  $("start-again-bar").hidden = true;
 }
 
 // Firefox (and others) only open a passkey prompt from a user gesture: each ceremony is started synchronously in its
@@ -155,7 +164,7 @@ function register() {
       "register-msg",
       e.name === "InvalidStateError"
         ? "Not registered: this device already has a passkey for this identity. Use it instead (Back to PB, then \"Use a passkey I already have\")."
-        : "Not registered: " + e.message,
+        : why("Not registered: ", e),
       true,
     ));
 }
@@ -178,7 +187,12 @@ function confirmRegistration() {
           new_registration: reg,
         })
       : await post("/v1/registration", reg);
-    if (out.outcome !== "accepted") throw new Error(refusalText(out.refusal));
+    if (out.outcome !== "accepted") {
+      // Refused: the box registered nothing, so the passkey the device just made is unused.
+      const e = plain(refusalText(out.refusal));
+      e.refused = { reason: out.refusal.reason, credential: reg.credential_id };
+      throw e;
+    }
     // 71.52: a recovery stores only the identity PB named.
     if (recovering && out.identity !== link.identity) throw new Error("the box recovered another identity");
     // The box accepted: from here on never "Not registered". A hint this browser can't keep (storage blocked or
@@ -207,7 +221,39 @@ function confirmRegistration() {
       }
     }
     start();
-  })().catch((e) => say("register-msg", "Not registered: " + e.message, true));
+  })().catch((e) => {
+    say("register-msg", why("Not registered: ", e) + (e.refused ? forgetUnused(e.refused.credential) : ""), true);
+    // FORMATS 71.43: the challenge is single use and expires after 5 minutes; only PB issues a new one.
+    if (e.refused && e.refused.reason === "challenge_expired") offerStartAgain();
+  });
+}
+
+/**
+ * A passkey the device made but the box refused: tell the device it is unknown (Signal API, where the browser has
+ * it), else say where it is left. Only after a definite refusal, never when the box's answer is unknown.
+ */
+function forgetUnused(credentialId) {
+  const PKC = window.PublicKeyCredential;
+  if (PKC && typeof PKC.signalUnknownCredential === "function") {
+    PKC.signalUnknownCredential({ rpId: KEYS_HOST, credentialId }).catch(() => {});
+    return "";
+  }
+  return " " + core.UNUSED_PASSKEY;
+}
+
+/** "Start again": back to PB, which starts a fresh link (a new challenge, and here a new recovery code). */
+function offerStartAgain() {
+  pendingReg = null;
+  pendingCode = null;
+  $("register").hidden = true;
+  $("register-confirm").hidden = true;
+  $("start-again-bar").hidden = false;
+  $("start-again").focus();
+}
+
+function startAgain() {
+  if (link) return leave(core.linkReturn(link, { error: "failed" }));
+  location.reload();
 }
 
 // The recovery code, copied or saved as a file (it is shown once).
@@ -285,12 +331,12 @@ async function sign() {
     pending = null;
     $("connect-secret").value = "";
     $("connect-passphrase").value = "";
-    if (out.outcome !== "accepted") throw new Error(refusalText(out.refusal));
+    if (out.outcome !== "accepted") throw plain(refusalText(out.refusal));
     accepted(statement, out);
   } catch (e) {
     // Dismissing the passkey prompt is a cancel, not a failure.
     if (e.name !== "NotAllowedError") linkFailed = linkFailed || Boolean(link);
-    say("review-msg", "Not accepted: " + e.message, true);
+    say("review-msg", why("Not accepted: ", e), true);
   }
 }
 
@@ -455,12 +501,12 @@ async function approveRuleBook() {
       approvals: [{ statement, assertion: core.assertionOf(cred) }],
       box_signature: null,
     });
-    if (out.outcome !== "accepted") throw new Error(refusalText(out.refusal));
+    if (out.outcome !== "accepted") throw plain(refusalText(out.refusal));
     pendingRuleBook = null;
     say("done-msg", "Rule book version " + parsed.rulebook.version + " is in force. You can go back to PB.");
     show("done");
   } catch (e) {
-    say("rulebook-msg", "Not approved: " + e.message, true);
+    say("rulebook-msg", why("Not approved: ", e), true);
   }
 }
 
@@ -769,7 +815,7 @@ function continueAs(handedRb, handedSt, handedErr, toEvents) {
     if (handedErr) throw handedErr;
     if (handedSt) return review(core.checkHandedStatement(handedSt, KEYS_HOST, me.identity), null, true);
   } catch (e) {
-    say("connect-msg", "Not signed: " + e.message, true);
+    say("connect-msg", why("Not signed: ", e), true);
   }
   show("connect");
 }
@@ -827,7 +873,7 @@ function usePasskey() {
     // Not a failure: the user can still create a passkey here (exactly these words).
     if (e.message === core.NOT_MADE_HERE) return say("choose-msg", core.NOT_MADE_HERE, true);
     if (identityLink && e.name !== "NotAllowedError") linkFailed = true;
-    say("choose-msg", (identityLink ? "Not linked: " : "Not signed in: ") + e.message, true);
+    say("choose-msg", why(identityLink ? "Not linked: " : "Not signed in: ", e), true);
   });
 }
 
@@ -844,6 +890,7 @@ $("code-saved").addEventListener("change", (e) => ($("register").disabled = !e.t
 $("new-code").addEventListener("click", newCode);
 $("register").addEventListener("click", register);
 $("register-confirm").addEventListener("click", confirmRegistration);
+$("start-again").addEventListener("click", startAgain);
 $("copy-code").addEventListener("click", copyCode);
 $("download-code").addEventListener("click", downloadCode);
 $("connect-form").addEventListener("submit", connect);
