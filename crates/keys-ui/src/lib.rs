@@ -23,6 +23,10 @@ const INDEX: Asset = Asset {
 pub fn asset(path: &str) -> Option<Asset> {
     let (content_type, body): (&str, &[u8]) = match path {
         "/" | "/index.html" => return Some(INDEX),
+        "/brand.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../assets/brand.css"),
+        ),
         "/style.css" => (
             "text/css; charset=utf-8",
             include_bytes!("../assets/style.css"),
@@ -46,9 +50,10 @@ pub fn asset(path: &str) -> Option<Asset> {
 }
 
 /// Every path [`asset`] serves.
-pub const PATHS: [&str; 6] = [
+pub const PATHS: [&str; 7] = [
     "/",
     "/index.html",
+    "/brand.css",
     "/style.css",
     "/app.js",
     "/core.js",

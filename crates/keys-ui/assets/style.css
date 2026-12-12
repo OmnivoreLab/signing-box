@@ -1,14 +1,14 @@
-:root { color-scheme: light dark; --fg: #1b1f24; --bg: #ffffff; --muted: #5b636e; --line: #d5dae1; --accent: #1f5fbf; --bad: #b42318; }
-@media (prefers-color-scheme: dark) { :root { --fg: #e6e9ee; --bg: #14171b; --muted: #9aa3ae; --line: #2c323a; --accent: #6ea0f0; --bad: #f0806e; } }
+/* Colours come from brand.css (loaded first); --bad is the page's own error red, readable on the brand background. */
+:root { color-scheme: dark; --fg: var(--brand-text); --bg: var(--brand-bg); --surface: var(--brand-surface); --muted: var(--brand-muted); --line: var(--brand-border); --accent: var(--brand-accent); --ink: var(--brand-ink); --bad: #f0806e; }
 * { box-sizing: border-box; }
 body { margin: 0 auto; max-width: 44rem; padding: 1.5rem 1rem 3rem; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
-h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+h1 { font-size: 1.4rem; margin: 0 0 .25rem; color: var(--ink); }
 h2 { font-size: 1.15rem; margin: 1.5rem 0 .5rem; }
 .note { color: var(--muted); font-size: .92rem; }
 label { display: block; margin: .75rem 0; }
 label.check { display: flex; gap: .5rem; align-items: center; }
 input:not([type=checkbox]), select { display: block; width: 100%; margin-top: .25rem; padding: .5rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-button { font: inherit; padding: .55rem 1rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+button { font: inherit; padding: .55rem 1rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
 button.quiet { background: transparent; color: var(--accent); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 /* Secrets are typed into text fields shown as dots: no password field, so no browser offers to save them. */

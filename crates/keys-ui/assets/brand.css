@@ -1,0 +1,13 @@
+/* Caphub brand tokens: the one place the page's colours are defined (style.css uses only these). */
+:root {
+  --brand-bg: #0d1117;
+  --brand-surface: #161b22;
+  --brand-surface-2: #1c232c;
+  --brand-border: #30363d;
+  --brand-text: #c9d1d9;
+  --brand-muted: #8b949e;
+  --brand-accent: #5fafd6;
+  --brand-accent-light: #9ed7f2;
+  --brand-accent-dark: #3f8fb6;
+  --brand-ink: #e6edf3;
+}

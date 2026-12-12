@@ -66,7 +66,7 @@ fn spec_keys_page_loads_nothing_from_elsewhere() {
     }
     // Every file the page references is one it serves.
     let index = text("/");
-    for r in ["/style.css", "/app.js"] {
+    for r in ["/brand.css", "/style.css", "/app.js"] {
         assert!(index.contains(&format!("\"{r}\"")), "{r}");
     }
     assert!(text("/app.js").contains("from \"./core.js\""));
@@ -374,4 +374,43 @@ fn registration_steps_are_labelled_one_to_three() {
             "{id}"
         );
     }
+}
+
+/// The Caphub brand colours live in one token file, brand.css, loaded before style.css; style.css defines no colour
+/// of its own except the error red.
+#[test]
+fn brand_tokens_in_one_file() {
+    let brand = text("/brand.css");
+    for (name, hex) in [
+        ("bg", "#0d1117"),
+        ("surface", "#161b22"),
+        ("surface-2", "#1c232c"),
+        ("border", "#30363d"),
+        ("text", "#c9d1d9"),
+        ("muted", "#8b949e"),
+        ("accent", "#5fafd6"),
+        ("accent-light", "#9ed7f2"),
+        ("accent-dark", "#3f8fb6"),
+        ("ink", "#e6edf3"),
+    ] {
+        assert!(
+            brand.contains(&format!("  --brand-{name}: {hex};\n")),
+            "{name}"
+        );
+    }
+    let index = text("/");
+    let b = index
+        .find(r#"<link rel="stylesheet" href="/brand.css">"#)
+        .expect("brand.css");
+    let s = index
+        .find(r#"<link rel="stylesheet" href="/style.css">"#)
+        .expect("style.css");
+    assert!(b < s, "brand.css must load first");
+    let style = text("/style.css");
+    let colours: Vec<&str> = style
+        .match_indices('#')
+        .map(|(i, _)| &style[i..(i + 7).min(style.len())])
+        .filter(|c| c[1..].chars().all(|ch| ch.is_ascii_hexdigit()))
+        .collect();
+    assert_eq!(colours, ["#f0806e"], "style.css defines its own colours");
 }
