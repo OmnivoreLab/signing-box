@@ -24,8 +24,8 @@ fi
 # in docker mode, so a bad name never reaches docker.
 SESSION_LABEL="${PB_SESSION:-cargo}"
 [[ "$SESSION_LABEL" =~ ^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$ ]] || { echo "cargo.sh: PB_SESSION must match ^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$" >&2; exit 2; }
-# Host path of /workspace: PB_HOST_ROOT, else read from this container's own mounts (no machine-specific default).
-HOST_ROOT="${PB_HOST_ROOT:-$(docker inspect "$(hostname)" --format '{{range .Mounts}}{{if eq .Destination "/workspace"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)}"
+# Host path of /workspace: PB_HOST_ROOT, required (no machine-specific default, no runtime lookup).
+HOST_ROOT="${PB_HOST_ROOT:-}"
 if [ -z "$HOST_ROOT" ]; then echo "cargo.sh: set PB_HOST_ROOT to the host path of /workspace" >&2; exit 2; fi
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 to_host() { case "$1" in /workspace/*) echo "$HOST_ROOT${1#/workspace}";; *) echo "$1";; esac; }
