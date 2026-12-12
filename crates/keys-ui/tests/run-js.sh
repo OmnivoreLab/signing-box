@@ -7,4 +7,4 @@ HOST_ROOT="${PB_HOST_ROOT:-}"   # required; never read from the runtime (no dock
 REPO="$(cd "$(dirname "$0")/../../.." && pwd)"
 case "$REPO" in /workspace/*) SRC="$HOST_ROOT${REPO#/workspace}";; *) SRC="$REPO";; esac
 exec docker run --rm --network none --user "$(id -u):$(id -g)" -v "$SRC":/src:ro -w /src \
-  "${PB_NODE_IMAGE:-node:22-alpine}" sh -c 'for f in crates/keys-ui/assets/*.js; do node --check "$f" || exit 1; done; exec node --test "crates/keys-ui/tests/js/*.test.mjs"'
+  "${PB_NODE_IMAGE:-node@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498}" sh -c 'for f in crates/keys-ui/assets/*.js; do node --check "$f" || exit 1; done; exec node --test "crates/keys-ui/tests/js/*.test.mjs"'
