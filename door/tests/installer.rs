@@ -12,8 +12,8 @@ use caphub_door::nitro::{EnclaveInfo, Enclaves, NitroError, Resources};
 use caphub_door::relay::{Target, TargetCell};
 use caphub_door::schedule::DAY_MS;
 use pb_formats::common::Hash32;
-use pb_formats::releaselog::{BuildManifest, Pcrs};
-use pb_releaselog::{Activation, LogReport};
+use pb_formats::releaselog::{BuildManifest, ImageRef, Pcrs};
+use pb_releaselog::{Activation, DevPassedSeen, LogReport, ReleaseSeen};
 
 const D: i64 = 20_000 * DAY_MS;
 const CID: u32 = 16;
@@ -87,6 +87,11 @@ fn report(acts: Vec<Activation>, off: &[char]) -> LogReport {
         fresh: true,
         box_versions_off: off.iter().map(|c| (h(*c), D)).collect(),
         box_version_periods: BTreeMap::new(),
+        releases: BTreeMap::new(),
+        dev_passed: vec![],
+        dev_runner_since: None,
+        last_off_all: None,
+        last_off_box_version: BTreeMap::new(),
     }
 }
 
@@ -1238,4 +1243,182 @@ async fn s71_82_rollback_never_restores_a_version_that_is_no_longer_activated() 
     // a was not brought back.
     assert_eq!(t.fake.w().starts, vec![h('a'), h('b')]);
     assert!(t.fake.w().running.is_none());
+}
+
+// ---- FORMATS §71.161: staging's installer runs a release only with a matching dev_passed ----
+
+fn image(name: &str, d: &str) -> ImageRef {
+    ImageRef {
+        name: name.into(),
+        digest: format!("sha256:{}", Hash32::of(d.as_bytes()).0),
+        inputs_sha256: Hash32::of(format!("in-{d}").as_bytes()),
+    }
+}
+
+/// The box release behind `act(seq, c, ..)` (release_seq = seq - 1): source `src`, a `box` and the sidecar.
+fn with_release(r: &mut LogReport, a: &Activation, src: &[u8]) {
+    r.releases.insert(
+        a.release_seq,
+        ReleaseSeen {
+            source_sha256: Hash32::of(src),
+            images: vec![
+                image("box", "real-box"),
+                image("pb-box-client", "real-sidecar"),
+            ],
+            pcr0: Some(a.pcr0.clone()),
+        },
+    );
+}
+
+/// A dev_passed for source `src` (box releases: every image is a stand-in, so `images` is empty).
+fn with_dev_passed(r: &mut LogReport, seq: u64, src: &[u8], images: Vec<ImageRef>) {
+    r.dev_passed.push(DevPassedSeen {
+        seq,
+        source_sha256: Hash32::of(src),
+        images,
+        suite_sha256: Hash32::of(b"suite"),
+    });
+}
+
+/// A log that registered Kd at seq 1 (staging), with box version `a` activated at seq 4 (its release at 3).
+fn gated(t: &T) -> (LogReport, Activation) {
+    t.publish('a', 5000);
+    let a = act(4, 'a', D - DAY_MS);
+    let mut r = report(vec![a.clone()], &[]);
+    r.dev_runner_since = Some(1);
+    with_release(&mut r, &a, b"box src");
+    (r, a)
+}
+
+fn refused_for_dev_passed(t: &T, out: TickOutcome) {
+    assert_eq!(
+        out,
+        TickOutcome::Refused {
+            pcr0: h('a'),
+            running: None
+        }
+    );
+    assert!(t.fake.w().starts.is_empty(), "nothing may start");
+    assert!(
+        t.fake.w().alarms.iter().any(|m| m.contains("dev_passed")),
+        "{:?}",
+        t.fake.w().alarms
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn s71_161_matching_dev_passed_runs_the_release() {
+    let mut t = setup("dev-ok");
+    let (mut r, _) = gated(&t);
+    with_dev_passed(&mut r, 2, b"box src", vec![]);
+    assert_eq!(
+        t.inst.tick(Some(&r), D + 1).await,
+        TickOutcome::Swapped { pcr0: h('a') }
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn s71_161_reject_no_dev_passed() {
+    let mut t = setup("dev-none");
+    let (r, _) = gated(&t);
+    let out = t.inst.tick(Some(&r), D + 1).await;
+    refused_for_dev_passed(&t, out);
+}
+
+#[tokio::test(start_paused = true)]
+async fn s71_161_reject_dev_passed_for_another_image_set() {
+    let mut t = setup("dev-images");
+    let (mut r, _) = gated(&t);
+    with_dev_passed(&mut r, 2, b"box src", vec![image("pb-api", "api")]);
+    let out = t.inst.tick(Some(&r), D + 1).await;
+    refused_for_dev_passed(&t, out);
+}
+
+#[tokio::test(start_paused = true)]
+async fn s71_161_reject_dev_passed_for_another_source() {
+    let mut t = setup("dev-source");
+    let (mut r, _) = gated(&t);
+    with_dev_passed(&mut r, 2, b"other src", vec![]);
+    let out = t.inst.tick(Some(&r), D + 1).await;
+    refused_for_dev_passed(&t, out);
+}
+
+#[tokio::test(start_paused = true)]
+async fn s71_161_reject_off_switch_after_dev_passed() {
+    for which in ["all", "box"] {
+        let mut t = setup(&format!("dev-off-{which}"));
+        let (mut r, a) = gated(&t);
+        with_dev_passed(&mut r, 2, b"box src", vec![]);
+        match which {
+            "all" => r.last_off_all = Some(3),
+            _ => {
+                r.last_off_box_version.insert(a.pcr0.clone(), 3);
+            }
+        }
+        let out = t.inst.tick(Some(&r), D + 1).await;
+        refused_for_dev_passed(&t, out);
+    }
+}
+
+/// An activation from before Kd was registered keeps running across a door restart: no dev_passed could exist then.
+#[tokio::test(start_paused = true)]
+async fn s71_161_activation_before_kd_registration_is_not_gated() {
+    let mut t = setup("dev-before");
+    let (mut r, _) = gated(&t);
+    r.dev_runner_since = Some(5);
+    assert_eq!(
+        t.inst.tick(Some(&r), D + 1).await,
+        TickOutcome::Swapped { pcr0: h('a') }
+    );
+}
+
+/// Prod never registers Kd: its installer never asks for dev_passed (its gate is staging_passed, §71.108).
+#[tokio::test(start_paused = true)]
+async fn s71_161_log_without_kd_is_not_gated() {
+    let mut t = setup("dev-prod");
+    let (mut r, _) = gated(&t);
+    r.dev_runner_since = None;
+    assert_eq!(
+        t.inst.tick(Some(&r), D + 1).await,
+        TickOutcome::Swapped { pcr0: h('a') }
+    );
+}
+
+/// A refused new version leaves the older, pre-Kd box running; it is not stopped.
+#[tokio::test(start_paused = true)]
+async fn s71_161_refused_new_version_keeps_the_running_box() {
+    let mut t = setup("dev-keep");
+    t.publish('a', 5000);
+    t.publish('b', 5001);
+    let old = act(2, 'b', D - 2 * DAY_MS);
+    let mut r = report(vec![old.clone()], &[]);
+    r.dev_runner_since = Some(3);
+    assert_eq!(
+        t.inst.tick(Some(&r), D + 1).await,
+        TickOutcome::Swapped { pcr0: h('b') }
+    );
+    let new = act(5, 'a', D);
+    r.activations.push(new.clone());
+    with_release(&mut r, &new, b"box src");
+    let out = t.inst.tick(Some(&r), D + DAY_MS + 1).await;
+    assert_eq!(
+        out,
+        TickOutcome::Refused {
+            pcr0: h('a'),
+            running: Some(h('b'))
+        }
+    );
+    assert_eq!(t.fake.w().starts.len(), 1);
+}
+
+/// §71.169: Kd removed from the key set later leaves dev_runner_since in force: still refused, with an alarm.
+#[tokio::test(start_paused = true)]
+async fn s71_169_kd_removed_later_is_still_gated() {
+    let mut t = setup("dev-removed");
+    let (mut r, _) = gated(&t);
+    // The report after a later key_set without Kd: key_set_version moved on, dev_runner_since unchanged.
+    r.key_set_version = 2;
+    assert_eq!(r.dev_runner_since, Some(1));
+    let out = t.inst.tick(Some(&r), D + 1).await;
+    refused_for_dev_passed(&t, out);
 }

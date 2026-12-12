@@ -87,6 +87,11 @@ fn spec_formats_31_implementation_produces_the_multi_vector() {
         enrolled_servers: Default::default(),
         break_glass: vec![],
         break_glass_total: 0,
+        releases: Default::default(),
+        dev_passed: vec![],
+        dev_runner_since: None,
+        last_off_all: None,
+        last_off_box_version: Default::default(),
     };
     let got = rep.pcr0_allow_list();
     assert_eq!(got, want);

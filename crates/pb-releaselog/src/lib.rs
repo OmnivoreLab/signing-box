@@ -25,8 +25,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use pb_formats::canonical::{canonical_bytes, from_slice_checked};
 use pb_formats::common::{Hash32, UnixMillis, FORMAT_VERSION};
 use pb_formats::releaselog::{
-    EntryBody, KeySetMember, LogEntry, Pcr0AllowList, Pcr0AllowListV2, Pcr0Allowed, Pcrs, Role,
-    SigAlg, SwitchScope, PCR0_ALLOW_LIST_V2,
+    EntryBody, ImageRef, KeySetMember, LogEntry, Pcr0AllowList, Pcr0AllowListV2, Pcr0Allowed, Pcrs,
+    Role, SigAlg, SwitchScope, PCR0_ALLOW_LIST_V2,
 };
 use serde::Serialize;
 
@@ -42,6 +42,9 @@ pub const MAX_ALARMS_KEPT: usize = 256;
 /// Applied `break_glass` entries kept in full in [`LogReport::break_glass`] (newest last); every one is counted in
 /// [`LogReport::break_glass_total`].
 pub const MAX_BREAK_GLASS_KEPT: usize = 256;
+/// `dev_passed` entries kept for [`LogReport::dev_gate`] (newest last). Older ones are dropped, so a
+/// dropped one can only make the gate refuse.
+pub const MAX_DEV_PASSED_KEPT: usize = 256;
 
 /// One release-log key as S3's version listing reports it.
 #[derive(Clone, Debug)]
@@ -126,6 +129,16 @@ pub enum Invalid {
     Pcr0Mismatch,
     #[error("malformed switch scope")]
     BadScope,
+    /// FORMATS §71.161: all green, no skips, and the suite provably ran.
+    #[error("dev_passed is not all green (passed {passed}, failed {failed}, skipped {skipped}, not_run {not_run})")]
+    DevNotAllGreen {
+        passed: u64,
+        failed: u64,
+        skipped: u64,
+        not_run: u64,
+    },
+    #[error("malformed dev_passed: {reason}")]
+    BadDevPassed { reason: &'static str },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -329,6 +342,19 @@ pub struct LogReport {
     pub break_glass: Vec<BreakGlassSeen>,
     /// Every applied `break_glass` entry, including those no longer kept in [`LogReport::break_glass`].
     pub break_glass_total: u64,
+    /// Valid releases by seq (for [`LogReport::dev_gate`]).
+    pub releases: BTreeMap<u64, ReleaseSeen>,
+    /// Applied `dev_passed` entries, oldest first (FORMATS §71.161): only the newest per (source,
+    /// image set), at most [`MAX_DEV_PASSED_KEPT`].
+    pub dev_passed: Vec<DevPassedSeen>,
+    /// seq of the first key set that registered a dev runner (Kd), kept even if Kd is later removed
+    /// (FORMATS §71.161). An installer requires [`LogReport::dev_gate`] for every activation after it: before
+    /// it no dev_passed could exist in this log, and a log that never registers Kd (prod) never requires it.
+    pub dev_runner_since: Option<u64>,
+    /// seq of the newest applied off_switch with scope All.
+    pub last_off_all: Option<u64>,
+    /// pcr0 -> seq of the newest applied BoxVersion off_switch naming it.
+    pub last_off_box_version: BTreeMap<String, u64>,
 }
 
 /// An applied, validly signed `break_glass` entry (report only; nothing in the log acts on it). Its text fields are
@@ -433,6 +459,59 @@ impl LogReport {
             .collect()
     }
 
+    /// FORMATS §71.161: may this log's release `release_seq` run in staging? Both the signers'
+    /// release command (before signing `run_staging`) and staging's installer (before running)
+    /// call this on the staging log. Returns the seq of the admitting `dev_passed`.
+    ///
+    /// A `dev_passed` admits the release when its `source_sha256` equals the release's and its
+    /// images equal the release's images minus the stand-in ones ([`STANDIN_IMAGE_NAMES`]), as a
+    /// set; the newest such entry counts. It is
+    /// refused if, after it by log position, an off_switch with scope All, or BoxVersion naming
+    /// the release's pcr0, was applied (as §71.108 c; a later on_switch does not undo that: dev
+    /// must pass again).
+    pub fn dev_gate(&self, release_seq: u64) -> Result<u64, DevGateRefusal> {
+        let rel = self
+            .releases
+            .get(&release_seq)
+            .ok_or(DevGateRefusal::NoSuchRelease { release_seq })?;
+        if !box_image_ok(rel.pcr0.is_some(), &rel.images) {
+            return Err(DevGateRefusal::BoxImage);
+        }
+        let want: BTreeSet<_> = image_set(&rel.images)
+            .into_iter()
+            .filter(|(n, _, _)| !is_standin(n))
+            .collect();
+        let same_source: Vec<&DevPassedSeen> = self
+            .dev_passed
+            .iter()
+            .filter(|d| d.source_sha256 == rel.source_sha256)
+            .collect();
+        if same_source.is_empty() {
+            return Err(DevGateRefusal::Missing);
+        }
+        let dev = same_source
+            .into_iter()
+            .rev()
+            .find(|d| image_set(&d.images) == want)
+            .ok_or(DevGateRefusal::ImageMismatch)?;
+        let off_box = rel
+            .pcr0
+            .as_ref()
+            .and_then(|p| self.last_off_box_version.get(p).copied());
+        if let Some(off_seq) = [self.last_off_all, off_box]
+            .into_iter()
+            .flatten()
+            .filter(|o| *o > dev.seq)
+            .max()
+        {
+            return Err(DevGateRefusal::OffSwitchAfter {
+                dev_seq: dev.seq,
+                off_seq,
+            });
+        }
+        Ok(dev.seq)
+    }
+
     /// FORMATS §69.8 (refines §34.3): a box file signed by box version `pcr0` counts only if its
     /// S3 LastModified falls inside a period in which that version was activated and not switched
     /// off (visible times, §36): not before the first activation, and not during any off period,
@@ -449,6 +528,87 @@ impl LogReport {
 struct ReleaseInfo {
     pcrs: Option<Pcrs>,
     stored_at: UnixMillis,
+    source_sha256: Hash32,
+    images: Vec<ImageRef>,
+}
+
+/// An applied `dev_passed` (FORMATS §71.161), kept for [`LogReport::dev_gate`].
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct DevPassedSeen {
+    pub seq: u64,
+    pub source_sha256: Hash32,
+    pub images: Vec<ImageRef>,
+    pub suite_sha256: Hash32,
+}
+
+/// A valid `release`, as [`LogReport::dev_gate`] compares it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ReleaseSeen {
+    pub source_sha256: Hash32,
+    pub images: Vec<ImageRef>,
+    pub pcr0: Option<String>,
+}
+
+/// Why [`LogReport::dev_gate`] refuses to run a release in staging (FORMATS §71.161).
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum DevGateRefusal {
+    #[error("release_seq {release_seq} is not a valid release entry")]
+    NoSuchRelease { release_seq: u64 },
+    #[error("release stand-in images malformed: PCRs need exactly one `box`, no PCRs allow none, at most one `pb-box-client`")]
+    BoxImage,
+    #[error("no dev_passed for this release's source_sha256")]
+    Missing,
+    #[error("dev_passed for this source tested other images")]
+    ImageMismatch,
+    #[error("off switch at seq {off_seq} after dev_passed at seq {dev_seq}")]
+    OffSwitchAfter { dev_seq: u64, off_seq: u64 },
+}
+
+/// The image named exactly this in `Release.images` is the box (FORMATS §71.162).
+pub const BOX_IMAGE_NAME: &str = "box";
+
+/// Images dev runs only as `local-standin` builds (the box and its verifier sidecar, §71.164):
+/// left out of the dev_passed comparison and never in `dev_passed.images`. A fixed list, never
+/// taken from the entry, so Kd cannot widen what the comparison skips.
+pub const STANDIN_IMAGE_NAMES: [&str; 2] = [BOX_IMAGE_NAME, "pb-box-client"];
+
+fn is_standin(name: &str) -> bool {
+    STANDIN_IMAGE_NAMES.contains(&name)
+}
+
+/// §71.162: a release with PCRs names exactly one image `box`, and one without PCRs names none (the
+/// stand-in exception is for a measured box; an unmeasured `box` would skip the comparison
+/// untested). At most one `pb-box-client`. Enforced where entries are
+/// created ([`check_release_box_image`]) and in [`LogReport::dev_gate`], never in replay: as a
+/// log-validity rule it would retroactively drop earlier box releases written without one and
+/// shift every later seq.
+fn box_image_ok(has_pcrs: bool, images: &[ImageRef]) -> bool {
+    let count = |n: &str| images.iter().filter(|i| i.name == n).count();
+    count(BOX_IMAGE_NAME) == usize::from(has_pcrs) && count("pb-box-client") <= 1
+}
+
+/// Create-time check for the release command: refuse to sign a `release` whose stand-in images
+/// break [`box_image_ok`] (§71.162). Any other entry kind passes.
+pub fn check_release_box_image(body: &EntryBody) -> Result<(), DevGateRefusal> {
+    match body {
+        EntryBody::Release { pcrs, images, .. } if !box_image_ok(pcrs.is_some(), images) => {
+            Err(DevGateRefusal::BoxImage)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn image_set(images: &[ImageRef]) -> BTreeSet<(&str, &str, &str)> {
+    images
+        .iter()
+        .map(|i| {
+            (
+                i.name.as_str(),
+                i.digest.as_str(),
+                i.inputs_sha256.0.as_str(),
+            )
+        })
+        .collect()
 }
 
 struct State {
@@ -471,8 +631,14 @@ struct State {
     valid_signing: Vec<Hash32>,
     releases: BTreeMap<u64, ReleaseInfo>,
     staging_passed: BTreeSet<u64>,
+    dev_passed: Vec<DevPassedSeen>,
     activations: Vec<Activation>,
     switched_off: Vec<SwitchScope>,
+    /// seq of the first key set (entry 1 included) that registered a dev runner (Kd); never cleared.
+    dev_runner_since: Option<u64>,
+    /// Newest All / BoxVersion off_switch seqs (§71.161: refused when one follows the dev_passed).
+    last_off_all: Option<u64>,
+    last_off_box: BTreeMap<String, u64>,
     /// Every applied on_switch with its seq (FORMATS §27.2: stops clear by log position).
     on_switches: Vec<(SwitchScope, u64)>,
     /// Enrolled servers (FORMATS §71.26).
@@ -642,6 +808,7 @@ struct Counts {
     engineer: usize,
     manager: usize,
     staging_runner: usize,
+    dev_runner: usize,
     watcher_off: usize,
     /// Distinct public keys that signed, over all roles (§69.6).
     distinct: usize,
@@ -656,7 +823,7 @@ fn signer_counts(entry: &LogEntry, members: &[KeySetMember]) -> Result<Counts, I
     let msg = entry.signing_bytes().map_err(|_| Invalid::NonCanonical)?;
     let is_off = matches!(entry.body, EntryBody::OffSwitch { .. });
     let mut seen_ids = HashSet::new();
-    let mut keys: [HashSet<Vec<u8>>; 4] = Default::default();
+    let mut keys: [HashSet<Vec<u8>>; 5] = Default::default();
     let mut watcher_misuse = false;
     for s in &entry.signatures {
         if !seen_ids.insert(s.signer.as_str()) {
@@ -694,6 +861,7 @@ fn signer_counts(entry: &LogEntry, members: &[KeySetMember]) -> Result<Counts, I
             Role::Manager => 1,
             Role::StagingRunner => 2,
             Role::WatcherOff => 3,
+            Role::DevRunner => 4,
         };
         keys[slot].insert(pk);
     }
@@ -703,6 +871,7 @@ fn signer_counts(entry: &LogEntry, members: &[KeySetMember]) -> Result<Counts, I
         manager: keys[1].len(),
         staging_runner: keys[2].len(),
         watcher_off: keys[3].len(),
+        dev_runner: keys[4].len(),
         distinct,
         watcher_misuse,
     })
@@ -784,6 +953,9 @@ fn signed_enough_under(members_in_force: &[KeySetMember], e: &LogEntry) -> Resul
             }
             EntryBody::StagingPassed { .. } => {
                 need(c.staging_runner >= 1, "staging_passed: the staging runner")
+            }
+            EntryBody::DevPassed { .. } => {
+                need(c.dev_runner >= 1, "dev_passed: the dev runner (Kd)")
             }
             EntryBody::Activation {
                 fast_lane: true, ..
@@ -879,11 +1051,21 @@ impl State {
                         ),
                     });
                 }
+                if self.dev_runner_since.is_none()
+                    && members.iter().any(|m| m.role == Role::DevRunner)
+                {
+                    self.dev_runner_since = Some(seq);
+                }
                 self.members = members.clone();
                 self.set_version = *set_version;
                 self.key_sets.push((seq + 1, members.clone()));
             }
-            EntryBody::Release { pcrs, .. } => {
+            EntryBody::Release {
+                pcrs,
+                source_sha256,
+                images,
+                ..
+            } => {
                 if let Some(p) = pcrs {
                     if ![&p.pcr0, &p.pcr1, &p.pcr2].iter().all(|s| is_pcr(s)) {
                         return Err(Invalid::BadPcrs);
@@ -894,8 +1076,68 @@ impl State {
                     ReleaseInfo {
                         pcrs: pcrs.clone(),
                         stored_at,
+                        source_sha256: source_sha256.clone(),
+                        images: images.clone(),
                     },
                 );
+            }
+            EntryBody::DevPassed {
+                source_sha256,
+                images,
+                dev_log_id,
+                suite_sha256,
+                counts,
+                standin_images,
+                ..
+            } => {
+                if counts.passed == 0
+                    || counts.failed != 0
+                    || counts.skipped != 0
+                    || counts.not_run != 0
+                {
+                    return Err(Invalid::DevNotAllGreen {
+                        passed: counts.passed,
+                        failed: counts.failed,
+                        skipped: counts.skipped,
+                        not_run: counts.not_run,
+                    });
+                }
+                let bad = |reason| Err(Invalid::BadDevPassed { reason });
+                if ![source_sha256, dev_log_id, suite_sha256]
+                    .iter()
+                    .all(|h| h.is_valid())
+                {
+                    return bad("a hash is not 64 lowercase hex");
+                }
+                // Kd's evidence is about dev's own log, never this one.
+                if *dev_log_id == self.log_id {
+                    return bad("dev_log_id is this log");
+                }
+                if images.iter().any(|i| is_standin(&i.name)) {
+                    return bad("a stand-in image is never in dev_passed.images");
+                }
+                if !standin_images.iter().all(|i| is_standin(&i.name)) {
+                    return bad("standin_images names an image that is not a stand-in");
+                }
+                let mut names = HashSet::new();
+                if !images.iter().all(|i| names.insert(i.name.as_str())) {
+                    return bad("repeated image name");
+                }
+                // Only the newest per (source, image set) can admit (dev_gate takes the newest
+                // match), so older equal ones are dropped; and Kd is one software key, so the
+                // rest is capped. Dropping the oldest can only refuse, never admit.
+                let key = image_set(images);
+                self.dev_passed
+                    .retain(|d| d.source_sha256 != *source_sha256 || image_set(&d.images) != key);
+                if self.dev_passed.len() == MAX_DEV_PASSED_KEPT {
+                    self.dev_passed.remove(0);
+                }
+                self.dev_passed.push(DevPassedSeen {
+                    seq,
+                    source_sha256: source_sha256.clone(),
+                    images: images.clone(),
+                    suite_sha256: suite_sha256.clone(),
+                });
             }
             EntryBody::RunStaging { release_seq } | EntryBody::RunProduction { release_seq } => {
                 self.release(seq, *release_seq)?;
@@ -950,6 +1192,13 @@ impl State {
                 check_scope(scope)?;
                 if !self.switched_off.contains(scope) {
                     self.switched_off.push(scope.clone());
+                }
+                match scope {
+                    SwitchScope::All => self.last_off_all = Some(seq),
+                    SwitchScope::BoxVersion { pcr0 } => {
+                        self.last_off_box.insert(pcr0.clone(), seq);
+                    }
+                    _ => {}
                 }
                 if let SwitchScope::BoxVersion { pcr0 } = scope {
                     self.box_off.entry(pcr0.clone()).or_insert(stored_at);
@@ -1062,8 +1311,15 @@ fn genesis(bytes: &[u8]) -> Result<State, Invalid> {
         valid_signing: vec![signing_hash(&e)],
         releases: BTreeMap::new(),
         staging_passed: BTreeSet::new(),
+        dev_passed: Vec::new(),
         activations: Vec::new(),
         switched_off: Vec::new(),
+        last_off_all: None,
+        last_off_box: BTreeMap::new(),
+        dev_runner_since: members
+            .iter()
+            .any(|m| m.role == Role::DevRunner)
+            .then_some(1),
         on_switches: Vec::new(),
         servers: BTreeMap::new(),
         enrol_refused: None,
@@ -1438,6 +1694,24 @@ impl LogVerifier {
             enrolled_servers: st.servers.clone(),
             break_glass: st.break_glass.iter().cloned().collect(),
             break_glass_total: st.break_glass_total,
+            releases: st
+                .releases
+                .iter()
+                .map(|(s, r)| {
+                    (
+                        *s,
+                        ReleaseSeen {
+                            source_sha256: r.source_sha256.clone(),
+                            images: r.images.clone(),
+                            pcr0: r.pcrs.as_ref().map(|p| p.pcr0.clone()),
+                        },
+                    )
+                })
+                .collect(),
+            dev_passed: st.dev_passed.clone(),
+            dev_runner_since: st.dev_runner_since,
+            last_off_all: st.last_off_all,
+            last_off_box_version: st.last_off_box.clone(),
         })
     }
 }

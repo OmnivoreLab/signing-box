@@ -29,6 +29,9 @@ pub enum Role {
     Engineer,
     Manager,
     StagingRunner,
+    /// Dev's test runner key Kd (FORMATS §71.161): may sign `dev_passed` only. Registering it in a
+    /// staging key set is a trust change that needs the user's words.
+    DevRunner,
     /// The watcher's robot key: may sign `off_switch` only.
     WatcherOff,
 }
@@ -113,6 +116,24 @@ pub enum EntryBody {
         release_seq: u64,
         report_sha256: Hash32,
     },
+    /// The gate into staging (FORMATS §71.161), written into the STAGING log by dev's runner (Kd).
+    /// It names no release_seq: dev passes before the staging Release exists, so it matches a
+    /// Release by content.
+    DevPassed {
+        /// Must equal the staging Release's `source_sha256`.
+        source_sha256: Hash32,
+        /// Each image tested that is not built with `local-standin`; must equal the Release's
+        /// images minus the stand-in ones (box, pb-box-client; §71.164).
+        images: Vec<ImageRef>,
+        /// Informational only (§71.160's box exception; the real box is checked on staging).
+        box_standin_fingerprint: String,
+        /// Informational only: the `local-standin` builds dev ran (§71.164).
+        standin_images: Vec<StandinImage>,
+        dev_log_id: Hash32,
+        /// The exact suite manifest run (includes the rejection cases and G/W/X/N, §71.75).
+        suite_sha256: Hash32,
+        counts: TestCounts,
+    },
     /// Names only the code fingerprint. Normal: after 14 days (counted from S3's stored time) and staging passed.
     Activation {
         release_seq: u64,
@@ -145,6 +166,26 @@ pub enum EntryBody {
     ServerRevoke {
         server_id: String,
     },
+}
+
+/// An image dev ran as a `local-standin` build, never promoted (FORMATS §71.164).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StandinImage {
+    pub name: String,
+    /// OCI image config digest `sha256:<hex>`.
+    pub digest: String,
+}
+
+/// Test counts of one dev run (FORMATS §71.161). All green, no skips: any non-zero `failed`,
+/// `skipped` or `not_run` refuses the entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TestCounts {
+    pub passed: u64,
+    pub failed: u64,
+    pub skipped: u64,
+    pub not_run: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

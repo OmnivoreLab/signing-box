@@ -9,9 +9,10 @@ use pb_formats::canonical::canonical_bytes;
 use pb_formats::common::{B64u, Exchange, Hash32, FORMAT_VERSION};
 use pb_formats::releaselog::*;
 use pb_releaselog::{
-    entry_key, key_number, parse_entry, verify_log, Alarm, AlarmKind, EnrolRefusal, Invalid,
-    LogReport, LogVerifier, Outcome, Pause, Pushed, ReplayError, StoredEntry, FOURTEEN_DAYS_MS,
-    MAX_ALARMS_KEPT, MAX_ALARM_TEXT, MAX_OBJECT_BYTES,
+    check_release_box_image, entry_key, key_number, parse_entry, verify_log, Alarm, AlarmKind,
+    DevGateRefusal, EnrolRefusal, Invalid, LogReport, LogVerifier, Outcome, Pause, Pushed,
+    ReplayError, StoredEntry, FOURTEEN_DAYS_MS, MAX_ALARMS_KEPT, MAX_ALARM_TEXT,
+    MAX_DEV_PASSED_KEPT, MAX_OBJECT_BYTES,
 };
 
 enum Kp {
@@ -172,6 +173,7 @@ impl World {
             Signer::ml("manager-2", Role::Manager),
             Signer::ml("manager-3", Role::Manager),
             Signer::ml("staging-runner", Role::StagingRunner),
+            Signer::ml("dev-runner", Role::DevRunner),
             Signer::ml("watcher-off", Role::WatcherOff),
         ];
         let mut w = World {
@@ -4833,4 +4835,767 @@ fn break_glass_text_fields_are_bounded() {
     assert_eq!(b.reason.chars().count(), MAX_ALARM_TEXT);
     assert!(!b.reason.contains('\u{1b}'));
     assert_eq!(rep.break_glass_total, 1);
+}
+
+// ---- FORMATS §71.161 / §71.162 / §71.164: dev_passed, the gate into staging ----
+
+fn img(name: &str, d: &str) -> ImageRef {
+    ImageRef {
+        name: name.into(),
+        digest: format!("sha256:{}", Hash32::of(d.as_bytes()).0),
+        inputs_sha256: Hash32::of(format!("in-{d}").as_bytes()),
+    }
+}
+
+fn green() -> TestCounts {
+    TestCounts {
+        passed: 120,
+        failed: 0,
+        skipped: 0,
+        not_run: 0,
+    }
+}
+
+fn dev_passed(src: &[u8], images: Vec<ImageRef>, counts: TestCounts) -> EntryBody {
+    EntryBody::DevPassed {
+        source_sha256: Hash32::of(src),
+        images,
+        box_standin_fingerprint: "sha256:standin".into(),
+        standin_images: vec![StandinImage {
+            name: "box".into(),
+            digest: "sha256:standin".into(),
+        }],
+        dev_log_id: Hash32::of(b"dev log"),
+        suite_sha256: Hash32::of(b"suite"),
+        counts,
+    }
+}
+
+/// A PB-services release (no PCRs) of source `src` with `images`.
+fn svc_release(src: &[u8], images: Vec<ImageRef>) -> EntryBody {
+    EntryBody::Release {
+        component: "pb".into(),
+        version: "2.3.0".into(),
+        commit: "c544f35".into(),
+        source_sha256: Hash32::of(src),
+        images,
+        pcrs: None,
+        build_record: None,
+    }
+}
+
+fn box_release(src: &[u8], images: Vec<ImageRef>) -> EntryBody {
+    EntryBody::Release {
+        component: "box".into(),
+        version: "1.4.1".into(),
+        commit: "c544f35".into(),
+        source_sha256: Hash32::of(src),
+        images,
+        pcrs: Some(pcrs(PCR_A)),
+        build_record: None,
+    }
+}
+
+fn pb_images() -> Vec<ImageRef> {
+    vec![img("pb-api", "api"), img("pb-web", "web")]
+}
+
+const KD: &[&str] = &["dev-runner"];
+
+#[test]
+fn spec_71_161_matching_dev_passed_admits_the_release() {
+    let mut w = World::new();
+    let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+    let rep = w.verify().unwrap();
+    assert!(rep.alarms.is_empty(), "{:?}", rep.alarms);
+    assert_eq!(rep.dev_gate(r), Ok(d));
+    // Set comparison: order does not matter.
+    let mut rev = pb_images();
+    rev.reverse();
+    let r2 = w.push(svc_release(b"src", rev), ENG, T0 + 2);
+    assert_eq!(w.verify().unwrap().dev_gate(r2), Ok(d));
+}
+
+#[test]
+fn spec_71_164_box_release_compares_all_but_the_standin_images() {
+    let mut w = World::new();
+    let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
+    let mut imgs = pb_images();
+    imgs.push(img("box", "real-box"));
+    imgs.push(img("pb-box-client", "release-sidecar"));
+    let r = w.push(box_release(b"src", imgs), ENG, T0 + 1);
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+}
+
+#[test]
+fn spec_71_161_reject_no_dev_passed() {
+    let mut w = World::new();
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0);
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::Missing)
+    );
+}
+
+#[test]
+fn spec_71_161_reject_dev_passed_signed_by_any_key_but_kd() {
+    for signers in [
+        &["staging-runner"][..],
+        &["engineer-1", "engineer-2"],
+        &["manager-1", "manager-2"],
+        &["watcher-off"],
+    ] {
+        let mut w = World::new();
+        w.push(dev_passed(b"src", pb_images(), green()), signers, T0);
+        let why = w.ignored_last();
+        assert!(
+            is_threshold(why.clone()) || why == Invalid::WatcherKeyMisuse,
+            "{signers:?}: {why:?}"
+        );
+        let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::Missing),
+            "{signers:?}"
+        );
+    }
+}
+
+#[test]
+fn spec_71_161_kd_counts_for_nothing_but_dev_passed() {
+    let mut w = World::new();
+    w.push(
+        svc_release(b"src", pb_images()),
+        &["engineer-1", "dev-runner"],
+        T0,
+    );
+    assert!(is_threshold(w.ignored_last()));
+    w.push(
+        EntryBody::StagingPassed {
+            release_seq: 1,
+            report_sha256: Hash32::of(b"report"),
+        },
+        KD,
+        T0,
+    );
+    assert!(is_threshold(w.ignored_last()));
+}
+
+#[test]
+fn spec_71_161_reject_source_mismatch() {
+    let mut w = World::new();
+    w.push(dev_passed(b"other src", pb_images(), green()), KD, T0);
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::Missing)
+    );
+}
+
+#[test]
+fn spec_71_161_reject_image_mismatch() {
+    let changed_digest = vec![img("pb-api", "api"), img("pb-web", "web-2")];
+    let missing = vec![img("pb-api", "api")];
+    let extra = vec![img("pb-api", "api"), img("pb-web", "web"), img("pb-x", "x")];
+    let mut changed_inputs = pb_images();
+    changed_inputs[0].inputs_sha256 = Hash32::of(b"other inputs");
+    for tested in [changed_digest, missing, extra, changed_inputs] {
+        let mut w = World::new();
+        w.push(dev_passed(b"src", tested.clone(), green()), KD, T0);
+        let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::ImageMismatch),
+            "{tested:?}"
+        );
+    }
+}
+
+#[test]
+fn spec_71_161_reject_any_non_zero_failed_skipped_or_not_run_and_a_suite_that_did_not_run() {
+    let cases = [
+        TestCounts {
+            failed: 1,
+            ..green()
+        },
+        TestCounts {
+            skipped: 1,
+            ..green()
+        },
+        TestCounts {
+            not_run: 1,
+            ..green()
+        },
+        TestCounts {
+            passed: 0,
+            ..green()
+        },
+    ];
+    for c in cases {
+        let mut w = World::new();
+        w.push(dev_passed(b"src", pb_images(), c.clone()), KD, T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::DevNotAllGreen { .. }),
+            "{c:?}"
+        );
+        let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::Missing),
+            "{c:?}"
+        );
+    }
+}
+
+#[test]
+fn spec_71_161_reject_off_switch_after_dev_passed() {
+    for scope in [
+        SwitchScope::All,
+        SwitchScope::BoxVersion { pcr0: PCR_A.into() },
+    ] {
+        let mut w = World::new();
+        let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
+        let mut imgs = pb_images();
+        imgs.push(img("box", "real-box"));
+        let r = w.push(box_release(b"src", imgs), ENG, T0 + 1);
+        let o = w.push(off(scope.clone()), &["engineer-1"], T0 + 2);
+        // A later on_switch does not undo it: dev must pass again.
+        w.push(
+            EntryBody::OnSwitch {
+                scope: scope.clone(),
+            },
+            ENG,
+            T0 + 3,
+        );
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::OffSwitchAfter {
+                dev_seq: d,
+                off_seq: o
+            }),
+            "{scope:?}"
+        );
+        // A new dev_passed after the off switch admits it again.
+        let d2 = w.push(dev_passed(b"src", pb_images(), green()), KD, T0 + 4);
+        assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d2), "{scope:?}");
+    }
+}
+
+#[test]
+fn spec_71_162_other_off_switch_scopes_or_earlier_ones_do_not_block() {
+    let mut w = World::new();
+    w.push(off(SwitchScope::All), &["engineer-1"], T0);
+    let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0 + 1);
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 2);
+    w.push(
+        off(SwitchScope::Exchange {
+            exchange: Exchange::Binance,
+        }),
+        &["engineer-1"],
+        T0 + 3,
+    );
+    w.push(
+        off(SwitchScope::BoxVersion {
+            pcr0: "b2".repeat(48),
+        }),
+        &["engineer-1"],
+        T0 + 4,
+    );
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+}
+
+#[test]
+fn spec_71_162_box_release_needs_exactly_one_box_image() {
+    for imgs in [
+        pb_images(),
+        vec![img("box", "a"), img("box", "b"), img("pb-api", "api")],
+    ] {
+        let mut w = World::new();
+        w.push(
+            dev_passed(b"src", vec![img("pb-api", "api")], green()),
+            KD,
+            T0,
+        );
+        let r = w.push(box_release(b"src", imgs.clone()), ENG, T0 + 1);
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::BoxImage),
+            "{imgs:?}"
+        );
+    }
+}
+
+#[test]
+fn spec_71_164_standin_images_never_in_dev_passed_images() {
+    for name in ["box", "pb-box-client"] {
+        let mut w = World::new();
+        let mut imgs = pb_images();
+        imgs.push(img(name, "standin"));
+        w.push(dev_passed(b"src", imgs, green()), KD, T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadDevPassed { .. }),
+            "{name}"
+        );
+    }
+    // standin_images may name only stand-ins: it can never widen what the comparison skips.
+    let mut w = World::new();
+    let EntryBody::DevPassed {
+        source_sha256,
+        images,
+        box_standin_fingerprint,
+        dev_log_id,
+        suite_sha256,
+        counts,
+        ..
+    } = dev_passed(b"src", vec![img("pb-api", "api")], green())
+    else {
+        unreachable!()
+    };
+    w.push(
+        EntryBody::DevPassed {
+            source_sha256,
+            images,
+            box_standin_fingerprint,
+            standin_images: vec![StandinImage {
+                name: "pb-web".into(),
+                digest: "sha256:x".into(),
+            }],
+            dev_log_id,
+            suite_sha256,
+            counts,
+        },
+        KD,
+        T0,
+    );
+    assert!(matches!(w.ignored_last(), Invalid::BadDevPassed { .. }));
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::Missing)
+    );
+}
+
+#[test]
+fn spec_71_161_malformed_dev_passed_is_refused() {
+    // Repeated image name.
+    let mut w = World::new();
+    w.push(
+        dev_passed(
+            b"src",
+            vec![img("pb-api", "a"), img("pb-api", "b")],
+            green(),
+        ),
+        KD,
+        T0,
+    );
+    assert!(matches!(w.ignored_last(), Invalid::BadDevPassed { .. }));
+    // dev_log_id naming this (staging) log: Kd's evidence is always about dev's own log.
+    let mut w = World::new();
+    let EntryBody::DevPassed {
+        source_sha256,
+        images,
+        box_standin_fingerprint,
+        standin_images,
+        suite_sha256,
+        counts,
+        ..
+    } = dev_passed(b"src", pb_images(), green())
+    else {
+        unreachable!()
+    };
+    w.push(
+        EntryBody::DevPassed {
+            source_sha256,
+            images,
+            box_standin_fingerprint,
+            standin_images,
+            dev_log_id: log_id(),
+            suite_sha256,
+            counts,
+        },
+        KD,
+        T0,
+    );
+    assert!(matches!(w.ignored_last(), Invalid::BadDevPassed { .. }));
+}
+
+#[test]
+fn spec_71_161_unknown_release_seq_is_refused() {
+    let w = World::new();
+    assert_eq!(
+        w.verify().unwrap().dev_gate(99),
+        Err(DevGateRefusal::NoSuchRelease { release_seq: 99 })
+    );
+}
+
+/// §71.162 rollout order: a reader whose pb-formats does not know an entry kind cannot parse it.
+/// Shown with a kind no build knows; a pre-§71.161 reader meets `dev_passed` (and a key set with
+/// the `dev_runner` role) exactly like this. Under §24 that object is a no-op + alarm, so an old
+/// reader would skip a key_set that registers Kd and diverge on the key set in force: every
+/// staging-log reader must run this pb-formats before Kd is registered.
+#[test]
+fn spec_71_162_a_reader_that_does_not_know_a_kind_cannot_apply_it() {
+    let mut w = World::new();
+    let e = w.make(dev_passed(b"src", pb_images(), green()), KD);
+    let json = String::from_utf8(canonical_bytes(&e).unwrap()).unwrap();
+    assert!(json.contains("\"kind\":\"dev_passed\""));
+    let unknown = json.replace("\"kind\":\"dev_passed\"", "\"kind\":\"dev_passed_v9\"");
+    w.push_bytes(unknown.into_bytes(), T0);
+    assert!(matches!(w.ignored_last(), Invalid::Unparseable { .. }));
+    // And this reader reads the real one.
+    w.push_entry(&e, T0 + 1);
+    let rep = w.verify().unwrap();
+    assert_eq!(rep.dev_passed.len(), 1);
+}
+
+#[test]
+fn spec_71_162_release_command_refuses_to_create_a_box_release_without_exactly_one_box_image() {
+    for imgs in [vec![], pb_images(), vec![img("box", "a"), img("box", "b")]] {
+        assert_eq!(
+            check_release_box_image(&box_release(b"src", imgs.clone())),
+            Err(DevGateRefusal::BoxImage),
+            "{imgs:?}"
+        );
+    }
+    let mut ok = pb_images();
+    ok.push(img("box", "real-box"));
+    assert_eq!(check_release_box_image(&box_release(b"src", ok)), Ok(()));
+    // No PCRs: not a box release, nothing to check.
+    assert_eq!(
+        check_release_box_image(&svc_release(b"src", pb_images())),
+        Ok(())
+    );
+    assert_eq!(
+        check_release_box_image(&dev_passed(b"src", pb_images(), green())),
+        Ok(())
+    );
+}
+
+/// §71.164 as ruled: standin_images is a CLOSED set {box, pb-box-client}; any other name (a
+/// dev test tool such as verify's stand-in build included) is refused.
+#[test]
+fn spec_71_164_standin_images_is_a_closed_set() {
+    for name in ["capdev-verify-standin", "pb-web", "Box", ""] {
+        let mut w = World::new();
+        let EntryBody::DevPassed {
+            source_sha256,
+            images,
+            box_standin_fingerprint,
+            dev_log_id,
+            suite_sha256,
+            counts,
+            ..
+        } = dev_passed(b"src", pb_images(), green())
+        else {
+            unreachable!()
+        };
+        w.push(
+            EntryBody::DevPassed {
+                source_sha256,
+                images,
+                box_standin_fingerprint,
+                standin_images: vec![StandinImage {
+                    name: name.into(),
+                    digest: "sha256:x".into(),
+                }],
+                dev_log_id,
+                suite_sha256,
+                counts,
+            },
+            KD,
+            T0,
+        );
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadDevPassed { .. }),
+            "{name:?}"
+        );
+    }
+    // Both members of the set are accepted.
+    let mut w = World::new();
+    let EntryBody::DevPassed {
+        source_sha256,
+        images,
+        box_standin_fingerprint,
+        dev_log_id,
+        suite_sha256,
+        counts,
+        ..
+    } = dev_passed(b"src", pb_images(), green())
+    else {
+        unreachable!()
+    };
+    let d = w.push(
+        EntryBody::DevPassed {
+            source_sha256,
+            images,
+            box_standin_fingerprint,
+            standin_images: vec![
+                StandinImage {
+                    name: "box".into(),
+                    digest: "sha256:a".into(),
+                },
+                StandinImage {
+                    name: "pb-box-client".into(),
+                    digest: "sha256:b".into(),
+                },
+            ],
+            dev_log_id,
+            suite_sha256,
+            counts,
+        },
+        KD,
+        T0,
+    );
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+}
+
+/// QA finding: the stand-in exception is for a measured box. A release without PCRs naming `box`,
+/// or naming `pb-box-client` twice, would let an untested image skip the comparison.
+#[test]
+fn spec_71_164_unmeasured_box_or_repeated_sidecar_never_skips_the_comparison() {
+    let mut no_pcr_box = pb_images();
+    no_pcr_box.push(img("box", "untested"));
+    let mut two_sidecars = pb_images();
+    two_sidecars.push(img("box", "real-box"));
+    two_sidecars.push(img("pb-box-client", "a"));
+    two_sidecars.push(img("pb-box-client", "b"));
+    for body in [
+        svc_release(b"src", no_pcr_box),
+        box_release(b"src", two_sidecars),
+    ] {
+        assert_eq!(
+            check_release_box_image(&body),
+            Err(DevGateRefusal::BoxImage)
+        );
+        let mut w = World::new();
+        w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
+        let r = w.push(body, ENG, T0 + 1);
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::BoxImage)
+        );
+    }
+}
+
+#[test]
+fn spec_71_161_kd_alone_cannot_switch_or_activate() {
+    for body in [
+        off(SwitchScope::All),
+        EntryBody::OnSwitch {
+            scope: SwitchScope::All,
+        },
+        activation(2, true, Some("kd")),
+        EntryBody::RunStaging { release_seq: 2 },
+    ] {
+        let mut w = World::new();
+        w.push(svc_release(b"src", pb_images()), ENG, T0);
+        w.push(body.clone(), KD, T0 + 1);
+        assert!(is_threshold(w.ignored_last()), "{body:?}");
+    }
+}
+
+#[test]
+fn spec_71_162_box_version_off_switch_before_dev_passed_does_not_block() {
+    let mut w = World::new();
+    w.push(
+        off(SwitchScope::BoxVersion { pcr0: PCR_A.into() }),
+        &["engineer-1"],
+        T0,
+    );
+    let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0 + 1);
+    let mut imgs = pb_images();
+    imgs.push(img("box", "real-box"));
+    let r = w.push(box_release(b"src", imgs), ENG, T0 + 2);
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+}
+
+/// QA finding: Kd is one software key, so what the reader keeps of its entries is bounded. Equal
+/// (source, images) entries keep only the newest; beyond the cap the oldest go, which can only
+/// make the gate refuse.
+#[test]
+fn spec_71_161_dev_passed_state_is_bounded() {
+    let mut w = World::new();
+    for i in 0..3 {
+        w.push(dev_passed(b"src", pb_images(), green()), KD, T0 + i);
+    }
+    let rep = w.verify().unwrap();
+    assert_eq!(rep.dev_passed.len(), 1);
+    assert_eq!(rep.dev_passed[0].seq, rep.head_seq);
+
+    let mut w = World::new();
+    let mut v = w.replay();
+    let first = w.push(dev_passed(b"first", pb_images(), green()), KD, T0);
+    v.push(&w.log[w.log.len() - 1].clone()).unwrap();
+    let r = w.push(svc_release(b"first", pb_images()), ENG, T0 + 1);
+    v.push(&w.log[w.log.len() - 1].clone()).unwrap();
+    assert_eq!(v.report().unwrap().dev_gate(r), Ok(first));
+    // Chain from the incremental reader's head: World::push replays the whole log each time.
+    for i in 0..MAX_DEV_PASSED_KEPT as u64 {
+        let head = v.report().unwrap();
+        let mut e = LogEntry {
+            log_id: w.log_id.clone(),
+            ..entry(
+                head.head_seq + 1,
+                Some(head.head_hash),
+                dev_passed(format!("src-{i}").as_bytes(), pb_images(), green()),
+            )
+        };
+        w.resign(&mut e, KD);
+        w.push_entry(&e, T0 + 2);
+        let p = v.push(&w.log[w.log.len() - 1].clone()).unwrap();
+        assert_eq!(p.outcome, Outcome::Applied);
+    }
+    let rep = v.report().unwrap();
+    assert_eq!(rep.dev_passed.len(), MAX_DEV_PASSED_KEPT);
+    assert_eq!(rep.dev_gate(r), Err(DevGateRefusal::Missing));
+}
+
+/// §71.161 (librarian gap 1): Kd's key may not be reused in any other role, and no other role's key
+/// may be reused as Kd. A key set doing either is refused (check_key_set), even by 2 managers.
+#[test]
+fn spec_71_161_kd_key_reused_in_another_role_is_refused() {
+    for other in ["engineer-1", "manager-1", "staging-runner", "watcher-off"] {
+        // Kd's key under another role's id.
+        let mut w = World::new();
+        let mut members = w.members();
+        let kd = members
+            .iter()
+            .find(|m| m.role == Role::DevRunner)
+            .unwrap()
+            .clone();
+        let i = members.iter().position(|m| m.id == other).unwrap();
+        members[i].public_key = kd.public_key.clone();
+        members[i].alg = kd.alg;
+        w.push(
+            EntryBody::KeySet {
+                set_version: 2,
+                members,
+            },
+            &["manager-1", "manager-2"],
+            T0,
+        );
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadKeySet { .. }),
+            "Kd's key as {other}"
+        );
+        // Another role's key as Kd.
+        let mut w = World::new();
+        let mut members = w.members();
+        let src = members.iter().find(|m| m.id == other).unwrap().clone();
+        let d = members
+            .iter()
+            .position(|m| m.role == Role::DevRunner)
+            .unwrap();
+        members[d].public_key = src.public_key.clone();
+        members[d].alg = src.alg;
+        w.push(
+            EntryBody::KeySet {
+                set_version: 2,
+                members,
+            },
+            &["manager-1", "manager-2"],
+            T0,
+        );
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadKeySet { .. }),
+            "{other}'s key as Kd"
+        );
+    }
+}
+
+/// §71.161 installer gate: dev_runner_since is the first key set naming Kd and is never cleared, so removing Kd
+/// later cannot switch the gate off (everything after it is then refused for want of dev_passed).
+#[test]
+fn spec_71_161_dev_runner_since_is_set_once_and_never_cleared() {
+    let mut w = World::new();
+    assert_eq!(w.verify().unwrap().dev_runner_since, Some(1));
+    let members: Vec<KeySetMember> = w
+        .members()
+        .into_iter()
+        .filter(|m| m.role != Role::DevRunner)
+        .collect();
+    w.push(
+        EntryBody::KeySet {
+            set_version: 2,
+            members,
+        },
+        &["manager-1", "manager-2"],
+        T0,
+    );
+    let rep = w.verify().unwrap();
+    assert_eq!(rep.key_set_version, 2);
+    assert_eq!(rep.dev_runner_since, Some(1));
+}
+
+#[test]
+fn spec_71_161_dev_runner_since_is_the_key_set_that_registers_kd() {
+    // A log whose genesis has no Kd (as staging's today), Kd registered later by 2 managers.
+    let mut g = World::new();
+    let kd = g.by("dev-runner").member();
+    g.s.retain(|s| s.role != Role::DevRunner);
+    let mut e1 = entry(
+        1,
+        None,
+        EntryBody::KeySet {
+            set_version: 1,
+            members: g.members(),
+        },
+    );
+    g.resign(&mut e1, &["manager-1", "manager-2"]);
+    let b = canonical_bytes(&e1).unwrap();
+    g.root = Hash32::of(&b);
+    g.log = vec![stored(1, b, T0)];
+    assert_eq!(g.verify().unwrap().dev_runner_since, None);
+    let mut with = g.members();
+    with.push(kd);
+    let s = g.push(
+        EntryBody::KeySet {
+            set_version: 2,
+            members: with,
+        },
+        &["manager-1", "manager-2"],
+        T0,
+    );
+    assert_eq!(g.verify().unwrap().dev_runner_since, Some(s));
+}
+
+/// §71.169: only an APPLIED key_set counts. A key set naming Kd that is junk (1 manager) or refused (wrong
+/// set_version) leaves dev_runner_since unset.
+#[test]
+fn spec_71_169_refused_key_set_naming_kd_does_not_set_dev_runner_since() {
+    let mut g = World::new();
+    let kd = g.by("dev-runner").member();
+    g.s.retain(|s| s.role != Role::DevRunner);
+    let mut e1 = entry(
+        1,
+        None,
+        EntryBody::KeySet {
+            set_version: 1,
+            members: g.members(),
+        },
+    );
+    g.resign(&mut e1, &["manager-1", "manager-2"]);
+    let b = canonical_bytes(&e1).unwrap();
+    g.root = Hash32::of(&b);
+    g.log = vec![stored(1, b, T0)];
+    let mut with = g.members();
+    with.push(kd);
+    for (set_version, signers) in [(2, &["manager-1"][..]), (7, &["manager-1", "manager-2"])] {
+        g.push(
+            EntryBody::KeySet {
+                set_version,
+                members: with.clone(),
+            },
+            signers,
+            T0,
+        );
+        let why = g.ignored_last();
+        assert!(
+            is_threshold(why.clone()) || matches!(why, Invalid::BadKeySet { .. }),
+            "{why:?}"
+        );
+        assert_eq!(g.verify().unwrap().dev_runner_since, None);
+    }
 }

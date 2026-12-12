@@ -156,6 +156,61 @@
         },
         {
           "additionalProperties": false,
+          "description": "The gate into staging (FORMATS §71.161), written into the STAGING log by dev's runner (Kd). It names no release_seq: dev passes before the staging Release exists, so it matches a Release by content.",
+          "properties": {
+            "box_standin_fingerprint": {
+              "description": "Informational only (§71.160's box exception; the real box is checked on staging).",
+              "type": "string"
+            },
+            "counts": {
+              "$ref": "#/definitions/TestCounts"
+            },
+            "dev_log_id": {
+              "type": "string"
+            },
+            "images": {
+              "description": "Each image tested that is not built with `local-standin`; must equal the Release's images minus the stand-in ones (box, pb-box-client; §71.164).",
+              "items": {
+                "$ref": "#/definitions/ImageRef"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "enum": [
+                "dev_passed"
+              ],
+              "type": "string"
+            },
+            "source_sha256": {
+              "description": "Must equal the staging Release's `source_sha256`.",
+              "type": "string"
+            },
+            "standin_images": {
+              "description": "Informational only: the `local-standin` builds dev ran (§71.164).",
+              "items": {
+                "$ref": "#/definitions/StandinImage"
+              },
+              "type": "array"
+            },
+            "suite_sha256": {
+              "description": "The exact suite manifest run (includes the rejection cases and G/W/X/N, §71.75).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "box_standin_fingerprint",
+            "counts",
+            "dev_log_id",
+            "images",
+            "kind",
+            "source_sha256",
+            "standin_images",
+            "suite_sha256"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Names only the code fingerprint. Normal: after 14 days (counted from S3's stored time) and staging passed.",
           "properties": {
             "fast_lane": {
@@ -442,6 +497,13 @@
           "type": "string"
         },
         {
+          "description": "Dev's test runner key Kd (FORMATS §71.161): may sign `dev_passed` only. Registering it in a staging key set is a trust change that needs the user's words.",
+          "enum": [
+            "dev_runner"
+          ],
+          "type": "string"
+        },
+        {
           "description": "The watcher's robot key: may sign `off_switch` only.",
           "enum": [
             "watcher_off"
@@ -466,6 +528,24 @@
           "type": "string"
         }
       ]
+    },
+    "StandinImage": {
+      "additionalProperties": false,
+      "description": "An image dev ran as a `local-standin` build, never promoted (FORMATS §71.164).",
+      "properties": {
+        "digest": {
+          "description": "OCI image config digest `sha256:<hex>`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "name"
+      ],
+      "type": "object"
     },
     "SwitchScope": {
       "oneOf": [
@@ -582,6 +662,39 @@
           "type": "object"
         }
       ]
+    },
+    "TestCounts": {
+      "additionalProperties": false,
+      "description": "Test counts of one dev run (FORMATS §71.161). All green, no skips: any non-zero `failed`, `skipped` or `not_run` refuses the entry.",
+      "properties": {
+        "failed": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "not_run": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "passed": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "skipped": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "failed",
+        "not_run",
+        "passed",
+        "skipped"
+      ],
+      "type": "object"
     }
   },
   "properties": {

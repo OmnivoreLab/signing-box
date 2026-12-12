@@ -93,6 +93,11 @@ mod tests {
             fresh: true,
             box_versions_off: off.iter().map(|p| (p.to_string(), D)).collect(),
             box_version_periods: BTreeMap::new(),
+            releases: BTreeMap::new(),
+            dev_passed: vec![],
+            dev_runner_since: None,
+            last_off_all: None,
+            last_off_box_version: BTreeMap::new(),
         }
     }
 

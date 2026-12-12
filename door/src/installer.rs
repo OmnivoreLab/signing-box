@@ -12,6 +12,9 @@
 //! 5. Healthy = RUNNING (not debug) and the attestation endpoint answers within 120 s; then the relays open.
 //!    Otherwise the previous version is restarted and the failed one is skipped until the next 00:00 UTC.
 //!
+//! 0. Once the log registered Kd (staging, FORMATS §71.161), an activation after that needs `dev_gate` to admit its
+//!    release: a matching all-green `dev_passed` and no All/BoxVersion off switch after it.
+//!
 //! Any failed check refuses with an alarm and leaves the running box alone. A log that is not fresh changes nothing.
 //! Alarms go to the journal (stderr). KMS remains the real gate: a wrong box gets no keys.
 
@@ -247,7 +250,20 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
                 ));
             }
         }
-        let prepared = match self.prepare(&want).await {
+        // FORMATS §71.161: once the log has registered Kd, no activation after that runs without a matching
+        // dev_passed (staging). Prod never registers Kd, so it never applies there; no setting can turn it off.
+        let gated = match report.dev_runner_since {
+            Some(k) if want.seq > k => report
+                .dev_gate(want.release_seq)
+                .map(|_| ())
+                .map_err(|e| format!("dev_passed (§71.161): {e}")),
+            _ => Ok(()),
+        };
+        let prepared = match gated {
+            Ok(()) => self.prepare(&want).await,
+            Err(e) => Err(e),
+        };
+        let prepared = match prepared {
             Ok(p) => p,
             Err(e) => {
                 self.alarms
