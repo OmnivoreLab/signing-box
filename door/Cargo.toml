@@ -10,10 +10,7 @@ description = "The door server (SPEC \"The door\"): inbound TCP to vsock relay, 
 name = "caphub-door"
 path = "src/main.rs"
 
-[features]
-default = []
-# Local build only: the relay targets TCP instead of vsock. Release builds never enable it.
-local-standin = []
+# No features: one build for every environment, with no environment-specific code.
 
 [dependencies]
 pb-formats = { workspace = true }

@@ -20,14 +20,14 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub enum BindAddr {
     /// vsock port inside the enclave (any CID); the door relays its public TCP port here.
     Vsock { port: u32 },
-    /// Local stand-in build only.
-    #[cfg(feature = "local-standin")]
+    /// TCP on loopback, for tests only (feature `loopback-tests`, never in a shipped build; FORMATS §71.192).
+    #[cfg(any(test, feature = "loopback-tests"))]
     Tcp(std::net::SocketAddr),
 }
 
 enum Inner {
     Vsock(VsockListener),
-    #[cfg(feature = "local-standin")]
+    #[cfg(any(test, feature = "loopback-tests"))]
     Tcp(tokio::net::TcpListener),
 }
 
@@ -43,7 +43,7 @@ impl Listener {
             BindAddr::Vsock { port } => {
                 Inner::Vsock(VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, *port))?)
             }
-            #[cfg(feature = "local-standin")]
+            #[cfg(any(test, feature = "loopback-tests"))]
             BindAddr::Tcp(sa) => Inner::Tcp(tokio::net::TcpListener::bind(sa).await?),
         };
         Ok(Listener { inner })
@@ -55,7 +55,7 @@ impl Listener {
             Inner::Vsock(l) => Ok(BindAddr::Vsock {
                 port: l.local_addr()?.port(),
             }),
-            #[cfg(feature = "local-standin")]
+            #[cfg(any(test, feature = "loopback-tests"))]
             Inner::Tcp(l) => Ok(BindAddr::Tcp(l.local_addr()?)),
         }
     }
@@ -63,7 +63,7 @@ impl Listener {
     pub async fn accept(&self) -> Result<BoxStream, Error> {
         match &self.inner {
             Inner::Vsock(l) => Ok(BoxStream::Vsock(l.accept().await?.0)),
-            #[cfg(feature = "local-standin")]
+            #[cfg(any(test, feature = "loopback-tests"))]
             Inner::Tcp(l) => {
                 let (s, _) = l.accept().await?;
                 s.set_nodelay(true)?;
@@ -195,7 +195,7 @@ fn is_acme_hello(hello: &rustls::server::ClientHello<'_>) -> bool {
     offered == [tls::ACME_TLS_ALPN]
 }
 
-#[cfg(all(test, feature = "local-standin"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::identity::{CertSlot, TlsIdentity};

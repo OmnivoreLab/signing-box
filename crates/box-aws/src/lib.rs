@@ -16,8 +16,5 @@ pub mod session;
 pub mod sigv4;
 pub mod xml;
 
-//
-//
-
 #[cfg(test)]
 mod audit_fake;

@@ -110,9 +110,12 @@ fn ci_runs_tests_advisories_and_the_standin_guard() {
         .map(|(_, s)| s)
         .collect::<Vec<_>>()
         .join("\n");
+    // box-transport's TCP code is behind its test-only `loopback-tests` feature: the workspace
+    // test enables it explicitly, so the integration tests that need it can never be skipped
+    // silently.
     assert!(
-        all.contains("cargo test --workspace --locked"),
-        "workspace tests"
+        all.contains("cargo test --workspace --locked --features box-transport/loopback-tests"),
+        "workspace tests, with box-transport's loopback-tests"
     );
     assert!(
         all.contains("cargo deny") && all.contains("advisories"),
@@ -120,13 +123,150 @@ fn ci_runs_tests_advisories_and_the_standin_guard() {
     );
     assert!(
         all.contains("scripts/check-no-standin.sh"),
-        "the local-standin release guard runs in CI"
+        "the stand-in release guard runs in CI"
     );
-    let guard =
-        std::fs::read_to_string(repo().join("scripts/check-no-standin.sh")).expect("guard script");
+    let read = |p: &str| {
+        std::fs::read_to_string(repo().join(p)).unwrap_or_else(|e| panic!("{p}: {e}"))
+    };
+    let guard = read("scripts/check-no-standin.sh");
+    // F§71.192: no stand-in feature or module in any component, and box-main's release set has no test-only
+    // feature (box-transport loopback-tests among them).
     assert!(
-        guard.contains("local-standin"),
-        "the guard looks for the local-standin feature"
+        guard.contains("standin") && guard.contains("box-transport:loopback-tests"),
+        "the guard refuses stand-in features and box-transport's loopback-tests in a release set"
+    );
+    // F§71.192: the staging/prod configs are AWS-only (Nitro root, Amazon Root CA 1-4, *.amazonaws.com, vsock).
+    let configs = read("scripts/check-release-configs.sh");
+    assert!(
+        configs.contains("roots_pem") && configs.contains("amazonaws") && configs.contains("vsock"),
+        "the release-config check pins the attestation root, the AWS roots, the hosts and the listeners"
+    );
+    // Negative tests, each run in CI: the guards' own cases, and one named step per
+    // run-time config guard in box-main.
+    for script in [
+        "scripts/test-standin-guard.sh",
+        "scripts/test-release-configs.sh",
+        "scripts/check-release-configs.sh",
+        "scripts/test-check-binary-no-standin.sh",
+        "scripts/test-check-rootfs-libs.sh",
+        "scripts/test-check-eif-so-manifest.sh",
+    ] {
+        assert!(all.contains(script), "CI runs {script}");
+    }
+    for group in ["attestation", "tcp", "aws-hosts", "aws-roots", "reasons", "trust-71-197"] {
+        assert!(
+            all.contains(&format!("scripts/test-config-guards.sh {group}")),
+            "CI runs the config guard tests `{group}` as a named step"
+        );
+    }
+    // Fail-closed: a named test that no longer exists fails the step instead of running zero tests.
+    let named = read("scripts/test-config-guards.sh");
+    assert!(
+        named.contains("--exact") && named.contains("1 passed"),
+        "each guard test runs by exact name and must pass exactly once"
+    );
+}
+
+// covers: SPEC-REL-5, SPEC-REL-3
+#[test]
+#[ignore = "spec gate"]
+fn the_dev_image_builds_the_eif_binary() {
+    // F§71.192: one box-main binary. The dev box image repeats the EIF's cargo build (same features, --locked,
+    // same determinism flags, same binary scan) and bakes its committed config byte for byte at the same path.
+    const EIF: &str = "ci/images/box-eif/Dockerfile";
+    const DEV: &str = "ci/images/box-dev/Dockerfile";
+    let read = |p: &str| std::fs::read_to_string(repo().join(p));
+    let Ok(dev) = read(DEV) else {
+        pending("ci-repro", "the dev box image is not committed yet");
+    };
+    let eif = read(EIF).expect("EIF Dockerfile");
+    // The lines that decide the binary: the build image, the build environment, the release checks and the build.
+    let decisive = |s: &str| -> Vec<String> {
+        const ENV_KEYS: [&str; 4] = ["CARGO_", "RUSTFLAGS=", "CFLAGS=", "CXXFLAGS="];
+        s.lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .filter(|l| {
+                l.contains("cargo build")
+                    || l.contains("check-no-standin.sh")
+                    || l.contains("check-binary-no-standin.sh")
+                    || l.starts_with("ENV ")
+                    || l.starts_with("FROM rust:")
+                    || ENV_KEYS.iter().any(|k| l.starts_with(k))
+            })
+            .map(str::to_string)
+            .collect()
+    };
+    let (e, d) = (decisive(&eif), decisive(&dev));
+    let build = "cargo build --release --locked -p box-main --features nitro";
+    assert!(
+        e.iter().any(|l| l.contains(build)),
+        "the EIF runs `{build}`: {e:?}"
+    );
+    assert!(
+        e.iter().any(|l| l.contains("scripts/check-binary-no-standin.sh")),
+        "the EIF scans its binary for stand-in material: {e:?}"
+    );
+    assert_eq!(e, d, "the dev image builds box-main as the EIF");
+    for (name, s) in [(EIF, &eif), (DEV, &dev)] {
+        assert!(
+            !s.contains("CAPHUB_BOX_LOG"),
+            "{name}: the binary does not depend on the log"
+        );
+        assert!(
+            s.contains("scripts/check-rootfs-libs.sh /rootfs"),
+            "{name}: the image adds no shared object (no dev shim)"
+        );
+        assert!(
+            !s.contains("LD_PRELOAD")
+                && !s.contains("dev-shim/target")
+                && !s.contains("libdev_shim"),
+            "{name}: no dev shim in the image"
+        );
+    }
+    assert!(
+        dev.contains("COPY --from=capdev-config box-config.json /in/box-config.json")
+            && !dev.contains("release/box-config.capdev.json")
+            && dev.contains("cmp \"$cfg\" /out/config.json")
+            && dev.contains("/rootfs/etc/caphub-box/config.json")
+            && dev.contains("USER 65532:65532"),
+        "the dev image bakes the capdev-config build context's config byte for byte (none from the tree) and runs unprivileged"
+    );
+}
+
+// covers: SPEC-REL-5
+#[test]
+#[ignore = "spec gate"]
+fn ci_rejects_shared_objects_in_image_files() {
+    // The rootfs check knows exactly glibc's libraries; it is not a no-op.
+    let s = std::fs::read_to_string(repo().join("scripts/check-rootfs-libs.sh"))
+        .expect("check-rootfs-libs.sh");
+    for lib in ["libc.so.6", "libm.so.6", "libgcc_s.so.1", "ld-linux", "ld.so.preload"] {
+        assert!(s.contains(lib), "check-rootfs-libs.sh names {lib}");
+    }
+    // The EIF's full .so set equals the committed base manifest; no preload file, no LD_PRELOAD.
+    let eif = std::fs::read_to_string(repo().join("ci/images/box-eif/Dockerfile"))
+        .expect("EIF Dockerfile");
+    // Per arch (the EIF is built for linux/amd64 and linux/arm64): the manifest is picked by TARGETARCH.
+    assert!(
+        eif.contains("ARG TARGETARCH")
+            && eif.contains(
+                "SO_ARCH=\"$TARGETARCH\" scripts/check-eif-so-manifest.sh /eifroot \
+                 \"ci/images/box-eif/base-so.$TARGETARCH.manifest\""
+            ),
+        "the EIF build compares its full .so set with ci/images/box-eif/base-so.$TARGETARCH.manifest"
+    );
+    for arch in ["amd64", "arm64"] {
+        let m = format!("ci/images/box-eif/base-so.{arch}.manifest");
+        let text = std::fs::read_to_string(repo().join(&m)).unwrap_or_else(|e| panic!("{m}: {e}"));
+        assert!(
+            text.lines().any(|l| l == format!("# arch: {arch}")),
+            "{m} says it is for {arch}"
+        );
+    }
+    assert!(
+        repo().join("ci/images/box-eif/gen-base-so-manifest.sh").exists(),
+        "the base .so manifest generator is committed"
     );
 }
 
@@ -218,7 +358,11 @@ fn trust_root_files_are_one_lowercase_sha256_line() {
         );
     }
     let mut seen = 0;
-    for name in ["release/trust-root.sha256", "release/trust-root.dev.sha256"] {
+    for name in [
+        "release/trust-root.sha256",
+        "release/trust-root.dev.sha256",
+        "release/trust-root.capdev.sha256",
+    ] {
         let p = repo().join(name);
         let Ok(s) = std::fs::read_to_string(&p) else {
             continue;

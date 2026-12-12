@@ -76,7 +76,7 @@ pub struct BoxRoutes {
     pub outbound: Vec<ProxyRoute>,
 }
 
-/// Reads the box image config (JSON). Refuses TCP listeners/routes (local stand-in only, never on a door), port 0,
+/// Reads the box image config (JSON). Refuses TCP listeners/routes (never on a door: the enclave speaks vsock), port 0,
 /// a vsock port used twice, a destination listed twice, and hosts that are not plain DNS names.
 pub fn box_routes(box_config_json: &[u8]) -> Result<BoxRoutes, ConfigError> {
     let c: BoxConfigSubset =
@@ -85,7 +85,7 @@ pub fn box_routes(box_config_json: &[u8]) -> Result<BoxRoutes, ConfigError> {
         ListenAddr::Vsock { port: 0 } => Err(ConfigError::Invalid(format!("{what}: vsock port 0"))),
         ListenAddr::Vsock { port } => Ok(*port),
         ListenAddr::Tcp { .. } => Err(ConfigError::Invalid(format!(
-            "{what}: tcp is local stand-in only"
+            "{what}: tcp never runs on a door (vsock only)"
         ))),
     };
     let listeners = BoxListeners {
@@ -199,7 +199,7 @@ mod tests {
         let e = box_routes(&cfg(
             r#"{"host":"api.bybit.com","port":443,"via":{"kind":"tcp","addr":"x:1"}}"#,
         ));
-        assert!(matches!(e, Err(ConfigError::Invalid(m)) if m.contains("local stand-in")));
+        assert!(matches!(e, Err(ConfigError::Invalid(m)) if m.contains("never runs on a door")));
         let bad = br#"{"listeners":{"keys_page":{"kind":"tcp","addr":"0.0.0.0:1"},"orders":{"kind":"vsock","port":2}},"outbound":[]}"#;
         assert!(matches!(box_routes(bad), Err(ConfigError::Invalid(_))));
     }
@@ -327,11 +327,10 @@ mod tests {
 }
 
 /// FORMATS §71.24 trust root: the hash from user-data (`expected`) must be 64 lowercase hex and equal the one baked
-/// into the build. Only a local stand-in build may run without a baked value (`allow_unbaked`).
+/// into the build. A door built without a baked root never runs.
 pub fn check_trust_root(
     baked: Option<&str>,
     expected: &str,
-    allow_unbaked: bool,
 ) -> Result<pb_formats::common::Hash32, String> {
     use pb_formats::common::Hash32;
     let expected = Hash32(expected.trim().to_string());
@@ -343,7 +342,6 @@ pub fn check_trust_root(
         Some(_) => {
             Err("DOOR_EXPECT_TRUST_ROOT differs from the trust root built into this door".into())
         }
-        None if allow_unbaked => Ok(expected),
         None => Err("this door was built without CAPHUB_DOOR_TRUST_ROOT".into()),
     }
 }
@@ -356,12 +354,11 @@ mod trust_root_tests {
     fn s71_24_trust_root_must_match_the_baked_one() {
         let a = "ab".repeat(32);
         let b = "cd".repeat(32);
-        assert!(check_trust_root(Some(&a), &format!("{a}\n"), false).is_ok());
-        assert!(check_trust_root(Some(&a), &b, false).is_err());
-        assert!(check_trust_root(None, &a, false).is_err());
-        assert!(check_trust_root(None, &a, true).is_ok());
-        assert!(check_trust_root(Some(&a), &a.to_uppercase(), false).is_err());
-        assert!(check_trust_root(Some(&a), "abc", true).is_err());
+        assert!(check_trust_root(Some(&a), &format!("{a}\n")).is_ok());
+        assert!(check_trust_root(Some(&a), &b).is_err());
+        assert!(check_trust_root(None, &a).is_err(), "every door needs a baked root");
+        assert!(check_trust_root(Some(&a), &a.to_uppercase()).is_err());
+        assert!(check_trust_root(Some(&a), "abc").is_err());
     }
 }
 

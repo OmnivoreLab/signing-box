@@ -1,0 +1,6 @@
+# PLACEHOLDER: generate in the build slot. NOT generated yet: the EIF build for linux/arm64 FAILS on this file until it is.
+# arch: arm64
+# Run ci/images/box-eif/gen-base-so-manifest.sh arm64 (throwaway container from the pinned debian:bookworm-slim digest,
+# resolved to its linux/arm64 image), review and commit the result. Format, one line per shared object
+# (scripts/list-so.sh):   <path> <sha256>   or   <path> link:<target>
+# scripts/check-eif-so-manifest.sh requires the linux/arm64 EIF rootfs's full .so set to EQUAL this list (FORMATS §71.192).

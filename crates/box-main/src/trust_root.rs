@@ -1,63 +1,18 @@
-//! The release-log trust root the box follows (FORMATS §9, §16, §71.39): the canonical hash of the log's entry 1.
-//!
-//! An enclave image (`nitro` feature) carries the committed root of the one log it was built for (see `build.rs`), and
-//! refuses a config naming another log. Every other build uses a test fixture root for the `dev` log only, so a host
-//! or test build can never present itself as following the production log.
+//! The release-log trust root the box follows (FORMATS §9, §16, §71.39, §71.192): the canonical hash of the log's
+//! entry 1. It is the baked config's `release_log_trust_root_sha256` (measured via PCR0 with the rest of the config);
+//! nothing is compiled into the binary, so one box-main serves every log and the config decides.
 
 use pb_formats::Hash32;
 
-use crate::config::ReleaseLog;
+use crate::config::BoxConfig;
 
-// §71.39: an enclave image built with box-attest-seal's `nitro` but
-// not box-main's would carry the TEST trust root below. Refuse to compile it: the EIF is built with
-// `-p box-main --features nitro` only.
-const _: () = assert!(
-    !box_attest_seal::NITRO_BUILD || cfg!(feature = "nitro"),
-    "a Nitro (box-attest-seal/nitro) build of box-main needs box-main's own `nitro` feature (§71.39)"
-);
-
-#[cfg(feature = "nitro")]
-const COMPILED: (&str, &str) = (env!("CAPHUB_BOX_LOG"), env!("CAPHUB_TRUST_ROOT"));
-
-/// Test fixture only: not any real log's root.
-#[cfg(not(feature = "nitro"))]
-const COMPILED: (&str, &str) = (
-    "dev",
-    include_str!("../tests/fixtures/trust-root.test.sha256"),
-);
-
-/// The local stack's release-log trust root (64 hex), read at run time by local-standin builds only.
-pub const ENV_STANDIN_TRUST_ROOT: &str = "PB_STANDIN_TRUST_ROOT";
-
-/// The trust root for `log`, or why this build can't follow it. A local-standin build takes
-/// `$PB_STANDIN_TRUST_ROOT` (the local release log's entry 1) when set, for the `dev` log only; no other build reads it.
-pub fn trust_root(log: ReleaseLog) -> Result<Hash32, String> {
-    #[cfg(feature = "local-standin")]
-    if let Ok(hex) = std::env::var(ENV_STANDIN_TRUST_ROOT) {
-        if log != ReleaseLog::Dev {
-            return Err("a local-standin build follows only the dev log".into());
-        }
-        return parse(&hex);
-    }
-    compiled(log)
-}
-
-fn compiled(log: ReleaseLog) -> Result<Hash32, String> {
-    let want = match log {
-        ReleaseLog::Prod => "prod",
-        ReleaseLog::Dev => "dev",
-    };
-    let (built_for, hex) = COMPILED;
-    if built_for != want {
-        return Err(format!(
-            "this build carries the {built_for} release log's trust root; the config names {want} (§71.39)"
-        ));
-    }
-    parse(hex)
+/// The trust root this config follows.
+pub fn trust_root(cfg: &BoxConfig) -> Result<Hash32, String> {
+    parse(&cfg.release_log_trust_root_sha256)
+        .map_err(|e| format!("release_log_trust_root_sha256: {e}"))
 }
 
 fn parse(hex: &str) -> Result<Hash32, String> {
-    let hex = hex.trim();
     if hex.len() != 64
         || !hex
             .bytes()
@@ -68,23 +23,38 @@ fn parse(hex: &str) -> Result<Hash32, String> {
     Ok(Hash32(hex.to_string()))
 }
 
-#[cfg(all(test, not(feature = "nitro")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    // §71.39: a non-image build follows only the `dev` log with its fixture root; a config naming prod is refused.
-    #[test]
-    fn host_builds_follow_only_dev_with_the_fixture() {
-        assert_eq!(compiled(ReleaseLog::Dev).unwrap().0.len(), 64);
-        assert!(compiled(ReleaseLog::Prod).is_err());
-    }
-
-    // §71.39: a run-time trust root must be 64 lowercase hex.
+    // §71.39: a trust root must be exactly 64 lowercase hex (no trimming, no uppercase).
     #[test]
     fn trust_roots_are_64_lowercase_hex() {
         assert!(parse(&"a".repeat(64)).is_ok());
-        for bad in ["A".repeat(64), "a".repeat(63), "g".repeat(64)] {
+        for bad in [
+            "A".repeat(64),
+            "a".repeat(63),
+            "g".repeat(64),
+            format!("{}\n", "a".repeat(64)),
+        ] {
             assert!(parse(&bad).is_err(), "{bad}");
         }
+    }
+
+    // The committed configs name their log's root: dev and capdev.
+    #[test]
+    fn committed_configs_name_their_roots() {
+        let root = |bytes: &[u8]| trust_root(&BoxConfig::from_json(bytes).unwrap()).unwrap().0;
+        assert_eq!(
+            root(include_bytes!("../../../release/box-config.dev.json")),
+            "f1402fc97f2adecbdf446f69bb8ccf0ec60003acd2c45a2d70732ae51b0f59b9"
+        );
+        // The capdev config loads only in a dev-log build (FORMATS §71.197); its field is read as plain JSON here.
+        let capdev: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json")).unwrap();
+        assert_eq!(
+            capdev["release_log_trust_root_sha256"],
+            "37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4"
+        );
     }
 }

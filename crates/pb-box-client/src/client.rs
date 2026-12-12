@@ -6,7 +6,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use box_attest_seal::verify::TrustAnchor;
 use box_transport::identity::CertSlot;
 use box_transport::tls::require_pq_tls13;
 use bytes::Bytes;
@@ -25,6 +24,7 @@ use tokio_rustls::TlsConnector;
 use crate::allow::AllowFile;
 use crate::order::{classify, AnswerError, BoxAnswer, MAX_ANSWER_BYTES};
 use crate::pin::{verify_response, PinError, PinStore};
+use crate::root::AttestationRoot;
 use crate::tls::{attestation_config, keys_pinned_config, order_config};
 
 pub const ORDERS_PATH: &str = "/v1/orders";
@@ -168,7 +168,8 @@ pub enum PinFetchError {
 pub struct BoxClient {
     pub pins: Arc<PinStore>,
     pub allow: Arc<AllowFile>,
-    pub anchor: TrustAnchor,
+    /// The attestation root every box document must chain to (generic pinning, [`crate::root`]).
+    pub root: AttestationRoot,
     pub client_cert: Arc<CertSlot>,
     /// The order listener (mutual TLS).
     pub orders: Endpoint,
@@ -211,7 +212,7 @@ impl BoxClient {
             from_slice_checked(&body).map_err(|e| PinFetchError::Parse(format!("{e:?}")))?;
         let spki = rec.seen().ok_or(PinFetchError::NoSpki)?;
         self.allow.refresh_or_alarm();
-        let pin = verify_response(&resp, &nonce, &spki, &self.anchor, &self.allow, now_ms())
+        let pin = verify_response(&resp, &nonce, &spki, &self.root, &self.allow, now_ms())
             .map_err(PinFetchError::Pin)?;
         self.pins.insert(pin).map_err(PinFetchError::Pin)
     }

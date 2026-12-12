@@ -154,7 +154,16 @@ impl RealBoot {
             attester: self.attester.clone(),
             tls_spki_der: s.tls_spki_der.clone(),
             record_public_key: s.record_public_key.clone(),
+            attestation_root_sha256: self.attestation_root_sha256(),
         })
+    }
+
+    /// SHA-256 of the attestation root the box pins (FORMATS §71.192, §71.197). The config validated it at load.
+    fn attestation_root_sha256(&self) -> pb_formats::Hash32 {
+        self.cfg
+            .attestation_trust_anchor()
+            .map(|a| a.root_sha256())
+            .unwrap_or_else(|_| pb_formats::Hash32(String::new()))
     }
 
     /// The adapters' handles, once the recorder has started.
@@ -322,6 +331,7 @@ impl BootPorts for RealBoot {
             &nonce.0,
             &tls_spki,
             record_key.public_key(),
+            &self.attestation_root_sha256(),
         )
         .map_err(|e| format!("attestation: {e:?}"))?;
         let _ = self.keys_cert.set(Arc::new(crate::keys_cert::KeysCert::new(

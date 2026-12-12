@@ -6962,3 +6962,242 @@ fn formats_71_153_adoption_re_attests_an_enforcing_record_another_box_signed() {
     assert_eq!(w.refresh(&w.boot(), &t).unwrap(), rb);
     assert_eq!(enforcing(&w).len(), after.len());
 }
+
+/// FORMATS §71.153: the ledger stand-in serves an EnforcingVersion as pb-ledger does, the
+/// first-arrived content at a version, then a pinned (this box's) row of that content, then arrival. A
+/// stand-in serving the LAST row at a version would hide that the real ledger keeps the old box's row.
+#[test]
+fn formats_71_153_ledger_serves_the_first_arrived_content_then_this_boxs_row() {
+    use crate::ports::LedgerReader;
+    use pb_formats::api::HeadOwner;
+    use std::sync::atomic::Ordering;
+    let w = World::new();
+    let t = Hash32::of(b"tenant");
+    let (a, b) = (Hash32::of(b"rule book A"), Hash32::of(b"rule book B"));
+    let arn = "arn:aws:kms:eu-central-1:111122223333:key/00000000-0000-4000-8000-0000000000a1";
+    let ev = |h: &Hash32| RecordBody::EnforcingVersion {
+        tenant: t.clone(),
+        version: 2,
+        rulebook_hash: h.clone(),
+        rulebook_kms_key_arn: Some(arn.into()),
+    };
+    let view = || block_on(w.ledger.view("rulebook", &t, &HeadOwner::Tenant(t.clone()))).unwrap();
+    // The old box's record (everything so far is "foreign").
+    block_on(w.ledger.write(Some(&t), None, ev(&a))).unwrap();
+    w.ledger.foreign_before.store(1, Ordering::SeqCst);
+    assert_eq!(view().enforced, Some((2, a.clone())));
+    assert!(view().enforced_by_other_key);
+    // Other content at the same version arriving later is never served (a last-row stand-in would serve it).
+    block_on(w.ledger.write(Some(&t), None, ev(&b))).unwrap();
+    assert_eq!(
+        view().enforced,
+        Some((2, a.clone())),
+        "first-arrived content"
+    );
+    assert!(view().enforced_by_other_key, "still the old box's row");
+    // This box's re-attestation of the same content is preferred over the old box's row.
+    block_on(w.ledger.write(Some(&t), None, ev(&a))).unwrap();
+    let v = view();
+    assert_eq!(v.enforced, Some((2, a)));
+    assert!(
+        !v.enforced_by_other_key,
+        "the pinned row of the served content"
+    );
+    assert_eq!(v.enforced_key_arn.as_deref(), Some(arn));
+}
+
+/// dev.13 boot carry-over (FORMATS §71.153): one pass refreshes every tenant in the store. Each tenant whose
+/// enforcing record another box signed gets this box's re-attestation once; a stopped tenant is counted as stopped;
+/// a tenant that can't be refreshed now is listed as failing without stopping the pass; and the next boot of the same
+/// box writes nothing.
+#[test]
+fn formats_71_153_carry_over_re_attests_every_tenant_once_and_skips_stopped() {
+    use std::sync::atomic::Ordering;
+    let w = World::new();
+    let make = |n: u8| {
+        let (c, r) = w.person(n);
+        let rb = genesis(&[&r], 1);
+        let t = tenant_of(&rb).unwrap();
+        w.submit(&w.boot(), &file(rb.clone(), vec![approve(&w, &c, &r, &rb)]))
+            .unwrap();
+        t
+    };
+    let (t1, t2, t3) = (make(1), make(2), make(3));
+    let evs = |t: &TenantId| {
+        w.ledger
+            .bodies()
+            .into_iter()
+            .filter(|b| matches!(b, RecordBody::EnforcingVersion { tenant, .. } if tenant == t))
+            .collect::<Vec<_>>()
+    };
+    let before = [evs(&t1), evs(&t2)];
+    // An upgrade: everything so far was signed by the old box. t3's chain carries a delete marker.
+    let n = w.ledger.written.lock().unwrap().len() as u64;
+    w.ledger.foreign_before.store(n, Ordering::SeqCst);
+    w.store.delete(&rulebook_key(&t3, 1));
+    // The ledger can't be read: every live tenant is failing, and the pass still visits them all.
+    w.ledger.reads_down.store(true, Ordering::SeqCst);
+    let c = block_on(w.boot().carry_over(tn(w.now()))).unwrap();
+    assert!(c.current.is_empty());
+    for t in [&t1, &t2] {
+        assert!(c.failing.iter().any(|(f, _)| f == t), "{t:?} failing");
+    }
+    assert!(!c.done());
+    // One pass, mixed: t2 can't be read, yet t1 is carried over and t3 is stopped.
+    w.ledger.reads_down.store(false, Ordering::SeqCst);
+    *w.ledger.reads_down_for.lock().unwrap() = Some(t2.clone());
+    let b = w.boot();
+    let c = block_on(b.carry_over(tn(w.now()))).unwrap();
+    assert_eq!(c.current, vec![t1.clone()]);
+    assert_eq!(c.stopped, vec![t3.clone()]);
+    assert_eq!(c.failing.len(), 1);
+    assert_eq!(c.failing[0].0, t2);
+    assert!(!c.done());
+    assert_eq!(evs(&t1).len(), before[0].len() + 1, "t1 re-attested");
+    assert_eq!(evs(&t2).len(), before[1].len(), "t2 untouched");
+    // The next pass: t2 carried over; t1 is not written again.
+    *w.ledger.reads_down_for.lock().unwrap() = None;
+    let c = block_on(b.carry_over(tn(w.now()))).unwrap();
+    assert!(c.done(), "{c:?}");
+    let mut current = c.current.clone();
+    current.sort();
+    let mut want = vec![t1.clone(), t2.clone()];
+    want.sort();
+    assert_eq!(current, want);
+    assert_eq!(c.stopped, vec![t3.clone()]);
+    for (t, old) in [(&t1, &before[0]), (&t2, &before[1])] {
+        let now = evs(t);
+        assert_eq!(now.len(), old.len() + 1, "re-attested once");
+        assert_eq!(now.last(), old.last(), "same version, hash and key");
+    }
+    // The same pass again in this boot, and a new boot of the same box: nothing more is written.
+    block_on(b.carry_over(tn(w.now()))).unwrap();
+    let c = block_on(w.boot().carry_over(tn(w.now()))).unwrap();
+    assert!(c.done());
+    assert_eq!(evs(&t1).len(), before[0].len() + 1);
+    assert_eq!(evs(&t2).len(), before[1].len() + 1);
+}
+
+/// FORMATS §71.158: when the box enforces a version, the same `EnforcingVersion` is filed in the identity stream of
+/// EVERY listed approver, including one who never signed; a successor version gets its own copies; the carry-over
+/// re-sign writes them too.
+#[test]
+fn formats_71_158_enforcing_is_copied_to_every_listed_approver_even_one_who_never_signed() {
+    use std::sync::atomic::Ordering;
+    let w = World::new();
+    let (c1, r1) = w.person(1);
+    let (_, r2) = w.person(2);
+    // Two approvers, threshold 1: only r1 signs.
+    let rb = genesis(&[&r1, &r2], 1);
+    let t = tenant_of(&rb).unwrap();
+    w.submit(
+        &w.boot(),
+        &file(rb.clone(), vec![approve(&w, &c1, &r1, &rb)]),
+    )
+    .unwrap();
+    let ev = w
+        .ledger
+        .bodies()
+        .into_iter()
+        .find(|b| matches!(b, RecordBody::EnforcingVersion { tenant, .. } if *tenant == t))
+        .expect("the tenant's EnforcingVersion");
+    let copies = |w: &World| w.ledger.approver_copies();
+    let mut who: Vec<_> = copies(&w)
+        .into_iter()
+        .map(|(i, b)| {
+            assert_eq!(b, ev);
+            i
+        })
+        .collect();
+    who.sort();
+    let mut want = vec![r1.identity.clone(), r2.identity.clone()];
+    want.sort();
+    assert_eq!(
+        who, want,
+        "both listed approvers, the one who never signed included"
+    );
+    // A carry-over re-sign (another box signed everything so far) writes the copies again under this box.
+    let n = w.ledger.written.lock().unwrap().len() as u64;
+    w.ledger.foreign_before.store(n, Ordering::SeqCst);
+    let b = w.boot();
+    let c = block_on(b.carry_over(tn(w.now()))).unwrap();
+    assert_eq!(c.current, vec![t.clone()]);
+    assert_eq!(copies(&w).len(), 4, "re-signed: one more copy per approver");
+    // Verified this boot: the never-signing approver finds the tenant (the My events index).
+    assert_eq!(b.tenants_approved_by(&r2.identity), vec![t.clone()]);
+    assert!(b.tenants_approved_by(&w.person(9).1.identity).is_empty());
+    // A rerun after reboot writes no copy twice.
+    let c = block_on(w.boot().carry_over(tn(w.now()))).unwrap();
+    assert!(c.done());
+    assert_eq!(copies(&w).len(), 4, "nothing re-signed twice");
+}
+
+/// FORMATS §71.158: an approver whose identity stream the ledger refuses for good (a shredded
+/// identity's closed stream) doesn't block publishing. The version is enforced and published once; later refreshes
+/// write nothing more, so a closed stream can't make every refresh re-sign forever.
+#[test]
+fn formats_71_158_a_closed_approver_stream_never_blocks_publishing() {
+    let w = World::new();
+    let (c1, r1) = w.person(1);
+    let (_, r2) = w.person(2);
+    *w.ledger.closed_identity.lock().unwrap() = Some(r2.identity.clone());
+    let rb = genesis(&[&r1, &r2], 1);
+    let t = tenant_of(&rb).unwrap();
+    let b = w.boot();
+    w.submit(&b, &file(rb.clone(), vec![approve(&w, &c1, &r1, &rb)]))
+        .unwrap();
+    let evs = |w: &World| {
+        w.ledger
+            .bodies()
+            .into_iter()
+            .filter(|x| matches!(x, RecordBody::EnforcingVersion { tenant, .. } if *tenant == t))
+            .count()
+    };
+    assert_eq!(evs(&w), 1);
+    let who: Vec<_> = w
+        .ledger
+        .approver_copies()
+        .into_iter()
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(who, vec![r1.identity.clone()]);
+    block_on(b.refresh(&t, tn(w.now()))).unwrap();
+    block_on(w.boot().refresh(&t, tn(w.now()))).unwrap();
+    assert_eq!(evs(&w), 1, "published once, not re-signed at each refresh");
+    assert_eq!(w.ledger.approver_copies().len(), 1);
+}
+
+/// FORMATS §71.158: a stranded tenant (its served head signed by a box version absent from this
+/// boot's release report) is terminal for the boot: attempted exactly once, counted as stranded, never retried, and
+/// the walk is done with it. A transient failure is still retried.
+#[test]
+fn formats_71_158_a_stranded_tenant_is_attempted_once_and_the_walk_is_done() {
+    use std::sync::atomic::Ordering;
+    let w = World::new();
+    let make = |n: u8| {
+        let (c, r) = w.person(n);
+        let rb = genesis(&[&r], 1);
+        let t = tenant_of(&rb).unwrap();
+        w.submit(&w.boot(), &file(rb.clone(), vec![approve(&w, &c, &r, &rb)]))
+            .unwrap();
+        t
+    };
+    let (t1, t2, t3) = (make(1), make(2), make(3));
+    *w.ledger.stranded_for.lock().unwrap() = Some(t2.clone());
+    *w.ledger.reads_down_for.lock().unwrap() = Some(t3.clone());
+    let b = w.boot();
+    let c = block_on(b.carry_over(tn(w.now()))).unwrap();
+    assert_eq!(c.current, vec![t1.clone()]);
+    assert_eq!(c.stranded, vec![(t2.clone(), "e2".repeat(48))]);
+    assert_eq!(c.failing.len(), 1, "t3's transient failure");
+    assert!(!c.done());
+    // The transient failure clears: the walk is done with K = 1, and t2 was never attempted again.
+    *w.ledger.reads_down_for.lock().unwrap() = None;
+    let c = block_on(b.carry_over(tn(w.now()))).unwrap();
+    assert!(c.done(), "{c:?}");
+    assert_eq!(c.stranded, vec![(t2.clone(), "e2".repeat(48))]);
+    assert_eq!(w.ledger.stranded_reads.load(Ordering::SeqCst), 1);
+    // A stranded tenant is never a stop: orders refuse it as unavailable.
+    let e = block_on(b.refresh(&t2, tn(w.now()))).unwrap_err();
+    assert!(matches!(e, RuleBookError::Stranded(_)), "{e:?}");
+}

@@ -1,7 +1,7 @@
-//! box-transport over loopback TCP (local stand-in build). Each test names the rule it covers:
+//! box-transport over loopback TCP (feature `loopback-tests`). Each test names the rule it covers:
 //! - CC: SPEC "Connections and cryptography" (TLS 1.3; X25519MLKEM768 only on our links and the keys page; mutual
 //!   TLS; 1-hour OpenBao certificates for servers; quantum-safe to KMS; classic allowed to STS/exchanges)
-//! - DOOR: SPEC "The door" (vsock-proxy outbound to a fixed list of addresses; TCP only with `local-standin`)
+//! - DOOR: SPEC "The door" (vsock-proxy outbound to a fixed list of addresses; TCP only with `loopback-tests`)
 //! - KEYS: SPEC "The sealed box" keys table (1-hour certificate renewed every hour; keys sealed until unsealed)
 //! - F10: FORMATS §10 (tls_spki_sha256 = SHA-256 of the SPKI DER of the certificate on the connection)
 //! - F1314: FORMATS §13.14 (caller cert: ≤ 1 h + 60 s, EKU clientAuth, SAN on the listener's allow-list)
@@ -1381,12 +1381,6 @@ fn client_profiles_need_pinned_roots() {
         tls::pq_public_client_config(rustls::RootCertStore::empty(), sys()),
         Err(Error::Config(_))
     ));
-}
-
-// SPEC "Testing": the stand-in flag is on in the local build (and off without it, see the crate's unit test).
-#[test]
-fn local_standin_flag_is_visible() {
-    const { assert!(box_transport::LOCAL_STANDIN) };
 }
 
 // ---- Mutation survivors -------------------------------------------------------------------

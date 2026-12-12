@@ -188,7 +188,7 @@ where
             .ledger
             .view(chain, id, &subject.owner())
             .await
-            .map_err(RuleBookError::LedgerUnavailable)?;
+            .map_err(crate::error::dependency_error)?;
         if let Some(rs) = &view.stop {
             let mut stops = self.stops.lock().map_err(poisoned)?;
             let generation = self.next_generation();

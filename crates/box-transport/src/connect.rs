@@ -27,8 +27,9 @@ pub const IMDS_PORT: u16 = 80;
 pub enum Via {
     /// vsock-proxy on the door listening on this vsock port, forwarding to the destination.
     VsockProxy { port: u32 },
-    /// Local stand-in build only: plain TCP to `addr` ("host:port").
-    #[cfg(feature = "local-standin")]
+    /// Plain TCP to `addr` ("host:port"), for tests only (feature `loopback-tests`, never in a shipped build;
+    /// FORMATS §71.192).
+    #[cfg(any(test, feature = "loopback-tests"))]
     Tcp { addr: String },
 }
 
@@ -99,7 +100,7 @@ impl Connector {
                 Via::VsockProxy { port } => Ok::<_, Error>(BoxStream::Vsock(
                     VsockStream::connect(VsockAddr::new(DOOR_CID, *port)).await?,
                 )),
-                #[cfg(feature = "local-standin")]
+                #[cfg(any(test, feature = "loopback-tests"))]
                 Via::Tcp { addr } => {
                     let s = tokio::net::TcpStream::connect(addr.as_str()).await?;
                     s.set_nodelay(true)?;

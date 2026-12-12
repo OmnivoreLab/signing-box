@@ -6,11 +6,6 @@ license.workspace = true
 rust-version.workspace = true
 description = "Shared exchange-adapter contract for the box: trait, ports (KMS signing, plaintext signing, HTTP), exact decimals"
 
-[features]
-# Local stand-ins for tests only (a KMS client for aws-gate, a plain HTTP client for the mock exchange).
-# scripts/check-no-standin.sh refuses any release build that enables it.
-local-standin = ["dep:reqwest", "dep:tokio"]
-
 [dependencies]
 pb-formats = { workspace = true }
 serde = { workspace = true }
@@ -21,8 +16,6 @@ rust_decimal = { version = "=1.43.0", default-features = false, features = ["std
 aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
 zeroize = "=1.9.2"
 thiserror = "2"
-reqwest = { version = "0.12", default-features = false, features = ["json"], optional = true }
-tokio = { version = "1", features = ["time"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

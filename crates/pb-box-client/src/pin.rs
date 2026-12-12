@@ -5,13 +5,14 @@
 //! names. The order link then accepts only a certificate with that SPKI, and only while that PCR0 is still on the
 //! allow-list (§33.2). TLS's own `CertificateVerify` proves possession (§33.1, [`crate::tls`]).
 
-use box_attest_seal::verify::{verify_document, CheckTime, TrustAnchor, VerifyError};
+use box_attest_seal::verify::{verify_document, CheckTime, VerifyError};
 use pb_formats::attestation::AttestationResponse;
 use pb_formats::{Hash32, FORMAT_VERSION};
 use sha2::{Digest, Sha256};
 use std::sync::RwLock;
 
 use crate::allow::AllowFile;
+use crate::root::AttestationRoot;
 
 /// A verified pin: the box version's TLS key and the PCR0 that vouches for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,9 +53,9 @@ pub enum PinError {
     RecordKey,
     /// The document's PCR0 is all zeros (a debug-mode enclave) or not on the allow-list.
     Pcr0NotActivated,
-    /// `local_standin` disagrees with the root the document chained to, or a stand-in document in a build that
-    /// does not accept one (FORMATS §10, §13.8).
-    StandinFlag,
+    /// The response's `attestation_root_sha256` is not the root this sidecar pins (the document itself chained to
+    /// the pinned root, or it would be [`PinError::Document`]): a box reporting another root is refused.
+    RootMismatch,
     /// A second TLS key for a PCR0 that is already pinned (FORMATS §33.2): the same image launched elsewhere, or a
     /// re-seal bug. Refused, with an alarm; the existing pin stays.
     SecondKeyForPcr0,
@@ -65,7 +66,7 @@ pub fn verify_response(
     resp: &AttestationResponse,
     nonce: &[u8; 32],
     conn_spki: &Hash32,
-    anchor: &TrustAnchor,
+    root: &AttestationRoot,
     allow: &AllowFile,
     now_ms: i64,
 ) -> Result<BoxPin, PinError> {
@@ -79,14 +80,14 @@ pub fn verify_response(
         .document
         .decode()
         .map_err(|_| PinError::Malformed("document not base64url"))?;
-    let v = verify_document(&doc, anchor, CheckTime::At(now_ms)).map_err(PinError::Document)?;
+    let v = verify_document(&doc, &root.anchor, CheckTime::At(now_ms))
+        .map_err(PinError::Document)?;
     if v.nonce.as_deref() != Some(&nonce[..]) {
         return Err(PinError::Nonce);
     }
-    // A stand-in document is accepted only by a local build, and only when it chained to the stand-in root.
-    let standin_anchor = !matches!(anchor, TrustAnchor::Aws);
-    if resp.local_standin != v.local_standin || v.local_standin != standin_anchor {
-        return Err(PinError::StandinFlag);
+    // The document chained to the pinned root; the root the box says it pins must be that same one.
+    if resp.attestation_root_sha256 != root.sha256 {
+        return Err(PinError::RootMismatch);
     }
     let ud = v.user_data.as_deref().ok_or(PinError::TlsKey)?;
     if ud.len() != 64 {

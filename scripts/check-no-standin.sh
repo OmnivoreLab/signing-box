@@ -1,29 +1,43 @@
 #!/usr/bin/env bash
-# SPEC "Release flow": the `local-standin` feature must never be enabled in a release build.
-# Resolves the feature graph as the release/EIF build does (no dev-deps; every target platform) and fails
-# if any package turns `local-standin` on. Layers:
-#   1. this check (cargo tree -e features --target all) on the workspace default set and on the EIF set;
-#   2. no `.cargo/config*` may set rustflags / --cfg (a stand-in switched on outside cargo features);
-#   3. box-attest-seal refuses to compile with `nitro` + `local-standin` (its compile_error!), exercised by
-#      the EIF build, which always enables `box-attest-seal/nitro`;
-#   4. the verifier refuses attestations with local_standin == true (FORMATS §10) — the main control.
-# EIF set: `-p $EIF_PACKAGE --features $EIF_FEATURES`, i.e. exactly what the EIF build resolves. Without
-# EIF_PACKAGE it falls back to `-p box-attest-seal --features nitro` (that crate's own subtree only).
+# SPEC "Release flow", FORMATS §71.192: no stand-in code in ANY component. Every environment runs the
+# same component binaries (box-main with `nitro` everywhere, caphub-door, pb-box-client); stand-ins are separate
+# services and tools outside the component crates that a component reaches only through generic config. Layers:
+#   1. (static) no Cargo.toml anywhere declares or enables a feature whose name contains `standin` (any case): a
+#      compile-time stand-in switch must never come back;
+#   2. (static) no component crate (every crate outside the skipped stand-in directory) holds stand-in code:
+#      no *standin* .rs file or directory, no `mod *standin*`, no `#[path = "...standin..."]`;
+#   3. (static) every staging/prod box config is AWS-only: scripts/check-release-configs.sh (needs jq; where jq is
+#      missing, as in the Rust build image, this layer is skipped with a NOTE unless REQUIRE_CONFIG_CHECK=1: CI's
+#      release-scripts job and ci/images/box-eif/build.sh run it with jq);
+#   4. cargo tree -e features --target all on the workspace default set and on the EIF set: defence in depth (a
+#      resurrected stand-in feature enabled in a release graph) and the test-only features below;
+#   5. no `.cargo/config*` may set rustflags / --cfg / profiles, and release builds keep debug-assertions off.
+# The built binaries are checked too: scripts/check-binary-no-standin.sh (EIF, dev image, door, sidecar builds).
+# EIF set: `-p $EIF_PACKAGE --features $EIF_FEATURES`, i.e. exactly what the EIF build (and the dev box image,
+# ci/images/box-dev) resolves. Without EIF_PACKAGE it falls back to `-p box-attest-seal --features nitro` (that
+# crate's own subtree only).
 # (Not `--workspace --features pkg/feat`: cargo 1.94 panics when a member has pkg only as a dev-dependency.)
 # Fail-closed: with REQUIRE_EIF=1 (set in CI once the box binary has landed) a missing box-attest-seal or
 # unset EIF_PACKAGE is an error.
 # Test-only features: the EIF set must also carry none of the features that exist only
 # for tests: box-limits harness, box-rulebook testing, box-records test-util, pb-formats vectors, box-aws live,
+# box-transport loopback-tests (TCP on loopback: a shipped box-main is vsock only, FORMATS §71.192),
+# pb-box-client dev-log (the capdev sidecar only, FORMATS §71.197),
 # nor any workspace crate's feature named harness / testing / test-util / test-* / vectors. Resolver 2 unifies
 # features per selected package set, so a test crate enabling one cannot leak into `-p box-main`; this proves it.
 # (The --workspace set is not checked for these: the spec crates enable them there on purpose.)
+# Features for capdev builds only (FORMATS §71.197): `dev-log` (box-main's, pb-box-client's, any crate's feature of that name,
+# whether or not it is also on the test-only list) is a dev build's config-supplied-roots path and must never be in a
+# staging/prod release set (e.g. `-p box-main --features nitro`), refused exactly like the test-only features. Only
+# capdev builds (ci/images/box-eif/Dockerfile with LOG=capdev, ci/images/box-dev/Dockerfile, the capdev pb-box-client
+# build) pass ALLOW_DEV_LOG=1, which lifts this one rule and nothing else.
 # Usage: scripts/check-no-standin.sh                    (all checks)
-#        scripts/check-no-standin.sh <cargo tree args...> (one explicit feature set)
-# Runs inside the pinned Rust image (CI container, or the image scripts/cargo.sh uses).
+#        scripts/check-no-standin.sh <cargo tree args...> (layers 1-3, then one explicit feature set)
+# Runs from the repository root inside the pinned Rust image (CI container, or the image scripts/cargo.sh uses).
 set -euo pipefail
 EIF_FEATURES="${EIF_FEATURES:-box-attest-seal/nitro}"
-PATTERN='(^|[ ,])local-standin([ ,]|$)|"local-standin"'
-TEST_ONLY="${TEST_ONLY_FEATURES:-box-limits:harness box-rulebook:testing box-records:test-util pb-formats:vectors box-aws:live}"
+PATTERN='standin|dev[-_]shim'
+TEST_ONLY="${TEST_ONLY_FEATURES:-box-limits:harness box-rulebook:testing box-records:test-util pb-formats:vectors box-aws:live box-transport:loopback-tests pb-box-client:dev-log}"
 
 check() {
   local out
@@ -32,21 +46,21 @@ check() {
     exit 1
   }
   local rc=0
-  grep -E "$PATTERN" <<<"$out" || rc=$?
+  grep -iE "$PATTERN" <<<"$out" || rc=$?
   if [ "$rc" = 0 ]; then
-    echo "FAIL: local-standin is enabled in release feature set [$*] (SPEC Release flow)" >&2
+    echo "FAIL: a stand-in crate or feature is in release feature set [$*] (FORMATS §71.192)" >&2
     exit 1
   elif [ "$rc" != 1 ]; then
     echo "FAIL: grep error $rc while checking [$*]; refusing (fail-closed)" >&2
     exit 1
   fi
-  echo "OK: local-standin not enabled in [$*]"
+  echo "OK: no stand-in crate or feature in [$*]"
   [ "${RELEASE_SET:-0}" = 1 ] || return 0
   # "<pkg> v<ver> (<path>) <f1,f2>" for workspace (path) crates (a repeated one ends in " (*)"); registry crates
   # have no "(path)". Refused: test-only features, and any crate whose manifest is under the workspace's tests/
   # (a test crate itself, whatever its features are called).
   local bad
-  bad="$(awk -v listed=" $TEST_ONLY " -v tests="$(pwd -P)/tests/" '
+  bad="$(awk -v listed=" $TEST_ONLY " -v tests="$(pwd -P)/tests/" -v devok="${ALLOW_DEV_LOG:-0}" '
     { sub(/ \(\*\)$/, "") }
     {
       # The path is the "(/...)" field (a proc-macro line adds "(proc-macro)" after it); features, if any, last.
@@ -57,15 +71,83 @@ check() {
       if (NF <= pi || $NF ~ /^\(/) next
       n = split($NF, f, ",")
       for (i = 1; i <= n; i++)
+        # dev-log (box-main, pb-box-client, any crate): refused unless ALLOW_DEV_LOG=1, listed or not (FORMATS 71.197).
+        if (f[i] == "dev-log") { if (devok != "1") print $1 ": " f[i] " (dev builds only, FORMATS 71.197)"; continue }
         if (index(listed, " " $1 ":" f[i] " ") || f[i] ~ /^(harness|testing|test-util|vectors|test-.*)$/) print $1 ": " f[i]
     }' <<<"$out" | sort -u)"
   if [ -n "$bad" ]; then
     echo "$bad"
-    echo "FAIL: test-only crate(s) or feature(s) in release feature set [$*] (never in the box image)" >&2
+    echo "FAIL: test-only or capdev-build-only crate(s) or feature(s) in release feature set [$*] (never in a staging/prod box image)" >&2
     exit 1
   fi
+  if [ "${ALLOW_DEV_LOG:-0}" = 1 ]; then echo "NOTE: ALLOW_DEV_LOG=1: dev-log allowed in [$*] (capdev dev build only)"; fi
   echo "OK: no test-only crate or feature in [$*]"
 }
+
+# Layer 1: no Cargo.toml declares or enables a feature whose name contains `standin` (any case). Comments are ignored.
+# Inside a [features] table every line counts (a key or an enabled "dep/feat"); elsewhere a `features = [...]` list
+# (inline table or a multi-line array) counts. A dependency merely NAMED like a stand-in is layer 2's / cargo tree's.
+no_standin_feature() {
+  local bad="" m hits rc
+  while IFS= read -r -d "" m; do
+    rc=0; hits="$(sed 's/#.*$//' "$m" | awk '
+      /^[[:space:]]*\[/ { sec = $0; gsub(/[[:space:]]/, "", sec); infeat = (sec == "[features]"); inarr = 0 }
+      { line = tolower($0) }
+      infeat && line ~ /standin/ { print FNR ": " $0; next }
+      inarr { if (line ~ /standin/) print FNR ": " $0; if (line ~ /\]/) inarr = 0; next }
+      line ~ /(^|[^a-z0-9_-])features[[:space:]]*=[[:space:]]*\[/ {
+        rest = line; sub(/.*features[[:space:]]*=[[:space:]]*\[/, "", rest)
+        if (rest ~ /standin/ && (rest !~ /\]/ || substr(rest, 1, index(rest, "]")) ~ /standin/)) print FNR ": " $0
+        if (rest !~ /\]/) inarr = 1
+      }')" || rc=$?
+    if [ "$rc" != 0 ]; then echo "FAIL: cannot read $m" >&2; exit 1; fi
+    [ -z "$hits" ] || bad="$bad$m: $hits"$'\n'
+  done < <(find . \( -path ./target -o -path ./.git -o -name node_modules -o -name target \) -prune -o -name Cargo.toml -print0)
+  if [ -n "$bad" ]; then
+    printf '%s' "$bad"
+    echo "FAIL: a Cargo.toml declares or enables a stand-in feature; stand-ins are separate services outside the component crates, never a build switch (FORMATS §71.192)" >&2
+    exit 1
+  fi
+  echo "OK: no Cargo.toml declares or enables a stand-in feature"
+}
+
+# Layer 2: no component crate (anything outside the skipped stand-in directory) holds stand-in code: no file or
+# directory named *standin* among its sources, no `mod *standin*` and no `#[path = "...standin..."]` in its Rust code.
+no_standin_module() {
+  local bad="" f rc hits
+  while IFS= read -r -d "" f; do bad="$bad$f: stand-in source path"$'\n'; done < <(
+    find . \( -path ./target -o -path ./.git -o -path ./local -o -name node_modules -o -name target \) -prune -o \
+      -iname '*standin*' \( -name '*.rs' -o -type d \( -path '*/src/*' -o -path '*/tests/*' -o -path '*/examples/*' -o -path '*/benches/*' \) \) -print0)
+  while IFS= read -r -d "" f; do
+    rc=0; hits="$(grep -niE '^[[:space:]]*(pub(\([a-z:]+\))?[[:space:]]+)?mod[[:space:]]+[a-z0-9_]*standin|#\[path[[:space:]]*=[^]]*standin' "$f")" || rc=$?
+    if [ "$rc" = 0 ]; then bad="$bad$f: $hits"$'\n'
+    elif [ "$rc" != 1 ]; then echo "FAIL: cannot read $f" >&2; exit 1; fi
+  done < <(find . \( -path ./target -o -path ./.git -o -path ./local -o -name node_modules -o -name target \) -prune -o \
+      -name '*.rs' -type f -print0)
+  if [ -n "$bad" ]; then
+    printf '%s' "$bad"
+    echo "FAIL: stand-in code in a component crate; it belongs in a separate stand-in service outside the component crates (FORMATS §71.192)" >&2
+    exit 1
+  fi
+  echo "OK: no stand-in module in any component crate"
+}
+
+# Layer 3: every staging/prod box config is AWS-only (scripts/check-release-configs.sh; jq).
+release_configs() {
+  local here; here="$(cd "$(dirname "$0")" && pwd)"
+  if command -v jq >/dev/null; then
+    "$here/check-release-configs.sh"
+  elif [ "${REQUIRE_CONFIG_CHECK:-0}" = 1 ]; then
+    echo "FAIL: REQUIRE_CONFIG_CHECK=1 but jq is missing; the release configs cannot be checked" >&2
+    exit 1
+  else
+    echo "NOTE: jq missing here; release configs not checked in this run (CI release-scripts job and box-eif/build.sh do)"
+  fi
+}
+
+no_standin_feature
+no_standin_module
+release_configs
 
 if [ "$#" -gt 0 ]; then RELEASE_SET=1 check "$@"; exit 0; fi
 

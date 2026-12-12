@@ -1,7 +1,6 @@
-//! box-main's HTTP layer over real box-transport TLS (loopback, local stand-in build), with a fake API behind it.
+//! box-main's HTTP layer over real box-transport TLS (loopback TCP, always compiled; FORMATS §71.186), with a fake API behind it.
 //! Rules: pb-formats `api.rs` status codes (FORMATS §12), FORMATS §13.5 (related origins), §14 (an order is never
 //! abandoned half-way), SPEC "The sealed box" (lean surface: order API only on mutual TLS).
-#![cfg(feature = "local-standin")]
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -71,7 +70,6 @@ impl BoxApi for FakeApi {
             nonce: B64u::encode(&nonce),
             document: B64u::encode(b"doc"),
             ca_cert_der: B64u::encode(b"ca"),
-            local_standin: true,
         })
     }
     async fn attestation(&self, nonce: [u8; 32]) -> ApiResult<AttestationResponse> {
@@ -83,7 +81,7 @@ impl BoxApi for FakeApi {
             tls_spki_sha256: Hash32::of(b"spki"),
             record_key_id: Hash32::of(b"rk"),
             record_public_key: B64u::encode(b"rk"),
-            local_standin: true,
+            attestation_root_sha256: pb_formats::Hash32("ab".repeat(32)),
         })
     }
     async fn aws_settings(&self, nonce: [u8; 32]) -> ApiResult<AwsSettingsReadout> {
@@ -101,7 +99,6 @@ impl BoxApi for FakeApi {
                 items: vec![],
             },
             document: B64u::encode(b"doc"),
-            local_standin: true,
         })
     }
     async fn registration_challenge(

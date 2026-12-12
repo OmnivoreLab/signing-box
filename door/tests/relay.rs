@@ -1,6 +1,5 @@
-//! The inbound relay's `serve` loop (FORMATS §71.24) end to end over loopback TCP. Only the local stand-in build can
-//! target TCP instead of vsock, so these run with `--features local-standin`.
-#![cfg(feature = "local-standin")]
+//! The inbound relay's `serve` loop (FORMATS §71.24) end to end over loopback TCP (`Target::Tcp`, always compiled;
+//! FORMATS §71.186: no feature).
 
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};

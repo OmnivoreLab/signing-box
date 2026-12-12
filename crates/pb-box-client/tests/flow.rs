@@ -1,4 +1,4 @@
-//! PB → box order flow against fake box listeners (stand-in attestation, rustls servers).
+//! PB → box order flow against fake box listeners (a test-only software attestation signer, rustls servers).
 //! Each test names the SPEC / FORMATS rule it covers.
 
 use std::convert::Infallible;
@@ -6,9 +6,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use box_attest_seal::attest::attestation_response;
-use box_attest_seal::standin::StandinAttester;
-use box_attest_seal::verify::TrustAnchor;
 use box_transport::identity::{CertSlot, TlsIdentity};
 use box_transport::tls::pq_only_provider;
 use bytes::Bytes;
@@ -19,7 +16,9 @@ use pb_box_client::allow::AllowFile;
 use pb_box_client::client::{BoxClient, Endpoint, Timeouts};
 use pb_box_client::gateway::{handle_order, GatewayAnswer};
 use pb_box_client::pin::{BoxPin, PinStore};
+use pb_box_client::root::AttestationRoot;
 use pb_formats::api::{ApiError, ApiErrorCode};
+use pb_formats::attestation::AttestationResponse;
 use pb_formats::canonical::canonical_bytes;
 use pb_formats::order::{OrderOutcome, OrderResponse, RefusalReason};
 use pb_formats::releaselog::{Pcr0AllowList, Pcr0Allowed};
@@ -47,17 +46,135 @@ fn release_pcrs(b: u8) -> [[u8; PCR]; 3] {
     [[b; PCR], [b.wrapping_add(1); PCR], [b.wrapping_add(2); PCR]]
 }
 
-fn standin_root() -> (String, String, Vec<u8>) {
+/// A throwaway attestation root for these tests: (PEM, key PEM).
+fn test_root() -> (String, String) {
     let kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
     let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
-    p.distinguished_name.push(
-        rcgen::DnType::CommonName,
-        "PB LOCAL STAND-IN ROOT - NOT AWS (test)",
-    );
+    let cn = "PB TEST ATTESTATION ROOT - NOT AWS";
+    p.distinguished_name.push(rcgen::DnType::CommonName, cn);
     p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
     p.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
     let c = p.self_signed(&kp).unwrap();
-    (c.pem(), kp.serialize_pem(), c.der().to_vec())
+    (c.pem(), kp.serialize_pem())
+}
+
+fn cbor(v: &ciborium::value::Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    ciborium::ser::into_writer(v, &mut out).unwrap();
+    out
+}
+
+/// Test-only signer of Nitro-shaped attestation documents (FORMATS §10, §13.8): untagged COSE_Sign1 (ES384,
+/// protected `{1: -35}`), payload = the Nitro attestation map, leaf P-384 signed by the test root. The sidecar
+/// verifies it like any other document: it only has to chain to the root the sidecar pins.
+struct TestSigner {
+    leaf_key: ::aws_lc_rs::signature::EcdsaKeyPair,
+    leaf_der: Vec<u8>,
+    root_der: Vec<u8>,
+    pcrs: [[u8; PCR]; 3],
+}
+
+impl TestSigner {
+    fn new(root_pem: &str, root_key_pem: &str, pcrs: [[u8; PCR]; 3]) -> Self {
+        use ::aws_lc_rs::signature::{EcdsaKeyPair, ECDSA_P384_SHA384_FIXED_SIGNING};
+        use rustls::pki_types::pem::PemObject;
+        let root_der = CertificateDer::from_pem_slice(root_pem.as_bytes())
+            .unwrap()
+            .to_vec();
+        let root_key = rcgen::KeyPair::from_pem(root_key_pem).unwrap();
+        let issuer = rcgen::Issuer::from_ca_cert_pem(root_pem, root_key).unwrap();
+        let leaf_key = EcdsaKeyPair::generate(&ECDSA_P384_SHA384_FIXED_SIGNING).unwrap();
+        let leaf_pkcs8 = leaf_key.to_pkcs8v1().unwrap();
+        let leaf_rc = rcgen::KeyPair::try_from(leaf_pkcs8.as_ref()).unwrap();
+        let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        let cn = "PB test enclave - NOT AWS";
+        p.distinguished_name.push(rcgen::DnType::CommonName, cn);
+        p.is_ca = rcgen::IsCa::ExplicitNoCa;
+        p.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
+        let leaf_der = p.signed_by(&leaf_rc, &issuer).unwrap().der().to_vec();
+        TestSigner {
+            leaf_key,
+            leaf_der,
+            root_der,
+            pcrs,
+        }
+    }
+
+    /// SHA-256 (hex) of the root certificate's DER: what a box reports as `attestation_root_sha256`.
+    fn root_sha256(&self) -> String {
+        hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&self.root_der))
+    }
+
+    fn document(&self, nonce: &[u8], user_data: &[u8]) -> Vec<u8> {
+        use ciborium::value::Value;
+        let ts = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let pcrs = (0..16u8)
+            .map(|i| {
+                let v = match self.pcrs.get(usize::from(i)) {
+                    Some(p) => p.to_vec(),
+                    None => vec![0u8; PCR],
+                };
+                (Value::Integer(i.into()), Value::Bytes(v))
+            })
+            .collect();
+        let t = |s: &str| Value::Text(s.into());
+        let payload = cbor(&Value::Map(vec![
+            (t("module_id"), t("pb-test-enclave")),
+            (t("digest"), t("SHA384")),
+            (t("timestamp"), Value::Integer(ts.into())),
+            (t("pcrs"), Value::Map(pcrs)),
+            (t("certificate"), Value::Bytes(self.leaf_der.clone())),
+            (
+                t("cabundle"),
+                Value::Array(vec![Value::Bytes(self.root_der.clone())]),
+            ),
+            (t("public_key"), Value::Null),
+            (t("user_data"), Value::Bytes(user_data.to_vec())),
+            (t("nonce"), Value::Bytes(nonce.to_vec())),
+        ]));
+        let protected = cbor(&Value::Map(vec![(
+            Value::Integer(1.into()),
+            Value::Integer((-35).into()),
+        )]));
+        let sig_structure = cbor(&Value::Array(vec![
+            t("Signature1"),
+            Value::Bytes(protected.clone()),
+            Value::Bytes(vec![]),
+            Value::Bytes(payload.clone()),
+        ]));
+        let sig = self
+            .leaf_key
+            .sign(&::aws_lc_rs::rand::SystemRandom::new(), &sig_structure)
+            .unwrap();
+        cbor(&Value::Array(vec![
+            Value::Bytes(protected),
+            Value::Map(vec![]),
+            Value::Bytes(payload),
+            Value::Bytes(sig.as_ref().to_vec()),
+        ]))
+    }
+
+    /// The box's `/.well-known/attestation` answer for `nonce` (base64url, as the request carries it): user_data =
+    /// SHA-256(TLS SPKI) || SHA-256(record public key) (FORMATS §10).
+    fn response(&self, nonce: &str, spki_der: &[u8], record_pk: &[u8]) -> AttestationResponse {
+        use sha2::{Digest, Sha256};
+        let raw_nonce = pb_formats::B64u(nonce.to_string()).decode().unwrap();
+        let spki_sha = Sha256::digest(spki_der);
+        let pk_sha = Sha256::digest(record_pk);
+        let user_data = [spki_sha.as_slice(), pk_sha.as_slice()].concat();
+        AttestationResponse {
+            v: FORMAT_VERSION,
+            nonce: pb_formats::B64u(nonce.to_string()),
+            document: pb_formats::B64u::encode(&self.document(&raw_nonce, &user_data)),
+            tls_spki_sha256: Hash32(hex::encode(spki_sha)),
+            record_key_id: Hash32(hex::encode(pk_sha)),
+            record_public_key: pb_formats::B64u::encode(record_pk),
+            attestation_root_sha256: Hash32(self.root_sha256()),
+        }
+    }
 }
 
 /// A P-256 key and a self-issued certificate over it (the box's mutual-TLS certificate, FORMATS §27.3).
@@ -332,9 +449,9 @@ impl Default for Opts {
 
 async fn world(o: Opts) -> World {
     let provider = pq_only_provider();
-    let (root_pem, root_key, root_der) = standin_root();
+    let (root_pem, root_key) = test_root();
     let pcrs = release_pcrs(7);
-    let attester = Arc::new(StandinAttester::new(&root_pem, &root_key, pcrs).unwrap());
+    let signer = Arc::new(TestSigner::new(&root_pem, &root_key, pcrs));
     let bk = box_key();
     let record_pk = test_record_key().public_key().as_ref().to_vec();
     let bao = bao();
@@ -344,7 +461,7 @@ async fn world(o: Opts) -> World {
     let wrong_nonce = o.wrong_nonce;
     let tamper = o.tamper;
     let keys_route = o.keys_route.clone();
-    let a2 = attester.clone();
+    let s2 = signer.clone();
     let keys_handler: Handler = Arc::new(move |_m, pq, _b| {
         if pq.starts_with("/v1/keys/") {
             return match &keys_route {
@@ -358,7 +475,7 @@ async fn world(o: Opts) -> World {
         } else {
             nonce
         };
-        let mut r = attestation_response(a2.as_ref(), &nonce, &attest_spki, &record_pk).unwrap();
+        let mut r = s2.response(&nonce, &attest_spki, &record_pk);
         if let Some(t) = tamper {
             t(&mut r);
         }
@@ -426,7 +543,8 @@ async fn world(o: Opts) -> World {
     let client = BoxClient {
         pins,
         allow: Arc::new(AllowFile::open(&allow_path).unwrap()),
-        anchor: TrustAnchor::Standin(root_der),
+        // Generic root pinning: the sidecar trusts the root it is configured with, here the test root.
+        root: AttestationRoot::from_pem(&root_pem).unwrap(),
         client_cert: slot,
         orders: Endpoint {
             addr: orders_addr,
@@ -820,11 +938,11 @@ async fn record_key_mismatch_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §10, §13.8: `local_standin` must match the root the document chained to.
+// FORMATS §10, §13.8: the root the box reports (`attestation_root_sha256`) must be the root the sidecar pins.
 #[tokio::test]
-async fn standin_flag_mismatch_is_refused() {
+async fn attestation_root_mismatch_is_refused() {
     let w = world(Opts {
-        tamper: Some(|r| r.local_standin = false),
+        tamper: Some(|r| r.attestation_root_sha256 = Hash32("00".repeat(32))),
         ..Opts::default()
     })
     .await;
@@ -832,11 +950,28 @@ async fn standin_flag_mismatch_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §10: a stand-in document is refused by a verifier anchored on the AWS root.
+// FORMATS §10: a document from another root is refused; a sidecar pinning the AWS Nitro root (the default)
+// never accepts a document chained to a test or dev root.
 #[tokio::test]
-async fn standin_document_under_aws_anchor_is_refused() {
+async fn document_from_another_root_is_refused() {
     let mut w = world(Opts::default()).await;
-    w.client.anchor = TrustAnchor::Aws;
+    w.client.root = AttestationRoot::aws();
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+    let (other, _) = test_root();
+    w.client.root = AttestationRoot::from_pem(&other).unwrap();
+    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §71.197: a staging/prod sidecar build takes the compiled AWS Nitro root only (root::select), so a box
+// document chained to any other root (here the test root, as a dev or stand-in box would serve) is refused at pin.
+#[cfg(not(feature = "dev-log"))]
+#[tokio::test]
+async fn formats_71_197_release_build_refuses_document_from_non_nitro_root() {
+    let mut w = world(Opts::default()).await;
+    w.client.root = pb_box_client::root::select(false, || unreachable!()).unwrap();
+    assert_eq!(w.client.root, AttestationRoot::aws());
     assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }

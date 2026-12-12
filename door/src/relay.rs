@@ -28,8 +28,7 @@ pub enum Target {
         cid: u32,
         port: u32,
     },
-    /// Local stand-in build only.
-    #[cfg(feature = "local-standin")]
+    /// Tests only. Always compiled; the installer only ever sets vsock targets.
     Tcp(SocketAddr),
 }
 
@@ -255,7 +254,6 @@ async fn dial(t: &Target) -> std::io::Result<Box<dyn Duplex>> {
         Target::Vsock { cid, port } => Ok(Box::new(
             tokio_vsock::VsockStream::connect(tokio_vsock::VsockAddr::new(*cid, *port)).await?,
         )),
-        #[cfg(feature = "local-standin")]
         Target::Tcp(a) => Ok(Box::new(TcpStream::connect(a).await?)),
     }
 }

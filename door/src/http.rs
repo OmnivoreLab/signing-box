@@ -33,7 +33,7 @@ enum Mode {
         port: u16,
     },
     /// Plain HTTP to a fixed address; the request's host is kept as the Host header. Reachable only through
-    /// [`ImdsClient`] (169.254.169.254) and, in the local stand-in build, [`DoorHttp::plain`] (aws-gate).
+    /// [`ImdsClient`] (IMDS) and unit tests; S3 is always TLS ([`DoorHttp::tls`]).
     Plain { addr: String },
 }
 
@@ -92,13 +92,6 @@ impl DoorHttp {
     /// Unit tests only: plain HTTP to a local fake server.
     #[cfg(test)]
     pub(crate) fn plain_for_tests(addr: impl Into<String>) -> Self {
-        DoorHttp {
-            mode: Mode::Plain { addr: addr.into() },
-        }
-    }
-
-    #[cfg(feature = "local-standin")]
-    pub fn plain(addr: impl Into<String>) -> Self {
         DoorHttp {
             mode: Mode::Plain { addr: addr.into() },
         }

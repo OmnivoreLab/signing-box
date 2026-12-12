@@ -1148,7 +1148,15 @@ pub fn production<G: AwsSettings>(
         log: d.release_log.clone(),
     };
     let index_pins = Arc::new(live(anchor.clone()));
-    let pins = Arc::new(Pins::new(d.ledger.clone(), live(anchor)));
+    // FORMATS §71.158: activations (switched-off ones included) tell a stranded signer from a transient failure.
+    let activations_log = d.release_log.clone();
+    let pins = Arc::new(
+        Pins::new(d.ledger.clone(), live(anchor)).with_activations(Box::new(move |p: &str| {
+            activations_log
+                .report()
+                .map(|r| r.activations.iter().any(|a| a.pcr0 == p))
+        })),
+    );
     let view_pcr0 = pcr0.clone();
     let view_log = d.release_log.clone();
     let checker = super::rulebook::AwsRulesKeyCheck {

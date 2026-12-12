@@ -1,8 +1,8 @@
 //! The box's own attestation verifier (FORMATS §10, §19.5, §25).
 //!
 //! Used for every attestation document the box did not just get from its own NSM: documents the
-//! ledger returns with pinned record keys (§19.5), and the local stand-in's documents in tests.
-//! Rules:ciborium only, an explicit COSE_Sign1 ES384 check, a
+//! ledger returns with pinned record keys (§19.5). The root is pinned by configuration ([`TrustAnchor::from_pem`]).
+//! Rules: ciborium only, an explicit COSE_Sign1 ES384 check, a
 //! byte-equal pinned root and an X.509 chain; unknown or duplicate keys are refused. Never
 //! serde_cbor or nsm-api types on this path.
 //!
@@ -23,6 +23,23 @@ pub const AWS_NITRO_ROOT_G1_DER: &[u8] = include_bytes!("../roots/aws-nitro-encl
 /// byte-equal with caphub-cli-verify's independent pin.
 pub const AWS_NITRO_ROOT_G1_SHA256: &str =
     "641a0321a3e244efe456463195d606317ed7cdcc3c1756e09893f3c68f79bb5b";
+/// [`AWS_NITRO_ROOT_G1_DER`] as PEM, compiled in (FORMATS §71.197). box-main pins it for every log except `dev`
+/// (their `attestation.root_pem` is absent or this root).
+pub const AWS_NITRO_ROOT_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIICETCCAZagAwIBAgIRAPkxdWgbkK/hHUbMtOTn+FYwCgYIKoZIzj0EAwMwSTEL
+MAkGA1UEBhMCVVMxDzANBgNVBAoMBkFtYXpvbjEMMAoGA1UECwwDQVdTMRswGQYD
+VQQDDBJhd3Mubml0cm8tZW5jbGF2ZXMwHhcNMTkxMDI4MTMyODA1WhcNNDkxMDI4
+MTQyODA1WjBJMQswCQYDVQQGEwJVUzEPMA0GA1UECgwGQW1hem9uMQwwCgYDVQQL
+DANBV1MxGzAZBgNVBAMMEmF3cy5uaXRyby1lbmNsYXZlczB2MBAGByqGSM49AgEG
+BSuBBAAiA2IABPwCVOumCMHzaHDimtqQvkY4MpJzbolL//Zy2YlES1BR5TSksfbb
+48C8WBoyt7F2Bw7eEtaaP+ohG2bnUs990d0JX28TcPQXCEPZ3BABIeTPYwEoCWZE
+h8l5YoQwTcU/9KNCMEAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUkCW1DdkF
+R+eWw5b6cp3PmanfS5YwDgYDVR0PAQH/BAQDAgGGMAoGCCqGSM49BAMDA2kAMGYC
+MQCjfy+Rocm9Xue4YnwWmNJVA44fA0P5W2OpYow9OYCVRaEevL8uO1XYru5xtMPW
+rfMCMQCi85sWBbJwKKXdS6BptQFuZbT73o/gBh1qUxl/nNr12UO8Yfwr6wPLb+6N
+IwLz3/Y=
+-----END CERTIFICATE-----
+";
 
 /// Upper bounds. Real NSM documents are about 4-5 KiB.
 pub const MAX_DOCUMENT_LEN: usize = 16 * 1024;
@@ -43,28 +60,61 @@ const KNOWN_KEYS: [&str; 9] = [
     "nonce",
 ];
 
-/// Which root a document must chain to.
+/// Which root a document must chain to: one pinned root. box-main pins the compiled [`AWS_NITRO_ROOT_PEM`]
+/// ([`TrustAnchor::aws_nitro`]); only the `dev` log (`dev-log` builds) pins a root from its config (FORMATS §71.197).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrustAnchor {
-    /// The pinned AWS Nitro Enclaves root.
-    Aws,
-    /// The local stand-in root (DER), from `$PB_STANDIN_ROOT`. `local-standin` builds only.
-    #[cfg(feature = "local-standin")]
-    Standin(Vec<u8>),
+    /// The pinned root certificate, DER.
+    Pinned { root_der: Vec<u8> },
     /// Ephemeral roots in unit tests only; absent from every non-test build.
     #[cfg(test)]
     Test(Vec<u8>),
 }
 
 impl TrustAnchor {
+    /// The anchor for exactly one PEM certificate (`attestation.root_pem`). Anything else (no certificate, two, junk
+    /// around it, a body that is not one X.509 certificate) is refused.
+    pub fn from_pem(pem: &str) -> Result<Self, String> {
+        const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+        const END: &str = "-----END CERTIFICATE-----";
+        let t = pem.trim();
+        if t.matches("-----BEGIN").count() != 1 || t.matches("-----END").count() != 1 {
+            return Err("root_pem must hold exactly one PEM certificate".into());
+        }
+        let body = t
+            .strip_prefix(BEGIN)
+            .and_then(|r| r.strip_suffix(END))
+            .ok_or("root_pem must be one CERTIFICATE block and nothing else")?;
+        let b64: String = body.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        use base64::Engine;
+        let der = base64::engine::general_purpose::STANDARD
+            .decode(b64.as_bytes())
+            .map_err(|_| "root_pem: the certificate is not base64".to_string())?;
+        match x509_parser::parse_x509_certificate(&der) {
+            Ok((rest, _)) if rest.is_empty() => Ok(TrustAnchor::Pinned { root_der: der }),
+            _ => Err("root_pem: not one X.509 certificate".into()),
+        }
+    }
+
+    /// The AWS Nitro Enclaves root G1 (what [`AWS_NITRO_ROOT_PEM`] decodes to).
+    pub fn aws_nitro() -> Self {
+        TrustAnchor::Pinned {
+            root_der: AWS_NITRO_ROOT_G1_DER.to_vec(),
+        }
+    }
+
     pub fn root_der(&self) -> &[u8] {
         match self {
-            TrustAnchor::Aws => AWS_NITRO_ROOT_G1_DER,
-            #[cfg(feature = "local-standin")]
-            TrustAnchor::Standin(d) => d,
+            TrustAnchor::Pinned { root_der } => root_der,
             #[cfg(test)]
             TrustAnchor::Test(d) => d,
         }
+    }
+
+    /// SHA-256 of the root's DER, lowercase hex: the attestation response's `attestation_root_sha256`.
+    pub fn root_sha256(&self) -> pb_formats::Hash32 {
+        use sha2::{Digest, Sha256};
+        pb_formats::Hash32(hex::encode(Sha256::digest(self.root_der())))
     }
 }
 
@@ -86,8 +136,6 @@ pub struct VerifiedAttestation {
     pub user_data: Option<Vec<u8>>,
     pub nonce: Option<Vec<u8>>,
     pub public_key: Option<Vec<u8>>,
-    /// True when verified against the stand-in root.
-    pub local_standin: bool,
 }
 
 impl VerifiedAttestation {
@@ -339,7 +387,6 @@ pub fn verify_document(
         user_data,
         nonce,
         public_key,
-        local_standin: anchor != &TrustAnchor::Aws,
     })
 }
 
@@ -406,8 +453,6 @@ pub enum LoginAuthorityError {
     /// `user_data` != SHA-256(LOGIN_AUTHORITY_PREFIX || ca_cert_der).
     UserData,
     Pcr0NotActivated,
-    /// `local_standin` disagrees with the anchor the document chained to.
-    StandinFlag,
     /// The registered Roles Anywhere trust-anchor bundle is not `ca_cert_der` byte for byte.
     TrustAnchorMismatch,
 }
@@ -447,9 +492,6 @@ pub fn verify_login_authority(
     if !activated_pcr0s.contains(&v.pcr0_hex().as_str()) {
         return Err(LoginAuthorityError::Pcr0NotActivated);
     }
-    if att.local_standin != v.local_standin {
-        return Err(LoginAuthorityError::StandinFlag);
-    }
     if let Some(reg) = registered_bundle_der {
         if reg != ca.as_slice() {
             return Err(LoginAuthorityError::TrustAnchorMismatch);
@@ -465,7 +507,7 @@ mod login_authority_tests {
     use pb_formats::attestation::LoginAuthorityAttestation;
     use pb_formats::B64u;
 
-    fn setup(ca: &[u8], local_standin: bool) -> (Forge, LoginAuthorityAttestation) {
+    fn setup(ca: &[u8]) -> (Forge, LoginAuthorityAttestation) {
         let f = Forge::new(false, 3600);
         let mut p = f.payload(5, now_ms());
         p[7].1 = Value::Bytes(crate::attest::login_authority_user_data(ca).to_vec());
@@ -474,7 +516,6 @@ mod login_authority_tests {
             nonce: B64u::encode(&[0x42; 32]),
             document: B64u::encode(&f.doc(p, false)),
             ca_cert_der: B64u::encode(ca),
-            local_standin,
         };
         (f, att)
     }
@@ -498,7 +539,7 @@ mod login_authority_tests {
     // FORMATS §37.3: attested CA == registered trust anchor, PCR0 activated, nonce fresh.
     #[test]
     fn accepts_matching_authority() {
-        let (f, a) = setup(b"ca-der", true);
+        let (f, a) = setup(b"ca-der");
         let pcr0 = hex::encode([5u8; 48]);
         run(&f, &a, Some(b"ca-der"), &[&pcr0]).unwrap();
         run(&f, &a, None, &[&pcr0]).unwrap();
@@ -508,7 +549,7 @@ mod login_authority_tests {
     fn refusals() {
         let pcr0 = hex::encode([5u8; 48]);
         let act = [pcr0.as_str()];
-        let (f, a) = setup(b"ca-der", true);
+        let (f, a) = setup(b"ca-der");
         assert_eq!(
             run(&f, &a, Some(b"other-ca"), &act),
             Err(LoginAuthorityError::TrustAnchorMismatch)
@@ -526,12 +567,6 @@ mod login_authority_tests {
         let mut b = a.clone();
         b.nonce = B64u::encode(&[0x43; 32]);
         assert_eq!(run(&f, &b, None, &act), Err(LoginAuthorityError::Nonce));
-        let mut b = a.clone();
-        b.local_standin = false;
-        assert_eq!(
-            run(&f, &b, None, &act),
-            Err(LoginAuthorityError::StandinFlag)
-        );
         // A §10-style document (64-byte user_data) is never accepted as a login-authority proof.
         let mut p = f.payload(5, now_ms());
         p[7].1 = Value::Bytes(vec![0xaa; 64]);
@@ -858,13 +893,25 @@ mod tests {
         assert!(c.subject().to_string().contains("aws.nitro-enclaves"));
     }
 
+    // Generic pinning: the anchor comes from one PEM certificate; the AWS PEM is the committed DER.
+    #[test]
+    fn anchor_from_pem() {
+        let a = TrustAnchor::from_pem(AWS_NITRO_ROOT_PEM).unwrap();
+        assert_eq!(a, TrustAnchor::aws_nitro());
+        assert_eq!(a.root_sha256().0, AWS_NITRO_ROOT_G1_SHA256);
+        assert!(TrustAnchor::from_pem("").is_err());
+        assert!(TrustAnchor::from_pem(&format!("{AWS_NITRO_ROOT_PEM}{AWS_NITRO_ROOT_PEM}")).is_err());
+        assert!(TrustAnchor::from_pem("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n").is_err());
+        assert!(TrustAnchor::from_pem(&format!("junk{AWS_NITRO_ROOT_PEM}")).is_err());
+    }
+
     // FORMATS §10/§25: a document chained to any other root is refused under the AWS anchor.
     #[test]
     fn aws_anchor_refuses_foreign_root() {
         let f = Forge::new(true, 3600);
         let doc = f.doc(f.payload(5, now_ms()), false);
         assert_eq!(
-            verify_document(&doc, &TrustAnchor::Aws, CheckTime::DocumentTimestamp),
+            verify_document(&doc, &TrustAnchor::aws_nitro(), CheckTime::DocumentTimestamp),
             Err(VerifyError::RootMismatch)
         );
     }
@@ -872,7 +919,7 @@ mod tests {
     #[test]
     fn garbage_refused() {
         for d in [&b""[..], b"\xff", b"\x80", &[0u8; 20000][..]] {
-            assert!(verify_document(d, &TrustAnchor::Aws, CheckTime::At(0)).is_err());
+            assert!(verify_document(d, &TrustAnchor::aws_nitro(), CheckTime::At(0)).is_err());
         }
     }
 
@@ -898,7 +945,6 @@ mod tests {
                     assert_eq!(v.nonce.as_deref(), Some(&[0x42u8; 32][..]));
                     assert_eq!(v.user_data.as_deref(), Some(&[0xaau8; 64][..]));
                     assert_eq!(v.public_key, None);
-                    assert!(v.local_standin);
                 }
             }
         }
@@ -1145,39 +1191,6 @@ mod tests {
                 check(&f, &doc, CheckTime::DocumentTimestamp),
                 Err(VerifyError::Cose(_))
             ));
-        }
-
-        // The stand-in attester's documents pass the same verifier.
-        #[cfg(feature = "local-standin")]
-        #[test]
-        fn standin_documents_verify() {
-            let kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
-            let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
-            p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
-            let cert = p.self_signed(&kp).unwrap();
-            let a = crate::standin::StandinAttester::new(
-                &cert.pem(),
-                &kp.serialize_pem(),
-                [[5; 48], [6; 48], [7; 48]],
-            )
-            .unwrap();
-            let doc = crate::attest::Attester::attest(
-                &a,
-                &crate::attest::AttestRequest {
-                    user_data: b"ud",
-                    nonce: [1; 32],
-                    public_key: Some(b"pk"),
-                },
-            )
-            .unwrap();
-            let v = verify_document(
-                &doc,
-                &TrustAnchor::Standin(cert.der().to_vec()),
-                CheckTime::DocumentTimestamp,
-            )
-            .unwrap();
-            assert_eq!(v.module_id, crate::standin::MODULE_ID);
-            assert_eq!(v.public_key.as_deref(), Some(&b"pk"[..]));
         }
     }
 }
@@ -1443,7 +1456,6 @@ mod strictness_tests {
             nonce: B64u::encode(&[0x42; 32]),
             document: B64u::encode(&f.doc(p, false)),
             ca_cert_der: B64u::encode(b"ca-der"),
-            local_standin: true,
         };
         (f, att)
     }

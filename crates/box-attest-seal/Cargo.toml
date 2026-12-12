@@ -9,13 +9,10 @@ publish = false
 
 [features]
 default = []
-# The enclave (EIF) build. Real Nitro Secure Module only.
+# The Nitro Secure Module backend: the /dev/nsm ioctl attester. box-main always enables it (the box has one attester).
 # Our own minimal NSM client (src/nitro.rs: one ioctl, CBOR on ciborium; FORMATS §71.198 replaced
 # aws-nitro-enclaves-nsm-api and its serde_cbor). libc only for the ioctl and iovec.
 nitro = ["dep:libc"]
-# Software stand-in for the Nitro Secure Module. Root from PB_STANDIN_ROOT
-# (FORMATS §13.8; never in git). Combining with `nitro` is a compile_error! (lib.rs).
-local-standin = []
 
 [dependencies]
 pb-formats = { workspace = true }
@@ -36,10 +33,6 @@ serde_json.workspace = true
 base64.workspace = true
 rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 time = "0.3"
-
-[[example]]
-name = "standin_vectors"
-required-features = ["local-standin"]
 
 [lints]
 workspace = true

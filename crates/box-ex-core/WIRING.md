@@ -71,8 +71,8 @@ For the pasted-secret check (§52.2) build the account with `SigningKey::Plainte
 
 ## A synchronous harness (spec-tests)
 
-`tests/spec` is synchronous and must not enable `box-ex-core/local-standin` from `src/` (the release guard
-checks the workspace's normal dependencies). It doesn't need to: with a blocking `ExchangeHttp` and a
+`tests/spec` is synchronous and does not use the async test HTTP client of the adapters' mock tests
+(`crates/box-ex-core/tests/support/mock_http.rs`, outside the library). It doesn't need it: with a blocking `ExchangeHttp` and a
 `Plaintext` key, every adapter future completes on its first poll, so a no-waker `block_on` is enough.
 
 ```rust

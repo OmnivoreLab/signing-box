@@ -2124,7 +2124,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "local-standin"))]
+#[cfg(test)]
 mod http_tests {
     use super::*;
     use crate::trusted_time::TrustedClock;

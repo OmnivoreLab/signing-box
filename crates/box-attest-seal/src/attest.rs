@@ -1,8 +1,7 @@
 //! Attestation (FORMATS §10, SPEC "The sealed box" check 1).
 //!
 //! `GET https://<keys_host>/.well-known/attestation?nonce=<base64url 32 bytes>` returns an
-//! [`AttestationResponse`] whose `document` is the COSE_Sign1 from the Nitro Secure Module (or the
-//! local stand-in) with `user_data = SHA-256(TLS SPKI) || SHA-256(record_public_key)` (64 bytes,
+//! [`AttestationResponse`] whose `document` is the COSE_Sign1 from the Nitro Secure Module with `user_data = SHA-256(TLS SPKI) || SHA-256(record_public_key)` (64 bytes,
 //! contracts-v0.1) and `nonce` = the caller's nonce.
 
 use pb_formats::attestation::{AttestationResponse, LoginAuthorityAttestation};
@@ -28,8 +27,6 @@ pub enum AttestError {
     BadPcrLength(u16),
     /// A release PCR is all zeros: debug-mode enclave. The box refuses to run or attest.
     ZeroPcr(u16),
-    /// A stand-in attester was used in a build without the `local-standin` feature.
-    StandinInReleaseBuild,
     /// The attestation module itself failed.
     Module(String),
 }
@@ -48,10 +45,6 @@ impl fmt::Display for AttestError {
             AttestError::ZeroPcr(i) => {
                 write!(f, "PCR{i} is all zeros (debug-mode enclave); refusing")
             }
-            AttestError::StandinInReleaseBuild => write!(
-                f,
-                "local stand-in attester used in a build without `local-standin`"
-            ),
             AttestError::Module(m) => write!(f, "attestation module error: {m}"),
         }
     }
@@ -112,22 +105,16 @@ pub struct AttestRequest<'a> {
     pub public_key: Option<&'a [u8]>,
 }
 
-/// Source of signed attestation documents: the Nitro Secure Module or the local stand-in.
+/// Source of signed attestation documents: the Nitro Secure Module (tests use fakes).
 pub trait Attester {
     /// Signed COSE_Sign1 attestation document for this request.
     fn attest(&self, req: &AttestRequest<'_>) -> Result<Vec<u8>, AttestError>;
     /// The PCRs this module currently reports.
     fn pcrs(&self) -> Result<PcrSet, AttestError>;
-    /// True only for the local stand-in.
-    fn is_local_standin(&self) -> bool;
 }
 
-/// Refuse at start if the module reports a debug-mode or malformed enclave, or if a stand-in
-/// shows up in a build that should not have one.
+/// Refuse at start if the module reports a debug-mode or malformed enclave.
 pub fn startup_check(attester: &dyn Attester) -> Result<PcrSet, AttestError> {
-    if attester.is_local_standin() && !crate::LOCAL_STANDIN_BUILD {
-        return Err(AttestError::StandinInReleaseBuild);
-    }
     let pcrs = attester.pcrs()?;
     pcrs.check_release_pcrs()?;
     Ok(pcrs)
@@ -147,11 +134,14 @@ pub fn attestation_user_data(tls_spki_der: &[u8], record_public_key: &[u8]) -> [
 /// * `nonce_param` — the raw `nonce` query value from the caller.
 /// * `tls_spki_der` — SubjectPublicKeyInfo of the certificate served on this connection.
 /// * `record_public_key` — the box's ML-DSA-65 record public key bytes.
+/// * `attestation_root_sha256` — SHA-256 of the DER of the attestation root the box's config pins
+///   ([`crate::verify::TrustAnchor::root_sha256`]), so a verifier can see which root the box claims.
 pub fn attestation_response(
     attester: &dyn Attester,
     nonce_param: &str,
     tls_spki_der: &[u8],
     record_public_key: &[u8],
+    attestation_root_sha256: &Hash32,
 ) -> Result<AttestationResponse, AttestError> {
     let nonce = parse_nonce(nonce_param)?;
     startup_check(attester)?;
@@ -168,7 +158,7 @@ pub fn attestation_response(
         tls_spki_sha256: Hash32(hex::encode(&user_data[..32])),
         record_key_id: Hash32(hex::encode(&user_data[32..])),
         record_public_key: B64u::encode(record_public_key),
-        local_standin: attester.is_local_standin(),
+        attestation_root_sha256: attestation_root_sha256.clone(),
     })
 }
 
@@ -201,7 +191,6 @@ pub fn login_authority_attestation(
         nonce: B64u::encode(&nonce),
         document: B64u::encode(&document),
         ca_cert_der: B64u::encode(ca_cert_der),
-        local_standin: attester.is_local_standin(),
     })
 }
 
@@ -213,14 +202,9 @@ mod tests {
     // FORMATS §37.3: domain-separated 32-byte user_data, never confusable with §10's 64 bytes.
     #[test]
     fn login_authority_response() {
-        let f = Fake::new(9, cfg!(feature = "local-standin"));
+        let f = Fake::new(9);
         let r = login_authority_attestation(&f, &nonce_str(), b"ca-der").unwrap();
         assert_eq!(r.ca_cert_der.decode().unwrap(), b"ca-der");
-        assert_eq!(
-            r.local_standin,
-            f.is_local_standin(),
-            "local_standin mirrors the attester"
-        );
         assert_eq!(r.nonce.0, nonce_str());
         let seen = f.seen.borrow();
         assert_eq!(seen[0].0, login_authority_user_data(b"ca-der").to_vec());
@@ -237,7 +221,7 @@ mod tests {
             login_authority_attestation(&f, "bad", b"x"),
             Err(AttestError::BadNonce)
         );
-        let z = Fake::new(0, cfg!(feature = "local-standin"));
+        let z = Fake::new(0);
         assert_eq!(
             login_authority_attestation(&z, &nonce_str(), b"x"),
             Err(AttestError::ZeroPcr(0))
@@ -249,19 +233,17 @@ mod tests {
 
     struct Fake {
         pcrs: PcrSet,
-        standin: bool,
         seen: Seen,
     }
 
     impl Fake {
-        fn new(pcr_byte: u8, standin: bool) -> Self {
+        fn new(pcr_byte: u8) -> Self {
             let mut m = BTreeMap::new();
             for i in 0..3u16 {
                 m.insert(i, vec![pcr_byte; PCR_LEN]);
             }
             Fake {
                 pcrs: PcrSet(m),
-                standin,
                 seen: RefCell::new(vec![]),
             }
         }
@@ -279,9 +261,10 @@ mod tests {
         fn pcrs(&self) -> Result<PcrSet, AttestError> {
             Ok(self.pcrs.clone())
         }
-        fn is_local_standin(&self) -> bool {
-            self.standin
-        }
+    }
+
+    fn root() -> Hash32 {
+        Hash32("ab".repeat(32))
     }
 
     fn nonce_str() -> String {
@@ -323,10 +306,10 @@ mod tests {
     // SPEC sealed box check 1: debug-mode (all-zero PCR) box gets nothing.
     #[test]
     fn zero_pcrs_refused() {
-        let f = Fake::new(0, cfg!(feature = "local-standin"));
+        let f = Fake::new(0);
         assert_eq!(startup_check(&f), Err(AttestError::ZeroPcr(0)));
         assert_eq!(
-            attestation_response(&f, &nonce_str(), b"spki", b"rk"),
+            attestation_response(&f, &nonce_str(), b"spki", b"rk", &root()),
             Err(AttestError::ZeroPcr(0))
         );
         assert!(
@@ -339,7 +322,7 @@ mod tests {
     #[test]
     fn single_zero_pcr_refused() {
         for i in RELEASE_PCRS {
-            let mut f = Fake::new(9, cfg!(feature = "local-standin"));
+            let mut f = Fake::new(9);
             f.pcrs.0.insert(i, vec![0; PCR_LEN]);
             assert_eq!(startup_check(&f), Err(AttestError::ZeroPcr(i)));
         }
@@ -347,7 +330,7 @@ mod tests {
 
     #[test]
     fn missing_or_short_pcr_refused() {
-        let mut f = Fake::new(9, cfg!(feature = "local-standin"));
+        let mut f = Fake::new(9);
         f.pcrs.0.remove(&2);
         assert_eq!(startup_check(&f), Err(AttestError::MissingPcr(2)));
         f.pcrs.0.insert(2, vec![9; 32]);
@@ -357,8 +340,8 @@ mod tests {
     // FORMATS §10 (v0.1): user_data = SHA-256(TLS SPKI) || SHA-256(record pk), 64 bytes; nonce echoed.
     #[test]
     fn response_binds_nonce_and_tls_key() {
-        let f = Fake::new(9, cfg!(feature = "local-standin"));
-        let r = attestation_response(&f, &nonce_str(), b"spki-der", b"record-pk").unwrap();
+        let f = Fake::new(9);
+        let r = attestation_response(&f, &nonce_str(), b"spki-der", b"record-pk", &root()).unwrap();
         let spki: [u8; 32] = Sha256::digest(b"spki-der").into();
         let rk: [u8; 32] = Sha256::digest(b"record-pk").into();
         assert_eq!(r.v, FORMAT_VERSION);
@@ -367,7 +350,7 @@ mod tests {
         assert_eq!(r.record_key_id, Hash32::of(b"record-pk"));
         assert_eq!(r.record_public_key.decode().unwrap(), b"record-pk");
         assert_eq!(r.document.decode().unwrap(), b"cose-doc");
-        assert_eq!(r.local_standin, f.is_local_standin());
+        assert_eq!(r.attestation_root_sha256, root());
         let seen = f.seen.borrow();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].0.len(), 64);
@@ -411,9 +394,9 @@ mod tests {
             hex::encode(&attestation_user_data(&spki, b"rk")[..32]),
             want
         );
-        let f = Fake::new(9, cfg!(feature = "local-standin"));
+        let f = Fake::new(9);
         assert_eq!(
-            attestation_response(&f, &nonce_str(), &spki, b"rk")
+            attestation_response(&f, &nonce_str(), &spki, b"rk", &root())
                 .unwrap()
                 .tls_spki_sha256
                 .0,
@@ -422,45 +405,18 @@ mod tests {
         // Negatives from the vector: whole cert and bare EC point must not match.
         assert_ne!(hex::encode(Sha256::digest(&cert)), want);
         assert_ne!(hex::encode(Sha256::digest(&spki[spki.len() - 65..])), want);
-        #[cfg(feature = "local-standin")]
-        {
-            let (_, c) = x509_parser::parse_x509_certificate(&cert).unwrap();
-            assert_eq!(c.tbs_certificate.subject_pki.raw, &spki[..]);
-        }
+        let (_, c) = x509_parser::parse_x509_certificate(&cert).unwrap();
+        assert_eq!(c.tbs_certificate.subject_pki.raw, &spki[..]);
     }
 
     // FORMATS §10 negative: bad nonce refused before the module is asked.
     #[test]
     fn bad_nonce_never_reaches_module() {
-        let f = Fake::new(9, cfg!(feature = "local-standin"));
+        let f = Fake::new(9);
         assert_eq!(
-            attestation_response(&f, "short", b"s", b"r"),
+            attestation_response(&f, "short", b"s", b"r", &root()),
             Err(AttestError::BadNonce)
         );
         assert!(f.seen.borrow().is_empty());
-    }
-
-    // SPEC Testing: a stand-in must never be accepted in a build without `local-standin`.
-    #[cfg(not(feature = "local-standin"))]
-    #[test]
-    fn standin_refused_without_feature() {
-        let f = Fake::new(9, true);
-        assert_eq!(startup_check(&f), Err(AttestError::StandinInReleaseBuild));
-        assert_eq!(
-            attestation_response(&f, &nonce_str(), b"s", b"r"),
-            Err(AttestError::StandinInReleaseBuild)
-        );
-    }
-
-    // FORMATS §10: local_standin is true for every stand-in response.
-    #[cfg(feature = "local-standin")]
-    #[test]
-    fn standin_response_marked() {
-        let f = Fake::new(9, true);
-        assert!(
-            attestation_response(&f, &nonce_str(), b"s", b"r")
-                .unwrap()
-                .local_standin
-        );
     }
 }

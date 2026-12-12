@@ -65,6 +65,15 @@ command -v jq >/dev/null || { echo "FAIL: jq is required" >&2; exit 1; }
 # KMS key ARNs, never an alias, which could be repointed).
 cfgpath="release/box-config.$log.json"
 git cat-file -e "HEAD:$cfgpath" 2>/dev/null || { echo "FAIL: $cfgpath missing at HEAD (FORMATS §71.18)" >&2; exit 1; }
+# FORMATS §71.192: every staging/prod config is AWS-only (attestation.root_pem = the AWS Nitro root, aws.roots_pem =
+# exactly Amazon Root CA 1-4, *.amazonaws.com hosts, vsock only, no standin key), checked on HEAD's committed files.
+chk="$(mktemp -d)"; trap 'rm -rf "$chk"' EXIT
+mkdir -p "$chk/release" "$chk/roots"
+git show "HEAD:$cfgpath" > "$chk/$cfgpath"
+git show HEAD:crates/box-attest-seal/roots/aws-nitro-enclaves-root-g1.der > "$chk/roots/nitro.der"
+git show HEAD:tests/fixtures/amazon-root-ca-1-4.pem > "$chk/roots/amazon.pem"
+AWS_NITRO_ROOT_DER="$chk/roots/nitro.der" AMAZON_ROOTS_PEM="$chk/roots/amazon.pem" \
+  scripts/check-release-configs.sh "$chk/release"
 cfg_sha="$(git show "HEAD:$cfgpath" | sha256sum | cut -d' ' -f1)"
 ARN_RE='^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-z0-9-]+$' # = pb_formats::is_kms_key_arn: commercial partition, lowercase id only
 arns="$(git show "HEAD:$cfgpath" | jq -ce --arg re "$ARN_RE" '.rulebook_mode_a_kms_arns

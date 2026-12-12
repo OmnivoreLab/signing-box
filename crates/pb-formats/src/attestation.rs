@@ -18,8 +18,9 @@ pub struct AttestationResponse {
     pub record_key_id: Hash32,
     /// The box's ML-DSA-65 record public key (raw FIPS 204 encoding), bound to the box's code by the document.
     pub record_public_key: B64u,
-    /// True only in the local build's stand-in. A release build never sets it; verifiers refuse true.
-    pub local_standin: bool,
+    /// SHA-256 (lowercase hex) of the DER of the attestation root the box's measured config pins
+    /// (`attestation.root_pem`). Verifiers check the document against their own pinned root, never this value.
+    pub attestation_root_sha256: Hash32,
 }
 
 /// GET /.well-known/attestation/login-authority?nonce=<base64url 32 bytes> on the keys host (contracts-v0.20,
@@ -32,7 +33,6 @@ pub struct LoginAuthorityAttestation {
     pub document: B64u,
     /// The exact CA certificate bytes the managers register as the Roles Anywhere trust anchor.
     pub ca_cert_der: B64u,
-    pub local_standin: bool,
 }
 
 /// Domain separation for the login-authority `user_data` (distinct from §10's 64-byte layout).
@@ -48,7 +48,6 @@ pub struct AwsSettingsReadout {
     pub nonce: B64u,
     pub body: AwsSettingsBody,
     pub document: B64u,
-    pub local_standin: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

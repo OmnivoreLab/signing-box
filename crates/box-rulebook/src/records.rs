@@ -559,7 +559,7 @@ where
                 .box_keys
                 .verify_file(&payload_of(&f)?, &sig, s.last_modified)
                 .await
-                .map_err(RuleBookError::LedgerUnavailable)?;
+                .map_err(crate::error::dependency_error)?;
             if !valid {
                 return Err(detected(
                     subject,

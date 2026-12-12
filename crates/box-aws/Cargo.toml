@@ -7,10 +7,6 @@ rust-version.workspace = true
 description = "Sealed box: AWS client (SigV4 with the Roles Anywhere session; KMS, S3, IAM and Roles Anywhere reads). No I/O: requests go through the AwsHttp port box-main implements over box-transport."
 publish = false
 
-[features]
-# Opt-in live tests against aws-gate (turns on box-attest-seal's stand-in for that test build only).
-live = ["box-attest-seal/local-standin"]
-
 [dependencies]
 box-attest-seal = { path = "../box-attest-seal", version = "0.1.0" }
 box-awsrules = { path = "../box-awsrules", version = "0.1.0" }

@@ -31,5 +31,5 @@ pub mod testing;
 mod tests;
 
 pub use env::{Env, Subject};
-pub use error::{RuleBookError, Stop};
-pub use service::{Accepted, RuleBooks};
+pub use error::{dependency_error, RuleBookError, Stop, STRANDED_SIGNER};
+pub use service::{Accepted, CarryOver, RuleBooks};

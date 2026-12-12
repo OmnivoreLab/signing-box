@@ -65,6 +65,8 @@ pub struct AttestSource {
     pub attester: Arc<dyn box_attest_seal::Attester + Send + Sync>,
     pub tls_spki_der: Vec<u8>,
     pub record_public_key: Vec<u8>,
+    /// SHA-256 of the attestation root the config pins (FORMATS §71.192).
+    pub attestation_root_sha256: pb_formats::Hash32,
 }
 
 /// The attester and the sealed login CA's exact bytes (§37.3).
@@ -205,6 +207,7 @@ where
             &pb_formats::B64u::encode(&n).0,
             &a.tls_spki_der,
             &a.record_public_key,
+            &a.attestation_root_sha256,
         )
         .map_err(|e| {
             crate::ports::api_error(

@@ -32,7 +32,7 @@ shell path (no sshd, no SSM agent). Everything it does follows the release log.
 | `DOOR_PB_HOST_CIDRS` | PB's pinned host CIDRs (comma-separated), exempt from the :443 per-IP meter; aws-infra renders it from the same `pbHostCidrs` as the :8443 security group. Missing or bad: nobody exempt, plus an ALARM |
 | `DOOR_SERVER_ID` | this door's server id in the release log; break-glass entries naming it become journal alarms (§71.24). Must not be empty. After a restart, past entries alarm again: loud, never missed. |
 | `DOOR_ROLE_NAME` | the door instance role; its IMDS credentials sign `eif/` reads (§71.30) |
-| `DOOR_IMDS_ADDR` | local stand-in build only; a door always uses `169.254.169.254:80` |
+| `DOOR_IMDS_ADDR`, `DOOR_BOX_CONFIG`, `DOOR_AWS_PLAIN_ADDR` | Retired (FORMATS §71.192): a door with any of them set refuses to start. IMDS is always `169.254.169.254:80`; S3 is always TLS 1.3 with `DOOR_ROOTS_PEM`. |
 | `DOOR_ROOTS_PEM` | Amazon root CAs (PEM) for the S3 TLS connection |
 | `DOOR_ENCLAVE_CID` / `_CPUS` / `_MEMORY_MIB` | defaults 16 / 1 / 2048 (c7g.large: 2 vCPUs, 4 GiB; must match the allocator) |
 | `DOOR_EIF_DIR`, `DOOR_ALLOWLIST` | `/var/lib/caphub-door`, `/var/lib/caphub-door/vsock-proxy.yaml` |

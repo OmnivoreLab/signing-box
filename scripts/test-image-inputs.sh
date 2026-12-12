@@ -139,7 +139,21 @@ if command -v jq >/dev/null; then
   # KMS key ARNs (never an alias). Each bad config is committed (the build uses HEAD only) and must be refused.
   A1=arn:aws:kms:eu-central-1:111122223333:key/0b6a1f6e-1111-4222-8333-444455556666
   A2=arn:aws:kms:eu-central-1:111122223333:key/mrk-1234abcd12ab34cd56ef1234567890ab
-  cfgbad() { printf '%s\n' "$2" > release/box-config.prod.json; commit "cfg-$1"
+  # FORMATS §71.192: build.sh also runs scripts/check-release-configs.sh on the config at HEAD, so every config below
+  # is AWS-only (AWS Nitro root, Amazon Root CA 1-4, vsock) unless the case is about that; the ARN cases stay ARN cases.
+  mkdir -p crates/box-attest-seal/roots tests/fixtures
+  cp "$SRC/scripts/check-release-configs.sh" scripts/
+  cp "$SRC/crates/box-attest-seal/roots/aws-nitro-enclaves-root-g1.der" crates/box-attest-seal/roots/
+  cp "$SRC/tests/fixtures/amazon-root-ca-1-4.pem" tests/fixtures/
+  commit release-config-check
+  NITRO_PEM="$(printf -- '-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n' \
+    "$(base64 -w64 < crates/box-attest-seal/roots/aws-nitro-enclaves-root-g1.der)")"
+  AWSOK="$(jq -cn --arg r "$NITRO_PEM" --rawfile a tests/fixtures/amazon-root-ca-1-4.pem \
+    '{attestation: {root_pem: $r}, aws: {roots_pem: $a, kms_host: "kms.eu-central-1.amazonaws.com"},
+      listeners: {keys_page: {kind: "vsock", port: 5000}, orders: {kind: "vsock", port: 5001}}}')"
+  # An AWS-only config with the given JSON object's fields on top; anything that is not a JSON object stays as is.
+  awsok() { jq -ce --argjson base "$AWSOK" 'select(type == "object") | $base * .' <<<"$1" 2>/dev/null || printf '%s' "$1"; }
+  cfgbad() { printf '%s\n' "$(awsok "$2")" > release/box-config.prod.json; commit "cfg-$1"
     out="$(bs prod "$W/c-$1" 2>&1)" && bad "box config $1 accepted" || case "$out" in
       *"box-config.prod.json"*) ok "box config $1 refused";; *) bad "box config $1: wrong message: $out";; esac; }
   out="$(bs prod "$W/c-missing" 2>&1)" && bad "missing box config accepted" || case "$out" in
@@ -153,7 +167,9 @@ if command -v jq >/dev/null; then
   cfgbad uppercase-id "{\"rulebook_mode_a_kms_arns\":[\"${A1/0b6a1f6e/0B6A1F6E}\"]}"
   cfgbad short-account "{\"rulebook_mode_a_kms_arns\":[\"${A1/111122223333/1111}\"]}"
   cfgbad not-a-string '{"rulebook_mode_a_kms_arns":[42]}'
-  printf '{"served_keys_host":"keys.example","rulebook_mode_a_kms_arns":["%s","%s"]}\n' "$A1" "$A2" > release/box-config.prod.json
+  cfgbad gate-roots "$(jq -cn --arg r "$NITRO_PEM" --arg a "$A1" '{aws: {roots_pem: $r}, rulebook_mode_a_kms_arns: [$a]}')"
+  cfgbad tcp-listener "{\"listeners\":{\"orders\":{\"kind\":\"tcp\",\"addr\":\"0.0.0.0:1\"}},\"rulebook_mode_a_kms_arns\":[\"$A1\"]}"
+  printf '%s\n' "$(awsok "{\"served_keys_host\":\"keys.example\",\"rulebook_mode_a_kms_arns\":[\"$A1\",\"$A2\"]}")" > release/box-config.prod.json
   commit cfg-ok
   expect "happy path builds" 0 bs prod "$W/ok"
   same "manifest box_config_sha256 is the committed file's sha256" "$(sha256sum < release/box-config.prod.json | cut -d' ' -f1)" "$(jq -r .box_config_sha256 "$W/ok/build-prod.json")"

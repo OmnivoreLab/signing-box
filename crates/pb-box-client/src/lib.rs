@@ -8,6 +8,8 @@
 //! - [`order`]: checks PB's bytes (canonical, UUIDv7 `request_id`) and classifies the box's answer.
 //! - [`allow`]: the PCR0 allow-list file written by `caphub verify release --pcr0-allow-out` (FORMATS §31).
 //! - [`pin`]: verifies the box's `/.well-known/attestation` and derives the SPKI pin (FORMATS §10, §27.3, §33).
+//! - [`root`]: the attestation root, decided by the build (FORMATS §71.197): staging/prod builds the
+//!   compiled AWS Nitro root only; a `dev-log` (capdev) build `PBBC_ATTESTATION_ROOT_PEM`, required.
 //! - [`tls`]: TLS configs: the attestation fetch (possession only) and the order link (SPKI pin + OpenBao client cert).
 //! - [`client`]: one HTTP/1.1 exchange per connection with the box.
 //! - [`gateway`]: the unix-socket service PB calls.
@@ -22,7 +24,5 @@ pub mod gateway;
 pub mod keys;
 pub mod order;
 pub mod pin;
+pub mod root;
 pub mod tls;
-
-/// True when this build accepts the local stand-in attestation root.
-pub const LOCAL_STANDIN_BUILD: bool = cfg!(feature = "local-standin");

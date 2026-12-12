@@ -7,7 +7,7 @@
 //! | `PBBC_KEYS_ADDR` / `PBBC_KEYS_HOST` | Keys host `host:port` and name, for `/.well-known/attestation`. |
 //! | `PBBC_CLIENT_CERT` / `PBBC_CLIENT_KEY` | PB's OpenBao client certificate chain and key (PEM). Re-read when they change. |
 //! | `PBBC_PCR0_ALLOW` | The PCR0 allow-list file (FORMATS §31). Re-read when it changes. |
-//! | `PB_STANDIN_ROOT` | Local builds only (`local-standin`): directory holding the stand-in `root.pem`. |
+//! | `PBBC_ATTESTATION_ROOT_PEM` | `dev-log` (capdev) builds only, and required there: path to ONE PEM certificate, the attestation root pinned. A default (staging/prod) build trusts the compiled AWS Nitro root only and refuses to start if this is set (FORMATS §71.197). The release-log trust root is baked in at build time (`CAPHUB_PBBC_TRUST_ROOT`). `PBBC_BOX_CONFIG` is refused if set. |
 //!
 //! The sidecar never logs order bodies, keys or certificates.
 
@@ -17,7 +17,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use box_attest_seal::verify::TrustAnchor;
 use box_transport::identity::{CertSlot, TlsIdentity};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -30,6 +29,7 @@ use pb_box_client::client::{BoxClient, Endpoint, Timeouts};
 use pb_box_client::gateway::handle_order;
 use pb_box_client::order::MAX_ORDER_BYTES;
 use pb_box_client::pin::PinStore;
+use pb_box_client::root::{self, AttestationRoot};
 use pb_box_client::{enforced, keys};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -59,19 +59,40 @@ fn mtimes(paths: &[&Path]) -> Option<Vec<SystemTime>> {
         .collect()
 }
 
-#[cfg(feature = "local-standin")]
-fn anchor() -> Result<TrustAnchor, String> {
-    let dir = env("PB_STANDIN_ROOT")?;
-    let pem = std::fs::read(Path::new(&dir).join("root.pem"))
-        .map_err(|e| format!("stand-in root: {e}"))?;
-    let der = CertificateDer::from_pem_slice(&pem).map_err(|e| format!("stand-in root: {e}"))?;
-    eprintln!("pb-box-client: LOCAL STAND-IN BUILD: accepting stand-in attestations only");
-    Ok(TrustAnchor::Standin(der.to_vec()))
-}
+/// FORMATS §71.197: the release-log trust root baked into this build (ci/pb-box-client/build.sh <prod|dev|capdev>).
+/// `option_env!` so that `cargo test` builds without it; a binary built without it refuses to start
+/// ([`pb_box_client::root::baked_trust_root`]).
+const BAKED_TRUST_ROOT: Option<&str> = option_env!("CAPHUB_PBBC_TRUST_ROOT");
 
-#[cfg(not(feature = "local-standin"))]
-fn anchor() -> Result<TrustAnchor, String> {
-    Ok(TrustAnchor::Aws)
+/// The attestation root, decided by the build ([`pb_box_client::root::select`]): a default (staging/prod) build trusts
+/// the compiled AWS Nitro root only, and `PBBC_ATTESTATION_ROOT_PEM` set is a boot error; a `dev-log` (capdev) build
+/// requires that file and pins it.
+/// Runs first in `main`, so a bad setup stops the sidecar before it binds, reads PB's
+/// credentials or makes any network call.
+fn attestation_root() -> Result<AttestationRoot, String> {
+    // The pre-dev.13 run-time choice read the root from a box config. Refused rather than ignored.
+    if std::env::var_os("PBBC_BOX_CONFIG").is_some() {
+        return Err("PBBC_BOX_CONFIG is no longer read (FORMATS §71.197)".into());
+    }
+    // FORMATS §71.197: a dev-log build says so first (its binary carries the marker the release scan refuses).
+    #[cfg(feature = "dev-log")]
+    eprintln!("{}", root::DEV_LOG_BUILD_MARKER);
+    let trust_root = root::baked_trust_root(BAKED_TRUST_ROOT)?;
+    let env_root = std::env::var_os(root::ENV_ROOT_PEM).map(PathBuf::from);
+    let read_pem = || -> Result<String, String> {
+        let p = env_root.clone().ok_or_else(|| format!("{} is not set", root::ENV_ROOT_PEM))?;
+        let meta = std::fs::metadata(&p).map_err(|e| format!("{}: {e}", root::ENV_ROOT_PEM))?;
+        if meta.len() > root::MAX_ROOT_PEM_BYTES as u64 {
+            return Err(format!("{}: file too large", root::ENV_ROOT_PEM));
+        }
+        std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", root::ENV_ROOT_PEM))
+    };
+    let att = root::select(env_root.is_some(), read_pem)?;
+    eprintln!(
+        "pb-box-client: release-log trust root {}, attestation root sha256 {}",
+        trust_root.0, att.sha256.0
+    );
+    Ok(att)
 }
 
 async fn serve(
@@ -132,7 +153,7 @@ async fn serve(
                 "client_cert": client.client_cert.spki_sha256().is_some(),
                 "allow_log_seq": client.allow.log_seq(),
                 "allow_age_secs": client.allow.age_secs(),
-                "local_standin": pb_box_client::LOCAL_STANDIN_BUILD,
+                "attestation_root_sha256": client.root.sha256.0,
             });
             Ok(reply(StatusCode::OK, h.to_string().into_bytes()))
         }
@@ -147,6 +168,8 @@ async fn serve(
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
+    // The attestation root first, so a bad root stops here, before any network call.
+    let root = attestation_root()?;
     let socket = PathBuf::from(env("PBBC_SOCKET")?);
     let cert_path = PathBuf::from(env("PBBC_CLIENT_CERT")?);
     let key_path = PathBuf::from(env("PBBC_CLIENT_KEY")?);
@@ -162,7 +185,7 @@ async fn main() -> Result<(), String> {
     let client = Arc::new(BoxClient {
         pins: Arc::new(PinStore::new()),
         allow,
-        anchor: anchor()?,
+        root,
         client_cert: slot.clone(),
         orders: Endpoint {
             addr: env("PBBC_ORDERS_ADDR")?,

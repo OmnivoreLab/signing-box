@@ -21,16 +21,11 @@ pub mod error;
 pub mod ports;
 pub mod symbol;
 
-#[cfg(feature = "local-standin")]
-pub mod standin;
-
 pub use adapter::{
     counted_notional, ContractKind, ExchangeAdapter, InstrumentRules, LeverageMode, OrderPlan,
     OrderState, OrderStatus, Prepared, Sent, USD_QUOTES,
 };
-#[cfg(feature = "local-standin")]
-pub use clock::FnClock;
-pub use clock::{request_time_ms, Clock, NoClock, TRUSTED_SLACK_MS};
+pub use clock::{request_time_ms, Clock, FnClock, NoClock, TRUSTED_SLACK_MS};
 pub use error::AdapterError;
 pub use ports::{
     new_client_nonce, Account, ExchangeHttp, HttpError, HttpRequest, HttpResponse, KeyKind,

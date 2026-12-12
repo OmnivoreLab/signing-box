@@ -82,6 +82,9 @@ pub enum RuleBookError {
     S3Unavailable(String),
     KmsUnavailable(String),
     LedgerUnavailable(String),
+    /// FORMATS §71.158: a record or file is signed by a box version whose PCR0 is absent from this boot's release
+    /// report, so it can never be verified (or re-signed) by this boot. Terminal for the boot, never a stop.
+    Stranded(String),
     /// The change is in S3 (durable, box-signed) but its ledger head record has not landed yet:
     /// not acknowledged (§21.1); backfilled or delivered later (§21.3). Its replay claim is spent.
     WrittenHeadPending(String),
@@ -99,7 +102,9 @@ impl RuleBookError {
                 RefusalReason::RuleBookUnavailable
             }
             RuleBookError::S3Unavailable(_) => RefusalReason::S3Unavailable,
-            RuleBookError::KmsUnavailable(_) => RefusalReason::RuleBookUnavailable,
+            RuleBookError::KmsUnavailable(_) | RuleBookError::Stranded(_) => {
+                RefusalReason::RuleBookUnavailable
+            }
             RuleBookError::LedgerUnavailable(_) | RuleBookError::WrittenHeadPending(_) => {
                 RefusalReason::LedgerUnavailable
             }
@@ -146,9 +151,9 @@ impl RuleBookError {
             RuleBookError::KmsUnavailable(d) => {
                 return err(ApiErrorCode::KmsUnavailable, d.clone())
             }
-            RuleBookError::LedgerUnavailable(d) | RuleBookError::WrittenHeadPending(d) => {
-                return err(ApiErrorCode::LedgerUnavailable, d.clone())
-            }
+            RuleBookError::LedgerUnavailable(d)
+            | RuleBookError::WrittenHeadPending(d)
+            | RuleBookError::Stranded(d) => return err(ApiErrorCode::LedgerUnavailable, d.clone()),
             RuleBookError::UnledgeredModeC(_) => {
                 return err(ApiErrorCode::LedgerUnavailable, self.to_string())
             }
@@ -165,6 +170,7 @@ impl RuleBookError {
                 | RuleBookError::LedgerUnavailable(_)
                 | RuleBookError::WrittenHeadPending(_)
                 | RuleBookError::UnledgeredModeC(_)
+                | RuleBookError::Stranded(_)
         )
     }
 }
@@ -221,6 +227,7 @@ impl fmt::Display for RuleBookError {
             RuleBookError::InvalidRecord(d) => write!(f, "invalid record: {d}"),
             RuleBookError::S3Unavailable(d) => write!(f, "S3 unavailable: {d}"),
             RuleBookError::KmsUnavailable(d) => write!(f, "KMS unavailable: {d}"),
+            RuleBookError::Stranded(d) => write!(f, "stranded: {d}"),
             RuleBookError::LedgerUnavailable(d) => write!(f, "ledger unavailable: {d}"),
             RuleBookError::WrittenHeadPending(d) => write!(f, "written; ledger head pending: {d}"),
             RuleBookError::Internal(d) => write!(f, "internal: {d}"),
@@ -228,3 +235,24 @@ impl fmt::Display for RuleBookError {
     }
 }
 impl std::error::Error for RuleBookError {}
+
+/// FORMATS §71.158: the marker box-main's pin check puts in a dependency error when the signer's PCR0 is absent from
+/// this boot's release report (no box running this report can verify it).
+pub const STRANDED_SIGNER: &str = "stranded signer: pcr0 not in the release report: ";
+
+/// A ledger, pin or file-verification error as a [`RuleBookError`]: stranded when it carries [`STRANDED_SIGNER`],
+/// otherwise a transient `LedgerUnavailable`.
+pub fn dependency_error(e: String) -> RuleBookError {
+    if e.contains(STRANDED_SIGNER) {
+        RuleBookError::Stranded(e)
+    } else {
+        RuleBookError::LedgerUnavailable(e)
+    }
+}
+
+/// The signer PCR0 a stranded error names (the text after [`STRANDED_SIGNER`]); empty if it names none.
+pub fn stranded_signer(e: &str) -> &str {
+    e.split_once(STRANDED_SIGNER)
+        .map(|(_, rest)| rest.split_whitespace().next().unwrap_or(""))
+        .unwrap_or("")
+}

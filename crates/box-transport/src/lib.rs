@@ -6,7 +6,8 @@
 //! - [`identity`]: the box's own certificates (attested key; hot-swappable slot; SPKI hash for attestation).
 //! - [`connect`]: outbound only through the door's vsock-proxy to a fixed list of destinations.
 //!
-//! The `local-standin` feature adds TCP listeners and TCP routes for the local build; release builds never have it.
+//! vsock only. TCP variants (`BindAddr::Tcp`, `Via::Tcp`, `BoxStream::Tcp`) exist only with the `loopback-tests` feature,
+//! which only dev-dependencies and test targets enable (FORMATS §71.192): a shipped box-main has no TCP code.
 
 pub mod connect;
 mod error;
@@ -19,14 +20,3 @@ pub mod tls;
 pub use error::Error;
 pub use stream::BoxStream;
 
-/// True only in the local stand-in build (feeds `AttestationResponse.local_standin`).
-pub const LOCAL_STANDIN: bool = cfg!(feature = "local-standin");
-
-#[cfg(all(test, not(feature = "local-standin")))]
-mod tests {
-    // SPEC "Testing": the stand-in exists only behind the build flag; without it the attestation flag is false.
-    #[test]
-    fn local_standin_is_false_without_the_feature() {
-        const { assert!(!super::LOCAL_STANDIN) };
-    }
-}

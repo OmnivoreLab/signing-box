@@ -197,7 +197,7 @@ where
             .box_keys
             .verify_file(&bytes, &sig, slot.last_modified)
             .await
-            .map_err(RuleBookError::LedgerUnavailable)?;
+            .map_err(crate::error::dependency_error)?;
         if !valid {
             return Err(detected(
                 tenant,

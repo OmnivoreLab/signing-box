@@ -10,9 +10,6 @@
     "document": {
       "type": "string"
     },
-    "local_standin": {
-      "type": "boolean"
-    },
     "nonce": {
       "type": "string"
     },
@@ -25,7 +22,6 @@
   "required": [
     "ca_cert_der",
     "document",
-    "local_standin",
     "nonce",
     "v"
   ],
