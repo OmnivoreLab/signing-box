@@ -16,6 +16,7 @@ fn spec_keys_page_serves_exactly_its_assets_with_their_types() {
             Some("css") => "text/css",
             Some("js") => "text/javascript",
             Some("png") => "image/png",
+            Some("woff2") => "font/woff2",
             _ => "text/html",
         };
         assert!(a.content_type.starts_with(want), "{p}: {}", a.content_type);
@@ -35,8 +36,19 @@ fn spec_keys_page_serves_exactly_its_assets_with_their_types() {
 #[test]
 fn spec_keys_page_loads_nothing_from_elsewhere() {
     // No absolute URL anywhere: PB's callbacks come only from the box's config (FORMATS 71.41).
-    for p in PATHS.into_iter().filter(|p| !p.ends_with(".png")) {
-        let t = text(p);
+    for p in PATHS
+        .into_iter()
+        .filter(|p| !p.ends_with(".png") && !p.ends_with(".woff2"))
+    {
+        let mut t = text(p).to_owned();
+        // The only url(): brand.css's two fonts, served by the page itself.
+        if p == "/brand.css" {
+            for f in ["Regular", "Bold"] {
+                let u = format!("url(\"/fonts/JetBrainsMono-{f}.woff2\")");
+                assert_eq!(t.matches(&u).count(), 1, "{u}");
+                t = t.replacen(&u, "", 1);
+            }
+        }
         for bad in ["http://", "https://", "//cdn", "@import", "url("] {
             assert!(!t.contains(bad), "{p} contains {bad}");
         }
@@ -218,7 +230,7 @@ fn back_to_pb_is_a_plain_link_in_the_header_on_every_screen() {
     assert_eq!(
         CONTENT_SECURITY_POLICY,
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; \
-base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
 }
 
@@ -413,4 +425,60 @@ fn caphub_logo_is_pbs_file_byte_exact() {
     assert!(
         text("/").contains(r#"<img src="/logo.png" alt="" width="24" height="24" class="logo">"#)
     );
+}
+
+/// JetBrains Mono, byte-exact from its official 2.304 release (only the weights the page uses: 400 and 700), served by
+/// the page itself and kept under its own licence (SIL OFL 1.1: OFL.txt, a licence note, a README line).
+#[test]
+fn jetbrains_mono_is_the_release_files_under_their_own_licence() {
+    use sha2::{Digest, Sha256};
+    let hex = |b: &[u8]| -> String {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    };
+    for (path, len, sha) in [
+        (
+            "/fonts/JetBrainsMono-Regular.woff2",
+            92164,
+            "a9cb1cd82332b23a47e3a1239d25d13c86d16c4220695e34b243effa999f45f2",
+        ),
+        (
+            "/fonts/JetBrainsMono-Bold.woff2",
+            94588,
+            "c503cc5ec5f8b2c7666b7ecda1adf44bd45f2e6579b2eba0fc292150416588a2",
+        ),
+    ] {
+        let a = asset(path).expect(path);
+        assert_eq!(a.content_type, "font/woff2");
+        assert_eq!(a.body.len(), len, "{path}");
+        assert_eq!(hex(a.body), sha, "{path}");
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
+    let ofl = std::fs::read(dir.join("OFL.txt")).expect("OFL.txt");
+    assert_eq!(
+        hex(&ofl),
+        "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad"
+    );
+    let note = std::fs::read_to_string(dir.join("LICENSE-NOTE.md")).expect("licence note");
+    for want in [
+        "OFL-1.1",
+        "version 2.304",
+        "JetBrainsMono-2.304.zip",
+        "OFL.txt",
+    ] {
+        assert!(note.contains(want), "{want}");
+    }
+    let readme = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md"),
+    )
+    .expect("README");
+    assert!(readme.contains(
+        "The JetBrains Mono font files in `crates/keys-ui/assets/fonts/` keep their SIL Open Font License 1.1."
+    ));
+    assert!(CONTENT_SECURITY_POLICY.contains("font-src 'self';"));
+    // The OFL text and the note are in the repository, never served.
+    assert_eq!(asset("/fonts/OFL.txt"), None);
+    assert_eq!(asset("/fonts/LICENSE-NOTE.md"), None);
 }

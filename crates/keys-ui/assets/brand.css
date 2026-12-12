@@ -1,5 +1,9 @@
-/* Caphub brand tokens: the one place the page's colours are defined (style.css uses only these). */
+/* Caphub brand tokens: the one place the page's colours and font are defined (style.css uses only these). */
+/* JetBrains Mono 2.304, SIL Open Font License 1.1: see fonts/LICENSE-NOTE.md. Only the weights the page uses. */
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/JetBrainsMono-Regular.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 700; font-display: swap; src: url("/fonts/JetBrainsMono-Bold.woff2") format("woff2"); }
 :root {
+  --brand-font: "JetBrains Mono", ui-monospace, monospace;
   --brand-bg: #0d1117;
   --brand-surface: #161b22;
   --brand-surface-2: #1c232c;

@@ -29,6 +29,15 @@ pub fn asset(path: &str) -> Option<Asset> {
         ),
         // The Caphub logo, byte-exact from PB's frontend (sha256 pinned in tests/assets.rs).
         "/logo.png" => ("image/png", include_bytes!("../assets/logo.png")),
+        // JetBrains Mono (SIL OFL 1.1, see assets/fonts/LICENSE-NOTE.md); sha256 pinned in tests/assets.rs.
+        "/fonts/JetBrainsMono-Regular.woff2" => (
+            "font/woff2",
+            include_bytes!("../assets/fonts/JetBrainsMono-Regular.woff2"),
+        ),
+        "/fonts/JetBrainsMono-Bold.woff2" => (
+            "font/woff2",
+            include_bytes!("../assets/fonts/JetBrainsMono-Bold.woff2"),
+        ),
         "/style.css" => (
             "text/css; charset=utf-8",
             include_bytes!("../assets/style.css"),
@@ -52,11 +61,13 @@ pub fn asset(path: &str) -> Option<Asset> {
 }
 
 /// Every path [`asset`] serves.
-pub const PATHS: [&str; 8] = [
+pub const PATHS: [&str; 10] = [
     "/",
     "/index.html",
     "/brand.css",
     "/logo.png",
+    "/fonts/JetBrainsMono-Regular.woff2",
+    "/fonts/JetBrainsMono-Bold.woff2",
     "/style.css",
     "/app.js",
     "/core.js",
@@ -67,7 +78,7 @@ pub const PATHS: [&str; 8] = [
 /// style, no framing. box-main sends it with every asset.
 pub const CONTENT_SECURITY_POLICY: &str =
     "default-src 'none'; script-src 'self'; style-src 'self'; \
-connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// FORMATS 71.44: box-main sends `Referrer-Policy` with this value on every asset (the page also sets the meta tag),
 /// so a link's fragment-borne challenge and state never leave in a Referer.
