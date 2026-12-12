@@ -102,5 +102,5 @@ test("app.js: the recovery code is only ever freshly generated or cleared, and n
   }
   // A restart re-enters through newCode() (a fresh code) or leaves the page (memory gone).
   assert.match(app, /function startAgain\(\) \{\n  if \(link\) return leave\(/);
-  assert.match(app, /function offerStartAgain\(\) \{\n  pendingReg = null;\n  pendingCode = null;/);
+  assert.match(app, /function offerStartAgain\(\) \{\n  clearHop\(\);\n  pendingReg = null;\n  pendingCode = null;/);
 });

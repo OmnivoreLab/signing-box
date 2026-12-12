@@ -6,6 +6,9 @@ const KEYS_HOST = location.hostname;
 const OLD_STORE = "caphub-keys-identity"; // the old single "current identity": folded into KNOWN, then removed
 const KNOWN = "caphub-keys-known";
 const LINK_STORE = "caphub-keys-link";
+// FORMATS 71.43: across a new person's challenge hop to PB, only the link's state and the SHA-256 of the recovery code
+// (never the code; neither goes to PB). Cleared on success, failure and restart.
+const HOP_STORE = "caphub-keys-hop";
 
 const show = (id) => {
   for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== id;
@@ -64,8 +67,45 @@ const why = (prefix, e) => core.plainDeviceError(e) || (e.plain ? e.message : pr
 // ---------------------------------------------------------------- registration (4, 13.3, 20.1)
 
 let pendingCode = null;
+let hopHash = null; // the saved code's SHA-256, back from the hop (the code itself was shown before it)
+
+function clearHop() {
+  sessionStorage.removeItem(HOP_STORE);
+  hopHash = null;
+}
+
+/** A new person's first link has no challenge yet: the code is saved, so fetch it from PB (same tab, top level). */
+function toChallenge() {
+  say("register-msg", "Getting a one-time code from PB…");
+  (async () => {
+    const url = core.challengeUrl(link, linkCallbacks);
+    const codeHash = await core.recoveryCodeHash(pendingCode);
+    sessionStorage.setItem(HOP_STORE, JSON.stringify({ state: link.state, code_hash: codeHash }));
+    pendingCode = null;
+    leave(url);
+  })().catch((e) => {
+    clearHop();
+    say("register-msg", why("Not registered: ", e), true);
+  });
+}
+
+/** Back from the hop: the code was saved before it, so step 2 at once; its hash is what the registration carries. */
+function codeKept(codeHash) {
+  hopHash = codeHash;
+  pendingCode = null;
+  $("code-block").hidden = true;
+  $("code-saved").checked = true;
+  $("register").disabled = false;
+  $("register").hidden = false;
+  $("register-confirm").hidden = true;
+  $("start-again-bar").hidden = true;
+  setStep(2);
+  say("register-msg", "Your recovery code is saved. Create your governance key now.");
+}
 
 function newCode() {
+  clearHop();
+  $("code-block").hidden = false;
   pendingCode = core.recoveryCode(random(16));
   $("recovery-code").textContent = pendingCode;
   $("code-saved").checked = false;
@@ -99,6 +139,7 @@ function setStep(n) {
 let pendingReg = null;
 
 function register() {
+  if (link && link.op === "identity" && link.newUser && !link.challenge) return toChallenge();
   say("register-msg", "Waiting for your passkey…");
   let options;
   let recovering;
@@ -150,7 +191,7 @@ function register() {
       credential_id: core.b64u(cred.rawId),
       attestation_object: core.b64u(cred.response.attestationObject),
       client_data_json: core.b64u(cred.response.clientDataJSON),
-      recovery_code_hash: await core.recoveryCodeHash(pendingCode),
+      recovery_code_hash: hopHash || (await core.recoveryCodeHash(pendingCode)),
       recovers: recovering ? link.identity : null,
       possession: null,
     };
@@ -178,14 +219,16 @@ function register() {
     // The only primary action now: the second passkey touch.
     $("register-confirm").focus();
     say("register-msg", "Created. Press \"Confirm once more\": your device asks for the same passkey one more time.");
-  })().catch((e) =>
+  })().catch((e) => {
+    clearHop();
     say(
       "register-msg",
       e.name === "InvalidStateError"
         ? "Not registered: this device already has a passkey for this identity. Use it instead (Back to PB, then \"Use a passkey I already have\")."
         : why("Not registered: ", e),
       true,
-    ));
+    );
+  });
 }
 
 function confirmRegistration() {
@@ -225,6 +268,7 @@ function confirmRegistration() {
     // Created and confirmed in this visit: proved.
     proven = { identity: out.identity, credential: reg.credential_id };
     pendingCode = null;
+    clearHop();
     pendingReg = null;
     // 71.44: back to PB with the registered identity.
     if (link && (link.op === "identity" || recovering)) {
@@ -241,6 +285,7 @@ function confirmRegistration() {
     }
     start();
   })().catch((e) => {
+    clearHop();
     say("register-msg", why("Not registered: ", e) + (e.refused ? forgetUnused(e.refused.credential) : ""), true);
     // FORMATS 71.43: the challenge is single use and expires after 5 minutes; only PB issues a new one.
     if (e.refused && e.refused.reason === "challenge_expired") offerStartAgain();
@@ -262,6 +307,7 @@ function forgetUnused(credentialId) {
 
 /** "Start again": back to PB, which starts a fresh link (a new challenge, and here a new recovery code). */
 function offerStartAgain() {
+  clearHop();
   pendingReg = null;
   pendingCode = null;
   $("register").hidden = true;
@@ -581,8 +627,22 @@ function start() {
   // A new person (FORMATS 71.44): straight to creating the governance key; no "use a passkey I already have", so the
   // device's passkey picker is never opened for them.
   if (link && link.op === "identity" && link.newUser) {
-    newCode();
+    if (!link.challenge) {
+      // PB's first link (FORMATS 71.43): save the code, then the hop to PB for the challenge.
+      newCode();
+      show("register-step");
+      return;
+    }
+    // PB's second link: only in the tab that made the hop, for the same state (never another person's link).
+    const hop = core.parseHop(sessionStorage.getItem(HOP_STORE) || "null");
     show("register-step");
+    if (!hop || hop.state !== link.state) {
+      offerStartAgain();
+      $("code-block").hidden = true;
+      say("register-msg", core.LINK_EXPIRED, true);
+      return;
+    }
+    codeKept(hop.code_hash);
     return;
   }
   // A statement PB handed over (#sign=), taken from the URL now and kept for after the passkey choice.

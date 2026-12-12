@@ -32,10 +32,12 @@
       <p class="warn">Recovering identity <code id="recover-identity"></code>. Your new passkey replaces the old ones.</p>
       <label>Your current recovery code <input id="old-code" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
     </div>
-    <p>Write down your recovery code. It is the only way back in if you lose every passkey, and it is shown once.</p>
-    <p class="code" id="recovery-code"></p>
-    <p><button type="button" id="copy-code" class="quiet">Copy</button> <button type="button" id="download-code" class="quiet">Download</button> <button type="button" id="new-code" class="quiet">Another code</button></p>
-    <label class="check"><input type="checkbox" id="code-saved"> I saved the recovery code</label>
+    <div id="code-block">
+      <p>Write down your recovery code. It is the only way back in if you lose every passkey, and it is shown once.</p>
+      <p class="code" id="recovery-code"></p>
+      <p><button type="button" id="copy-code" class="quiet">Copy</button> <button type="button" id="download-code" class="quiet">Download</button> <button type="button" id="new-code" class="quiet">Another code</button></p>
+      <label class="check"><input type="checkbox" id="code-saved"> I saved the recovery code</label>
+    </div>
     <p><button type="button" id="register" disabled>Create passkey</button> <button type="button" id="register-confirm" hidden>Confirm once more</button></p>
     <p id="register-msg" class="msg" role="status"></p>
     <p id="start-again-bar" hidden><button type="button" id="start-again">Start again</button></p>

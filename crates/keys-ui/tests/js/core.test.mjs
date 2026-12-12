@@ -283,11 +283,8 @@ test("formats_71_44_a_new_person_gets_no_link_challenge_and_only_creates", () =>
 
 test("app.js: a new person goes straight to creating; the passkey picker is only behind \"Use a passkey I already have\"", () => {
   const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
-  assert.ok(app.includes(`  if (link && link.op === "identity" && link.newUser) {
-    newCode();
-    show("register-step");
-    return;
-  }`));
+  assert.ok(app.includes('  if (link && link.op === "identity" && link.newUser) {\n    if (!link.challenge) {'));
+  assert.ok(app.includes('      newCode();\n      show("register-step");\n      return;\n    }'));
   // The new-person branch returns before the choose screen; the only discoverable get is in usePasskey (its click).
   assert.ok(app.indexOf("link.newUser") < app.indexOf('show("choose");'));
   assert.equal(app.match(/core\.discoverableGet\(/g).length, 1);

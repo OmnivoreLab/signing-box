@@ -1224,3 +1224,36 @@ export function maskedField(el, native, onRefuse = () => {}) {
     ? { get value() { return el.value; }, clear() { el.value = ""; }, native: true }
     : { get value() { return secret; }, clear() { secret = ""; el.value = ""; }, native: false };
 }
+
+// ---------------------------------------------------------------- the registration-challenge hop (FORMATS 71.43)
+
+/**
+ * PB's challenge page for a new person's link (PB's first link carries no challenge): `<origin of return_to>/
+ * box-link/challenge#state=<state>`, nothing else. The origin is that of a return_to already on this page's pinned
+ * callback list (parseLink refused any other), so the page never navigates to an origin the link alone names.
+ */
+export function challengeUrl(link, callbacks) {
+  if (!link || link.op !== "identity" || !link.newUser || link.challenge) throw new Error("no challenge hop for this link");
+  if (!isCallbackUrl(link.returnTo) || !callbacks.includes(link.returnTo)) throw new Error("this page doesn't return to that address");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(link.state)) throw new Error("bad link state");
+  return new URL(link.returnTo).origin + "/box-link/challenge#state=" + link.state;
+}
+
+/**
+ * What the tab keeps across the hop: the link's state and the SHA-256 of the recovery code (never the code; neither
+ * goes to PB). Parsed strictly: anything else is as if nothing was kept.
+ */
+export function parseHop(json) {
+  let v;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object" || Object.keys(v).sort().join() !== "code_hash,state") return null;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(v.state) || typeof v.code_hash !== "string" || !/^[0-9a-f]{64}$/.test(v.code_hash)) return null;
+  return v;
+}
+
+/** A second link the page didn't start (another tab, another person's, or a spent one): one plain refusal. */
+export const LINK_EXPIRED = "This link has expired. Start again.";
