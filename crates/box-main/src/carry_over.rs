@@ -1,4 +1,4 @@
-//! dev.13 boot carry-over (FORMATS §71.153): once the box serves, every tenant in the store is refreshed, so each
+//! Boot carry-over (FORMATS §71.153): once the box serves, every tenant in the store is refreshed, so each
 //! enforcing record a previous box signed is re-attested under this box's key while the previous release is still in
 //! the release log. Passes repeat with backoff until every tenant is current, stopped or stranded (§71.158); each
 //! tenant's class is logged once per boot and each pass logs one summary line (`caphub sign check-carryover` is the

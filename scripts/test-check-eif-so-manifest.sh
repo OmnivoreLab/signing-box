@@ -51,7 +51,7 @@ t malformed-manifest   fail 'echo "/lib/x.so nothex" >> manifest'
 t non-so-file-is-ok    pass 'printf x > root/usr/local/bin/sonic; printf x > root/etc/also.sol'
 t proc-is-skipped      pass 'printf y > root/proc/other.so'
 
-# Per-arch manifests (dev.13: the EIF is built for linux/amd64 and linux/arm64 from one Dockerfile).
+# Per-arch manifests (the EIF is built for linux/amd64 and linux/arm64 from one Dockerfile).
 # r <name> <want> <SO_ARCH or -> <rootfs dir> <manifest>
 r() {
   local n="$1" want="$2" arch="$3" rc=0

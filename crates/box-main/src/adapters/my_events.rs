@@ -885,7 +885,7 @@ mod tests {
             refreshed: Mutex::new(Vec::new()),
         };
         let now = box_records::Clock::now(&box_records::testing::FixedClock::at(1_796_600_000_000));
-        // The ledger names mine, removed and stopped; this boot verified also_mine (a copy not yet indexed).
+        // The ledger names mine, removed and stopped; this boot verified also_mine (a copy the index does not hold).
         let idx = ScopedTenants {
             ledger: FakeLedgerList(Ok(vec![mine.clone(), removed.clone(), stopped.clone()])),
             books: books(vec![also_mine.clone()], true),

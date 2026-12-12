@@ -2010,7 +2010,7 @@ mod tests {
         );
     }
 
-    // FORMATS §71.153 release-gate regression (dev.13): over the REAL release-log follower, a record key attested by
+    // FORMATS §71.153 release-gate regression: over the REAL release-log follower, a record key attested by
     // release N still pins after N+1 is activated and N is switched off (so a tenant made at N refreshes, and is
     // carried over, under N+1 after N's off switch); a record key attested by a PCR0 the log never activated never
     // pins (that tenant fails, and the carry-over gate blocks). The file side (a file stored in N's live period still

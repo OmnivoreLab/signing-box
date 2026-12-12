@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FORMATS §71.192: the LD_PRELOAD dev shim (a stand-in tool outside the box crates) is never in an image. The box image's own files may
+# FORMATS §71.192: the LD_PRELOAD test shim (a stand-in tool outside the box crates) is never in an image. The box image's own files may
 # hold no shared object but glibc's runtime (libc.so.6, libm.so.6, libgcc_s.so.1, ld-linux*), and no preload hook.
 # Usage: scripts/check-rootfs-libs.sh <rootfs dir | file list>
 #   <rootfs dir>  a directory tree (e.g. the EIF build's /rootfs, the files the box image adds);

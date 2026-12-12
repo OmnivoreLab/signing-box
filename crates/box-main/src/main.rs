@@ -238,7 +238,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         passkeys.clone(),
     ));
     let rulebook_api = box_main::adapters::rulebook_api::RuleBookApi::new(&production, &deps);
-    // FORMATS §71.153 (dev.13): the boot carry-over walk re-attests every tenant's enforcing record under this box's
+    // FORMATS §71.153: the boot carry-over walk re-attests every tenant's enforcing record under this box's
     // key while the previous release is still in the release log; repeated with backoff until done. Never blocks
     // serving.
     {

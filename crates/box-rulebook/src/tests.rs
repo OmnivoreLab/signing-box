@@ -7059,7 +7059,7 @@ fn formats_71_153_ledger_serves_the_first_arrived_content_then_this_boxs_row() {
     assert_eq!(v.enforced_key_arn.as_deref(), Some(arn));
 }
 
-/// dev.13 boot carry-over (FORMATS §71.153): one pass refreshes every tenant in the store. Each tenant whose
+/// Boot carry-over (FORMATS §71.153): one pass refreshes every tenant in the store. Each tenant whose
 /// enforcing record another box signed gets this box's re-attestation once; a stopped tenant is counted as stopped;
 /// a tenant that can't be refreshed now is listed as failing without stopping the pass; and the next boot of the same
 /// box writes nothing.

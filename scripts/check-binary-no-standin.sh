@@ -15,7 +15,7 @@
 set -euo pipefail
 [ "$#" -ge 1 ] || { echo "usage: scripts/check-binary-no-standin.sh <binary>..." >&2; exit 2; }
 
-# Fixed strings (grep -F): stand-in markers, retired stand-in settings, the dev shim, the capdev roots (hash and the
+# Fixed strings (grep -F): stand-in markers, retired stand-in settings, the LD_PRELOAD test shim, the capdev roots (hash and the
 # stand-in root / gate CA certificates as PEM text), private keys.
 MARKERS=(
   "pb-standin-pcr"

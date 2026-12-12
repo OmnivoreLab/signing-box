@@ -22,7 +22,7 @@ use std::sync::Mutex;
 /// What the box now enforces for a tenant (also written as an `EnforcingVersion` record).
 pub type Accepted = EnforcedVersion;
 
-/// One pass of the boot carry-over walk (FORMATS §71.153, dev.13): every tenant in the store refreshed, so each one
+/// One pass of the boot carry-over walk (FORMATS §71.153): every tenant in the store refreshed, so each one
 /// whose enforcing record another box signed is re-attested under this box's key while the previous release is still
 /// in the release log.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -786,7 +786,7 @@ where
             .unwrap_or_default()
     }
 
-    /// One carry-over pass (FORMATS §71.153, dev.13): refresh every tenant in the store, so `publish` re-attests each
+    /// One carry-over pass (FORMATS §71.153): refresh every tenant in the store, so `publish` re-attests each
     /// enforcing record another box signed. One tenant's failure never stops the pass; `Err` only if the store can't
     /// be listed. `now` = the box's trusted now.
     pub async fn carry_over(&self, now: TrustedNow) -> Result<CarryOver, RuleBookError> {
