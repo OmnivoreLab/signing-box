@@ -1852,7 +1852,7 @@ pub(crate) mod tests {
         assert_eq!(c.rulebook_mode_a_kms_arns, [k]);
     }
 
-    // §71.27: the config names its release log (prod or dev; nothing else, and required). In prod the signing bucket's
+    // §71.27: the config names its release log (`prod` or `dev`; nothing else, and required). In prod the signing bucket's
     // lock must be COMPLIANCE: GOVERNANCE is refused there and accepted with log `dev`.
     #[test]
     fn prod_requires_a_compliance_signing_bucket() {
