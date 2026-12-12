@@ -151,7 +151,10 @@ mod tests {
         assert!(baked_trust_root(Some("")).is_err());
         assert!(baked_trust_root(Some(&STAGING_ROOT.to_uppercase())).is_err());
         assert!(baked_trust_root(Some(&format!("{STAGING_ROOT}\n"))).is_err());
-        assert_eq!(baked_trust_root(Some(STAGING_ROOT)).unwrap().0, STAGING_ROOT);
+        assert_eq!(
+            baked_trust_root(Some(STAGING_ROOT)).unwrap().0,
+            STAGING_ROOT
+        );
     }
 
     // Staging/prod build + PBBC_ATTESTATION_ROOT_PEM set (whatever it holds, even the AWS root): refuse to start,
@@ -200,6 +203,9 @@ mod tests {
         .unwrap();
         const TEXT: &str = "dev-log build (FORMATS 71.197)";
         assert!(DEV_LOG_BUILD_MARKER.contains(TEXT));
-        assert!(scan.contains(&format!("\"{TEXT}\"")), "the scan refuses {TEXT:?}");
+        assert!(
+            scan.contains(&format!("\"{TEXT}\"")),
+            "the scan refuses {TEXT:?}"
+        );
     }
 }

@@ -59,7 +59,8 @@ fn main() -> ExitCode {
 
 /// The enclave's attester: the Nitro Secure Module device, always (FORMATS §71.192). box-attest-seal's `nitro` feature is
 /// always on for box-main (see Cargo.toml). Called right after the config loads, before any unseal or network call.
-fn attester() -> Result<Arc<dyn box_attest_seal::Attester + Send + Sync>, Box<dyn std::error::Error>> {
+fn attester() -> Result<Arc<dyn box_attest_seal::Attester + Send + Sync>, Box<dyn std::error::Error>>
+{
     Ok(Arc::new(box_attest_seal::nitro::NsmAttester::open()?))
 }
 

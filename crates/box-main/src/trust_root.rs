@@ -51,7 +51,8 @@ mod tests {
         );
         // The capdev config loads only in a `dev-log` build (FORMATS §71.197); its field is read as plain JSON here.
         let capdev: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json")).unwrap();
+            serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json"))
+                .unwrap();
         assert_eq!(
             capdev["release_log_trust_root_sha256"],
             "37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4"

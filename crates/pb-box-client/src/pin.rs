@@ -80,8 +80,8 @@ pub fn verify_response(
         .document
         .decode()
         .map_err(|_| PinError::Malformed("document not base64url"))?;
-    let v = verify_document(&doc, &root.anchor, CheckTime::At(now_ms))
-        .map_err(PinError::Document)?;
+    let v =
+        verify_document(&doc, &root.anchor, CheckTime::At(now_ms)).map_err(PinError::Document)?;
     if v.nonce.as_deref() != Some(&nonce[..]) {
         return Err(PinError::Nonce);
     }

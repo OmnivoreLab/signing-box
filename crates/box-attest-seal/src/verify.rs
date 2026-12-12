@@ -900,8 +900,13 @@ mod tests {
         assert_eq!(a, TrustAnchor::aws_nitro());
         assert_eq!(a.root_sha256().0, AWS_NITRO_ROOT_G1_SHA256);
         assert!(TrustAnchor::from_pem("").is_err());
-        assert!(TrustAnchor::from_pem(&format!("{AWS_NITRO_ROOT_PEM}{AWS_NITRO_ROOT_PEM}")).is_err());
-        assert!(TrustAnchor::from_pem("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n").is_err());
+        assert!(
+            TrustAnchor::from_pem(&format!("{AWS_NITRO_ROOT_PEM}{AWS_NITRO_ROOT_PEM}")).is_err()
+        );
+        assert!(TrustAnchor::from_pem(
+            "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+        )
+        .is_err());
         assert!(TrustAnchor::from_pem(&format!("junk{AWS_NITRO_ROOT_PEM}")).is_err());
     }
 
@@ -911,7 +916,11 @@ mod tests {
         let f = Forge::new(true, 3600);
         let doc = f.doc(f.payload(5, now_ms()), false);
         assert_eq!(
-            verify_document(&doc, &TrustAnchor::aws_nitro(), CheckTime::DocumentTimestamp),
+            verify_document(
+                &doc,
+                &TrustAnchor::aws_nitro(),
+                CheckTime::DocumentTimestamp
+            ),
             Err(VerifyError::RootMismatch)
         );
     }

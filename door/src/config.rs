@@ -356,7 +356,10 @@ mod trust_root_tests {
         let b = "cd".repeat(32);
         assert!(check_trust_root(Some(&a), &format!("{a}\n")).is_ok());
         assert!(check_trust_root(Some(&a), &b).is_err());
-        assert!(check_trust_root(None, &a).is_err(), "every door needs a baked root");
+        assert!(
+            check_trust_root(None, &a).is_err(),
+            "every door needs a baked root"
+        );
         assert!(check_trust_root(Some(&a), &a.to_uppercase()).is_err());
         assert!(check_trust_root(Some(&a), "abc").is_err());
     }

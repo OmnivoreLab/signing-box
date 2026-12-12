@@ -80,7 +80,9 @@ fn attestation_root() -> Result<AttestationRoot, String> {
     let trust_root = root::baked_trust_root(BAKED_TRUST_ROOT)?;
     let env_root = std::env::var_os(root::ENV_ROOT_PEM).map(PathBuf::from);
     let read_pem = || -> Result<String, String> {
-        let p = env_root.clone().ok_or_else(|| format!("{} is not set", root::ENV_ROOT_PEM))?;
+        let p = env_root
+            .clone()
+            .ok_or_else(|| format!("{} is not set", root::ENV_ROOT_PEM))?;
         let meta = std::fs::metadata(&p).map_err(|e| format!("{}: {e}", root::ENV_ROOT_PEM))?;
         if meta.len() > root::MAX_ROOT_PEM_BYTES as u64 {
             return Err(format!("{}: file too large", root::ENV_ROOT_PEM));

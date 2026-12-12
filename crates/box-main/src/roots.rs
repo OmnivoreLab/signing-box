@@ -151,7 +151,10 @@ mod tests {
     // §71.29: the release check's fixture (tests/fixtures at the repo root) is byte-identical to the compiled bundle.
     #[test]
     fn amazon_fixture_is_the_compiled_bundle() {
-        assert_eq!(crate::config::tests::AMAZON_ROOTS_PEM.as_bytes(), AMAZON_ROOTS_PEM);
+        assert_eq!(
+            crate::config::tests::AMAZON_ROOTS_PEM.as_bytes(),
+            AMAZON_ROOTS_PEM
+        );
     }
 
     // §71.197 (`dev-log` builds; the test run sets CAPHUB_BOX_DEV_LOG_ROOT from release/trust-root.capdev.sha256): the

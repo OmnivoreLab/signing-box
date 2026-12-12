@@ -1235,7 +1235,12 @@ fn spec_recovery_written_to_s3_with_ledger_down_kills_the_old_code() {
     let w = World::new();
     let (_, r1) = w.person(1);
     let recovery = |code: &str, newc: &Credential, prev: &IdentityRecord, new_code: &str| {
-        let reg = fake_registration(newc, HOST, recovery_code_hash(new_code), Some(prev.identity.clone()));
+        let reg = fake_registration(
+            newc,
+            HOST,
+            recovery_code_hash(new_code),
+            Some(prev.identity.clone()),
+        );
         let req = RecoveryRequest {
             v: 1,
             identity: prev.identity.clone(),
@@ -1244,14 +1249,26 @@ fn spec_recovery_written_to_s3_with_ledger_down_kills_the_old_code() {
         };
         let mut spent = req.clone();
         spent.recovery_code = RecoveryCode(String::new());
-        let mut rec = next_record(prev, vec![newc.clone()], canonical_hash(&spent).unwrap(), w.now());
+        let mut rec = next_record(
+            prev,
+            vec![newc.clone()],
+            canonical_hash(&spent).unwrap(),
+            w.now(),
+        );
         rec.recovery_code_hash = reg.recovery_code_hash.clone();
-        IdentityRecordFile { box_signature: None, record: rec, proof: IdentityProof::Recovery { request: req } }
+        IdentityRecordFile {
+            box_signature: None,
+            record: rec,
+            proof: IdentityProof::Recovery { request: req },
+        }
     };
     // The right old code; S3 put lands, the ledger refuses the head record.
     let f = recovery("CODE-1", &passkey(9), &r1, "new-code");
     w.ledger.refuse_heads.store(true, Ordering::SeqCst);
-    assert!(matches!(append(&w, &f), Err(RuleBookError::WrittenHeadPending(_))));
+    assert!(matches!(
+        append(&w, &f),
+        Err(RuleBookError::WrittenHeadPending(_))
+    ));
     // (b) The reader adopts the S3 file as current even with the ledger still down: the stored record is the head and
     // holds the new code hash, not the old one.
     let chain = block_on(w.boot().env().identity_chain(&r1.identity)).unwrap();
@@ -1263,7 +1280,8 @@ fn spec_recovery_written_to_s3_with_ledger_down_kills_the_old_code() {
     // wrong code (the same refusal as a code that never existed), not merely as a write that collided.
     for ledger_down in [true, false] {
         w.ledger.refuse_heads.store(ledger_down, Ordering::SeqCst);
-        let wrong = append(&w, &recovery("never-a-code", &passkey(12), head, "x-code")).unwrap_err();
+        let wrong =
+            append(&w, &recovery("never-a-code", &passkey(12), head, "x-code")).unwrap_err();
         let old = append(&w, &recovery("CODE-1", &passkey(10), head, "another-code"));
         let old = old.expect_err("old code accepted");
         assert_eq!(
@@ -1271,7 +1289,13 @@ fn spec_recovery_written_to_s3_with_ledger_down_kills_the_old_code() {
             std::mem::discriminant(&wrong),
             "old code (ledger down: {ledger_down}) refused as {old:?}, not as a wrong code ({wrong:?})"
         );
-        assert!(!matches!(old, RuleBookError::VersionTaken { .. } | RuleBookError::RecordExists(_)), "{old:?}");
+        assert!(
+            !matches!(
+                old,
+                RuleBookError::VersionTaken { .. } | RuleBookError::RecordExists(_)
+            ),
+            "{old:?}"
+        );
     }
     // The head record was backfilled once the ledger was back (§21.3), and the new code still works.
     assert!(w.ledger.bodies().iter().any(|b| matches!(b, RecordBody::StatementAccepted { head: Some(h), .. } if h.chain == "identity" && h.seq == 2)));

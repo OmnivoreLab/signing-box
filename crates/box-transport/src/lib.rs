@@ -19,4 +19,3 @@ pub mod tls;
 
 pub use error::Error;
 pub use stream::BoxStream;
-

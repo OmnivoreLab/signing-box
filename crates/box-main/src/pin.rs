@@ -127,8 +127,8 @@ mod rule_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use box_attest_seal::attest::{attestation_user_data, AttestRequest};
     use crate::test_docs::DocSigner;
+    use box_attest_seal::attest::{attestation_user_data, AttestRequest};
     use box_attest_seal::Attester;
     use box_records::PinVerifier;
 

@@ -2018,8 +2018,8 @@ mod tests {
     #[tokio::test]
     async fn formats_71_153_release_n_still_pins_after_its_off_switch_and_an_absent_pcr0_never_does(
     ) {
-        use box_attest_seal::attest::{attestation_user_data, AttestRequest};
         use crate::test_docs::DocSigner;
+        use box_attest_seal::attest::{attestation_user_data, AttestRequest};
         use box_attest_seal::Attester;
         use box_records::PinVerifier;
         let (store, root) = ScenarioLog::load("box_version_switched_off.json");

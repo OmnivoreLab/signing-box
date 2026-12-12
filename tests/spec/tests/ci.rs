@@ -125,9 +125,8 @@ fn ci_runs_tests_advisories_and_the_standin_guard() {
         all.contains("scripts/check-no-standin.sh"),
         "the stand-in release guard runs in CI"
     );
-    let read = |p: &str| {
-        std::fs::read_to_string(repo().join(p)).unwrap_or_else(|e| panic!("{p}: {e}"))
-    };
+    let read =
+        |p: &str| std::fs::read_to_string(repo().join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
     let guard = read("scripts/check-no-standin.sh");
     // F§71.192: no stand-in feature or module in any component, and box-main's release set has no test-only
     // feature (box-transport loopback-tests among them).
@@ -153,7 +152,14 @@ fn ci_runs_tests_advisories_and_the_standin_guard() {
     ] {
         assert!(all.contains(script), "CI runs {script}");
     }
-    for group in ["attestation", "tcp", "aws-hosts", "aws-roots", "reasons", "trust-71-197"] {
+    for group in [
+        "attestation",
+        "tcp",
+        "aws-hosts",
+        "aws-roots",
+        "reasons",
+        "trust-71-197",
+    ] {
         assert!(
             all.contains(&format!("scripts/test-config-guards.sh {group}")),
             "CI runs the config guard tests `{group}` as a named step"
@@ -204,7 +210,8 @@ fn the_dev_image_builds_the_eif_binary() {
         "the EIF runs `{build}`: {e:?}"
     );
     assert!(
-        e.iter().any(|l| l.contains("scripts/check-binary-no-standin.sh")),
+        e.iter()
+            .any(|l| l.contains("scripts/check-binary-no-standin.sh")),
         "the EIF scans its binary for stand-in material: {e:?}"
     );
     assert_eq!(e, d, "the dev image builds box-main as the EIF");
@@ -241,7 +248,13 @@ fn ci_rejects_shared_objects_in_image_files() {
     // The rootfs check knows exactly glibc's libraries; it is not a no-op.
     let s = std::fs::read_to_string(repo().join("scripts/check-rootfs-libs.sh"))
         .expect("check-rootfs-libs.sh");
-    for lib in ["libc.so.6", "libm.so.6", "libgcc_s.so.1", "ld-linux", "ld.so.preload"] {
+    for lib in [
+        "libc.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "ld-linux",
+        "ld.so.preload",
+    ] {
         assert!(s.contains(lib), "check-rootfs-libs.sh names {lib}");
     }
     // The EIF's full .so set equals the committed base manifest; no preload file, no LD_PRELOAD.
@@ -265,7 +278,9 @@ fn ci_rejects_shared_objects_in_image_files() {
         );
     }
     assert!(
-        repo().join("ci/images/box-eif/gen-base-so-manifest.sh").exists(),
+        repo()
+            .join("ci/images/box-eif/gen-base-so-manifest.sh")
+            .exists(),
         "the base .so manifest generator is committed"
     );
 }

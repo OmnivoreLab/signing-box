@@ -18,7 +18,10 @@ pub const DEV_DOMAIN: &str = "capcore.dev";
 
 /// Whether `name` is [`DEV_DOMAIN`] or a name under it (`x.capcore.dev`, not `xcapcore.dev`).
 pub fn is_dev_domain(name: &str) -> bool {
-    name == DEV_DOMAIN || name.strip_suffix(DEV_DOMAIN).is_some_and(|p| p.ends_with('.'))
+    name == DEV_DOMAIN
+        || name
+            .strip_suffix(DEV_DOMAIN)
+            .is_some_and(|p| p.ends_with('.'))
 }
 
 /// FORMATS §71.127: a canary identity named in the measured box-config.
@@ -308,7 +311,6 @@ pub enum ReleaseLog {
     Prod,
     Dev,
 }
-
 
 /// The box's AWS settings (FORMATS §26.3, §37, §45, §53.8, §57.2). Measured: part of the image config, so covered by
 /// PCR0. TLS profiles follow from each endpoint's purpose, never from config: KMS requires X25519MLKEM768, the others
@@ -837,7 +839,8 @@ impl BoxConfig {
             return self.check_dev_log_roots();
         }
         if let Some(pem) = self.attestation.root_pem.as_deref() {
-            let a = TrustAnchor::from_pem(pem).map_err(|e| ConfigError(format!("attestation.{e}")))?;
+            let a =
+                TrustAnchor::from_pem(pem).map_err(|e| ConfigError(format!("attestation.{e}")))?;
             if a != TrustAnchor::aws_nitro() {
                 return err(
                     "attestation.root_pem is not the compiled AWS Nitro root: a staging/prod box trusts only the \
@@ -880,7 +883,9 @@ impl BoxConfig {
         #[cfg(feature = "dev-log")]
         if crate::roots::is_dev_log(self) {
             let Some(pem) = self.attestation.root_pem.as_deref() else {
-                return err("attestation.root_pem is required on the dev log (dev-log build, §71.197)");
+                return err(
+                    "attestation.root_pem is required on the dev log (dev-log build, §71.197)",
+                );
             };
             return box_attest_seal::verify::TrustAnchor::from_pem(pem)
                 .map_err(|e| ConfigError(format!("attestation.{e}")));
@@ -1240,10 +1245,12 @@ pub(crate) mod tests {
     }
 
     /// Amazon Root CA 1–4 (the test fixture the release check also uses).
-    pub(crate) const AMAZON_ROOTS_PEM: &str = include_str!("../../../tests/fixtures/amazon-root-ca-1-4.pem");
+    pub(crate) const AMAZON_ROOTS_PEM: &str =
+        include_str!("../../../tests/fixtures/amazon-root-ca-1-4.pem");
 
     /// The sample's release log trust root (a placeholder, not any real log's).
-    pub(crate) const TEST_LOG_ROOT: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    pub(crate) const TEST_LOG_ROOT: &str =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     /// Placeholder AWS values: well-formed, never real.
     fn aws_sample() -> serde_json::Value {
@@ -1348,7 +1355,9 @@ pub(crate) mod tests {
             );
         }
         // More than 16 is refused.
-        let many: Vec<String> = (0..17).map(|i| format!("https://pb{i}.example.com/cb")).collect();
+        let many: Vec<String> = (0..17)
+            .map(|i| format!("https://pb{i}.example.com/cb"))
+            .collect();
         assert!(with(|v| v["link_callbacks"] = serde_json::json!(many)).is_err());
     }
 
@@ -1381,12 +1390,16 @@ pub(crate) mod tests {
                         v["release_log_trust_root_sha256"] = root.into();
                         v["log"] = log.into();
                         if log == "prod" {
-                            v["aws"]["signing_bucket_lock"] = serde_json::json!({"mode": "COMPLIANCE", "years": 10});
+                            v["aws"]["signing_bucket_lock"] =
+                                serde_json::json!({"mode": "COMPLIANCE", "years": 10});
                         }
                         v["link_callbacks"] =
                             serde_json::json!(["https://pb.example.com/box-link/callback", bad]);
                     });
-                    assert!(r.as_ref().is_err_and(|e| e.0.contains("§71.41")), "{root} {log} {bad}: {r:?}");
+                    assert!(
+                        r.as_ref().is_err_and(|e| e.0.contains("§71.41")),
+                        "{root} {log} {bad}: {r:?}"
+                    );
                 }
                 // The `DEV_DOMAIN` match is dot-anchored: a name that only ends in the same letters is not under it.
                 for good in [
@@ -1397,7 +1410,8 @@ pub(crate) mod tests {
                         v["release_log_trust_root_sha256"] = root.into();
                         v["log"] = log.into();
                         if log == "prod" {
-                            v["aws"]["signing_bucket_lock"] = serde_json::json!({"mode": "COMPLIANCE", "years": 10});
+                            v["aws"]["signing_bucket_lock"] =
+                                serde_json::json!({"mode": "COMPLIANCE", "years": 10});
                         }
                         v["link_callbacks"] = serde_json::json!([good]);
                     });
@@ -1414,7 +1428,8 @@ pub(crate) mod tests {
     #[test]
     fn formats_71_41_capdev_config_may_name_its_dev_pb() {
         let mut v: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json")).unwrap();
+            serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json"))
+                .unwrap();
         v["link_callbacks"] = serde_json::json!(["https://dev.capcore.dev/box-link/callback"]);
         assert!(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()).is_ok());
         v["link_callbacks"] = serde_json::json!(["http://localhost:5173/box-link/callback"]);
@@ -1534,13 +1549,17 @@ pub(crate) mod tests {
     // FORMATS §71.192, §71.197: the `dev` log (EIF; staging) config repeats the compiled AWS Nitro root and Amazon Root CA 1–4.
     #[test]
     fn committed_release_box_configs_follow_71_192() {
-        let dev = BoxConfig::from_json(include_bytes!("../../../release/box-config.dev.json")).unwrap();
+        let dev =
+            BoxConfig::from_json(include_bytes!("../../../release/box-config.dev.json")).unwrap();
         assert_eq!(
             dev.attestation_trust_anchor().unwrap(),
             box_attest_seal::verify::TrustAnchor::aws_nitro()
         );
         assert_eq!(dev.aws.roots_pem.as_deref(), Some(AMAZON_ROOTS_PEM));
-        assert!(!crate::roots::is_dev_log(&dev), "staging is not on the dev side (§71.197)");
+        assert!(
+            !crate::roots::is_dev_log(&dev),
+            "staging is not on the dev side (§71.197)"
+        );
     }
 
     // FORMATS §71.192, §71.197 (`dev-log` builds): the capdev config pins its own attestation root and the gate's CA, with
@@ -1550,16 +1569,26 @@ pub(crate) mod tests {
     #[test]
     fn committed_capdev_box_config_loads_in_a_dev_log_build() {
         let capdev =
-            BoxConfig::from_json(include_bytes!("../tests/fixtures/box-config.capdev.json")).unwrap();
+            BoxConfig::from_json(include_bytes!("../tests/fixtures/box-config.capdev.json"))
+                .unwrap();
         assert_ne!(
             capdev.attestation_trust_anchor().unwrap(),
             box_attest_seal::verify::TrustAnchor::aws_nitro()
         );
-        assert!(crate::roots::is_dev_log(&capdev), "capdev is on the dev side (§71.197)");
+        assert!(
+            crate::roots::is_dev_log(&capdev),
+            "capdev is on the dev side (§71.197)"
+        );
         assert_ne!(capdev.aws.roots_pem.as_deref(), Some(AMAZON_ROOTS_PEM));
         assert_eq!(capdev.aws.roots().unwrap().len(), 1);
-        assert_eq!(capdev.listeners.keys_page.to_bind().unwrap(), BindAddr::Vsock { port: 5000 });
-        assert_eq!(capdev.listeners.orders.to_bind().unwrap(), BindAddr::Vsock { port: 5001 });
+        assert_eq!(
+            capdev.listeners.keys_page.to_bind().unwrap(),
+            BindAddr::Vsock { port: 5000 }
+        );
+        assert_eq!(
+            capdev.listeners.orders.to_bind().unwrap(),
+            BindAddr::Vsock { port: 5001 }
+        );
         let ports: Vec<(String, u16, u32)> = capdev
             .routes()
             .unwrap()
@@ -2103,7 +2132,10 @@ pub(crate) mod tests {
             ("kms_host", "aws"),
             ("iam_host", "aws"),
             ("sealed_bucket_host", "aws"),
-            ("release_log_bucket_host", "pb-release-log.s3.us-east-1.amazonaws.com"),
+            (
+                "release_log_bucket_host",
+                "pb-release-log.s3.us-east-1.amazonaws.com",
+            ),
         ] {
             assert!(
                 with(|v| {
@@ -2116,7 +2148,11 @@ pub(crate) mod tests {
         }
         let c = with(|_| {}).unwrap();
         assert_eq!(c.aws.hosts().len(), 5);
-        assert_eq!(c.aws.signing_bucket().path_style_bucket, None, "always virtual-hosted");
+        assert_eq!(
+            c.aws.signing_bucket().path_style_bucket,
+            None,
+            "always virtual-hosted"
+        );
         assert_eq!(c.aws.release_log_bucket().path_style_bucket, None);
     }
 
@@ -2140,21 +2176,43 @@ pub(crate) mod tests {
             })
             .unwrap();
             let anchor = c.attestation_trust_anchor().unwrap();
-            assert_ne!(anchor, box_attest_seal::verify::TrustAnchor::aws_nitro(), "the root comes from the config");
-            assert_eq!(anchor, box_attest_seal::verify::TrustAnchor::from_pem(&own).unwrap());
+            assert_ne!(
+                anchor,
+                box_attest_seal::verify::TrustAnchor::aws_nitro(),
+                "the root comes from the config"
+            );
+            assert_eq!(
+                anchor,
+                box_attest_seal::verify::TrustAnchor::from_pem(&own).unwrap()
+            );
         }
         type Edit = Box<dyn Fn(&mut serde_json::Value)>;
         fn edit(f: impl Fn(&mut serde_json::Value) + 'static) -> Edit {
             Box::new(f)
         }
         let cases: Vec<(&str, Edit)> = vec![
-            ("missing", edit(|v| {
-                v.as_object_mut().unwrap().remove("attestation");
-            })),
-            ("source field", edit(|v| v["attestation"]["source"] = "device".into())),
-            ("endpoint field", edit(|v| v["attestation"]["endpoint"] = "unix:/run/x.sock".into())),
-            ("two roots", edit(|v| v["attestation"]["root_pem"] = format!("{}{}", pki().0, pki().0).into())),
-            ("junk root", edit(|v| v["attestation"]["root_pem"] = "not pem".into())),
+            (
+                "missing",
+                edit(|v| {
+                    v.as_object_mut().unwrap().remove("attestation");
+                }),
+            ),
+            (
+                "source field",
+                edit(|v| v["attestation"]["source"] = "device".into()),
+            ),
+            (
+                "endpoint field",
+                edit(|v| v["attestation"]["endpoint"] = "unix:/run/x.sock".into()),
+            ),
+            (
+                "two roots",
+                edit(|v| v["attestation"]["root_pem"] = format!("{}{}", pki().0, pki().0).into()),
+            ),
+            (
+                "junk root",
+                edit(|v| v["attestation"]["root_pem"] = "not pem".into()),
+            ),
         ];
         for (why, f) in cases {
             assert!(with(|v| f(v)).is_err(), "{why}");
@@ -2169,11 +2227,21 @@ pub(crate) mod tests {
         let other = "ab".repeat(32);
         let c = with(|v| v["release_log_trust_root_sha256"] = other.clone().into()).unwrap();
         assert_eq!(crate::trust_root::trust_root(&c).unwrap().0, other);
-        for bad in ["", "AB".repeat(32).as_str(), "a".repeat(63).as_str(), "g".repeat(64).as_str()] {
-            assert!(with(|v| v["release_log_trust_root_sha256"] = bad.into()).is_err(), "{bad}");
+        for bad in [
+            "",
+            "AB".repeat(32).as_str(),
+            "a".repeat(63).as_str(),
+            "g".repeat(64).as_str(),
+        ] {
+            assert!(
+                with(|v| v["release_log_trust_root_sha256"] = bad.into()).is_err(),
+                "{bad}"
+            );
         }
         assert!(with(|v| {
-            v.as_object_mut().unwrap().remove("release_log_trust_root_sha256");
+            v.as_object_mut()
+                .unwrap()
+                .remove("release_log_trust_root_sha256");
         })
         .is_err());
     }
@@ -2191,7 +2259,10 @@ pub(crate) mod tests {
         assert!(with(|v| v["aws"]["roots_pem"] = "".into()).is_err());
         assert!(with(|v| v["aws"]["roots_pem"] = "junk".into()).is_err());
         assert!(with(|v| v["aws"]["roots_pem"] = pki().0.into()).is_err());
-        assert!(with(|v| v["aws"]["extra_ca_pem"] = pki().0.into()).is_err(), "no extra-CA field");
+        assert!(
+            with(|v| v["aws"]["extra_ca_pem"] = pki().0.into()).is_err(),
+            "no extra-CA field"
+        );
         #[cfg(feature = "dev-log")]
         {
             let dev = |f: &dyn Fn(&mut serde_json::Value)| {
@@ -2209,7 +2280,10 @@ pub(crate) mod tests {
                 v["aws"].as_object_mut().unwrap().remove("roots_pem");
             })
             .is_err());
-            assert!(dev(&|v| v["aws"]["extra_ca_pem"] = pki().0.into()).is_err(), "no extra-CA field");
+            assert!(
+                dev(&|v| v["aws"]["extra_ca_pem"] = pki().0.into()).is_err(),
+                "no extra-CA field"
+            );
         }
     }
 
@@ -2270,7 +2344,10 @@ pub(crate) mod tests {
             v["release_log_trust_root_sha256"] = STAGING_LOG_ROOT.into();
             v["attestation"]["root_pem"] = pki().0.into();
         }));
-        assert!(m.contains("attestation.root_pem") && m.contains("§71.197"), "{m}");
+        assert!(
+            m.contains("attestation.root_pem") && m.contains("§71.197"),
+            "{m}"
+        );
     }
 
     // Fail closed: a trust root that is not on the `dev-log` path, even one nobody knows, cannot bring its own roots.
@@ -2286,7 +2363,10 @@ pub(crate) mod tests {
             v["release_log_trust_root_sha256"] = unknown.clone().into();
             v["attestation"]["root_pem"] = pki().0.into();
         }));
-        assert!(m.contains("attestation.root_pem") && m.contains("§71.197"), "{m}");
+        assert!(
+            m.contains("attestation.root_pem") && m.contains("§71.197"),
+            "{m}"
+        );
         let m = refusal(with(|v| {
             v["release_log_trust_root_sha256"] = unknown.clone().into();
             v["attestation"]["root_pem"] = pki().0.into();
@@ -2300,17 +2380,28 @@ pub(crate) mod tests {
     #[test]
     fn formats_71_197_capdev_values_refused_off_the_dev_side() {
         let capdev: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json")).unwrap();
-        for root in [STAGING_LOG_ROOT.to_owned(), "ab".repeat(32), CAPDEV_LOG_ROOT.to_uppercase()] {
+            serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json"))
+                .unwrap();
+        for root in [
+            STAGING_LOG_ROOT.to_owned(),
+            "ab".repeat(32),
+            CAPDEV_LOG_ROOT.to_uppercase(),
+        ] {
             let mut v = capdev.clone();
             v["release_log_trust_root_sha256"] = root.clone().into();
             let m = refusal(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()));
             // An upper-case copy of the capdev root is not even a trust root (lower-case hex only): refused earlier.
-            assert!(m.contains("§71.197") || m.contains("64 lowercase hex"), "{root}: {m}");
+            assert!(
+                m.contains("§71.197") || m.contains("64 lowercase hex"),
+                "{root}: {m}"
+            );
             for log in ["dev", "prod"] {
                 v["log"] = log.into();
                 let m = refusal(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()));
-                assert!(m.contains("§71.197") || m.contains("64 lowercase hex"), "{root} log={log}: {m}");
+                assert!(
+                    m.contains("§71.197") || m.contains("64 lowercase hex"),
+                    "{root} log={log}: {m}"
+                );
             }
         }
     }
@@ -2343,8 +2434,13 @@ pub(crate) mod tests {
             v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
             v["attestation"]["root_pem"] = pki().0.into();
         }));
-        assert!(m.contains("attestation.root_pem") && m.contains("§71.197"), "{m}");
-        let m = refusal(BoxConfig::from_json(include_bytes!("../tests/fixtures/box-config.capdev.json")));
+        assert!(
+            m.contains("attestation.root_pem") && m.contains("§71.197"),
+            "{m}"
+        );
+        let m = refusal(BoxConfig::from_json(include_bytes!(
+            "../tests/fixtures/box-config.capdev.json"
+        )));
         assert!(m.contains("§71.197"), "{m}");
         // Its roots absent, a capdev-root config gets the compiled roots like any staging/prod one.
         let c = with(|v| {
@@ -2354,7 +2450,10 @@ pub(crate) mod tests {
         })
         .unwrap();
         assert_eq!(crate::roots::aws_roots_for_config(&c).unwrap().len(), 4);
-        assert_eq!(c.attestation_trust_anchor().unwrap(), box_attest_seal::verify::TrustAnchor::aws_nitro());
+        assert_eq!(
+            c.attestation_trust_anchor().unwrap(),
+            box_attest_seal::verify::TrustAnchor::aws_nitro()
+        );
     }
 
     // `dev-log` builds: a capdev-log config uses its own roots.
@@ -2383,12 +2482,18 @@ pub(crate) mod tests {
             v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
             v["aws"].as_object_mut().unwrap().remove("roots_pem");
         }));
-        assert!(m.contains("aws.roots_pem is required") && m.contains("§71.197"), "{m}");
+        assert!(
+            m.contains("aws.roots_pem is required") && m.contains("§71.197"),
+            "{m}"
+        );
         let m = refusal(with(|v| {
             v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
             v["attestation"].as_object_mut().unwrap().remove("root_pem");
         }));
-        assert!(m.contains("attestation.root_pem is required") && m.contains("§71.197"), "{m}");
+        assert!(
+            m.contains("attestation.root_pem is required") && m.contains("§71.197"),
+            "{m}"
+        );
     }
 
     #[test]
@@ -2461,8 +2566,15 @@ pub(crate) mod tests {
             serde_json::json!({ "kind": "tcp", "addr": "api.bybit.com:443" }))
         .is_err());
         let c = with(|_| {}).unwrap();
-        assert_eq!(c.listeners.orders.to_bind().unwrap(), BindAddr::Vsock { port: 5001 });
-        assert!(c.routes().unwrap().iter().all(|r| matches!(r.via, Via::VsockProxy { .. })));
+        assert_eq!(
+            c.listeners.orders.to_bind().unwrap(),
+            BindAddr::Vsock { port: 5001 }
+        );
+        assert!(c
+            .routes()
+            .unwrap()
+            .iter()
+            .all(|r| matches!(r.via, Via::VsockProxy { .. })));
     }
 
     // ---- proposed ----

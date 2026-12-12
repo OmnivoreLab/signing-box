@@ -37,4 +37,3 @@ pub mod startup;
 pub(crate) mod test_docs;
 pub mod trust_root;
 pub mod trusted_time;
-

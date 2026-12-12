@@ -72,7 +72,6 @@ fn host_ok(h: &str) -> bool {
         && !h.contains("..")
 }
 
-
 impl Endpoints {
     /// From the image config: KMS, IAM and Roles Anywhere hosts, and the signing bucket as box-main's config builds
     /// it ([`AwsConfig::signing_bucket`]).
@@ -535,7 +534,10 @@ mod tests {
         let p = |kms: &str, sealed: &str, bucket: Option<&str>| {
             Endpoints::from_parts("eu-central-1", "111122223333", kms, IAM, RA, sealed, bucket)
         };
-        assert!(p("kms.us-east-1.amazonaws.com", SEALED, None).is_err(), "other region");
+        assert!(
+            p("kms.us-east-1.amazonaws.com", SEALED, None).is_err(),
+            "other region"
+        );
         assert!(p("kms.eu-central-1.amazonaws.com.evil.example", SEALED, None).is_err());
         assert!(p(KMS, SEALED, Some("pb-signing")).is_err(), "path-style");
         assert!(p("aws", "aws", Some("box-ex-signing")).is_err(), "not AWS");

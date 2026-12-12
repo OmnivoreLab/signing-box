@@ -148,7 +148,12 @@ mod tests {
         let v = verify_document(&doc, &s.anchor(), CheckTime::DocumentTimestamp).unwrap();
         assert_eq!(v.pcr0_hex(), hex::encode([1u8; 48]));
         assert_eq!(v.public_key.as_deref(), Some(&b"pk"[..]));
-        assert!(verify_document(&doc, &TrustAnchor::aws_nitro(), CheckTime::DocumentTimestamp).is_err());
+        assert!(verify_document(
+            &doc,
+            &TrustAnchor::aws_nitro(),
+            CheckTime::DocumentTimestamp
+        )
+        .is_err());
         let other = DocSigner::new([[1; 48], [2; 48], [3; 48]]);
         assert!(verify_document(&doc, &other.anchor(), CheckTime::DocumentTimestamp).is_err());
     }
