@@ -12,9 +12,9 @@
 #   4. cargo tree -e features --target all on the workspace default set and on the EIF set: defence in depth (a
 #      resurrected stand-in feature enabled in a release graph) and the test-only features below;
 #   5. no `.cargo/config*` may set rustflags / --cfg / profiles, and release builds keep debug-assertions off.
-# The built binaries are checked too: scripts/check-binary-no-standin.sh (EIF, dev image, door, sidecar builds).
-# EIF set: `-p $EIF_PACKAGE --features $EIF_FEATURES`, i.e. exactly what the EIF build (and the dev box image,
-# ci/images/box-dev) resolves. Without EIF_PACKAGE it falls back to `-p box-attest-seal --features nitro` (that
+# The built binaries are checked too: scripts/check-binary-no-standin.sh (EIF, capdev box image, door, sidecar builds).
+# EIF set: `-p $EIF_PACKAGE --features $EIF_FEATURES`, i.e. exactly what the EIF build (and the capdev box image,
+# `ci/images/box-dev`) resolves. Without EIF_PACKAGE it falls back to `-p box-attest-seal --features nitro` (that
 # crate's own subtree only).
 # (Not `--workspace --features pkg/feat`: cargo 1.94 panics when a member has pkg only as a dev-dependency.)
 # Fail-closed: with REQUIRE_EIF=1 (set in CI once the box binary has landed) a missing box-attest-seal or
@@ -22,14 +22,14 @@
 # Test-only features: the EIF set must also carry none of the features that exist only
 # for tests: box-limits harness, box-rulebook testing, box-records test-util, pb-formats vectors, box-aws live,
 # box-transport loopback-tests (TCP on loopback: a shipped box-main is vsock only, FORMATS §71.192),
-# pb-box-client dev-log (the capdev sidecar only, FORMATS §71.197),
+# pb-box-client `dev-log` (the capdev sidecar only, FORMATS §71.197),
 # nor any workspace crate's feature named harness / testing / test-util / test-* / vectors. Resolver 2 unifies
 # features per selected package set, so a test crate enabling one cannot leak into `-p box-main`; this proves it.
 # (The --workspace set is not checked for these: the spec crates enable them there on purpose.)
 # Features for capdev builds only (FORMATS §71.197): `dev-log` (box-main's, pb-box-client's, any crate's feature of that name,
-# whether or not it is also on the test-only list) is a dev build's config-supplied-roots path and must never be in a
+# whether or not it is also on the test-only list) is a `dev-log` build's config-supplied-roots path and must never be in a
 # staging/prod release set (e.g. `-p box-main --features nitro`), refused exactly like the test-only features. Only
-# capdev builds (ci/images/box-eif/Dockerfile with LOG=capdev, ci/images/box-dev/Dockerfile, the capdev pb-box-client
+# capdev builds (ci/images/box-eif/Dockerfile with LOG=capdev, `ci/images/box-dev/Dockerfile`, the capdev pb-box-client
 # build) pass ALLOW_DEV_LOG=1, which lifts this one rule and nothing else.
 # Usage: scripts/check-no-standin.sh                    (all checks)
 #        scripts/check-no-standin.sh <cargo tree args...> (layers 1-3, then one explicit feature set)
@@ -71,7 +71,7 @@ check() {
       if (NF <= pi || $NF ~ /^\(/) next
       n = split($NF, f, ",")
       for (i = 1; i <= n; i++)
-        # dev-log (box-main, pb-box-client, any crate): refused unless ALLOW_DEV_LOG=1, listed or not (FORMATS 71.197).
+        # `dev-log` (box-main, pb-box-client, any crate): refused unless ALLOW_DEV_LOG=1, listed or not (FORMATS 71.197).
         if (f[i] == "dev-log") { if (devok != "1") print $1 ": " f[i] " (dev builds only, FORMATS 71.197)"; continue }
         if (index(listed, " " $1 ":" f[i] " ") || f[i] ~ /^(harness|testing|test-util|vectors|test-.*)$/) print $1 ": " f[i]
     }' <<<"$out" | sort -u)"

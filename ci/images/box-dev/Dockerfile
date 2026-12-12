@@ -3,14 +3,14 @@
 # determinism settings byte for byte with LOG=capdev (`-p box-main --features nitro,dev-log` with the build input
 # CAPHUB_BOX_DEV_LOG_ROOT = release/trust-root.capdev.sha256, FORMATS §71.197; --locked, same RUSTFLAGS/CFLAGS, one
 # codegen unit, fixed target dir, SOURCE_DATE_EPOCH, the same check-no-standin / check-binary-no-standin gates). A
-# staging/prod image never has dev-log. Beyond that, two things differ:
+# staging/prod image never has `dev-log`. Beyond that, two things differ:
 #   - the target is the build host's own, not aarch64;
 #   - the config is not in this tree: the build takes box-config.json from the named build context `capdev-config`
 #     (`--build-context capdev-config=<dir>`), checks it is a `dev` config pinning release/trust-root.capdev.sha256,
 #     and bakes it byte for byte (install + cmp) at /etc/caphub-box/config.json.
 # No stand-in code and no shared object is added: box-main talks only to /dev/nsm and vsock here too
 # (scripts/check-rootfs-libs.sh on the added files). Build context = `git archive <commit>` (committed files only), buildx --provenance=false
-# --sbom=false + rewrite-timestamp, as for the EIF. Pinned inputs: ci/images/box-dev/inputs.list.
+# --sbom=false + rewrite-timestamp, as for the EIF. Pinned inputs: `ci/images/box-dev/inputs.list`.
 FROM rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS build
 ARG SOURCE_DATE_EPOCH=0
 # This image is the capdev log's only (the build RUN below is keyed on it, as in the EIF).
@@ -31,7 +31,7 @@ RUN [ "$LOG" = capdev ] || { echo "the dev box image is LOG=capdev only" >&2; ex
  && grep -qxE '[0-9a-f]{64}' "$f" && [ "$(wc -c < "$f")" = 65 ] \
  && install -D -m 0444 "$f" /out/trust-root.sha256
 # The capdev box configuration from the `capdev-config` build context, byte for byte: it is what
-# /etc/caphub-box/config.json holds. A shape check only (log dev, the capdev release-log trust root); box-main's
+# /etc/caphub-box/config.json holds. A shape check only (log `dev`, the capdev release-log trust root); box-main's
 # config load is the authority.
 COPY --from=capdev-config box-config.json /in/box-config.json
 RUN cfg=/in/box-config.json root="$(cat release/trust-root.capdev.sha256)" \
@@ -40,8 +40,8 @@ RUN cfg=/in/box-config.json root="$(cat release/trust-root.capdev.sha256)" \
  && grep -qE "\"release_log_trust_root_sha256\"[[:space:]]*:[[:space:]]*\"$root\"" "$cfg" \
  && install -D -m 0444 "$cfg" /out/config.json && cmp "$cfg" /out/config.json
 # The box-main build: the same RUN as ci/images/box-eif/Dockerfile, byte for byte, here always with LOG=capdev (a
-# dev-log build, FORMATS §71.197: `nitro,dev-log` with CAPHUB_BOX_DEV_LOG_ROOT = release/trust-root.capdev.sha256; the
-# dev-log release-set rule and the binary scan allow exactly the dev-log feature, its marker and the capdev root).
+# `dev-log` build, FORMATS §71.197: `nitro,dev-log` with CAPHUB_BOX_DEV_LOG_ROOT = release/trust-root.capdev.sha256; the
+# `dev-log` release-set rule and the binary scan allow exactly the `dev-log` feature, its marker and the capdev root).
 RUN case "$LOG" in prod|dev) feats=nitro dev=0;; capdev) feats=nitro,dev-log dev=1;; \
       *) echo "LOG must be prod, dev or capdev" >&2; exit 1;; esac \
  && devroot="$(cat release/trust-root.capdev.sha256)" \

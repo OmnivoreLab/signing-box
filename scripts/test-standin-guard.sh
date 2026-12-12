@@ -180,7 +180,7 @@ $DEP }
 $TR }
 [dev-dependencies]
 $TR, features = [\"loopback-tests\"] }" transport
-# box-main dev-log (FORMATS §71.197) never reaches a staging/prod release set; only ALLOW_DEV_LOG=1 (capdev builds) lifts
+# box-main `dev-log` (FORMATS §71.197) never reaches a staging/prod release set; only ALLOW_DEV_LOG=1 (capdev builds) lifts
 # that one rule; a dev-dependency enabling it is fine.
 BM='box-main = { path = "../box-main"'
 case_ dev-log-in-eif-set           fail "REQUIRE_EIF=1 EIF_PACKAGE=boxbin" "$SEAL" "[dependencies]

@@ -16,7 +16,7 @@ path = "src/main.rs"
 [features]
 # For LOG=capdev only (the capdev sidecar): PBBC_ATTESTATION_ROOT_PEM required and pinned. Without it (every
 # staging/prod build) the compiled AWS Nitro root only. Refused in a release set (scripts/check-no-standin.sh) and by
-# the image build for LOG=prod|dev.
+# the image build for LOG=`prod|dev`.
 dev-log = []
 
 [dependencies]

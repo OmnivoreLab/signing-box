@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # FORMATS §71.192: every environment runs identical box code; safety lives in config, PCR0 and key
 # policies. Every box config under release/ (every release/box-config.*.json: prod,
-# dev = the dev log that staging continues, and any later one) must be an AWS-only config:
+# `dev` = the `dev` log that staging continues, and any later one) must be an AWS-only config:
 #   1. attestation is exactly {"root_pem": ...}, and root_pem is ONE certificate, the AWS Nitro Enclaves root (byte
 #      for byte the DER box-attest-seal pins, crates/box-attest-seal/roots/aws-nitro-enclaves-root-g1.der);
 #   2. aws.roots_pem (the TLS roots box-main trusts for AWS endpoints) is exactly Amazon Root CA 1-4, the committed

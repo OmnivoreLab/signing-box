@@ -64,7 +64,7 @@ acase capdev-door-trust-root-allowed pass capdev-trust-root
 acase capdev-door-root-prefix-still  fail capdev-root-prefix
 acase capdev-door-standin-still      fail standin-env-prefix
 acase capdev-door-shim-still         fail ld-preload
-# FORMATS §71.197: the dev-log build marker (box-main / pb-box-client DEV_LOG_BUILD_MARKER) fails unless
+# FORMATS §71.197: the `dev-log` build marker (box-main / pb-box-client DEV_LOG_BUILD_MARKER) fails unless
 # ALLOW_DEV_LOG=1, which lifts only that marker: the capdev root still needs its own waiver.
 case_ dev-log-box-main-marker        fail "caphub-box: dev-log build (FORMATS 71.197): a config on the dev log supplies"
 case_ dev-log-sidecar-marker         fail "pb-box-client: dev-log build (FORMATS 71.197): PBBC_ATTESTATION_ROOT_PEM"

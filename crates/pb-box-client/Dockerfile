@@ -1,7 +1,7 @@
 # pb-box-client: PB's sidecar for the PB → box order API. Build context = the signing-box repo root:
 #   ci/pb-box-client/build.sh <prod|dev|capdev> <tag>   (docker build --build-arg LOG=...; the image PB pins by digest)
 # One image per release log (FORMATS §71.197): the log's trust root is baked in, and the build decides the attestation
-# root (prod/dev builds: the compiled AWS Nitro root only; capdev: dev-log, PBBC_ATTESTATION_ROOT_PEM required), src/root.rs.
+# root (`prod`/`dev` builds: the compiled AWS Nitro root only; capdev: `dev-log`, PBBC_ATTESTATION_ROOT_PEM required), src/root.rs.
 # Pinned bases; no `# syntax` line (it would pull an
 # unpinned frontend).
 FROM rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS src
@@ -18,18 +18,18 @@ RUN mkdir -p /out/run/pb-box-client && chown 65532:65532 /out/run/pb-box-client 
 
 FROM src AS build-release
 # FORMATS §71.197: the release-log trust root is baked in at build time (CAPHUB_PBBC_TRUST_ROOT, option_env!), a
-# declared per-log input like the door's: LOG=prod -> release/trust-root.sha256, dev -> release/trust-root.dev.sha256
-# (staging), capdev -> release/trust-root.capdev.sha256 (the capdev sidecar only). A prod/dev build carrying the capdev
+# declared per-log input like the door's: LOG=prod -> release/trust-root.sha256, `dev` -> release/trust-root.dev.sha256
+# (staging), capdev -> release/trust-root.capdev.sha256 (the capdev sidecar only). A `prod`/`dev` build carrying the capdev
 # root is refused. A binary built without a root refuses to start. The `dev-log` feature (PBBC_ATTESTATION_ROOT_PEM
-# required and pinned) is enabled for LOG=capdev only and never for prod/dev: a staging/prod sidecar holds no `dev-log`
-# code path and no capdev constant. Only LOG=capdev passes ALLOW_DEV_LOG=1 (dev-log in the release set and the binary's
-# dev-log marker) and ALLOW_CAPDEV_TRUST_ROOT=1 to the checks; prod/dev get neither. Build with ci/pb-box-client/build.sh.
+# required and pinned) is enabled for LOG=capdev only and never for `prod`/`dev`: a staging/prod sidecar holds no `dev-log`
+# code path and no capdev constant. Only LOG=capdev passes ALLOW_DEV_LOG=1 (`dev-log` in the release set and the binary's
+# `dev-log` marker) and ALLOW_CAPDEV_TRUST_ROOT=1 to the checks; `prod`/`dev` get neither. Build with ci/pb-box-client/build.sh.
 ARG LOG
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pb-local-cargo-registry,sharing=locked \
     --mount=type=cache,target=/src/target,id=pb-box-client-release-target,sharing=locked \
     features=; allow=; case "$LOG" in prod) f=release/trust-root.sha256 ;; dev) f=release/trust-root.dev.sha256 ;; \
       capdev) f=release/trust-root.capdev.sha256; features="--features dev-log"; allow="ALLOW_DEV_LOG=1 ALLOW_CAPDEV_TRUST_ROOT=1" ;; \
-      *) echo "FAIL: --build-arg LOG=prod|dev|capdev is required (got '$LOG')" >&2; exit 1 ;; esac && \
+      *) echo "FAIL: --build-arg LOG=`prod|dev|capdev` is required (got '$LOG')" >&2; exit 1 ;; esac && \
     grep -qxE '[0-9a-f]{64}' "$f" && [ "$(wc -c < "$f")" = 65 ] && root="$(cat "$f")" && \
     capdev="$(cat release/trust-root.capdev.sha256)" && \
     if [ "$LOG" != capdev ] && [ "$root" = "$capdev" ]; then \

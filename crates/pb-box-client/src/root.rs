@@ -2,10 +2,10 @@
 //!
 //! The sidecar follows one release log, whose trust root is baked in at build time (`CAPHUB_PBBC_TRUST_ROOT`, like
 //! the door's; ci/pb-box-client/build.sh <prod|dev|capdev>). Which attestation root it trusts is decided by the BUILD,
-//! never by anything a deployment sets (§71.197); a staging/prod build holds no dev code path and no capdev constant:
-//! - default build (LOG=prod|dev, staging and prod): the compiled AWS Nitro Enclaves root ONLY.
+//! never by anything a deployment sets (§71.197); a staging/prod build holds no `dev-log` code path and no capdev constant:
+//! - default build (LOG=`prod|dev`, staging and prod): the compiled AWS Nitro Enclaves root ONLY.
 //!   `PBBC_ATTESTATION_ROOT_PEM` being set at all, even to the AWS root, is a boot error;
-//! - `dev-log` feature (LOG=capdev only; the build refuses it for prod/dev and requires it for capdev):
+//! - `dev-log` feature (LOG=capdev only; the build refuses it for `prod`/`dev` and requires it for capdev):
 //!   `PBBC_ATTESTATION_ROOT_PEM` is required (one PEM certificate) and pinned.
 
 use box_attest_seal::verify::TrustAnchor;
@@ -18,8 +18,8 @@ pub const MAX_ROOT_PEM_BYTES: usize = 64 * 1024;
 pub const ENV_ROOT_PEM: &str = "PBBC_ATTESTATION_ROOT_PEM";
 
 /// FORMATS §71.197, `dev-log` builds only: printed at startup. scripts/check-binary-no-standin.sh refuses its text
-/// ("dev-log build (FORMATS 71.197)", as in box-main's marker) in a binary unless ALLOW_DEV_LOG=1 (capdev builds), so
-/// a dev build is visible in the artefact. No default-build string holds it.
+/// (`dev-log build (FORMATS 71.197)`, as in box-main's marker) in a binary unless ALLOW_DEV_LOG=1 (capdev builds), so
+/// a `dev-log` build is visible in the artefact. No default-build string holds it.
 #[cfg(feature = "dev-log")]
 pub const DEV_LOG_BUILD_MARKER: &str =
     "pb-box-client: dev-log build (FORMATS 71.197): PBBC_ATTESTATION_ROOT_PEM is required and pinned";
@@ -107,7 +107,7 @@ mod tests {
         p.self_signed(&key).unwrap().pem()
     }
 
-    /// The committed staging (dev log) root.
+    /// The committed staging (`dev` log) root.
     const STAGING_ROOT: &str = "f1402fc97f2adecbdf446f69bb8ccf0ec60003acd2c45a2d70732ae51b0f59b9";
 
     #[cfg(not(feature = "dev-log"))]
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(select(false, never_read).unwrap(), AttestationRoot::aws());
     }
 
-    // dev-log (capdev) build + env root: pinned as given; a bad file is refused.
+    // `dev-log` (capdev) build + env root: pinned as given; a bad file is refused.
     #[cfg(feature = "dev-log")]
     #[test]
     fn formats_71_197_dev_log_build_with_env_root_is_pinned() {
@@ -181,7 +181,7 @@ mod tests {
         assert!(select(true, || Ok("not a pem".into())).is_err());
     }
 
-    // dev-log (capdev) build without env root: refuse to start.
+    // `dev-log` (capdev) build without env root: refuse to start.
     #[cfg(feature = "dev-log")]
     #[test]
     fn formats_71_197_dev_log_build_without_env_root_refuses_to_start() {
@@ -189,7 +189,7 @@ mod tests {
         assert!(e.contains(ENV_ROOT_PEM) && e.contains("71.197"), "{e}");
     }
 
-    // dev-log build: its startup marker holds the text the binary scan refuses in a prod/dev binary.
+    // `dev-log` build: its startup marker holds the text the binary scan refuses in a `prod`/`dev` binary.
     #[cfg(feature = "dev-log")]
     #[test]
     fn formats_71_197_dev_log_build_marker_is_scanned() {

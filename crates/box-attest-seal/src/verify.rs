@@ -61,7 +61,7 @@ const KNOWN_KEYS: [&str; 9] = [
 ];
 
 /// Which root a document must chain to: one pinned root. box-main pins the compiled [`AWS_NITRO_ROOT_PEM`]
-/// ([`TrustAnchor::aws_nitro`]); only the `dev` log (`dev-log` builds) pins a root from its config (FORMATS §71.197).
+/// ([`TrustAnchor::aws_nitro`]); only the `capdev` log (`dev-log` builds) pins a root from its config (FORMATS §71.197).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrustAnchor {
     /// The pinned root certificate, DER.

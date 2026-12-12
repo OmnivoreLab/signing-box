@@ -2,14 +2,14 @@
 # Builds the pb-box-client sidecar image for one release log (FORMATS §71.197): the log's trust root is a declared
 # per-log build input, baked in at build time (CAPHUB_PBBC_TRUST_ROOT), like the door's (ci/door/build.sh):
 #   prod   -> release/trust-root.sha256        (production log)
-#   dev    -> release/trust-root.dev.sha256    (the dev log; staging continues it)
-#   capdev -> release/trust-root.capdev.sha256 (the dev sidecar only; never a staging/prod sidecar)
-# The BUILD decides the attestation root (crates/pb-box-client/src/root.rs): prod/dev builds (no dev-log feature, no
+#   `dev`  -> release/trust-root.dev.sha256    (the `dev` log; staging continues it)
+#   capdev -> release/trust-root.capdev.sha256 (the `dev-log` sidecar build only; never a staging/prod sidecar)
+# The BUILD decides the attestation root (crates/pb-box-client/src/root.rs): `prod`/`dev` builds (no `dev-log` feature, no
 # capdev constant) trust the compiled AWS Nitro root only, and PBBC_ATTESTATION_ROOT_PEM set is a boot error there;
-# capdev builds with the dev-log feature (the image build enables it for LOG=capdev only), which requires that file.
+# capdev builds with the `dev-log` feature (the image build enables it for LOG=capdev only), which requires that file.
 # Usage: ci/pb-box-client/build.sh <prod|dev|capdev> <image-tag>
 # Fails, building nothing, when the tree is dirty, when the root for <log> is missing or malformed (FORMATS §16), or
-# when a prod/dev sidecar would carry the capdev root; the image build repeats those checks and scans the binary
+# when a `prod`/`dev` sidecar would carry the capdev root; the image build repeats those checks and scans the binary
 # (scripts/check-binary-no-standin.sh; ALLOW_CAPDEV_TRUST_ROOT=1 for LOG=capdev only). Build context: `git archive
 # HEAD` (committed files only), crates/pb-box-client/Dockerfile.
 set -euo pipefail

@@ -4,10 +4,10 @@
 # config. This is the last line of defence on the built artefact: FAIL if the binary holds any stand-in material.
 # Usage: [ALLOW_CAPDEV_TRUST_ROOT=1] [ALLOW_DEV_LOG=1] scripts/check-binary-no-standin.sh <binary>...
 #   ALLOW_CAPDEV_TRUST_ROOT=1 drops exactly the capdev release-log trust-root hash from the markers; every other marker
-#   stays. CAPDEV BUILDS ONLY (FORMATS §71.197: a staging/prod build holds no capdev constant): the dev door
-#   (ci/door/build.sh LOG=capdev), the capdev sidecar (LOG=capdev), the dev box image and a LOG=capdev EIF.
+#   stays. CAPDEV BUILDS ONLY (FORMATS §71.197: a staging/prod build holds no capdev constant): the capdev door
+#   (ci/door/build.sh LOG=capdev), the capdev sidecar (LOG=capdev), the capdev box image and a LOG=capdev EIF.
 #   Staging/prod binaries are always scanned with the marker.
-# ALLOW_DEV_LOG=1 lifts exactly the dev-log build marker ("dev-log build (FORMATS 71.197)", printed at startup by
+# ALLOW_DEV_LOG=1 lifts exactly the `dev-log` build marker (`dev-log build (FORMATS 71.197)`, printed at startup by
 #   box-main's and pb-box-client's DEV_LOG_BUILD_MARKER, compiled only with their `dev-log` feature) and nothing
 #   else, the capdev root included (that needs its own ALLOW_CAPDEV_TRUST_ROOT=1). Capdev builds only.
 # Needs only grep (binary-safe with -a) and coreutils; runs in the build images. Negative tests:
@@ -40,7 +40,7 @@ MARKERS=(
   "BEGIN EC PRIVATE KEY"
 )
 # The same two certificates as DER (20 signature bytes each, hex; no NUL or newline byte): a binary that embeds the
-# capdev stand-in root or the dev gate CA in binary form.
+# capdev stand-in root or the capdev gate CA in binary form.
 DER_HEX=(
   "0d07f81eb9279b4151d1ec8e26f1cc1bea7b72f7"
   "454c40dd8aaf5c2168d359f40f7559a474d8a75f"
@@ -51,7 +51,7 @@ if [ "${ALLOW_CAPDEV_TRUST_ROOT:-0}" = 1 ]; then
   kept=(); for m in "${MARKERS[@]}"; do [ "$m" = "$CAPDEV_TRUST_ROOT" ] || kept+=("$m"); done; MARKERS=("${kept[@]}")
   echo "NOTE: ALLOW_CAPDEV_TRUST_ROOT=1: the capdev release-log trust-root hash is allowed (capdev builds only)"
 fi
-# FORMATS §71.197: a dev-log build (box-main / pb-box-client `dev-log` feature) carries this text; a staging/prod
+# FORMATS §71.197: a `dev-log` build (box-main / pb-box-client `dev-log` feature) carries this text; a staging/prod
 # binary never does.
 DEV_LOG_MARKER="dev-log build (FORMATS 71.197)"
 if [ "${ALLOW_DEV_LOG:-0}" = 1 ]; then

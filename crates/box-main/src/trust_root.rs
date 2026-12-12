@@ -41,7 +41,7 @@ mod tests {
         }
     }
 
-    // The committed configs name their log's root: dev and capdev.
+    // The committed configs name their log's root: `dev` and `capdev`.
     #[test]
     fn committed_configs_name_their_roots() {
         let root = |bytes: &[u8]| trust_root(&BoxConfig::from_json(bytes).unwrap()).unwrap().0;
@@ -49,7 +49,7 @@ mod tests {
             root(include_bytes!("../../../release/box-config.dev.json")),
             "f1402fc97f2adecbdf446f69bb8ccf0ec60003acd2c45a2d70732ae51b0f59b9"
         );
-        // The capdev config loads only in a dev-log build (FORMATS §71.197); its field is read as plain JSON here.
+        // The capdev config loads only in a `dev-log` build (FORMATS §71.197); its field is read as plain JSON here.
         let capdev: serde_json::Value =
             serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json")).unwrap();
         assert_eq!(

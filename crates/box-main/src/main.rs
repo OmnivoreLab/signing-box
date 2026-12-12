@@ -67,7 +67,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // One fixed path (§71.186 point 4): no override, so the config is always the measured one.
     let config_bytes = std::fs::read(CONFIG_PATH)?;
     let cfg = Arc::new(BoxConfig::from_json(&config_bytes)?);
-    // FORMATS §71.197: a dev-log build says so first (and its binary carries the marker the release scan refuses).
+    // FORMATS §71.197: a `dev-log` build says so first (and its binary carries the marker the release scan refuses).
     #[cfg(feature = "dev-log")]
     eprintln!("{}", box_main::roots::DEV_LOG_BUILD_MARKER);
     // §71.192: the pinned attestation root and the /dev/nsm attester first, before anything is unsealed or dialled.

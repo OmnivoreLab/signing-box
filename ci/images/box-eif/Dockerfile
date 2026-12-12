@@ -5,12 +5,12 @@
 # --provenance=false --sbom=false + rewrite-timestamp. Pinned inputs: ci/images/box-eif/inputs.list.
 # LOG (required) selects which committed box configuration is baked (release/box-config.$LOG.json, FORMATS §71.18) and
 # which trust-root file is laid out beside it (FORMATS §16):
-#   prod -> release/trust-root.sha256 (production log)   dev -> release/trust-root.dev.sha256 (dev log; staging continues it)
+#   prod -> release/trust-root.sha256 (production log)   `dev` -> release/trust-root.dev.sha256 (the `dev` log; staging continues it)
 #   capdev -> release/trust-root.capdev.sha256 (an x86_64 build with --platform linux/amd64 only; build.sh accepts
-#   only prod|dev and arm64, so no aarch64 or CI build bakes the capdev config)
-# §71.197: every prod/dev (staging) binary is the same, built with `--features nitro` only: it trusts the compiled
+#   only `prod|dev` and arm64, so no aarch64 or CI build bakes the capdev config)
+# §71.197: every `prod`/`dev` (staging) binary is the same, built with `--features nitro` only: it trusts the compiled
 # Amazon Root CA 1-4 and AWS Nitro root, and the baked config may only repeat them. Only LOG=capdev builds box-main
-# with the `dev-log` feature (the capdev log root as a build input), as the box-dev image (ci/images/box-dev)
+# with the `dev-log` feature (the capdev log root as a build input), as the `box-dev` image (`ci/images/box-dev`)
 # does with the same RUN.
 FROM rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS build
 ARG SOURCE_DATE_EPOCH=0
@@ -36,14 +36,14 @@ RUN case "$LOG" in prod) f=trust-root.sha256;; dev) f=trust-root.dev.sha256;; \
 # The box configuration (FORMATS §71.18), byte for byte as committed: it is what /etc/caphub-box/config.json holds.
 RUN cfg="release/box-config.$LOG.json" \
  && [ -f "$cfg" ] && install -D -m 0444 "$cfg" /out/config.json && cmp "$cfg" /out/config.json
-# The box-main build, keyed on LOG (FORMATS §71.192, §71.197). LOG=prod|dev (every staging/prod image): box-main's
+# The box-main build, keyed on LOG (FORMATS §71.192, §71.197). LOG=`prod|dev` (every staging/prod image): box-main's
 # `nitro` feature only (= box-attest-seal's real Nitro backend), so the binary has no `dev-log` code path and no capdev
 # constant; the release set must not contain `dev-log` (scripts/check-no-standin.sh with REQUIRE_EIF=1) and the binary
 # scan is strict (scripts/check-binary-no-standin.sh: no stand-in, shim or capdev material, the capdev trust-root hash
-# and the dev-log marker included); CAPHUB_BOX_DEV_LOG_ROOT is removed from the build environment. LOG=capdev:
+# and the `dev-log` marker included); CAPHUB_BOX_DEV_LOG_ROOT is removed from the build environment. LOG=capdev:
 # `nitro,dev-log` with the build input CAPHUB_BOX_DEV_LOG_ROOT = release/trust-root.capdev.sha256, and the scans
 # allow exactly that (ALLOW_DEV_LOG=1, ALLOW_CAPDEV_TRUST_ROOT=1). This RUN is repeated byte for byte in
-# ci/images/box-dev/Dockerfile (which builds LOG=capdev only).
+# `ci/images/box-dev/Dockerfile` (which builds LOG=capdev only).
 RUN case "$LOG" in prod|dev) feats=nitro dev=0;; capdev) feats=nitro,dev-log dev=1;; \
       *) echo "LOG must be prod, dev or capdev" >&2; exit 1;; esac \
  && devroot="$(cat release/trust-root.capdev.sha256)" \

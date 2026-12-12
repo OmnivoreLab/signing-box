@@ -12,11 +12,11 @@ use serde::Deserialize;
 /// FORMATS 71.75: most canary identities a config may name.
 pub const MAX_CANARY_IDENTITIES: usize = 16;
 
-/// FORMATS §71.41, §71.168: the dev domain. A staging or production config never carries a link callback on it (the
+/// FORMATS §71.41, §71.168: the capdev services' domain. A staging or production config never carries a link callback on it (the
 /// domain itself or any name under it, dot-anchored), §71.197 rule 4.
 pub const DEV_DOMAIN: &str = "capcore.dev";
 
-/// Whether `name` is the dev domain or a name under it (`x.capcore.dev`, not `xcapcore.dev`).
+/// Whether `name` is [`DEV_DOMAIN`] or a name under it (`x.capcore.dev`, not `xcapcore.dev`).
 pub fn is_dev_domain(name: &str) -> bool {
     name == DEV_DOMAIN || name.strip_suffix(DEV_DOMAIN).is_some_and(|p| p.ends_with('.'))
 }
@@ -89,13 +89,13 @@ pub struct BoxConfig {
     /// empty (absent means empty): a mode C envelope is then RuleBookUnavailable + alarm, and never a KMS call.
     #[serde(default)]
     pub rulebook_mode_c_keys: Vec<ModeCKeys>,
-    /// FORMATS §71.192, §71.197: the attestation root its documents must chain to (config-supplied on a dev-side log
+    /// FORMATS §71.192, §71.197: the attestation root its documents must chain to (config-supplied on the `capdev` log
     /// only; see [`BoxConfig::attestation_trust_anchor`]).
     pub attestation: AttestationConfig,
     /// FORMATS §9, §16, §71.192: the release log's trust root (the canonical hash of the log's entry 1), 64 lowercase
     /// hex. Measured via PCR0 with the rest of this file. §71.197: in a `dev-log` build it also selects the
-    /// side: only the build's dev log root (`crate::roots::DEV_LOG_TRUST_ROOTS`) lets the config supply AWS and
-    /// attestation roots. A build without `dev-log` (staging/prod) has no dev side.
+    /// `dev-log` path: only the build's `capdev` log root (`crate::roots::DEV_LOG_TRUST_ROOTS`) lets the config supply AWS and
+    /// attestation roots. A build without `dev-log` (staging/prod) has no `dev-log` path.
     pub release_log_trust_root_sha256: String,
 }
 
@@ -103,8 +103,8 @@ pub struct BoxConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AttestationConfig {
-    /// Exactly one PEM certificate: the root attestation documents must chain to. Required on a dev-side log (its
-    /// own root). Off the dev side (staging, prod, any unknown log) the box pins the compiled AWS Nitro root; this field
+    /// Exactly one PEM certificate: the root attestation documents must chain to. Required on the `capdev` log (its
+    /// own root). Off the `dev-log` path (staging, prod, any unknown log) the box pins the compiled AWS Nitro root; this field
     /// is then absent or that same root (same DER), anything else is refused (§71.197).
     #[serde(default)]
     pub root_pem: Option<String>,
@@ -362,8 +362,8 @@ pub struct AwsConfig {
     pub key_admin_role_arn: String,
     /// The door's VPC endpoint ids for KMS and S3 (§67.2): the door role's statements are pinned to them.
     pub door_vpce_ids: Vec<String>,
-    /// FORMATS §71.192, §71.197: the TLS roots for every AWS endpoint, a PEM bundle. Required on a dev-side log and
-    /// trusted exactly there. Off the dev side the box trusts the compiled Amazon Root CA 1–4 ([`crate::roots`]); this
+    /// FORMATS §71.192, §71.197: the TLS roots for every AWS endpoint, a PEM bundle. Required on the `capdev` log and
+    /// trusted exactly there. Off the `dev-log` path the box trusts the compiled Amazon Root CA 1–4 ([`crate::roots`]); this
     /// field is then absent or byte-equal to the compiled bundle, anything else is refused.
     #[serde(default)]
     pub roots_pem: Option<String>,
@@ -824,11 +824,11 @@ impl BoxConfig {
         Ok(cfg)
     }
 
-    /// FORMATS §71.197: nothing dev does can change what staging/prod trust. Off the dev side (every config in a build
+    /// FORMATS §71.197: no `dev-log` config can change what staging/prod trust. Off the `dev-log` path (every config in a build
     /// without the `dev-log` feature, i.e. every staging/prod build; in a `dev-log` build every config whose trust root
-    /// is not the build's dev log root) `attestation.root_pem` and `aws.roots_pem` are each absent or equal to the
+    /// is not the build's `capdev` log root) `attestation.root_pem` and `aws.roots_pem` are each absent or equal to the
     /// compiled root (attestation: same DER as the AWS Nitro root; AWS: byte-equal to Amazon Root CA 1–4), else the
-    /// config is refused and the box does not start. Only a `dev-log` build has the dev side: there both are required
+    /// config is refused and the box does not start. Only a `dev-log` build has the `dev-log` path: there both are required
     /// and valid.
     pub fn check_trust_anchors(&self) -> Result<(), ConfigError> {
         use box_attest_seal::verify::TrustAnchor;
@@ -856,7 +856,7 @@ impl BoxConfig {
         Ok(())
     }
 
-    /// FORMATS §71.197, `dev-log` builds only: on the dev log both roots come from the config, so both are required.
+    /// FORMATS §71.197, `dev-log` builds only: on the `capdev` log both roots come from the config, so both are required.
     #[cfg(feature = "dev-log")]
     fn check_dev_log_roots(&self) -> Result<(), ConfigError> {
         let Some(pem) = self.attestation.root_pem.as_deref() else {
@@ -871,8 +871,8 @@ impl BoxConfig {
         Ok(())
     }
 
-    /// The attestation root documents must chain to (§71.192, §71.197): the compiled AWS Nitro root off the dev side,
-    /// the config's `attestation.root_pem` on the dev log (`dev-log` builds only).
+    /// The attestation root documents must chain to (§71.192, §71.197): the compiled AWS Nitro root off the `dev-log` path,
+    /// the config's `attestation.root_pem` on the `capdev` log (`dev-log` builds only).
     pub fn attestation_trust_anchor(
         &self,
     ) -> Result<box_attest_seal::verify::TrustAnchor, ConfigError> {
@@ -910,7 +910,7 @@ impl BoxConfig {
             return err("at most 16 link_callbacks");
         }
         // FORMATS §71.41: the only source of the keys page's PB return addresses. https only, at most 16; a staging or
-        // production config (every config off the dev side, §71.197) refuses localhost, IP literals and dev origins.
+        // production config (every config off the `dev-log` path, §71.197) refuses localhost, IP literals and `DEV_DOMAIN` origins.
         let dev_side = crate::roots::is_dev_log(self);
         for u in &self.link_callbacks {
             let host = u
@@ -1353,7 +1353,7 @@ pub(crate) mod tests {
     }
 
     // FORMATS §71.41: a staging or production config (here the sample's log and the staging log, `dev` and `prod`)
-    // refuses http, localhost, IP and dev origins, in every build.
+    // refuses http, localhost, IP and `DEV_DOMAIN` origins, in every build.
     #[test]
     fn formats_71_41_staging_and_prod_refuse_local_and_dev_callbacks() {
         for root in [TEST_LOG_ROOT, STAGING_LOG_ROOT] {
@@ -1388,7 +1388,7 @@ pub(crate) mod tests {
                     });
                     assert!(r.as_ref().is_err_and(|e| e.0.contains("§71.41")), "{root} {log} {bad}: {r:?}");
                 }
-                // The dev domain match is dot-anchored: a name that only ends in the same letters is not dev.
+                // The `DEV_DOMAIN` match is dot-anchored: a name that only ends in the same letters is not under it.
                 for good in [
                     "https://pb-staging.caphub.app/box-link/callback",
                     "https://notcapcore.dev/box-link/callback",
@@ -1409,7 +1409,7 @@ pub(crate) mod tests {
         assert!(!is_dev_domain("xcapcore.dev") && !is_dev_domain("capcore.dev.example.com"));
     }
 
-    // FORMATS §71.41, dev-log builds: the capdev log's own config may name its dev PB; http stays refused.
+    // FORMATS §71.41, `dev-log` builds: the capdev log's own config may name its `capcore.dev` PB; http stays refused.
     #[cfg(feature = "dev-log")]
     #[test]
     fn formats_71_41_capdev_config_may_name_its_dev_pb() {
@@ -1504,14 +1504,14 @@ pub(crate) mod tests {
     // release tool v0.29b) loads as-is: the measured file and BoxConfig agree on every field,
     // including `log` and `rulebook_mode_a_kms_arns`. The fixture's bytes are pinned. FORMATS §71.192 added `attestation`,
     // `release_log_trust_root_sha256` and `aws.roots_pem` (canonical JSON, keys sorted).
-    /// The committed dev box-config (the one the dev-log EIF bakes) loads and validates as box-main reads it.
+    /// The committed `dev` log box-config (the one the `LOG=dev` EIF bakes) loads and validates as box-main reads it.
     #[test]
     fn committed_release_box_config_dev_loads() {
         let c = BoxConfig::from_json(include_bytes!("../../../release/box-config.dev.json"))
             .expect("release/box-config.dev.json loads");
         c.validate().expect("release/box-config.dev.json validates");
         assert_eq!(c.log, ReleaseLog::Dev);
-        // FORMATS 71.146: without the ledger's log_id the my-events routes answer 503. The dev-log config names the
+        // FORMATS 71.146: without the ledger's log_id the my-events routes answer 503. The `dev-log` config names the
         // `pb-ledger-staging` ledger (pb-ledger's config/ledger.yaml.tmpl log_id).
         assert_eq!(c.ledger.log_id.as_deref(), Some("pb-ledger-staging"));
         // The keys page checks records under the staging ledger's pinned root key and links the explorer
@@ -1531,7 +1531,7 @@ pub(crate) mod tests {
         );
     }
 
-    // FORMATS §71.192, §71.197: the dev (EIF; staging) config repeats the compiled AWS Nitro root and Amazon Root CA 1–4.
+    // FORMATS §71.192, §71.197: the `dev` log (EIF; staging) config repeats the compiled AWS Nitro root and Amazon Root CA 1–4.
     #[test]
     fn committed_release_box_configs_follow_71_192() {
         let dev = BoxConfig::from_json(include_bytes!("../../../release/box-config.dev.json")).unwrap();
@@ -1543,8 +1543,8 @@ pub(crate) mod tests {
         assert!(!crate::roots::is_dev_log(&dev), "staging is not on the dev side (§71.197)");
     }
 
-    // FORMATS §71.192, §71.197 (dev-log builds): the capdev config pins its own attestation root and the gate's CA, with
-    // the same vsock ports and real AWS host names. A build without dev-log refuses it
+    // FORMATS §71.192, §71.197 (`dev-log` builds): the capdev config pins its own attestation root and the gate's CA, with
+    // the same vsock ports and real AWS host names. A build without `dev-log` refuses it
     // (formats_71_197_capdev_root_refused_without_dev_log).
     #[cfg(feature = "dev-log")]
     #[test]
@@ -1879,7 +1879,7 @@ pub(crate) mod tests {
     }
 
     // The AWS settings are typed and measured; every field but roots_pem is required (absent roots_pem = the compiled
-    // Amazon roots off the dev side, §71.197), and a missing or empty one refuses the config.
+    // Amazon roots off the `dev-log` path, §71.197), and a missing or empty one refuses the config.
     #[test]
     fn aws_fields_are_required_and_non_empty() {
         let fields: Vec<String> = aws_sample().as_object().unwrap().keys().cloned().collect();
@@ -2120,9 +2120,9 @@ pub(crate) mod tests {
         assert_eq!(c.aws.release_log_bucket().path_style_bucket, None);
     }
 
-    // FORMATS §71.192, §71.197: the attestation block is exactly { root_pem }, one PEM certificate. Off the dev side the
-    // root is the compiled AWS Nitro root (the config may repeat it; another root is refused); in a dev-log build, on the
-    // dev log, the root comes from it.
+    // FORMATS §71.192, §71.197: the attestation block is exactly { root_pem }, one PEM certificate. Off the `dev-log` path the
+    // root is the compiled AWS Nitro root (the config may repeat it; another root is refused); in a `dev-log` build, on the
+    // `capdev` log, the root comes from it.
     #[test]
     fn attestation_root_from_config() {
         let c = with(|_| {}).unwrap();
@@ -2178,8 +2178,8 @@ pub(crate) mod tests {
         .is_err());
     }
 
-    // FORMATS §71.192, §71.197: off the dev side aws.roots_pem is absent or the compiled bundle, byte for byte; in a
-    // dev-log build, on the dev log, it is required and trusted exactly (every certificate in it, nothing else).
+    // FORMATS §71.192, §71.197: off the `dev-log` path aws.roots_pem is absent or the compiled bundle, byte for byte; in a
+    // `dev-log` build, on the `capdev` log, it is required and trusted exactly (every certificate in it, nothing else).
     #[test]
     fn aws_roots_pem_is_required_and_checked() {
         assert!(with(|_| {}).is_ok());
@@ -2213,11 +2213,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// The capdev log's trust root (release/trust-root.capdev.sha256): the dev log of dev-log builds (§71.197).
+    /// The capdev log's trust root (release/trust-root.capdev.sha256): the one log a `dev-log` build trusts config roots for (§71.197).
     pub(crate) const CAPDEV_LOG_ROOT: &str =
         "37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4";
 
-    /// The staging log's trust root (release/trust-root.dev.sha256; staging continues the dev log).
+    /// The staging log's trust root (release/trust-root.dev.sha256; staging continues the `dev` log).
     pub(crate) const STAGING_LOG_ROOT: &str =
         "f1402fc97f2adecbdf446f69bb8ccf0ec60003acd2c45a2d70732ae51b0f59b9";
 
@@ -2231,7 +2231,7 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    /// A capdev-log sample naming its own AWS root and attestation root (dev-log builds).
+    /// A capdev-log sample naming its own AWS root and attestation root (`dev-log` builds).
     #[cfg(feature = "dev-log")]
     pub(crate) fn capdev_with_own_roots() -> BoxConfig {
         with(|v| {
@@ -2249,7 +2249,7 @@ pub(crate) mod tests {
         }
     }
 
-    // ---- FORMATS §71.197 PERMANENT negatives: nothing dev does can change what staging/prod trust ----
+    // ---- FORMATS §71.197 PERMANENT negatives: no `dev-log` config can change what staging/prod trust ----
 
     // A staging-log config naming a non-Amazon CA in aws.roots_pem (alone or added to Amazon's) is refused.
     #[test]
@@ -2273,7 +2273,7 @@ pub(crate) mod tests {
         assert!(m.contains("attestation.root_pem") && m.contains("§71.197"), "{m}");
     }
 
-    // Fail closed: a trust root that is not on the dev side, even one nobody knows, cannot bring its own roots.
+    // Fail closed: a trust root that is not on the `dev-log` path, even one nobody knows, cannot bring its own roots.
     #[test]
     fn formats_71_197_unknown_log_refuses_config_roots() {
         let unknown = "ab".repeat(32);
@@ -2295,8 +2295,8 @@ pub(crate) mod tests {
         assert!(m.contains("§71.197"), "{m}");
     }
 
-    // In every build (with or without dev-log): the capdev config's own roots and values, put under any log that is not
-    // on the dev side (the staging log, or any other trust root), are refused whatever the rest of the config says.
+    // In every build (with or without `dev-log`): the capdev config's own roots and values, put under any log that is not
+    // on the `dev-log` path (the staging log, or any other trust root), are refused whatever the rest of the config says.
     #[test]
     fn formats_71_197_capdev_values_refused_off_the_dev_side() {
         let capdev: serde_json::Value =
@@ -2328,7 +2328,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Without dev-log (every staging/prod build) there is no dev path: a capdev-root config naming its own roots is
+    // Without `dev-log` (every staging/prod build) there is no `dev-log` path: a capdev-root config naming its own roots is
     // refused like any other, and so is the committed capdev config.
     #[cfg(not(feature = "dev-log"))]
     #[test]
@@ -2357,7 +2357,7 @@ pub(crate) mod tests {
         assert_eq!(c.attestation_trust_anchor().unwrap(), box_attest_seal::verify::TrustAnchor::aws_nitro());
     }
 
-    // dev-log builds: a capdev-log config uses its own roots.
+    // `dev-log` builds: a capdev-log config uses its own roots.
     #[cfg(feature = "dev-log")]
     #[test]
     fn formats_71_197_capdev_uses_config_roots() {
@@ -2375,7 +2375,7 @@ pub(crate) mod tests {
         );
     }
 
-    // dev-log builds: a capdev-log config without its roots is refused (no silent fallback either way).
+    // `dev-log` builds: a capdev-log config without its roots is refused (no silent fallback either way).
     #[cfg(feature = "dev-log")]
     #[test]
     fn formats_71_197_capdev_without_roots_is_refused() {

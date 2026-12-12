@@ -70,11 +70,11 @@ const BAKED_TRUST_ROOT: Option<&str> = option_env!("CAPHUB_PBBC_TRUST_ROOT");
 /// Runs first in `main`, so a bad setup stops the sidecar before it binds, reads PB's
 /// credentials or makes any network call.
 fn attestation_root() -> Result<AttestationRoot, String> {
-    // The pre-dev.13 run-time choice read the root from a box config. Refused rather than ignored.
+    // The earlier run-time choice read the root from a box config. Refused rather than ignored.
     if std::env::var_os("PBBC_BOX_CONFIG").is_some() {
         return Err("PBBC_BOX_CONFIG is no longer read (FORMATS §71.197)".into());
     }
-    // FORMATS §71.197: a dev-log build says so first (its binary carries the marker the release scan refuses).
+    // FORMATS §71.197: a `dev-log` build says so first (its binary carries the marker the release scan refuses).
     #[cfg(feature = "dev-log")]
     eprintln!("{}", root::DEV_LOG_BUILD_MARKER);
     let trust_root = root::baked_trust_root(BAKED_TRUST_ROOT)?;

@@ -2,7 +2,7 @@
 # Lists every shared object under <root> (FORMATS §71.192, the EIF shared-object rule), one line each, sorted (C):
 #   <absolute path> <sha256>          a regular file named *.so or *.so.*
 #   <absolute path> link:<target>     a symlink named so (its target as stored, not followed)
-# /proc, /sys and /dev are skipped. The same listing is the committed manifest (ci/images/box-eif/gen-base-so-manifest.sh
+# `/proc`, `/sys` and `/dev` are skipped. The same listing is the committed manifest (ci/images/box-eif/gen-base-so-manifest.sh
 # runs this script inside the pinned base image) and what scripts/check-eif-so-manifest.sh compares it against.
 # Usage: scripts/list-so.sh <root>
 set -euo pipefail

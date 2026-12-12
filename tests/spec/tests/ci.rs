@@ -171,7 +171,7 @@ fn ci_runs_tests_advisories_and_the_standin_guard() {
 #[test]
 #[ignore = "spec gate"]
 fn the_dev_image_builds_the_eif_binary() {
-    // F§71.192: one box-main binary. The dev box image repeats the EIF's cargo build (same features, --locked,
+    // F§71.192: one box-main binary. The capdev box image repeats the EIF's cargo build (same features, --locked,
     // same determinism flags, same binary scan) and bakes its committed config byte for byte at the same path.
     const EIF: &str = "ci/images/box-eif/Dockerfile";
     const DEV: &str = "ci/images/box-dev/Dockerfile";

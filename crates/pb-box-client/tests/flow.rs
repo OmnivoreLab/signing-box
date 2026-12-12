@@ -951,7 +951,7 @@ async fn attestation_root_mismatch_is_refused() {
 }
 
 // FORMATS §10: a document from another root is refused; a sidecar pinning the AWS Nitro root (the default)
-// never accepts a document chained to a test or dev root.
+// never accepts a document chained to a test or capdev root.
 #[tokio::test]
 async fn document_from_another_root_is_refused() {
     let mut w = world(Opts::default()).await;
@@ -965,7 +965,7 @@ async fn document_from_another_root_is_refused() {
 }
 
 // FORMATS §71.197: a staging/prod sidecar build takes the compiled AWS Nitro root only (root::select), so a box
-// document chained to any other root (here the test root, as a dev or stand-in box would serve) is refused at pin.
+// document chained to any other root (here the test root, as a capdev or stand-in box would serve) is refused at pin.
 #[cfg(not(feature = "dev-log"))]
 #[tokio::test]
 async fn formats_71_197_release_build_refuses_document_from_non_nitro_root() {

@@ -3,7 +3,7 @@
 # writes the artifact aws-infra's AMI build consumes (aws-door's spec).
 # Usage: ci/door/build.sh <prod|dev|capdev> <out-dir>
 #   The baked trust root is a declared per-log build input (FORMATS §71.24, §16): prod -> release/trust-root.sha256,
-#   dev -> release/trust-root.dev.sha256 (staging continues it), capdev -> release/trust-root.capdev.sha256 (the
+#   `dev` -> release/trust-root.dev.sha256 (staging continues it), capdev -> release/trust-root.capdev.sha256 (the
 #   capdev door only, never a staging/prod door).
 #   Runs inside the pinned rust image with the aarch64 cross toolchain installed (.github/workflows/door.yml):
 #   rustup target aarch64-unknown-linux-gnu, Debian gcc-aarch64-linux-gnu / binutils-aarch64-linux-gnu.
@@ -11,7 +11,7 @@
 #   SHA256SUMS (sha256sum format, for provision.sh's `sha256sum -c`; covers COMMIT too), COMMIT (40 hex),
 #   door-<log>.sha256.json ({commit, log, files: {name: sha256}}).
 # Fails, building nothing, when the trust root for <log> is missing or malformed (FORMATS §16), when a systemd file
-# is missing, when the tree is dirty, when a prod/dev door would carry the capdev root, when any crate declares a
+# is missing, when the tree is dirty, when a `prod`/`dev` door would carry the capdev root, when any crate declares a
 # stand-in feature or the release set carries a test-only feature, when the binary holds stand-in, shim or capdev-root
 # material (scripts/check-binary-no-standin.sh), or when the binary needs a glibc newer than 2.34
 # (the AMI is Amazon Linux 2023).
