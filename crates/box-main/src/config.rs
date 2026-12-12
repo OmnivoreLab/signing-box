@@ -12,6 +12,15 @@ use serde::Deserialize;
 /// FORMATS 71.75: most canary identities a config may name.
 pub const MAX_CANARY_IDENTITIES: usize = 16;
 
+/// FORMATS §71.41, §71.168: the dev domain. A staging or production config never carries a link callback on it (the
+/// domain itself or any name under it, dot-anchored), §71.197 rule 4.
+pub const DEV_DOMAIN: &str = "capcore.dev";
+
+/// Whether `name` is the dev domain or a name under it (`x.capcore.dev`, not `xcapcore.dev`).
+pub fn is_dev_domain(name: &str) -> bool {
+    name == DEV_DOMAIN || name.strip_suffix(DEV_DOMAIN).is_some_and(|p| p.ends_with('.'))
+}
+
 /// FORMATS §71.127: a canary identity named in the measured box-config.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -900,22 +909,37 @@ impl BoxConfig {
         if self.link_callbacks.len() > 16 {
             return err("at most 16 link_callbacks");
         }
+        // FORMATS §71.41: the only source of the keys page's PB return addresses. https only, at most 16; a staging or
+        // production config (every config off the dev side, §71.197) refuses localhost, IP literals and dev origins.
+        let dev_side = crate::roots::is_dev_log(self);
         for u in &self.link_callbacks {
-            // A production page never returns to a local or plain-http callback (as the page's built-in split).
-            if self.log == ReleaseLog::Prod && (u.starts_with("http://") || u.contains("localhost"))
-            {
-                return err(format!(
-                    "link callback {u:?}: no http or localhost callback in a prod config"
-                ));
-            }
-            let rest = u
+            let host = u
                 .strip_prefix("https://")
-                .or_else(|| u.strip_prefix("http://localhost"));
+                .map(|r| r.split('/').next().unwrap_or(""))
+                .unwrap_or("");
+            // The keys page's own rule: a URL in normal form (lower-case host, no trailing dot, no default port, a
+            // path), so the page's exact-string comparison and this check agree.
+            let path_present = u.len() > "https://".len() + host.len();
             let ok = u.len() <= 256
-                && rest.is_some_and(|r| !r.is_empty())
-                && !u.contains(['?', '#', '@', ' ', '\\']);
+                && !host.is_empty()
+                && path_present
+                && !u.contains(['?', '#', '@', ' ', '\\'])
+                && !host.chars().any(|c| c.is_ascii_uppercase())
+                && !host.split(':').next().unwrap_or("").ends_with('.')
+                && !host.ends_with(":443")
+                && !host.ends_with(':');
             if !ok {
-                return err(format!("link callback {u:?} must be https://host/path with no query, fragment or userinfo"));
+                return err(format!("link callback {u:?} must be https://host/path in normal form with no query, fragment or userinfo (§71.41)"));
+            }
+            let name = host.split(':').next().unwrap_or("");
+            let local = name == "localhost"
+                || name.ends_with(".localhost")
+                || name.parse::<std::net::Ipv4Addr>().is_ok()
+                || host.starts_with('[');
+            if !dev_side && (local || is_dev_domain(name)) {
+                return err(format!(
+                    "link callback {u:?}: a staging or production config refuses localhost, IP and dev origins (§71.41)"
+                ));
             }
         }
         if self.canary_identities.len() > MAX_CANARY_IDENTITIES {
@@ -1209,7 +1233,6 @@ pub(crate) mod tests {
                 "arn:aws:kms:eu-central-1:111122223333:key/mrk-1234abcd12ab34cd56ef1234567890ab"
             ],
             "attestation": {
-                "source": "device",
                 "root_pem": box_attest_seal::verify::AWS_NITRO_ROOT_PEM
             },
             "release_log_trust_root_sha256": TEST_LOG_ROOT
@@ -1312,20 +1335,90 @@ pub(crate) mod tests {
             "https://u@pb.example/cb",
             "javascript:alert(1)",
             "https://",
+            "https://pb.example.com",
+            "https://pb.example.com.:8443/cb",
+            "https://pb.example.com./cb",
+            "https://PB.example.com/cb",
+            "https://pb.example.com:443/cb",
+            "https://pb.example.com/cb?",
         ] {
             assert!(
                 with(|v| v["link_callbacks"] = serde_json::json!([bad])).is_err(),
                 "{bad}"
             );
         }
-        // A localhost callback is accepted on the `dev` log, refused on `prod`.
-        let local = "http://localhost:5173/box-link/callback";
-        assert!(with(|v| v["link_callbacks"] = serde_json::json!([local])).is_ok());
-        assert!(with(|v| {
-            v["log"] = serde_json::json!("prod");
-            v["link_callbacks"] = serde_json::json!([local]);
-        })
-        .is_err_and(|e| e.to_string().contains("prod config")));
+        // More than 16 is refused.
+        let many: Vec<String> = (0..17).map(|i| format!("https://pb{i}.example.com/cb")).collect();
+        assert!(with(|v| v["link_callbacks"] = serde_json::json!(many)).is_err());
+    }
+
+    // FORMATS §71.41: a staging or production config (here the sample's log and the staging log, `dev` and `prod`)
+    // refuses http, localhost, IP and dev origins, in every build.
+    #[test]
+    fn formats_71_41_staging_and_prod_refuse_local_and_dev_callbacks() {
+        for root in [TEST_LOG_ROOT, STAGING_LOG_ROOT] {
+            for log in ["dev", "prod"] {
+                for bad in [
+                    "http://localhost:5173/box-link/callback",
+                    "http://pb.example.com/box-link/callback",
+                    "https://localhost:5173/box-link/callback",
+                    "https://app.localhost/box-link/callback",
+                    "https://127.0.0.1/box-link/callback",
+                    "https://[::1]/box-link/callback",
+                    "https://dev.capcore.dev/box-link/callback",
+                    "https://pb-temp.capcore.dev/box-link/callback",
+                    "https://dev.capcore.dev:443/box-link/callback",
+                    "https://pb.example.com\\@dev.capcore.dev/box-link/callback",
+                    "https://pb.capcore.dev/box-link/callback",
+                    "https://capcore.dev/box-link/callback",
+                    "https://a.b.capcore.dev/box-link/callback",
+                    "https://pb.capcore.dev:8443/box-link/callback",
+                    "https://Dev.CapCore.dev/box-link/callback",
+                    "https://dev.capcore.dev./box-link/callback",
+                    "https://capcore.dev./box-link/callback",
+                ] {
+                    let r = with(|v| {
+                        v["release_log_trust_root_sha256"] = root.into();
+                        v["log"] = log.into();
+                        if log == "prod" {
+                            v["aws"]["signing_bucket_lock"] = serde_json::json!({"mode": "COMPLIANCE", "years": 10});
+                        }
+                        v["link_callbacks"] =
+                            serde_json::json!(["https://pb.example.com/box-link/callback", bad]);
+                    });
+                    assert!(r.as_ref().is_err_and(|e| e.0.contains("§71.41")), "{root} {log} {bad}: {r:?}");
+                }
+                // The dev domain match is dot-anchored: a name that only ends in the same letters is not dev.
+                for good in [
+                    "https://pb-staging.caphub.app/box-link/callback",
+                    "https://notcapcore.dev/box-link/callback",
+                ] {
+                    let r = with(|v| {
+                        v["release_log_trust_root_sha256"] = root.into();
+                        v["log"] = log.into();
+                        if log == "prod" {
+                            v["aws"]["signing_bucket_lock"] = serde_json::json!({"mode": "COMPLIANCE", "years": 10});
+                        }
+                        v["link_callbacks"] = serde_json::json!([good]);
+                    });
+                    assert!(r.is_ok(), "{root} {log} {good}: {r:?}");
+                }
+            }
+        }
+        assert!(is_dev_domain("capcore.dev") && is_dev_domain("a.b.capcore.dev"));
+        assert!(!is_dev_domain("xcapcore.dev") && !is_dev_domain("capcore.dev.example.com"));
+    }
+
+    // FORMATS §71.41, dev-log builds: the capdev log's own config may name its dev PB; http stays refused.
+    #[cfg(feature = "dev-log")]
+    #[test]
+    fn formats_71_41_capdev_config_may_name_its_dev_pb() {
+        let mut v: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json")).unwrap();
+        v["link_callbacks"] = serde_json::json!(["https://dev.capcore.dev/box-link/callback"]);
+        assert!(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()).is_ok());
+        v["link_callbacks"] = serde_json::json!(["http://localhost:5173/box-link/callback"]);
+        assert!(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()).is_err());
     }
 
     // covers: FORMATS-71.75
@@ -1785,18 +1878,20 @@ pub(crate) mod tests {
         .is_err());
     }
 
-    // The AWS settings are typed and measured; every field is required, and a missing or empty one refuses
-    // the config (nothing defaults silently).
+    // The AWS settings are typed and measured; every field but roots_pem is required (absent roots_pem = the compiled
+    // Amazon roots off the dev side, §71.197), and a missing or empty one refuses the config.
     #[test]
     fn aws_fields_are_required_and_non_empty() {
         let fields: Vec<String> = aws_sample().as_object().unwrap().keys().cloned().collect();
         assert_eq!(fields.len(), 24);
         for f in &fields {
-            assert!(
+            let required = f != "roots_pem";
+            assert_eq!(
                 with(|v| {
                     v["aws"].as_object_mut().unwrap().remove(f);
                 })
                 .is_err(),
+                required,
                 "missing {f}"
             );
             if aws_sample()[f].is_string() {
@@ -2210,11 +2305,12 @@ pub(crate) mod tests {
             let mut v = capdev.clone();
             v["release_log_trust_root_sha256"] = root.clone().into();
             let m = refusal(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()));
-            assert!(m.contains("§71.197"), "{root}: {m}");
+            // An upper-case copy of the capdev root is not even a trust root (lower-case hex only): refused earlier.
+            assert!(m.contains("§71.197") || m.contains("64 lowercase hex"), "{root}: {m}");
             for log in ["dev", "prod"] {
                 v["log"] = log.into();
                 let m = refusal(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()));
-                assert!(m.contains("§71.197"), "{root} log={log}: {m}");
+                assert!(m.contains("§71.197") || m.contains("64 lowercase hex"), "{root} log={log}: {m}");
             }
         }
     }

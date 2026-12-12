@@ -1226,6 +1226,51 @@ fn spec_identity_recovery_with_code() {
     append(&w, &f).unwrap();
 }
 
+// FORMATS §20.4, §21.1, §21.3: a recovery whose identity file lands in S3 while the ledger step fails. The stored file
+// carries the old code in its proof, so that code must be dead from then on: the chain read from S3 is current (the
+// missing head record is backfilled, never ignored), its record holds the NEW code hash, and a second recovery with
+// the OLD code is refused, both while the ledger is still down and after it is back.
+#[test]
+fn spec_recovery_written_to_s3_with_ledger_down_kills_the_old_code() {
+    let w = World::new();
+    let (_, r1) = w.person(1);
+    let recovery = |code: &str, newc: &Credential, prev: &IdentityRecord, new_code: &str| {
+        let reg = fake_registration(newc, HOST, recovery_code_hash(new_code), Some(prev.identity.clone()));
+        let req = RecoveryRequest {
+            v: 1,
+            identity: prev.identity.clone(),
+            recovery_code: RecoveryCode(code.into()),
+            new_registration: reg.clone(),
+        };
+        let mut spent = req.clone();
+        spent.recovery_code = RecoveryCode(String::new());
+        let mut rec = next_record(prev, vec![newc.clone()], canonical_hash(&spent).unwrap(), w.now());
+        rec.recovery_code_hash = reg.recovery_code_hash.clone();
+        IdentityRecordFile { box_signature: None, record: rec, proof: IdentityProof::Recovery { request: req } }
+    };
+    // The right old code; S3 put lands, the ledger refuses the head record.
+    let f = recovery("CODE-1", &passkey(9), &r1, "new-code");
+    w.ledger.refuse_heads.store(true, Ordering::SeqCst);
+    assert!(matches!(append(&w, &f), Err(RuleBookError::WrittenHeadPending(_))));
+    // (b) The reader adopts the S3 file as current even with the ledger still down: the stored record is the head and
+    // holds the new code hash, not the old one.
+    let chain = block_on(w.boot().env().identity_chain(&r1.identity)).unwrap();
+    assert_eq!(chain.len(), 2, "the S3 file is the chain's head");
+    let head = &chain.last().unwrap().record;
+    assert_eq!(head.recovery_code_hash, recovery_code_hash("new-code"));
+    assert_ne!(head.recovery_code_hash, recovery_code_hash("CODE-1"));
+    // (a) The OLD code is refused against the new head, ledger still down and after it is back.
+    for ledger_down in [true, false] {
+        w.ledger.refuse_heads.store(ledger_down, Ordering::SeqCst);
+        let again = recovery("CODE-1", &passkey(10), head, "another-code");
+        assert!(append(&w, &again).is_err(), "old code accepted (ledger down: {ledger_down})");
+    }
+    // The head record was backfilled once the ledger was back (§21.3), and the new code still works.
+    assert!(w.ledger.bodies().iter().any(|b| matches!(b, RecordBody::StatementAccepted { head: Some(h), .. } if h.chain == "identity" && h.seq == 2)));
+    let ok = recovery("new-code", &passkey(11), head, "third-code");
+    append(&w, &ok).unwrap();
+}
+
 #[test]
 fn spec_identity_ledger_down_after_write_then_backfilled() {
     // FORMATS §21.1 / §21.3 for identity chains
