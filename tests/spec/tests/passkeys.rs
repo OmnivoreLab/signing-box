@@ -15,7 +15,7 @@ use pb_spec_tests::sut::Outcome;
 use pb_spec_tests::{assert_accepted, assert_refused};
 use StatementRefusal as R;
 
-const DOCS: &str = "https://docs.capcore.dev";
+const DOCS: &str = "https://docs.example.org";
 
 fn parent_of(host: &str) -> String {
     host.split_once('.')
@@ -34,14 +34,22 @@ fn get(b: &BoxClient) -> Ceremony {
     Ceremony::get(&b.keys_host)
 }
 
-/// A key connected (ConnectKey, bring-your-own) and owned by `owner`. Needs the mock exchange to
-/// pass the key checks; wired once box-main runs in the stack with keys-intake.
+/// A connected key that belongs to another identity than the one under test. Connecting one takes an exchange that
+/// passes the key checks, so it is given from outside: `PB_SPEC_FOREIGN_KEY_REF`, the `key_ref` of a throwaway key.
 #[track_caller]
-fn connected_key(_b: &BoxClient, _owner_pk: &SoftPasskey, _owner: &Registered) -> Hash32 {
-    pb_spec_tests::sut::pending(
-        "keys-intake",
-        "connect-key fixture (ConnectKey through the mock exchange) not wired yet",
-    )
+fn connected_key(b: &BoxClient, _owner_pk: &SoftPasskey, _owner: &Registered) -> Hash32 {
+    let Ok(k) = std::env::var("PB_SPEC_FOREIGN_KEY_REF") else {
+        pb_spec_tests::sut::pending(
+            "keys-intake",
+            "PB_SPEC_FOREIGN_KEY_REF not set (a connected key of another identity)",
+        )
+    };
+    let rec = b.key(&Hash32(k));
+    assert!(
+        !matches!(rec.status, pb_formats::keys::KeyStatus::Removed),
+        "the given key is already removed"
+    );
+    rec.key_ref
 }
 
 fn register_with(b: &BoxClient, pk: &SoftPasskey, opts: RegOpts) -> RegistrationOutcome {
@@ -119,6 +127,8 @@ fn other_kinds(pk: &SoftPasskey) -> Vec<StatementBody> {
         },
         StatementBody::ConnectKey {
             canary_role: None,
+            tenant: None,
+            exchange_host: None,
             exchange: Exchange::Bybit,
             intake: KeyIntake::BringYourOwn,
             key_spec: KeySpec::Rsa2048,
@@ -337,7 +347,7 @@ fn registration_cross_origin_refused() {
 fn registration_rp_id_must_be_exactly_the_keys_host() {
     let b = BoxClient::connect();
     let h = b.keys_host.clone();
-    for rp in [parent_of(&h), "docs.capcore.dev".into(), format!("{h}.")] {
+    for rp in [parent_of(&h), "docs.example.org".into(), format!("{h}.")] {
         let o = RegOpts::new(&h).ceremony(Ceremony::create(&h).rp_id(&rp));
         assert_refused!(
             register_with(&b, &SoftPasskey::es256(&unique("pk")), o),
@@ -536,7 +546,7 @@ fn a_victims_public_passkey_cannot_be_listed_in_an_attackers_identity() {
 fn registration_for_an_unconfigured_keys_host_refused() {
     let b = BoxClient::connect();
     let other = if b.keys_host == "keys.caphub.app" {
-        "keys.capcore.dev"
+        "keys.example.org"
     } else {
         "keys.caphub.app"
     };

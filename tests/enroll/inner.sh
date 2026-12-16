@@ -1,7 +1,10 @@
 #!/bin/sh
-# Runs inside a container on pb-local (tests/enroll/run.sh). Prints "ok <name>" or "FAIL <name>: why".
+# Runs inside a container on the test network (tests/enroll/run.sh). Prints "ok <name>" or "FAIL <name>: why".
 set -u
-A=http://openbao:8200/v1
+# OpenBao over TLS only (no plain http anywhere): the listener ops publishes there, verified with the CA ops
+# publishes (mounted by run.sh at /bao-ca.pem).
+NET="${PB_TEST_NETWORK:-pb-testnet}"; B="https://openbao.$NET:8200"; A="$B/v1"; CA=/bao-ca.pem
+[ -s "$CA" ] || { echo "FAIL setup: $CA (the OpenBao listener CA) is missing"; exit 1; }
 P="$PB_ENROLL_PKI_MOUNT"; R="$PB_ENROLL_APPROLE_MOUNT"; S="$PB_ENROLL_SIGN_POLICY"; O="$PB_OTHER_SESSION"
 W=/tmp/w; mkdir -p "$W"; umask 077
 printf '%s' "$BAO_ENROLL_TOKEN" > "$W/etok"
@@ -13,7 +16,7 @@ fail() { echo "FAIL $1: $2"; FAILS=$((FAILS + 1)); }
 # req <method> <path> [token-header-file] [json] -> sets CODE, body in $W/out
 req() {
   m="$1" p="$2" h="${3:-}" d="${4:-}"
-  set -- -s -o "$W/out" -w '%{http_code}' -X "$m"
+  set -- -s --proto =https --cacert "$CA" -o "$W/out" -w '%{http_code}' -X "$m"
   [ -n "$h" ] && set -- "$@" -H "@$h"
   [ -n "$d" ] && set -- "$@" -H 'Content-Type: application/json' --data-binary "$d"
   CODE="$(curl "$@" "$A/$p")"
@@ -32,7 +35,7 @@ csr() {  # <name> -> $W/<name>.key, .csr, .spki (base64url DER SPKI)
 csr_json() { awk '{printf "%s\\n", $0}' "$W/$1.csr"; }
 apply() {  # <listing file> [--dry-run]
   root="$(sed -n 's/.*"trust_root":"\([0-9a-f]*\)".*/\1/p' "$1")"
-  PB_ENROLL_BIN=/bin-pb/pb-enroll PB_BAO_ADDR=http://openbao:8200 PB_ENROLL_LOCAL=1 PB_ENROLL_DNS_SUFFIX=pb.example PB_BAO_TOKEN_FILE="$W/etok" \
+  PB_ENROLL_BIN=/bin-pb/pb-enroll PB_BAO_ADDR="$B" PB_BAO_CACERT="$CA" PB_ENROLL_DNS_SUFFIX=pb.example PB_BAO_TOKEN_FILE="$W/etok" \
     sh /pb-enroll.sh --listing "$1" --trust-root "$root" ${2:-} > "$W/apply.txt" 2>&1
 }
 login() {  # <role_id> -> token header file $W/<role_id>.hdr; sets CODE
@@ -104,7 +107,7 @@ na="$(date -d "$(openssl x509 -in "$W/watcher.crt" -noout -enddate 2>/dev/null |
 req GET "$P/issuer/root/pem" ""; cp "$W/out" "$W/root.pem"
 req GET "$P/issuer/int/pem" ""; cp "$W/out" "$W/ca.pem"
 sed -n 's/.*"issuing_ca":"\([^"]*\)".*/\1/p' "$W/watcher.sign.json" | sed 's/\\n/\n/g' > "$W/issuing.pem"
-[ "$(openssl x509 -in "$W/watcher.crt" -noout -issuer -nameopt RFC2253 2>/dev/null)" = "issuer=CN=pb-local enrol intermediate $PB_SESSION" ] \
+[ "$(openssl x509 -in "$W/watcher.crt" -noout -issuer -nameopt RFC2253 2>/dev/null)" = "issuer=CN=$NET enrol intermediate $PB_SESSION" ] \
   && openssl x509 -in "$W/issuing.pem" -outform DER -out "$W/i1.der" 2>/dev/null && openssl x509 -in "$W/ca.pem" -outform DER -out "$W/i2.der" 2>/dev/null && cmp -s "$W/i1.der" "$W/i2.der" \
   && ok "issued by the session intermediate, not the root" || fail "issuer" "$(openssl x509 -in "$W/watcher.crt" -noout -issuer)"
 openssl x509 -in "$W/ca.pem" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE, pathlen:0' \
@@ -147,7 +150,7 @@ req POST "$P/root/generate/internal" "$W/ehdr" '{"common_name":"x"}'; expect "en
 req POST "auth/$R/role/x" "$W/ehdr" "{\"token_policies\":\"$S\",$base,\"token_period\":\"768h\"}"; expect "AppRole role cannot be periodic" 403
 req POST "auth/$R/role/x" "$W/ehdr" "{\"token_policies\":\"$S\",$base,\"token_type\":\"batch\"}"; expect "AppRole role cannot issue batch tokens" 403
 req POST "auth/$R/role/x" "$W/ehdr" "{\"token_policies\":\"$S\",\"bind_secret_id\":\"false\",\"token_no_default_policy\":\"true\",\"secret_id_bound_cidrs\":[\"10.0.0.1/32\"]}"; expect "AppRole role must bind token use (token_bound_cidrs)" 403
-req POST "pki_int/issue/$PB_SESSION-client" "$W/watcher.hdr" "{\"common_name\":\"a.$PB_SESSION.pb-local\"}"; expect "server token has nothing on pki_int" 403
+req POST "pki_int/issue/$PB_SESSION-client" "$W/watcher.hdr" "{\"common_name\":\"a.$PB_SESSION.$NET\"}"; expect "server token has nothing on pki_int" 403
 login ledger; expect "ledger logs in" 200
 sign ledger.sign ledger "$W/ledger.hdr"; expect "only the ledger's role issues the ledger's name" 200
 
@@ -166,7 +169,7 @@ sh /pb-enroll-renew.sh keygen "$D" >/dev/null 2>&1 && fail "keygen overwrite" "a
   "enroll:ledger:$MYIP:$(cat "$W/ledger.spki")" "enroll:renewer:$MYIP:$rspki" > "$W/log1b.json"
 apply "$W/log1b.json" && grep -q "^put $P/cel/roles/renewer.sign" "$W/apply.txt" && ok "renewer enrolled" || fail "enrol renewer" "$(head -c 200 "$W/apply.txt")"
 renew() {  # [env assignments...] -- <args>
-  env PB_SERVER_ID=renewer PB_BAO_ADDR=http://openbao:8200 PB_ENROLL_LOCAL=1 PB_SERVER_CA="$W/ca.pem" \
+  env PB_SERVER_ID=renewer PB_BAO_ADDR="$B" PB_BAO_CACERT="$CA" PB_SERVER_CA="$W/ca.pem" \
     PB_ENROLL_PKI_MOUNT="$P" PB_ENROLL_APPROLE_MOUNT="$R" "$@" > "$W/renew.txt" 2>&1
 }
 renew sh /pb-enroll-renew.sh once "$D" && grep -q '^renewed: valid until' "$W/renew.txt" && ok "once: certificate installed" || fail "renew once" "$(cat "$W/renew.txt")"
@@ -181,8 +184,12 @@ renew PB_SERVER_CA="$W/int.pem" sh /pb-enroll-renew.sh once "$D" --force
 [ $? -ne 0 ] && grep -q 'not installed: does not chain' "$W/renew.txt" && cmp -s "$D/tls.crt" "$W/good.crt" && ok "wrong CA pin: refused, old certificate kept" || fail "wrong CA" "$(cat "$W/renew.txt")"
 renew PB_SERVER_ID=watcher sh /pb-enroll-renew.sh once "$D" --force
 [ $? -ne 0 ] && grep -q 'key not enrolled' "$W/renew.txt" && cmp -s "$D/tls.crt" "$W/good.crt" && ok "another server's id with this key: refused, old kept" || fail "wrong id" "$(cat "$W/renew.txt")"
-renew PB_ENROLL_LOCAL= sh /pb-enroll-renew.sh once "$D" --force
-[ $? -ne 0 ] && grep -q 'only for the local stack' "$W/renew.txt" && ok "renewer refuses plain http without the local flag" || fail "renew http" "$(cat "$W/renew.txt")"
+renew PB_BAO_ADDR="http://openbao.$NET:8200" PB_ENROLL_LOCAL=1 sh /pb-enroll-renew.sh once "$D" --force
+[ $? -ne 0 ] && grep -q 'plain http:// is refused' "$W/renew.txt" && cmp -s "$D/tls.crt" "$W/good.crt" \
+  && ok "renewer refuses plain http, even with PB_ENROLL_LOCAL=1" || fail "renew http" "$(cat "$W/renew.txt")"
+renew PB_BAO_CACERT="$W/ca.pem" sh /pb-enroll-renew.sh once "$D" --force
+[ $? -ne 0 ] && grep -qiE 'SSL certificate problem|certificate verify failed|\(60\)' "$W/renew.txt" && cmp -s "$D/tls.crt" "$W/good.crt" \
+  && ok "renewer refuses an OpenBao listener that does not chain to PB_BAO_CACERT" || fail "renew wrong CA" "$(cat "$W/renew.txt")"
 renew PB_SERVER_ID=Bad sh /pb-enroll-renew.sh once "$D"
 [ $? -ne 0 ] && grep -q 'not a DNS label' "$W/renew.txt" && ok "renewer refuses a bad server id" || fail "renew id" "$(cat "$W/renew.txt")"
 
@@ -198,15 +205,23 @@ sign watcher.sign watcher "$W/watcher.hdr"; expect "revoked watcher's old token 
 
 # --- 6. a log that can't be trusted plans nothing ---
 root2="$(printf '0%.0s' $(seq 64))"
-if PB_ENROLL_BIN=/bin-pb/pb-enroll PB_BAO_ADDR=http://openbao:8200 PB_ENROLL_LOCAL=1 PB_BAO_TOKEN_FILE="$W/etok" \
+if PB_ENROLL_BIN=/bin-pb/pb-enroll PB_BAO_ADDR="$B" PB_BAO_CACERT="$CA" PB_BAO_TOKEN_FILE="$W/etok" \
    sh /pb-enroll.sh --listing "$W/log2.json" --trust-root "$root2" > "$W/apply.txt" 2>&1; then
   fail "wrong trust root" "applied"; else ok "wrong trust root: nothing applied"; fi
 sed 's/"fetched_at":[0-9]*/"fetched_at":1000/' "$W/log2.json" > "$W/stale.json"
 if apply "$W/stale.json"; then fail "stale listing" "applied"; else grep -q 'old (at most' "$W/apply.txt" && ok "stale listing refused" || fail "stale listing" "$(head -c 200 "$W/apply.txt")"; fi
 req GET "$P/cel/roles/ledger.sign" "$W/ehdr"; expect "roles untouched after the refused run" 200
-if PB_ENROLL_BIN=/bin-pb/pb-enroll PB_BAO_ADDR=http://openbao:8200 PB_BAO_TOKEN_FILE="$W/etok" \
-   sh /pb-enroll.sh --listing "$W/log2.json" --trust-root "$root2" > "$W/apply.txt" 2>&1; then
-  fail "plain http without the local flag" "accepted"; else grep -q 'only for the local stack' "$W/apply.txt" && ok "plain http refused without PB_ENROLL_LOCAL" || fail "http" "$(cat "$W/apply.txt")"; fi
+# https only: plain http is refused even with the old local-stack switch, and a listener that does not chain to
+# PB_BAO_CACERT (here the enrol mount's CA, not the listener's) fails the handshake. Both use the right trust root.
+root1="$(sed -n 's/.*"trust_root":"\([0-9a-f]*\)".*/\1/p' "$W/log2.json")"
+if PB_ENROLL_BIN=/bin-pb/pb-enroll PB_BAO_ADDR="http://openbao.$NET:8200" PB_ENROLL_LOCAL=1 PB_BAO_TOKEN_FILE="$W/etok" \
+   sh /pb-enroll.sh --listing "$W/log2.json" --trust-root "$root1" > "$W/apply.txt" 2>&1; then
+  fail "plain http with PB_ENROLL_LOCAL=1" "accepted"; else grep -q 'plain http:// is refused' "$W/apply.txt" && ok "plain http refused, even with PB_ENROLL_LOCAL=1" || fail "http" "$(cat "$W/apply.txt")"; fi
+if PB_ENROLL_BIN=/bin-pb/pb-enroll PB_BAO_ADDR="$B" PB_BAO_CACERT="$W/ca.pem" PB_BAO_TOKEN_FILE="$W/etok" \
+   sh /pb-enroll.sh --listing "$W/log2.json" --trust-root "$root1" > "$W/apply.txt" 2>&1; then
+  fail "applier, wrong listener CA" "accepted"; else grep -qiE 'SSL certificate problem|certificate verify failed|\(60\)' "$W/apply.txt" \
+  && ok "applier refuses an OpenBao listener that does not chain to PB_BAO_CACERT" || fail "applier wrong CA" "$(cat "$W/apply.txt")"; fi
+req GET "$P/cel/roles/ledger.sign" "$W/ehdr"; expect "roles untouched after the refused runs" 200
 
 # --- 7. clean up: revoke everything, the mounts end empty ---
 /bin-pb/examples/testlog enroll-test \

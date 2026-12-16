@@ -127,6 +127,11 @@ fn rust_reproduces_every_pb_formats_vector() {
         if name.ends_with(".signed") {
             continue; // signed vectors: see signed_box_record_vector_verifies_with_an_independent_ml_dsa
         }
+        if name.starts_with("releaselog.pcr0_allow_list_v2.") {
+            check::<releaselog::Pcr0AllowListV2>(name); // FORMATS §31.5
+            checked += 1;
+            continue;
+        }
         match name.split('.').next().unwrap() {
             "statement" => check::<statement::Statement>(name),
             "rulebook" => check::<rulebook::RuleBook>(name),
@@ -392,12 +397,20 @@ fn json_schemas_match_the_rust_types() {
             serde_json::to_value(schema_for!(api::WellKnownWebauthn)).unwrap(),
         ),
         (
+            "api.KeysHostsResponse",
+            serde_json::to_value(schema_for!(api::KeysHostsResponse)).unwrap(),
+        ),
+        (
             "api.ApiError",
             serde_json::to_value(schema_for!(api::ApiError)).unwrap(),
         ),
         (
             "attestation.AttestationResponse",
             serde_json::to_value(schema_for!(attestation::AttestationResponse)).unwrap(),
+        ),
+        (
+            "releaselog.Pcr0AllowListV2",
+            serde_json::to_value(schema_for!(releaselog::Pcr0AllowListV2)).unwrap(),
         ),
     ];
     let mapped: Vec<String> = expected
@@ -1143,6 +1156,7 @@ fn order_decisions_carry_the_instrument() {
         decision: pb_formats::record::Decision::Refused {
             refusal: pb_formats::order::RefusalReason::MarketNotAllowed,
         },
+        change: None,
     };
     let mut v = serde_json::to_value(&body).unwrap();
     assert_eq!(
@@ -1325,7 +1339,7 @@ fn an_unreachable_exchange_is_its_own_api_error() {
 #[test]
 fn the_ledger_vectors_landed_in_pb_formats() {
     // F§59: pb-ledger's authoritative vectors, copied as-is (Rust passes vectors + tagcommit today; the
-    // bundle, JSON-values and anchor files are consumed by `caphub verify stream` later, cli-verify).
+    // bundle, JSON-values and anchor files are consumed by `caphub verify stream` later, caphub-verify).
     for name in [
         "ledger.vectors.json",
         "ledger.anchor.json",

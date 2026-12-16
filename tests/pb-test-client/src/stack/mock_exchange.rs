@@ -1,6 +1,6 @@
-//! Admin client for this session's mock exchange (local-stack `stack.sh mock-up caphub-spec-tests`):
-//! `http://mock.<session>.pb-local:8080/_mock/…` with `x-mock-admin-token`. Exchanges are served at
-//! `http://<exchange>.mock.<session>.pb-local:8080`.
+//! Admin client for this session's mock exchange (local-stack `stack.sh mock-up spec-tests`):
+//! `http://mock.<session>.<suffix>:8080/_mock/…` with `x-mock-admin-token`. Exchanges are served at
+//! `http://<exchange>.mock.<session>.<suffix>:8080`.
 
 use crate::http::parse_http;
 use pb_formats::Exchange;
@@ -31,7 +31,7 @@ pub fn exchange_name(e: Exchange) -> &'static str {
 }
 
 impl MockExchange {
-    /// From `PB_DNS_SUFFIX` and `MOCK_ADMIN_TOKEN` (`local/stack.sh env caphub-spec-tests`).
+    /// From `PB_DNS_SUFFIX` and `MOCK_ADMIN_TOKEN` (`local/stack.sh env spec-tests`).
     pub fn from_env() -> Option<Self> {
         Some(MockExchange {
             suffix: std::env::var("PB_DNS_SUFFIX").ok()?,
@@ -54,9 +54,8 @@ impl MockExchange {
             self.token,
             body.len()
         );
-        let mut s = TcpStream::connect((host.as_str(), 8080)).unwrap_or_else(|e| {
-            panic!("connect {host}:8080: {e} (stack.sh mock-up caphub-spec-tests?)")
-        });
+        let mut s = TcpStream::connect((host.as_str(), 8080))
+            .unwrap_or_else(|e| panic!("connect {host}:8080: {e} (stack.sh mock-up spec-tests?)"));
         s.set_read_timeout(Some(Duration::from_secs(30))).ok();
         s.write_all(req.as_bytes()).expect("send");
         s.write_all(&body).expect("send body");

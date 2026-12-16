@@ -187,10 +187,10 @@ fn expected_sign(api_key: &str, payload: &str) -> String {
     ))
 }
 
-/// FORMATS §35.5, §57.5, §61: a linear market buy is set-leverage (1 when none) then an IOC limit at
-/// the band edge rounded down onto the tick, signed over exactly the bytes sent; one KMS receipt each.
+/// FORMATS §35.5, §57.5, §61: a linear limit buy with leverage is set-leverage then Bybit's plain limit at its own
+/// price, signed over exactly the bytes sent; one KMS receipt each. A market order goes out with no price.
 #[tokio::test]
-async fn linear_market_order_is_set_leverage_then_ioc_limit() {
+async fn linear_orders_are_set_leverage_then_the_order() {
     let (kms, http) = (
         FakeKms::default(),
         Script::new(vec![instrument(
@@ -201,22 +201,21 @@ async fn linear_market_order_is_set_leverage_then_ioc_limit() {
     let o = order(
         "linear:BTCUSDT",
         "buy",
-        "market",
+        "limit",
         "0.002",
-        None,
+        Some("64960"),
         Some("1"),
         false,
     );
     let plan = a.plan(&o, D::new(6400037, 2), Some(150)).await.unwrap();
-    // 64000.37 × 1.015 = 64960.37555 → down onto 0.5 → 64960; counted at the upper edge rounded up,
-    // 64960.5 (FORMATS §61.5) → 0.002 × 64960.5 = 129.921.
+    // Counted at its own price: 0.002 × 64960 = 129.92.
     assert_eq!(
         (
             plan.limit_price.unwrap(),
             plan.notional_usd,
             plan.set_leverage
         ),
-        (D::from(64960), D::new(129921, 3), Some(D::ONE))
+        (D::from(64960), D::new(12992, 2), Some(D::ONE))
     );
     let mut receipts = vec![];
     let p = a
@@ -239,7 +238,7 @@ async fn linear_market_order_is_set_leverage_then_ioc_limit() {
     assert_eq!(
         b,
         json!({"category": "linear", "symbol": "BTCUSDT", "side": "Buy", "orderType": "Limit",
-        "qty": "0.002", "price": "64960", "timeInForce": "IOC", "orderLinkId": CID})
+        "qty": "0.002", "price": "64960", "orderLinkId": CID})
     );
     for r in [lev, create] {
         assert_eq!(
@@ -261,32 +260,21 @@ async fn linear_market_order_is_set_leverage_then_ioc_limit() {
         None,
         true,
     );
-    let plan = a.plan(&ro, D::new(6400037, 2), Some(150)).await.unwrap();
-    assert_eq!(plan.set_leverage, None);
+    let plan = a.plan(&ro, D::new(6400037, 2), None).await.unwrap();
+    assert_eq!((plan.limit_price, plan.set_leverage), (None, None));
     let p = a.prepare(&kms_account(), &plan, &mut vec![]).await.unwrap();
     let [create] = &p.requests[..] else {
         panic!("reduce-only: the order alone")
     };
-    let b: Value = serde_json::from_slice(&create.body).unwrap();
-    assert_eq!(
-        (b["reduceOnly"].clone(), b["side"].clone()),
-        (json!(true), json!("Sell"))
-    );
     // FORMATS §71.151: no band → Bybit's own market order (no price, no timeInForce); on spot `marketUnit:
     // baseCoin` keeps qty in the base coin.
-    let mut native = plan.clone();
-    native.limit_price = None;
-    let n = a
-        .prepare(&kms_account(), &native, &mut vec![])
-        .await
-        .unwrap();
-    let nb: Value = serde_json::from_slice(&n.requests[0].body).unwrap();
+    let b: Value = serde_json::from_slice(&create.body).unwrap();
     assert_eq!(
-        nb,
+        b,
         json!({"category": "linear", "symbol": "BTCUSDT", "side": "Sell", "orderType": "Market",
         "qty": "0.002", "orderLinkId": CID, "reduceOnly": true})
     );
-    let mut spot = native.clone();
+    let mut spot = plan.clone();
     spot.instrument.category = "spot".into();
     spot.reduce_only = false;
     spot.buy = true;
@@ -309,8 +297,8 @@ async fn linear_market_order_is_set_leverage_then_ioc_limit() {
     assert_eq!(create.url, "https://bybit.test/v5/order/create");
 }
 
-/// Spot: no set-leverage, GTC limit at its own price, no reduceOnly field; spot reduce-only and
-/// leverage > 1 are Malformed (FORMATS §61); `option` is not a Bybit category.
+/// Spot: no set-leverage, a limit at its own price, no reduceOnly field; spot reduce-only and
+/// leverage > 1 are Malformed (FORMATS §61); `future` is not a Bybit category.
 #[tokio::test]
 async fn spot_limit_and_refusals() {
     let (kms, http) = (
@@ -343,7 +331,7 @@ async fn spot_limit_and_refusals() {
         .unwrap();
     assert_eq!(
         (plan.set_leverage, plan.notional_usd),
-        (None, D::new(6496, 3)) // §61.5: 0.0001 × the upper edge 64960
+        (None, D::new(6450001, 6)) // 0.0001 × 64500.01
     );
     let mut receipts = vec![];
     let p = a
@@ -358,7 +346,10 @@ async fn spot_limit_and_refusals() {
         panic!("one request")
     };
     let b: Value = serde_json::from_slice(&create.body).unwrap();
-    assert_eq!(b["timeInForce"], "GTC");
+    assert!(
+        b.get("timeInForce").is_none(),
+        "only when the order names one"
+    );
     assert_eq!(b["price"], "64500.01");
     assert!(b.get("reduceOnly").is_none());
     for o in [
@@ -382,7 +373,7 @@ async fn spot_limit_and_refusals() {
             false,
         ), // off basePrecision
         order(
-            "option:BTC-27DEC26-60000-C",
+            "future:BTC-27DEC26-60000-C",
             "buy",
             "market",
             "1",
@@ -394,14 +385,18 @@ async fn spot_limit_and_refusals() {
     ] {
         assert!(
             matches!(
-                a.plan(&o, D::from(64000), Some(150)).await,
+                a.plan(&o, D::from(64000), None).await,
                 Err(AdapterError::Malformed(_))
             ),
             "{}",
             o.symbol
         );
     }
-    assert_eq!(http.sent().len(), 1, "rules are cached per boot");
+    assert_eq!(
+        http.sent().len(),
+        2,
+        "rules are cached; only the order off the step reads them again"
+    );
 }
 
 /// FORMATS §52.8: inverse contracts count 1 USD each, whatever the price.
@@ -426,17 +421,13 @@ async fn inverse_notional_is_contracts() {
                 false,
             ),
             D::from(64000),
-            Some(150),
+            None,
         )
         .await
         .unwrap();
     assert_eq!(
-        (
-            plan.notional_usd,
-            plan.limit_price.unwrap(),
-            plan.set_leverage
-        ),
-        (D::from(250), D::from(63040), Some(D::from(2)))
+        (plan.notional_usd, plan.limit_price, plan.set_leverage),
+        (D::from(250), None, Some(D::from(2)))
     );
 }
 
@@ -454,7 +445,7 @@ async fn prepared(kms: &FakeKms, http: &Script) -> box_ex_core::Prepared {
                 false,
             ),
             D::from(64000),
-            Some(150),
+            None,
         )
         .await
         .unwrap();
@@ -582,7 +573,8 @@ async fn order_status_mapping() {
         found("PartiallyFilledCanceled"),
         found("New"),
         ok(json!({"list": []})),
-        ok(json!({"list": []})), // history too: only then NotFound
+        ok(json!({"list": []})),
+        ok(json!({"list": []})), // both histories too: only then NotFound
         found("Mystery"),
         ok(json!({"list": [{"orderId": "o-8", "orderLinkId": "other", "orderStatus": "Filled"}]})),
         code(10005),
@@ -650,8 +642,8 @@ async fn order_status_mapping() {
     );
     assert_eq!(
         r.len(),
-        9,
-        "one KMS receipt per signed query (realtime + history for NotFound)"
+        10,
+        "one KMS receipt per signed query (realtime + both histories for NotFound)"
     );
 }
 
@@ -781,10 +773,6 @@ async fn bad_instrument_data_is_refused() {
             "zero tick",
         ),
         (
-            instrument("linear", "0.1", "qtyStep", "0.001", "0.001", "BTC"),
-            "non-USD quote",
-        ),
-        (
             ok(
                 json!({"list": [{"symbol": "BTCUSDT", "status": "Closed", "priceFilter": {"tickSize": "0.1"}, "lotSizeFilter": {"qtyStep": "0.001", "minOrderQty": "0.001"}}]}),
             ),
@@ -809,7 +797,7 @@ async fn bad_instrument_data_is_refused() {
                     false,
                 ),
                 D::from(64000),
-                Some(150),
+                None,
             )
             .await;
         assert!(
@@ -946,7 +934,7 @@ mod review_gaps {
                     false,
                 ),
                 D::from(64000),
-                Some(150),
+                None,
             )
             .await
             .unwrap()
@@ -1386,7 +1374,7 @@ mod review_gaps {
             );
         }
         for sym in [
-            "option:BTC-27DEC26-60000-C",
+            "future:BTC-27DEC26-60000-C",
             "BTCUSDT",
             "linear:BTC/USDT",
             "linear:BTCUSDT&category=spot",
@@ -1418,7 +1406,7 @@ mod review_gaps {
         );
         other.exchange = pb_formats::Exchange::Okx;
         assert!(matches!(
-            a.plan(&other, D::from(64000), Some(150)).await,
+            a.plan(&other, D::from(64000), None).await,
             Err(AdapterError::Malformed(_))
         ));
         assert!(r.is_empty() && kms.0.lock().unwrap().is_empty());
@@ -1603,15 +1591,14 @@ mod review_gaps {
         // the same quantity is off linear's qtyStep 0.001.
         let o = |sym: &str| order(sym, "sell", "market", "0.0001", None, None, false);
         assert!(a
-            .plan(&o("spot:BTCUSDT"), D::from(64000), Some(150))
+            .plan(&o("spot:BTCUSDT"), D::from(64000), None)
             .await
             .is_ok());
         assert!(matches!(
-            a.plan(&o("linear:BTCUSDT"), D::from(64000), Some(150))
-                .await,
+            a.plan(&o("linear:BTCUSDT"), D::from(64000), None).await,
             Err(AdapterError::Malformed(_))
         ));
-        assert_eq!(http.sent().len(), 3);
+        assert_eq!(http.sent().len(), 4, "the off-step order reads once more");
     }
 
     /// A failed or refused rules read is not cached: the next plan reads again.
@@ -1622,7 +1609,7 @@ mod review_gaps {
             Err(HttpError::NotSent("down".into())),
             code(10001),
             instrument("linear", "0", "qtyStep", "0.001", "0.001", "USDT"),
-            instrument("linear", "0.1", "qtyStep", "0.001", "0.001", "BTC"),
+            instrument("linear", "0.1", "qtyStep", "0.001", "-0.001", "USDT"),
             instrument("linear", "0.1", "qtyStep", "0.001", "0.001", "USDT"),
         ]);
         let a = adapter(&kms, &http);
@@ -1640,7 +1627,7 @@ mod review_gaps {
         ));
         assert!(matches!(
             a.rules(&li).await,
-            Err(AdapterError::Malformed(_))
+            Err(AdapterError::Protocol(_) | AdapterError::Malformed(_))
         ));
         assert_eq!(a.rules(&li).await.unwrap().tick, dd("0.1"));
         assert_eq!(a.rules(&li).await.unwrap().tick, dd("0.1"));
@@ -1669,22 +1656,6 @@ mod review_gaps {
                     lin.clone(),
                 ),
                 "spot without basePrecision",
-            ),
-            (
-                "spot:ETHBTC",
-                full(
-                    "ETHBTC",
-                    "Trading",
-                    Some("BTC"),
-                    json!("0.00001"),
-                    json!({"basePrecision": "0.0001", "minOrderQty": "0.0001"}),
-                ),
-                "spot quoted in BTC",
-            ),
-            (
-                "linear:BTCUSDT",
-                full("BTCUSDT", "Trading", None, json!("0.1"), lin.clone()),
-                "no quoteCoin is not USD",
             ),
             (
                 "linear:BTCUSDT",
@@ -1995,12 +1966,12 @@ mod slice1_fixes {
             |ro: bool, side: &str| order("inverse:BTCUSD", side, "market", "10", None, None, ro);
         // FORMATS §71.152: an inverse order with no leverage plans no set-leverage and goes out as the order alone.
         let no_lev = a
-            .plan(&o(false, "buy"), D::from(64000), Some(150))
+            .plan(&o(false, "buy"), D::from(64000), None)
             .await
             .unwrap();
         assert_eq!(no_lev.set_leverage, None, "inverse without leverage");
         let spot = order("spot:BTCUSDT", "buy", "market", "0.001", None, None, false);
-        let mut spot_lev = a.plan(&spot, D::from(64000), Some(150)).await.unwrap();
+        let mut spot_lev = a.plan(&spot, D::from(64000), None).await.unwrap();
         assert_eq!(spot_lev.set_leverage, None);
         spot_lev.set_leverage = Some(D::ONE);
         let mut receipts = vec![];
@@ -2015,7 +1986,7 @@ mod slice1_fixes {
         }
         assert!(receipts.is_empty() && kms.0.lock().unwrap().is_empty());
         let ro = a
-            .plan(&o(true, "sell"), D::from(64000), Some(150))
+            .plan(&o(true, "sell"), D::from(64000), None)
             .await
             .unwrap();
         assert_eq!(ro.set_leverage, None);
@@ -2032,14 +2003,19 @@ mod slice1_fixes {
         assert_eq!(receipts.len(), 1);
     }
 
-    /// The order-history fallback (FORMATS §23.4): only realtime AND history both answering an empty
-    /// list is NotFound. A history read that fails is an error (never NotFound); a realtime read that
+    /// The order-history fallback (FORMATS §23.4): only realtime AND both history reads (the second for orders that
+    /// ended unfilled) answering an empty list is NotFound. A history read that fails is an error (never NotFound); a realtime read that
     /// fails is an error without asking history; a realtime hit never asks history.
     #[tokio::test]
     async fn history_fallback_never_turns_an_error_into_not_found() {
         let empty = || ok(json!({"list": []}));
         let hit = || {
             ok(json!({"list": [{"orderId": "o-1", "orderLinkId": CID, "orderStatus": "Filled"}]}))
+        };
+        let ended = || {
+            ok(
+                json!({"list": [{"orderId": "o-1", "orderLinkId": CID, "orderStatus": "Cancelled"}]}),
+            )
         };
         let cases: Vec<(
             &str,
@@ -2103,10 +2079,30 @@ mod slice1_fixes {
                 1,
             ),
             (
-                "both empty",
-                vec![empty(), empty()],
+                "cancelled without a fill",
+                vec![empty(), empty(), ended()],
+                |r| {
+                    matches!(
+                        r,
+                        Ok(OrderStatus::Found {
+                            state: OrderState::Closed,
+                            ..
+                        })
+                    )
+                },
+                3,
+            ),
+            (
+                "ended orders 503",
+                vec![empty(), empty(), body(503, json!({}))],
+                |r| matches!(r, Err(AdapterError::ExchangeUnavailable(_))),
+                3,
+            ),
+            (
+                "all empty",
+                vec![empty(), empty(), empty()],
                 |r| *r == Ok(OrderStatus::NotFound),
-                2,
+                3,
             ),
         ];
         for (why, replies, check, n) in cases {
@@ -2123,7 +2119,15 @@ mod slice1_fixes {
                 sent[0].url.ends_with(&format!("/v5/order/realtime{q}")),
                 "{why}"
             );
-            if n == 2 {
+            if n == 3 {
+                assert!(
+                    sent[2].url.ends_with(&format!(
+                        "/v5/order/history{q}&orderStatus=Cancelled,Rejected,Deactivated"
+                    )),
+                    "{why}"
+                );
+            }
+            if n >= 2 {
                 assert!(
                     sent[1].url.ends_with(&format!("/v5/order/history{q}")),
                     "{why}"
@@ -2171,4 +2175,1674 @@ async fn check_key_source_ip_refused_is_a_verification() {
         !v.source_ip_refused && v.ip_locked_to == ["203.0.113.184"],
         "{v:?}"
     );
+}
+
+/// Rules are read again, once, when an order does not fit the kept tick, lot step or minimum.
+mod rules_reread {
+    use super::*;
+    use pb_formats::order::OrderRequest;
+
+    const SYMBOL: &str = "linear:BTCUSDT";
+
+    fn rules(tick: &str, step: &str, min: &str) -> Reply {
+        instrument("linear", tick, "qtyStep", step, min, "USDT")
+    }
+
+    fn make(kind: &str, qty: &str, price: Option<&str>) -> OrderRequest {
+        order(SYMBOL, "buy", kind, qty, price, None, false)
+    }
+
+    fn limit(qty: &str, price: &str) -> OrderRequest {
+        make("limit", qty, Some(price))
+    }
+
+    fn refused(text: &str) -> AdapterError {
+        AdapterError::Malformed(text.into())
+    }
+
+    /// The exchange made its steps finer: one more read, and the order is planned exactly as asked. The new rules
+    /// are kept.
+    #[tokio::test]
+    async fn finer_steps_are_read_once_and_the_order_is_unchanged() {
+        for (qty, price) in [
+            ("0.01", "64000.1"),   // off the kept tick
+            ("0.0105", "64000"),   // off the kept lot step
+            ("0.002", "64000"),    // below the kept minimum
+            ("0.0025", "64000.1"), // all of them
+        ] {
+            let kms = FakeKms::default();
+            let http = Script::new(vec![
+                rules("0.5", "0.001", "0.01"),
+                rules("0.1", "0.0001", "0.0001"),
+            ]);
+            let a = adapter(&kms, &http);
+            let r = D::from(64000);
+            a.plan(&limit("0.01", "64000.5"), r, None).await.unwrap();
+            assert_eq!(http.sent().len(), 1);
+            let p = a.plan(&limit(qty, price), r, None).await.unwrap();
+            assert_eq!(
+                (p.qty, p.limit_price),
+                (qty.parse::<D>().unwrap(), Some(price.parse::<D>().unwrap()))
+            );
+            a.plan(&limit(qty, price), r, None).await.unwrap();
+            let sent = http.sent();
+            assert_eq!(sent.len(), 2, "{qty} at {price}");
+            assert_eq!(sent[0].url, sent[1].url);
+        }
+    }
+
+    /// Still off with the new rules: refused after one more read, and further bad orders read nothing.
+    #[tokio::test]
+    async fn an_order_that_still_does_not_fit_is_refused_after_one_reread() {
+        let kms = FakeKms::default();
+        let http = Script::new(vec![
+            rules("0.5", "0.001", "0.001"),
+            rules("0.1", "0.001", "0.001"),
+            rules("0.01", "0.001", "0.001"),
+        ]);
+        let a = adapter(&kms, &http);
+        let r = D::from(64000);
+        a.plan(&limit("0.01", "64000"), r, None).await.unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                a.plan(&limit("0.01", "64000.05"), r, None).await,
+                Err(refused("price 64000.05 is not on the tick 0.1"))
+            );
+            assert_eq!(http.sent().len(), 2);
+        }
+        assert_eq!(
+            a.plan(&limit("0.0105", "64000"), r, None).await,
+            Err(refused(
+                "quantity 0.0105 is not a multiple of the lot step 0.001"
+            ))
+        );
+        assert_eq!(http.sent().len(), 2, "one re-read per instrument");
+    }
+
+    /// A failed re-read: the first refusal stands, the kept rules stay, and the next bad order does not try again.
+    #[tokio::test]
+    async fn a_failed_reread_keeps_the_refusal_and_the_rules() {
+        for failed in [
+            Err(HttpError::NotSent("down".into())),
+            rules("0", "0.001", "0.001"),
+        ] {
+            let kms = FakeKms::default();
+            let http = Script::new(vec![rules("0.5", "0.001", "0.001"), failed]);
+            let a = adapter(&kms, &http);
+            let r = D::from(64000);
+            a.plan(&limit("0.01", "64000"), r, None).await.unwrap();
+            for _ in 0..2 {
+                assert_eq!(
+                    a.plan(&limit("0.01", "64000.1"), r, None).await,
+                    Err(refused("price 64000.1 is not on the tick 0.5"))
+                );
+                assert_eq!(http.sent().len(), 2);
+            }
+            a.plan(&limit("0.01", "64000.5"), r, None).await.unwrap();
+            assert_eq!(http.sent().len(), 2);
+        }
+    }
+
+    /// Refusals that newer steps cannot change read nothing.
+    #[tokio::test]
+    async fn other_refusals_do_not_reread() {
+        let kms = FakeKms::default();
+        let http = Script::new(vec![
+            rules("0.5", "0.001", "0.001"),
+            rules("0.1", "0.0001", "0.0001"),
+        ]);
+        let a = adapter(&kms, &http);
+        let r = D::from(64000);
+        a.plan(&limit("0.01", "64000"), r, None).await.unwrap();
+        for (o, band) in [
+            (make("market", "0.01", Some("64000.1")), None), // a market order with a price
+            (make("limit", "0.01", None), None),             // a limit order without one
+            (limit("0", "64000"), None),
+        ] {
+            assert!(matches!(
+                a.plan(&o, r, band).await,
+                Err(AdapterError::Malformed(_))
+            ));
+        }
+        assert_eq!(http.sent().len(), 1);
+    }
+
+    /// Rules just read for this order are not read again for it; the next order may.
+    #[tokio::test]
+    async fn the_first_read_is_not_repeated() {
+        let kms = FakeKms::default();
+        let http = Script::new(vec![
+            rules("0.5", "0.001", "0.001"),
+            rules("0.1", "0.001", "0.001"),
+        ]);
+        let a = adapter(&kms, &http);
+        let (o, r) = (limit("0.01", "64000.1"), D::from(64000));
+        assert_eq!(
+            a.plan(&o, r, None).await,
+            Err(refused("price 64000.1 is not on the tick 0.5"))
+        );
+        assert_eq!(http.sent().len(), 1);
+        a.plan(&o, r, None).await.unwrap();
+        assert_eq!(http.sent().len(), 2);
+    }
+}
+
+/// Everything an order can say beyond size and price: sent on exactly, or refused before anything is signed.
+mod order_terms {
+    use super::*;
+    use box_ex_core::OrderPlan;
+
+    /// An order for 0.002 (10 contracts on inverse) BTCUSDT; a price makes it a limit order.
+    fn make(category: &str, price: Option<&str>, extra: Value) -> pb_formats::order::OrderRequest {
+        let qty = if category == "inverse" { "10" } else { "0.002" };
+        let mut o = json!({
+            "v": 1, "request_id": REQ_ID, "tenant": "a".repeat(64), "key_ref": "b".repeat(64),
+            "rulebook_version_seen": 1, "exchange": "bybit", "symbol": format!("{category}:BTCUSDT"),
+            "side": "buy", "order_type": if price.is_some() { "limit" } else { "market" },
+            "qty": qty, "price": price, "leverage": null, "reduce_only": false
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            o[k] = v.clone();
+        }
+        serde_json::from_value(o).unwrap()
+    }
+
+    fn rules(category: &str) -> Reply {
+        match category {
+            "spot" => instrument("spot", "0.5", "basePrecision", "0.001", "0.001", "USDT"),
+            "linear" => instrument("linear", "0.5", "qtyStep", "0.001", "0.001", "USDT"),
+            _ => instrument("inverse", "0.5", "qtyStep", "1", "1", "USD"),
+        }
+    }
+
+    async fn plan(
+        category: &str,
+        price: Option<&str>,
+        extra: Value,
+    ) -> Result<OrderPlan, AdapterError> {
+        let (kms, http) = (FakeKms::default(), Script::new(vec![rules(category)]));
+        adapter(&kms, &http)
+            .plan(&make(category, price, extra), D::from(64000), None)
+            .await
+    }
+
+    /// The requests of an order as (path, body), in order.
+    async fn requests(plan: &OrderPlan) -> Vec<(String, Value)> {
+        let (kms, http) = (FakeKms::default(), Script::new(vec![]));
+        let p = adapter(&kms, &http)
+            .prepare(&kms_account(), plan, &mut vec![])
+            .await
+            .unwrap();
+        p.requests
+            .iter()
+            .map(|r| {
+                assert_eq!(r.method, "POST");
+                (
+                    r.url.replace("https://bybit.test", ""),
+                    serde_json::from_slice(&r.body).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    /// The whole body: the order's fixed part with `more` added.
+    fn body_of(category: &str, price: Option<&str>, more: &Value) -> Value {
+        let mut b = json!({
+            "category": category, "symbol": "BTCUSDT", "side": "Buy", "orderLinkId": CID,
+            "qty": if category == "inverse" { "10" } else { "0.002" },
+        });
+        match price {
+            Some(p) => {
+                b["orderType"] = json!("Limit");
+                b["price"] = json!(p);
+            }
+            None => {
+                b["orderType"] = json!("Market");
+                if category == "spot" {
+                    b["marketUnit"] = json!("baseCoin");
+                }
+            }
+        }
+        for (k, v) in more.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        b
+    }
+
+    fn merged(a: &Value, b: &Value) -> Value {
+        let mut a = a.clone();
+        for (k, v) in b.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        a
+    }
+
+    /// Every time in force with every trigger, take-profit, stop-loss and reduce-only setting a category takes.
+    #[tokio::test]
+    async fn every_supported_combination_has_its_exact_body() {
+        let limit_tifs = [
+            (json!({}), json!({})),
+            (
+                json!({"time_in_force": "gtc"}),
+                json!({"timeInForce": "GTC"}),
+            ),
+            (
+                json!({"time_in_force": "ioc"}),
+                json!({"timeInForce": "IOC"}),
+            ),
+            (
+                json!({"time_in_force": "fok"}),
+                json!({"timeInForce": "FOK"}),
+            ),
+            (
+                json!({"time_in_force": "post_only"}),
+                json!({"timeInForce": "PostOnly"}),
+            ),
+        ];
+        let spot = [
+            (json!({}), json!({})),
+            (json!({"margin_mode": "cash"}), json!({"isLeverage": 0})),
+            (json!({"margin_mode": "cross"}), json!({"isLeverage": 1})),
+            (
+                json!({"trigger": {"price": "65000.5", "direction": null}}),
+                json!({"triggerPrice": "65000.5", "orderFilter": "StopOrder"}),
+            ),
+        ];
+        // On top of those, with a limit price only.
+        let spot_limit = [
+            (
+                json!({"take_profit": "70000"}),
+                json!({"takeProfit": "70000", "tpOrderType": "Market"}),
+            ),
+            (
+                json!({"stop_loss": "60000.5"}),
+                json!({"stopLoss": "60000.5", "slOrderType": "Market"}),
+            ),
+            (
+                json!({"take_profit": "70000", "stop_loss": "60000.5", "margin_mode": "cross",
+                    "trigger": {"price": "65000.5", "direction": null}}),
+                json!({"takeProfit": "70000", "tpOrderType": "Market",
+                    "stopLoss": "60000.5", "slOrderType": "Market", "isLeverage": 1,
+                    "triggerPrice": "65000.5", "orderFilter": "StopOrder"}),
+            ),
+        ];
+        let futures = [
+            (json!({}), json!({})),
+            (json!({"reduce_only": true}), json!({"reduceOnly": true})),
+            (
+                json!({"trigger": {"price": "65000.5", "direction": "up"}}),
+                json!({"triggerPrice": "65000.5", "triggerDirection": 1}),
+            ),
+            (
+                json!({"trigger": {"price": "63000", "direction": "down"}}),
+                json!({"triggerPrice": "63000", "triggerDirection": 2}),
+            ),
+            (
+                json!({"trigger": {"price": "63000", "direction": "down"}, "reduce_only": true}),
+                json!({"triggerPrice": "63000", "triggerDirection": 2, "reduceOnly": true}),
+            ),
+            (
+                json!({"take_profit": "70000"}),
+                json!({"tpslMode": "Partial", "takeProfit": "70000"}),
+            ),
+            (
+                json!({"stop_loss": "60000.5"}),
+                json!({"tpslMode": "Partial", "stopLoss": "60000.5"}),
+            ),
+            (
+                json!({"take_profit": "70000", "stop_loss": "60000.5"}),
+                json!({"tpslMode": "Partial", "takeProfit": "70000", "stopLoss": "60000.5"}),
+            ),
+            (
+                json!({"take_profit": "70000", "stop_loss": "60000.5",
+                    "trigger": {"price": "65000.5", "direction": "up"}}),
+                json!({"tpslMode": "Partial", "takeProfit": "70000", "stopLoss": "60000.5",
+                    "triggerPrice": "65000.5", "triggerDirection": 1}),
+            ),
+        ];
+        for category in ["spot", "linear", "inverse"] {
+            for price in [None, Some("64000.5")] {
+                let mut shapes = match category {
+                    "spot" => spot.to_vec(),
+                    _ => futures.to_vec(),
+                };
+                if category == "spot" && price.is_some() {
+                    shapes.extend(spot_limit.clone());
+                }
+                for (tif_in, tif_out) in &limit_tifs {
+                    let tif = tif_in["time_in_force"].as_str();
+                    if price.is_none() && !matches!(tif, None | Some("ioc")) {
+                        continue; // refused, see `unsupported_terms_are_refused`
+                    }
+                    for (extra, more) in &shapes {
+                        let p = plan(category, price, merged(tif_in, extra)).await.unwrap();
+                        assert_eq!(
+                            requests(&p).await,
+                            [(
+                                "/v5/order/create".to_string(),
+                                body_of(category, price, &merged(tif_out, more))
+                            )],
+                            "{category} {price:?} {tif_in} {extra}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Each refusal comes from `plan`, so before any approval, and from `prepare` for a plan made otherwise, with
+    /// nothing signed.
+    #[tokio::test]
+    async fn unsupported_terms_are_refused() {
+        let limit = Some("64000.5");
+        let up = json!({"price": "65000.5", "direction": "up"});
+        let bare = json!({"price": "65000.5", "direction": null});
+        let mut cases = vec![
+            ("spot", limit, json!({"margin_mode": "isolated"})),
+            ("spot", limit, json!({"trigger": up})),
+            ("spot", None, json!({"trigger": up})),
+            ("spot", None, json!({"take_profit": "70000"})),
+            ("spot", None, json!({"stop_loss": "60000"})),
+        ];
+        for c in ["spot", "linear", "inverse"] {
+            for tif in ["gtc", "fok", "post_only"] {
+                cases.push((c, None, json!({"time_in_force": tif})));
+            }
+        }
+        for c in ["linear", "inverse"] {
+            for m in ["cash", "cross", "isolated"] {
+                cases.push((c, limit, json!({"margin_mode": m})));
+            }
+            for price in [None, limit] {
+                cases.push((c, price, json!({"trigger": bare})));
+                for exit in ["take_profit", "stop_loss"] {
+                    cases.push((c, price, json!({exit: "70000", "reduce_only": true})));
+                }
+            }
+        }
+        for (category, price, extra) in cases {
+            let why = format!("{category} {price:?} {extra}");
+            let o = make(category, price, extra.clone());
+            let field = extra.as_object().unwrap().keys().next().unwrap().clone();
+            let field = if field == "reduce_only" {
+                "take_profit or stop_loss".to_string()
+            } else {
+                field
+            };
+            match plan(category, price, extra).await {
+                Err(AdapterError::Malformed(m)) => assert!(
+                    field
+                        .split(" or ")
+                        .any(|f| m.starts_with(&format!("{f}: "))),
+                    "{why}: {m}"
+                ),
+                r => panic!("{why}: {r:?}"),
+            }
+            let mut p = plan(category, price, json!({})).await.unwrap();
+            p.reduce_only = o.reduce_only;
+            p.terms.time_in_force = o.time_in_force;
+            p.terms.margin_mode = o.margin_mode;
+            p.terms.trigger = o
+                .trigger
+                .as_ref()
+                .map(|t| (t.price.0.parse().unwrap(), t.direction));
+            p.terms.take_profit = o.take_profit.as_ref().map(|d| d.0.parse().unwrap());
+            p.terms.stop_loss = o.stop_loss.as_ref().map(|d| d.0.parse().unwrap());
+            let (kms, http) = (FakeKms::default(), Script::new(vec![]));
+            assert!(
+                matches!(
+                    adapter(&kms, &http)
+                        .prepare(&kms_account(), &p, &mut vec![])
+                        .await,
+                    Err(AdapterError::Malformed(_))
+                ),
+                "{why}"
+            );
+            assert!(kms.0.lock().unwrap().is_empty() && http.sent().is_empty());
+        }
+    }
+
+    /// Only the order's own leverage is set, ahead of the order; spot has none.
+    #[tokio::test]
+    async fn leverage_is_set_before_the_order_with_its_own_value() {
+        for category in ["linear", "inverse"] {
+            let extra =
+                json!({"leverage": "2.5", "trigger": {"price": "65000", "direction": "up"}});
+            let p = plan(category, Some("64000"), extra).await.unwrap();
+            assert_eq!(
+                requests(&p).await,
+                [
+                    (
+                        "/v5/position/set-leverage".to_string(),
+                        json!({"category": category, "symbol": "BTCUSDT",
+                            "buyLeverage": "2.5", "sellLeverage": "2.5"})
+                    ),
+                    (
+                        "/v5/order/create".to_string(),
+                        body_of(
+                            category,
+                            Some("64000"),
+                            &json!({"triggerPrice": "65000", "triggerDirection": 1})
+                        )
+                    ),
+                ]
+            );
+        }
+        assert!(plan("spot", Some("64000"), json!({"leverage": "2"}))
+            .await
+            .is_err());
+    }
+
+    /// Perpetuals and dated futures, settled in USDT or USDC or in the coin.
+    #[tokio::test]
+    async fn perpetuals_and_dated_futures() {
+        for (symbol, quote) in [
+            ("linear:BTCUSDT", "USDT"),
+            ("linear:BTCUSDT-25DEC26", "USDT"),
+            ("linear:BTCPERP", "USDC"),
+            ("linear:BTC-25DEC26", "USDC"),
+            ("inverse:BTCUSD", "USD"),
+            ("inverse:BTCUSDZ26", "USD"),
+        ] {
+            let (category, native) = symbol.split_once(':').unwrap();
+            let (kms, http) = (
+                FakeKms::default(),
+                Script::new(vec![ok(json!({"list": [{
+                    "symbol": native, "status": "Trading", "quoteCoin": quote,
+                    "priceFilter": {"tickSize": "0.5"},
+                    "lotSizeFilter": {"qtyStep": "1", "minOrderQty": "1"},
+                }]}))]),
+            );
+            let o = order(symbol, "buy", "limit", "3", Some("64000"), None, false);
+            let a = adapter(&kms, &http);
+            let p = a.plan(&o, D::from(64000), None).await.unwrap();
+            assert_eq!(
+                requests(&p).await,
+                [(
+                    "/v5/order/create".to_string(),
+                    json!({"category": category, "symbol": native, "side": "Buy",
+                        "orderType": "Limit", "qty": "3", "price": "64000", "orderLinkId": CID})
+                )]
+            );
+        }
+    }
+}
+
+/// Options: the instrument's rules, what an order is worth from Bybit's own answers, and the exact bodies.
+mod options {
+    use super::*;
+    use box_ex_bybit::CATEGORIES;
+    use box_ex_core::{ContractKind, Instrument, InstrumentRules, LeverageMode, OrderPlan};
+    use pb_formats::order::{MarginMode, TimeInForce, TriggerDirection};
+
+    const NATIVE: &str = "BTC-27MAR26-70000-P-USDT";
+
+    fn inst() -> Instrument {
+        Instrument::parse(&format!("option:{NATIVE}"), CATEGORIES).unwrap()
+    }
+
+    /// Bybit's entry for the option, with `edit` on top.
+    fn info(edit: Value) -> Reply {
+        let mut v = json!({
+            "symbol": NATIVE, "status": "Trading", "baseCoin": "BTC", "quoteCoin": "USDT",
+            "settleCoin": "USDT", "optionsType": "Put",
+            "priceFilter": {"minPrice": "5", "maxPrice": "1110000", "tickSize": "5"},
+            "lotSizeFilter": {"maxOrderQty": "500", "minOrderQty": "0.01", "qtyStep": "0.01"},
+        });
+        for (k, x) in edit.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        ok(json!({"category": "option", "list": [v]}))
+    }
+
+    /// Its ticker: mark 410, index 100,000.
+    fn ticker(edit: Value) -> Reply {
+        let mut v = json!({"symbol": NATIVE, "lastPrice": "435", "markPrice": "410",
+            "indexPrice": "100000", "underlyingPrice": "100321.5"});
+        for (k, x) in edit.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        ok(json!({"category": "option", "list": [v]}))
+    }
+
+    fn plan(price: Option<&str>) -> OrderPlan {
+        OrderPlan {
+            instrument: inst(),
+            client_order_id: CID.into(),
+            buy: false,
+            qty: D::new(5, 1),
+            limit_price: price.map(|p| p.parse().unwrap()),
+            reduce_only: false,
+            set_leverage: None,
+            notional_usd: Default::default(),
+            size_usd: Default::default(),
+            terms: Default::default(),
+            change: None,
+        }
+    }
+
+    fn dd(s: &str) -> D {
+        s.parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn rules_and_reference() {
+        let (kms, http) = (
+            FakeKms::default(),
+            Script::new(vec![info(json!({})), ticker(json!({"markPrice": "410.5"}))]),
+        );
+        let a = adapter(&kms, &http);
+        assert_eq!(
+            a.rules(&inst()).await.unwrap(),
+            InstrumentRules {
+                tick: D::from(5),
+                lot_step: D::new(1, 2),
+                min_qty: D::new(1, 2),
+                kind: ContractKind::Linear {
+                    quote: "USDT".into()
+                },
+                leverage: LeverageMode::Account,
+            }
+        );
+        assert_eq!(
+            a.reference_price(&format!("option:{NATIVE}")).await,
+            Ok(dd("410.5"))
+        );
+        let urls: Vec<String> = http.sent().into_iter().map(|r| r.url.clone()).collect();
+        assert_eq!(
+            urls,
+            [
+                format!(
+                    "https://bybit.test/v5/market/instruments-info?category=option&symbol={NATIVE}"
+                ),
+                format!("https://bybit.test/v5/market/tickers?category=option&symbol={NATIVE}"),
+            ]
+        );
+    }
+
+    fn order_at(side: &str, price: Option<&str>) -> pb_formats::order::OrderRequest {
+        let kind = if price.is_some() { "limit" } else { "market" };
+        let symbol = format!("option:{NATIVE}");
+        order(&symbol, side, kind, "0.5", price, None, false)
+    }
+
+    /// Bought: the premium for both limits, at the limit price, else at the mark. Sold: the underlying for turnover, and
+    /// the margin for the size: 30,000 out of the money, so 7 % of 100,000 and the option's price, for each coin.
+    #[tokio::test]
+    async fn values_bought_and_sold() {
+        for (side, price, size, notional) in [
+            ("buy", Some("425"), "212.5", "212.5"),
+            ("buy", None, "205", "205"),
+            ("sell", Some("425"), "3712.5", "50000"),
+            ("sell", None, "3705", "50000"),
+        ] {
+            let (kms, http) = (
+                FakeKms::default(),
+                Script::new(vec![info(json!({})), ticker(json!({}))]),
+            );
+            let p = adapter(&kms, &http)
+                .plan(&order_at(side, price), D::from(410), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                (p.size_usd, p.notional_usd),
+                (dd(size), dd(notional)),
+                "{side} {price:?}"
+            );
+            assert_eq!(http.sent().len(), 2);
+        }
+        // An amend names no side: the larger of both.
+        let (kms, http) = (
+            FakeKms::default(),
+            Script::new(vec![info(json!({})), ticker(json!({}))]),
+        );
+        let mut o = order_at("buy", Some("425"));
+        o.change = Some(
+            serde_json::from_value(
+                json!({"action": "amend", "exchange_order_id": "o-1", "kind": "order"}),
+            )
+            .unwrap(),
+        );
+        let p = adapter(&kms, &http)
+            .plan(&o, D::from(410), None)
+            .await
+            .unwrap();
+        assert_eq!((p.size_usd, p.notional_usd), (dd("3712.5"), dd("50000")));
+    }
+
+    /// An option settled in USDC is quoted in USD and valued the same.
+    #[tokio::test]
+    async fn a_usdc_option() {
+        let name = "BTC-27MAR26-70000-P";
+        let (kms, http) = (
+            FakeKms::default(),
+            Script::new(vec![
+                info(json!({"symbol": name, "quoteCoin": "USD", "settleCoin": "USDC"})),
+                ticker(json!({"symbol": name})),
+            ]),
+        );
+        let symbol = format!("option:{name}");
+        let o = order(&symbol, "buy", "limit", "0.5", Some("425"), None, false);
+        let p = adapter(&kms, &http)
+            .plan(&o, D::from(410), None)
+            .await
+            .unwrap();
+        assert_eq!((p.size_usd, p.notional_usd), (dd("212.5"), dd("212.5")));
+    }
+
+    /// Whatever Bybit does not say clearly refuses the order, bought or sold.
+    #[tokio::test]
+    async fn no_plan_without_every_input() {
+        let contract = [
+            json!({"quoteCoin": "BTC"}),
+            json!({"settleCoin": "BTC"}),
+            json!({"settleCoin": null}),
+            json!({"baseCoin": "ETH"}),
+            json!({"baseCoin": null}),
+            json!({"optionsType": "Call"}),
+            json!({"optionsType": null}),
+        ];
+        let prices = [
+            json!({"indexPrice": null}),
+            json!({"indexPrice": ""}),
+            json!({"indexPrice": "0"}),
+            json!({"indexPrice": 100000}),
+            json!({"markPrice": null}),
+            json!({"markPrice": ""}),
+            json!({"markPrice": "0"}),
+            json!({"symbol": "BTC-27MAR26-70000-C-USDT"}),
+        ];
+        let mut cases: Vec<(String, Vec<Reply>)> = vec![];
+        for _ in ["buy", "sell"] {
+            for e in &contract {
+                cases.push((e.to_string(), vec![info(e.clone()), ticker(json!({}))]));
+            }
+            for e in &prices {
+                cases.push((e.to_string(), vec![info(json!({})), ticker(e.clone())]));
+            }
+            cases.push(("no ticker".into(), vec![info(json!({})), code(10016)]));
+        }
+        let half = cases.len() / 2;
+        for (n, (why, replies)) in cases.into_iter().enumerate() {
+            let side = if n < half { "buy" } else { "sell" };
+            let (kms, http) = (FakeKms::default(), Script::new(replies));
+            let r = adapter(&kms, &http)
+                .plan(&order_at(side, Some("425")), D::from(410), None)
+                .await;
+            assert!(r.is_err(), "{side} {why}: {r:?}");
+        }
+        // A symbol that does not name its strike and type.
+        for name in [
+            "BTC-27MAR26-P",
+            "BTC-27MAR26-x-P-USDT",
+            "BTC-27MAR26-70000-X",
+        ] {
+            let (kms, http) = (
+                FakeKms::default(),
+                Script::new(vec![
+                    info(json!({"symbol": name})),
+                    ticker(json!({"symbol": name})),
+                ]),
+            );
+            let symbol = format!("option:{name}");
+            let o = order(&symbol, "buy", "limit", "0.5", Some("425"), None, false);
+            let r = adapter(&kms, &http).plan(&o, D::from(410), None).await;
+            assert!(matches!(r, Err(AdapterError::Protocol(_))), "{name}: {r:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn exact_bodies() {
+        let (kms, http) = (FakeKms::default(), Script::new(vec![]));
+        let a = adapter(&kms, &http);
+        for (price, tif, reduce_only, want) in [
+            (
+                Some("425"),
+                Some(TimeInForce::Gtc),
+                false,
+                json!({"orderType": "Limit", "price": "425", "timeInForce": "GTC"}),
+            ),
+            (
+                Some("425"),
+                None,
+                false,
+                json!({"orderType": "Limit", "price": "425"}),
+            ),
+            (
+                Some("425"),
+                Some(TimeInForce::PostOnly),
+                true,
+                json!({"orderType": "Limit", "price": "425", "timeInForce": "PostOnly",
+                    "reduceOnly": true}),
+            ),
+            (
+                None,
+                None,
+                true,
+                json!({"orderType": "Market", "reduceOnly": true}),
+            ),
+        ] {
+            let mut p = plan(price);
+            p.terms.time_in_force = tif;
+            p.reduce_only = reduce_only;
+            let mut body = json!({"category": "option", "symbol": NATIVE, "side": "Sell",
+                "qty": "0.5", "orderLinkId": CID});
+            for (k, v) in want.as_object().unwrap() {
+                body[k] = v.clone();
+            }
+            let sent = a.prepare(&kms_account(), &p, &mut vec![]).await.unwrap();
+            let [r] = &sent.requests[..] else {
+                panic!("one request")
+            };
+            assert_eq!(r.url, "https://bybit.test/v5/order/create");
+            assert_eq!(serde_json::from_slice::<Value>(&r.body).unwrap(), body);
+        }
+    }
+
+    /// What Bybit has no way to say about an option, each naming its field.
+    #[tokio::test]
+    async fn refusals() {
+        let edits: Vec<(&str, fn(&mut OrderPlan))> = vec![
+            ("trigger", |p| {
+                p.terms.trigger = Some((D::from(425), Some(TriggerDirection::Up)))
+            }),
+            ("take_profit", |p| p.terms.take_profit = Some(D::from(425))),
+            ("stop_loss", |p| p.terms.stop_loss = Some(D::from(425))),
+            ("margin_mode", |p| {
+                p.terms.margin_mode = Some(MarginMode::Cross)
+            }),
+            ("leverage", |p| p.set_leverage = Some(D::ONE)),
+            ("time_in_force", |p| {
+                p.limit_price = None;
+                p.terms.time_in_force = Some(TimeInForce::Gtc);
+            }),
+        ];
+        for (field, edit) in edits {
+            let mut p = plan(Some("425"));
+            edit(&mut p);
+            let (kms, http) = (FakeKms::default(), Script::new(vec![]));
+            let r = adapter(&kms, &http)
+                .prepare(&kms_account(), &p, &mut vec![])
+                .await;
+            match r {
+                Err(AdapterError::Malformed(m)) => {
+                    assert!(m.starts_with(&format!("{field}: ")), "{field}: {m}")
+                }
+                r => panic!("{field}: {r:?}"),
+            }
+            assert!(kms.0.lock().unwrap().is_empty());
+        }
+    }
+}
+
+/// Cancel and amend: the exact requests, what each answer means, and whether the change is in force.
+mod changes {
+    use super::*;
+    use box_ex_bybit::{AMEND_REFUSALS, CANCEL_REFUSALS, CATEGORIES};
+    use box_ex_core::{plan_cancel, Instrument, OrderPlan, Prepared};
+    use pb_formats::order::{AmendRequest, CancelRequest, OrderRequest};
+
+    const ID: &str = "c6f055d9-7f21-4079-913d-e6523a9cfffa";
+
+    fn cancel(category: &str, kind: &str) -> OrderPlan {
+        let c: CancelRequest = serde_json::from_value(json!({
+            "v": 1, "request_id": REQ_ID, "tenant": "a".repeat(64), "key_ref": "b".repeat(64),
+            "rulebook_version_seen": 1, "exchange": "bybit", "symbol": format!("{category}:BTCUSDT"),
+            "exchange_order_id": ID, "kind": kind
+        }))
+        .unwrap();
+        let o = OrderRequest::from(c);
+        let i = Instrument::parse(&o.symbol, CATEGORIES).unwrap();
+        plan_cancel(&o, i, CID.into()).unwrap()
+    }
+
+    fn amend(category: &str, kind: &str) -> OrderPlan {
+        let a: AmendRequest = serde_json::from_value(json!({
+            "v": 1, "request_id": REQ_ID, "tenant": "a".repeat(64), "key_ref": "b".repeat(64),
+            "rulebook_version_seen": 1, "exchange": "bybit", "symbol": format!("{category}:BTCUSDT"),
+            "exchange_order_id": ID, "kind": kind, "qty": "3", "price": "64000.5"
+        }))
+        .unwrap();
+        let o = OrderRequest::from(a);
+        OrderPlan {
+            instrument: Instrument::parse(&o.symbol, CATEGORIES).unwrap(),
+            client_order_id: CID.into(),
+            buy: true,
+            qty: o.qty.0.parse().unwrap(),
+            limit_price: o.price.map(|p| p.0.parse().unwrap()),
+            reduce_only: false,
+            set_leverage: None,
+            notional_usd: Default::default(),
+            size_usd: Default::default(),
+            terms: Default::default(),
+            change: o.change,
+        }
+    }
+
+    /// An amend is planned as a new limit order of its size and price, against the instrument's rules, and valued.
+    #[tokio::test]
+    async fn an_amend_is_planned_like_a_limit_order() {
+        let amend_at = |qty: &str, price: &str| {
+            let a: AmendRequest = serde_json::from_value(json!({
+                "v": 1, "request_id": REQ_ID, "tenant": "a".repeat(64), "key_ref": "b".repeat(64),
+                "rulebook_version_seen": 1, "exchange": "bybit", "symbol": "linear:BTCUSDT",
+                "exchange_order_id": ID, "kind": "order", "qty": qty, "price": price
+            }))
+            .unwrap();
+            OrderRequest::from(a)
+        };
+        let rules = || instrument("linear", "0.5", "qtyStep", "1", "1", "USDT");
+        let (kms, http) = (FakeKms::default(), Script::new(vec![rules()]));
+        let p = adapter(&kms, &http)
+            .plan(&amend_at("3", "64000.5"), D::from(64000), None)
+            .await
+            .unwrap();
+        assert_eq!(p.notional_usd, D::new(1920015, 1)); // 3 × 64000.5
+        let want = OrderPlan {
+            notional_usd: p.notional_usd,
+            size_usd: p.notional_usd,
+            ..amend("linear", "order")
+        };
+        assert_eq!(p, want);
+        for (qty, price) in [("3.5", "64000.5"), ("0", "64000.5"), ("3", "64000.2")] {
+            let (kms, http) = (FakeKms::default(), Script::new(vec![rules(), rules()]));
+            assert!(
+                matches!(
+                    adapter(&kms, &http)
+                        .plan(&amend_at(qty, price), D::from(64000), None)
+                        .await,
+                    Err(AdapterError::Malformed(_))
+                ),
+                "{qty} at {price}"
+            );
+        }
+    }
+
+    /// The whole size of the open order an amend names, from one signed read; anything else is an error.
+    #[tokio::test]
+    async fn order_size() {
+        let held = |category: &str, id: &str, symbol: &str, status: &str, qty: Value| {
+            ok(
+                json!({"category": category, "list": [{"orderId": id, "symbol": symbol,
+                "orderStatus": status, "qty": qty, "leavesQty": "1", "cumExecQty": "4"}]}),
+            )
+        };
+        for category in ["spot", "linear", "inverse", "option"] {
+            for status in ["New", "PartiallyFilled", "Untriggered"] {
+                let (kms, http) = (
+                    FakeKms::default(),
+                    Script::new(vec![held(category, ID, "BTCUSDT", status, json!("5.0"))]),
+                );
+                let mut receipts = vec![];
+                assert_eq!(
+                    adapter(&kms, &http)
+                        .order_size(&kms_account(), &amend(category, "order"), &mut receipts)
+                        .await,
+                    Ok(D::from(5)),
+                    "{category} {status}"
+                );
+                assert_eq!((receipts.len(), http.sent().len()), (1, 1));
+                let q = format!("category={category}&orderId={ID}&symbol=BTCUSDT");
+                let sent = &http.sent()[0];
+                assert_eq!(
+                    sent.url,
+                    format!("https://bybit.test/v5/order/realtime?{q}")
+                );
+                assert_eq!(
+                    header(sent, "X-BAPI-SIGN"),
+                    expected_sign("test-api-key", &q)
+                );
+            }
+        }
+        let p = amend("linear", "order");
+        let size = |category: &str, id: &str, symbol: &str, status: &str, qty: Value| {
+            vec![held(category, id, symbol, status, qty)]
+        };
+        for (why, replies) in [
+            ("category", size("spot", ID, "BTCUSDT", "New", json!("5"))),
+            ("id", size("linear", "other", "BTCUSDT", "New", json!("5"))),
+            ("symbol", size("linear", ID, "ETHUSDT", "New", json!("5"))),
+            (
+                "filled",
+                size("linear", ID, "BTCUSDT", "Filled", json!("5")),
+            ),
+            (
+                "cancelled",
+                size("linear", ID, "BTCUSDT", "Cancelled", json!("5")),
+            ),
+            (
+                "unknown status",
+                size("linear", ID, "BTCUSDT", "Mystery", json!("5")),
+            ),
+            ("zero", size("linear", ID, "BTCUSDT", "New", json!("0"))),
+            ("empty", size("linear", ID, "BTCUSDT", "New", json!(""))),
+            ("a number", size("linear", ID, "BTCUSDT", "New", json!(5))),
+            (
+                "no order",
+                vec![ok(json!({"category": "linear", "list": []}))],
+            ),
+            ("no list", vec![ok(json!({"category": "linear"}))]),
+            ("no category", vec![found("New", "5", "64000")]),
+            ("a code", vec![code(10016)]),
+            ("no answer", vec![Err(HttpError::MaybeSent("t".into()))]),
+        ] {
+            let (kms, http) = (FakeKms::default(), Script::new(replies));
+            let r = adapter(&kms, &http)
+                .order_size(&kms_account(), &p, &mut vec![])
+                .await;
+            assert!(r.is_err(), "{why}: {r:?}");
+            assert_eq!(http.sent().len(), 1, "{why}");
+        }
+        // Neither a cancel nor a new order has a size to look up.
+        let mut new = p.clone();
+        new.change = None;
+        for p in [cancel("linear", "order"), new] {
+            let (kms, http) = (FakeKms::default(), Script::new(vec![]));
+            assert!(matches!(
+                adapter(&kms, &http)
+                    .order_size(&kms_account(), &p, &mut vec![])
+                    .await,
+                Err(AdapterError::Malformed(_))
+            ));
+            assert!(http.sent().is_empty() && kms.0.lock().unwrap().is_empty());
+        }
+    }
+
+    async fn prepare(p: &OrderPlan) -> Prepared {
+        let (kms, http) = (FakeKms::default(), Script::new(vec![]));
+        adapter(&kms, &http)
+            .prepare(&kms_account(), p, &mut vec![])
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn exact_requests() {
+        for category in ["spot", "linear", "inverse", "option"] {
+            for kind in ["order", "trigger"] {
+                let mut want = json!({"category": category, "symbol": "BTCUSDT", "orderId": ID});
+                if category == "spot" {
+                    want["orderFilter"] = json!(if kind == "trigger" {
+                        "StopOrder"
+                    } else {
+                        "Order"
+                    });
+                }
+                let p = prepare(&cancel(category, kind)).await;
+                let [r] = &p.requests[..] else {
+                    panic!("one request")
+                };
+                assert_eq!(r.method, "POST");
+                assert_eq!(r.url, "https://bybit.test/v5/order/cancel");
+                assert_eq!(serde_json::from_slice::<Value>(&r.body).unwrap(), want);
+
+                let p = prepare(&amend(category, kind)).await;
+                let [r] = &p.requests[..] else {
+                    panic!("one request")
+                };
+                assert_eq!(r.method, "POST");
+                assert_eq!(r.url, "https://bybit.test/v5/order/amend");
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&r.body).unwrap(),
+                    json!({"category": category, "symbol": "BTCUSDT", "orderId": ID,
+                        "qty": "3", "price": "64000.5"})
+                );
+                assert_eq!(
+                    header(r, "X-BAPI-SIGN"),
+                    expected_sign("test-api-key", std::str::from_utf8(&r.body).unwrap())
+                );
+            }
+        }
+    }
+
+    /// A change that says more than a change can, or lacks its size or price, is not signed.
+    #[tokio::test]
+    async fn malformed_changes_are_refused() {
+        let amend = amend("linear", "order");
+        let cancel = cancel("linear", "order");
+        let edits: Vec<(&OrderPlan, fn(&mut OrderPlan))> = vec![
+            (&amend, |p| p.limit_price = None),
+            (&amend, |p| p.qty = D::ZERO),
+            (&amend, |p| p.terms.take_profit = Some(D::ONE)),
+            (&amend, |p| p.reduce_only = true),
+            (&amend, |p| p.set_leverage = Some(D::ONE)),
+            (&cancel, |p| p.qty = D::ONE),
+            (&cancel, |p| p.limit_price = Some(D::ONE)),
+            (&cancel, |p| p.terms.stop_loss = Some(D::ONE)),
+            (&cancel, |p| p.set_leverage = Some(D::ONE)),
+            (&cancel, |p| {
+                p.change.as_mut().unwrap().exchange_order_id = "a&b".into()
+            }),
+            (&cancel, |p| p.instrument.category = "future".into()),
+        ];
+        for (n, (base, edit)) in edits.into_iter().enumerate() {
+            let mut p = base.clone();
+            edit(&mut p);
+            let (kms, http) = (FakeKms::default(), Script::new(vec![]));
+            let a = adapter(&kms, &http);
+            assert!(
+                matches!(
+                    a.prepare(&kms_account(), &p, &mut vec![]).await,
+                    Err(AdapterError::Malformed(_))
+                ),
+                "case {n}"
+            );
+            assert!(kms.0.lock().unwrap().is_empty());
+        }
+    }
+
+    /// Accepted only with the id of the order named; refused only for the listed codes; the rest is unknown.
+    #[tokio::test]
+    async fn answers() {
+        for (plan, refusals, other) in [
+            (cancel("linear", "order"), CANCEL_REFUSALS, 110003),
+            (amend("linear", "order"), AMEND_REFUSALS, 170145),
+        ] {
+            let p = prepare(&plan).await;
+            let rejected = |c: i64| Sent::Rejected {
+                code: c.to_string(),
+            };
+            let mut cases = vec![
+                (
+                    ok(json!({"orderId": ID, "orderLinkId": ""})),
+                    Sent::Accepted {
+                        exchange_order_id: ID.into(),
+                    },
+                ),
+                (ok(json!({"orderId": "another"})), Sent::Unknown),
+                (ok(json!({"orderId": ""})), Sent::Unknown),
+                (ok(json!({})), Sent::Unknown),
+                (body(502, json!({})), Sent::Unknown),
+                (Err(HttpError::MaybeSent("t".into())), Sent::Unknown),
+                (
+                    Err(HttpError::NotSent("dns".into())),
+                    Sent::NotSent {
+                        reason: "dns".into(),
+                    },
+                ),
+            ];
+            cases.extend(refusals.iter().map(|c| (code(*c), rejected(*c))));
+            for c in [
+                10000, 10006, 10016, 10018, 110043, 110079, 170001, 170007, 170147, 170150, 170191,
+                170212, other,
+            ] {
+                assert!(!refusals.contains(&c), "{c}");
+                cases.push((code(c), Sent::Unknown));
+            }
+            for (n, (reply, want)) in cases.into_iter().enumerate() {
+                let (kms, http) = (FakeKms::default(), Script::new(vec![reply]));
+                assert_eq!(adapter(&kms, &http).send(&p).await, want, "case {n}");
+                assert_eq!(http.sent().len(), 1, "case {n}");
+            }
+        }
+    }
+
+    fn found(status: &str, qty: &str, price: &str) -> Reply {
+        ok(
+            json!({"list": [{"orderId": ID, "orderLinkId": "x", "symbol": "BTCUSDT",
+            "orderStatus": status, "qty": qty, "price": price}]}),
+        )
+    }
+
+    async fn status(plan: &OrderPlan, reply: Reply) -> Result<OrderStatus, AdapterError> {
+        let (kms, http) = (FakeKms::default(), Script::new(vec![reply]));
+        adapter(&kms, &http)
+            .change_status(&kms_account(), plan, &mut vec![])
+            .await
+    }
+
+    fn in_force(state: OrderState) -> Result<OrderStatus, AdapterError> {
+        Ok(OrderStatus::Found {
+            exchange_order_id: ID.into(),
+            state,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_cancel_is_in_force_once_the_order_has_ended() {
+        let p = cancel("linear", "order");
+        for (s, want) in [
+            ("New", Ok(OrderStatus::NotFound)),
+            ("PartiallyFilled", Ok(OrderStatus::NotFound)),
+            ("Untriggered", Ok(OrderStatus::NotFound)),
+            ("Triggered", Ok(OrderStatus::NotFound)),
+            ("Filled", in_force(OrderState::Filled)),
+            ("Cancelled", in_force(OrderState::Closed)),
+            ("PartiallyFilledCanceled", in_force(OrderState::Closed)),
+            ("Deactivated", in_force(OrderState::Closed)),
+            ("Rejected", in_force(OrderState::Closed)),
+        ] {
+            assert_eq!(status(&p, found(s, "3", "64000.5")).await, want, "{s}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_amend_is_in_force_at_exactly_its_size_and_price() {
+        let p = amend("linear", "order");
+        for (s, qty, price, want) in [
+            ("New", "3", "64000.5", in_force(OrderState::Open)),
+            ("New", "3.000", "64000.50", in_force(OrderState::Open)),
+            ("Filled", "3", "64000.5", in_force(OrderState::Filled)),
+            ("New", "2", "64000.5", Ok(OrderStatus::NotFound)),
+            ("New", "3", "64000", Ok(OrderStatus::NotFound)),
+            ("Rejected", "3", "64000.5", Ok(OrderStatus::NotFound)),
+        ] {
+            assert_eq!(
+                status(&p, found(s, qty, price)).await,
+                want,
+                "{s} {qty} {price}"
+            );
+        }
+        for (qty, price) in [("", "64000.5"), ("3", ""), ("x", "64000.5")] {
+            assert!(matches!(
+                status(&p, found("New", qty, price)).await,
+                Err(AdapterError::Protocol(_))
+            ));
+        }
+    }
+
+    /// No such order only after the open orders, the history and the history of ended orders are all empty; anything
+    /// unreadable, also another order or symbol, is an error.
+    #[tokio::test]
+    async fn lookups_and_errors() {
+        let p = cancel("spot", "trigger");
+        let empty = || ok(json!({"list": []}));
+        let (kms, http) = (
+            FakeKms::default(),
+            Script::new(vec![empty(), empty(), empty()]),
+        );
+        let mut receipts = vec![];
+        assert_eq!(
+            adapter(&kms, &http)
+                .change_status(&kms_account(), &p, &mut receipts)
+                .await,
+            Ok(OrderStatus::NotFound)
+        );
+        assert_eq!(receipts.len(), 3);
+        let urls: Vec<String> = http.sent().into_iter().map(|r| r.url.clone()).collect();
+        let q = format!("category=spot&orderId={ID}&symbol=BTCUSDT");
+        assert_eq!(
+            urls,
+            [
+                format!("https://bybit.test/v5/order/realtime?{q}"),
+                format!("https://bybit.test/v5/order/history?{q}"),
+                format!(
+                    "https://bybit.test/v5/order/history?{q}&orderStatus=Cancelled,Rejected,Deactivated"
+                ),
+            ]
+        );
+        let order = |id: &str, symbol: &str, s: &str| {
+            ok(json!({"list": [{"orderId": id, "symbol": symbol, "orderStatus": s}]}))
+        };
+        for reply in [
+            order("other", "BTCUSDT", "Cancelled"),
+            order(ID, "ETHUSDT", "Cancelled"),
+            order(ID, "BTCUSDT", "Mystery"),
+            ok(json!({})),
+        ] {
+            assert!(matches!(
+                status(&p, reply).await,
+                Err(AdapterError::Protocol(_))
+            ));
+        }
+        for reply in [code(10016), Err(HttpError::MaybeSent("t".into()))] {
+            assert!(status(&p, reply).await.is_err());
+        }
+        // A plain order is not a change.
+        let mut plain = p.clone();
+        plain.change = None;
+        assert!(matches!(
+            status(&plain, empty()).await,
+            Err(AdapterError::Malformed(_))
+        ));
+    }
+}
+
+/// The account's fills: every category, window and page, or an error.
+mod fills {
+    use super::*;
+    use box_ex_bybit::MAX_FILL_PAGES;
+    use box_ex_core::Fill;
+
+    const DAY: i64 = 86_400_000;
+
+    fn exec(id: &str, kind: &str, link: &str, at: i64) -> Value {
+        json!({"execId": id, "orderId": "o", "leavesQty": "0", "execType": kind,
+            "orderLinkId": link, "execTime": at.to_string()})
+    }
+
+    fn page(list: Vec<Value>, cursor: &str) -> Reply {
+        ok(json!({"list": list, "nextPageCursor": cursor}))
+    }
+
+    fn coins(coins: &[&str]) -> Reply {
+        let list: Vec<Value> = coins.iter().map(|c| json!({"baseCoin": c})).collect();
+        ok(json!({"list": list}))
+    }
+
+    /// Options on BTC and ETH, then `replies`: the result and the fills queries sent.
+    async fn run(
+        mut replies: Vec<Reply>,
+        since: i64,
+    ) -> (Result<Vec<Fill>, AdapterError>, Vec<String>) {
+        replies.insert(0, coins(&["BTC", "ETH", "BTC"]));
+        let (kms, http) = (FakeKms::default(), Script::new(replies));
+        let mut receipts = vec![];
+        let r = adapter(&kms, &http)
+            .fills_since(&kms_account(), since, &mut receipts)
+            .await;
+        let urls: Vec<String> = http
+            .sent()
+            .iter()
+            .filter(|r| !r.url.ends_with("/v5/market/option-base-coins"))
+            .map(|r| {
+                assert_eq!((r.method.as_str(), r.body.len()), ("GET", 0));
+                let q = r
+                    .url
+                    .strip_prefix("https://bybit.test/v5/execution/list?")
+                    .unwrap();
+                assert_eq!(header(r, "X-BAPI-SIGN"), expected_sign("test-api-key", q));
+                q.to_string()
+            })
+            .collect();
+        assert_eq!(receipts.len(), urls.len());
+        (r, urls)
+    }
+
+    #[tokio::test]
+    async fn all_categories_and_pages() {
+        let since = NOW - DAY;
+        let fill = |id: &str, at: i64| Fill {
+            client_order_id: id.into(),
+            at,
+        };
+        let (r, urls) = run(
+            vec![
+                page(
+                    vec![exec("1", "Trade", CID, NOW - 5)],
+                    "132766%3A2%2C132766%3A2",
+                ),
+                page(
+                    vec![
+                        exec("2", "Trade", "", NOW - 6),
+                        exec("1", "Trade", CID, NOW - 5), // the same fill again
+                    ],
+                    "",
+                ),
+                page(
+                    vec![
+                        exec("3", "Funding", "", NOW - 7),
+                        exec("4", "BustTrade", "", NOW - 8),
+                        exec("5", "SomethingNew", "x", NOW - 9),
+                    ],
+                    "",
+                ),
+                page(vec![exec("5", "SomethingNew", "x", NOW - 9)], ""), // also under its settle coin
+                page(vec![exec("7", "Trade", "usdc", since)], ""),
+                page(vec![exec("6", "Trade", "early", since - 1)], ""),
+                page(vec![], ""),
+                page(vec![exec("8", "Trade", "eth option", NOW)], ""),
+            ],
+            since,
+        )
+        .await;
+        assert_eq!(
+            r.unwrap(),
+            [
+                fill(CID, NOW - 5),
+                fill("", NOW - 6),
+                fill("", NOW - 8),
+                fill("x", NOW - 9),
+                fill("usdc", since),
+                fill("eth option", NOW),
+            ]
+        );
+        let w = format!("startTime={since}&limit=100");
+        assert_eq!(
+            urls,
+            [
+                format!("category=spot&{w}"),
+                format!("category=spot&{w}&cursor=132766%3A2%2C132766%3A2"),
+                format!("category=linear&{w}"),
+                format!("category=linear&settleCoin=USDT&{w}"),
+                format!("category=linear&settleCoin=USDC&{w}"),
+                format!("category=inverse&{w}"),
+                format!("category=option&baseCoin=BTC&{w}"),
+                format!("category=option&baseCoin=ETH&{w}"),
+            ]
+        );
+    }
+
+    /// One query covers 7 days: a longer time is asked in steps of 6, up to past now. A fill both see is one fill.
+    #[tokio::test]
+    async fn windows() {
+        let since = NOW - 12 * DAY;
+        let seen_twice = || page(vec![exec("1", "Trade", CID, since + 6 * DAY)], "");
+        let mut replies = vec![seen_twice(), seen_twice(), page(vec![], "")];
+        replies.extend((0..18).map(|_| page(vec![], "")));
+        let (r, urls) = run(replies, since).await;
+        assert_eq!(r.unwrap().len(), 1);
+        let want: Vec<String> = [
+            "category=spot",
+            "category=linear",
+            "category=linear&settleCoin=USDT",
+            "category=linear&settleCoin=USDC",
+            "category=inverse",
+            "category=option&baseCoin=BTC",
+            "category=option&baseCoin=ETH",
+        ]
+        .iter()
+        .flat_map(|c| [since, since + 6 * DAY, NOW].map(|t| format!("{c}&startTime={t}&limit=100")))
+        .collect();
+        assert_eq!(urls, want);
+        // A start after now is asked from now.
+        let (r, urls) = run((0..7).map(|_| page(vec![], "")).collect(), NOW + DAY).await;
+        assert_eq!(r, Ok(vec![]));
+        assert_eq!(urls[0], format!("category=spot&startTime={NOW}&limit=100"));
+        // Longer ago than Bybit keeps fills.
+        for since in [NOW - 731 * DAY, 0, -1, i64::MIN] {
+            let (r, urls) = run(vec![], since).await;
+            assert!(matches!(r, Err(AdapterError::Malformed(_))));
+            assert!(urls.is_empty());
+        }
+    }
+
+    /// Whatever leaves the list incomplete or unreadable is an error, never a shorter list.
+    #[tokio::test]
+    async fn incomplete_lists_are_errors() {
+        let since = NOW - DAY;
+        let none = || page(vec![], "");
+        let without = |field: &str| {
+            let mut e = exec("1", "Trade", CID, NOW);
+            e.as_object_mut().unwrap().remove(field);
+            vec![page(vec![e], "")]
+        };
+        let cases: Vec<(&str, Vec<Reply>)> = vec![
+            (
+                "the same cursor twice",
+                vec![page(vec![], "a"), page(vec![], "a"), none()],
+            ),
+            (
+                "an earlier cursor again",
+                vec![page(vec![], "a"), page(vec![], "b"), page(vec![], "a")],
+            ),
+            (
+                "a cursor with a parameter",
+                vec![page(vec![], "a&symbol=X")],
+            ),
+            ("no cursor field", vec![ok(json!({"list": []}))]),
+            ("no list", vec![ok(json!({"nextPageCursor": ""}))]),
+            ("no execId", without("execId")),
+            ("no execType", without("execType")),
+            ("no execTime", without("execTime")),
+            ("no orderLinkId", without("orderLinkId")),
+            (
+                "execTime not a number",
+                vec![ok(json!({"nextPageCursor": "", "list": [
+                    {"execId": "1", "orderId": "o", "leavesQty": "0", "execType": "Trade",
+                        "orderLinkId": "", "execTime": "soon"}]}))],
+            ),
+            (
+                "the second page fails",
+                vec![
+                    page(vec![exec("1", "Trade", CID, NOW)], "a"),
+                    body(502, json!({})),
+                ],
+            ),
+            (
+                "the last query fails",
+                vec![none(), none(), none(), none(), none(), none(), code(10006)],
+            ),
+        ];
+        for (why, replies) in cases {
+            let (r, _) = run(replies, since).await;
+            assert!(r.is_err(), "{why}");
+        }
+        for coins in [
+            coins(&[]),
+            coins(&["BTC&x=1"]),
+            coins(&[""]),
+            ok(json!({})),
+            code(10016),
+        ] {
+            let (kms, http) = (FakeKms::default(), Script::new(vec![coins]));
+            let r = adapter(&kms, &http)
+                .fills_since(&kms_account(), since, &mut vec![])
+                .await;
+            assert!(r.is_err());
+            assert_eq!(http.sent().len(), 1);
+        }
+        let endless = (0..MAX_FILL_PAGES + 5)
+            .map(|n| page(vec![], &format!("c{n}")))
+            .collect();
+        let (r, urls) = run(endless, since).await;
+        assert!(matches!(r, Err(AdapterError::Protocol(_))));
+        assert_eq!(urls.len(), MAX_FILL_PAGES);
+    }
+}
+
+/// The adapter makes these requests and no other: no withdrawal, transfer, loan, conversion or account setting.
+mod endpoints {
+    use super::*;
+    use box_ex_bybit::{CATEGORIES, ENDPOINTS};
+    use box_ex_core::Prepared;
+
+    const ALLOWED: [(&str, &str); 11] = [
+        ("GET", "/v5/market/instruments-info"),
+        ("GET", "/v5/market/option-base-coins"),
+        ("GET", "/v5/market/tickers"),
+        ("GET", "/v5/user/query-api"),
+        ("GET", "/v5/order/realtime"),
+        ("GET", "/v5/order/history"),
+        ("GET", "/v5/execution/list"),
+        ("POST", "/v5/position/set-leverage"),
+        ("POST", "/v5/order/create"),
+        ("POST", "/v5/order/amend"),
+        ("POST", "/v5/order/cancel"),
+    ];
+
+    fn change(action: &str) -> pb_formats::order::OrderChange {
+        serde_json::from_value(
+            json!({"action": action, "exchange_order_id": "o-1", "kind": "order"}),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn every_request_is_on_the_list() {
+        assert_eq!(ENDPOINTS, ALLOWED);
+        assert_eq!(CATEGORIES, ["spot", "linear", "inverse", "option"]);
+        let empty = || ok(json!({"list": [], "nextPageCursor": ""}));
+        let kms = FakeKms::default();
+        let mut replies = vec![
+            instrument("linear", "0.5", "qtyStep", "0.001", "0.001", "USDT"),
+            ok(json!({"list": [{"symbol": "BTCUSDT", "markPrice": "64000"}]})),
+        ];
+        // Three lookups of an order, three of a change, one of a size, the option coins, then the fills.
+        replies.extend((0..7).map(|_| empty()));
+        replies.push(ok(json!({"list": [{"baseCoin": "BTC"}]})));
+        replies.extend((0..6).map(|_| empty()));
+        let http = Script::new(replies);
+        let a = adapter(&kms, &http);
+        let acct = kms_account();
+        let o = order(
+            "linear:BTCUSDT",
+            "buy",
+            "limit",
+            "0.002",
+            Some("64000"),
+            Some("2"),
+            false,
+        );
+        let plan = a.plan(&o, D::from(64000), None).await.unwrap();
+        let mut amend = plan.clone();
+        amend.set_leverage = None;
+        amend.change = Some(change("amend"));
+        let mut cancel = amend.clone();
+        cancel.change = Some(change("cancel"));
+        cancel.qty = D::ZERO;
+        cancel.limit_price = None;
+        let mut r = vec![];
+        a.reference_price("linear:BTCUSDT").await.unwrap();
+        let _ = a.order_status(&acct, "linear:BTCUSDT", CID, &mut r).await;
+        let _ = a.change_status(&acct, &cancel, &mut r).await;
+        let _ = a.order_size(&acct, &amend, &mut r).await;
+        let _ = a.fills_since(&acct, NOW, &mut r).await;
+        let _ = a.check_key(&acct, 1, &mut r).await;
+        let mut built = http.sent();
+        for p in [&plan, &amend, &cancel] {
+            built.extend(a.prepare(&acct, p, &mut r).await.unwrap().requests);
+        }
+        let mut used: Vec<(String, String)> = vec![];
+        for q in &built {
+            let path = q.url.strip_prefix("https://bybit.test").unwrap();
+            let path = path.split('?').next().unwrap();
+            assert!(
+                ALLOWED.contains(&(q.method.as_str(), path)),
+                "{} {path}",
+                q.method
+            );
+            used.push((q.method.clone(), path.to_string()));
+        }
+        for (m, p) in ALLOWED {
+            assert!(
+                used.contains(&(m.to_string(), p.to_string())),
+                "{m} {p} was not exercised"
+            );
+        }
+    }
+
+    /// A request that is not one of the order writes is not sent, even if it was prepared somehow.
+    #[tokio::test]
+    async fn send_refuses_anything_else() {
+        let (kms, http) = (FakeKms::default(), Script::new(vec![]));
+        let a = adapter(&kms, &http);
+        let req = |method: &str, path: &str| HttpRequest {
+            method: method.into(),
+            url: format!("https://bybit.test{path}"),
+            headers: vec![],
+            body: b"{}".to_vec(),
+        };
+        for (requests, want) in [
+            (
+                vec![req("POST", "/v5/asset/withdraw/create")],
+                "unexpected_request",
+            ),
+            (
+                vec![req("POST", "/v5/position/set-leverage")],
+                "unexpected_request",
+            ),
+            (vec![req("GET", "/v5/order/create")], "unexpected_request"),
+            (
+                vec![req("POST", "/v5/order/create?x=/v5/order/creat")],
+                "unexpected_request",
+            ),
+            (
+                vec![
+                    req("POST", "/v5/position/set-leverage"),
+                    req("POST", "/v5/order/cancel"),
+                ],
+                "unexpected_precondition",
+            ),
+            (
+                vec![
+                    req("POST", "/v5/account/set-margin-mode"),
+                    req("POST", "/v5/order/create"),
+                ],
+                "unexpected_precondition",
+            ),
+        ] {
+            assert_eq!(
+                a.send(&Prepared {
+                    client_order_id: CID.into(),
+                    requests,
+                })
+                .await,
+                Sent::Rejected { code: want.into() }
+            );
+        }
+        assert!(http.sent().is_empty());
+    }
+}
+
+// What an exchange's integration makes stricter.
+
+/// Settles in 60 s, a 3 s receive window, one code off the list of definite refusals, one more refused permission.
+fn tighten() -> box_ex_core::host::Tighten {
+    box_ex_core::host::Tighten::of(
+        &serde_json::from_value(json!({
+            "exchange": "bybit",
+            "hosts": [{ "api": "api.exchange.example", "private_stream": null, "tls_roots": ["MAA"] }],
+            "settle_window_ms": 60000,
+            "recv_window_ms": 3000,
+            "not_definite": ["110007"],
+            "refuse_permissions": ["ContractTrade:Position"]
+        }))
+        .unwrap(),
+    )
+}
+
+/// A request already signed, as `prepare` leaves it.
+fn signed(method: &str, url: &str, body: Value) -> box_ex_core::Prepared {
+    box_ex_core::Prepared {
+        client_order_id: "cid".into(),
+        requests: vec![HttpRequest {
+            method: method.into(),
+            url: url.into(),
+            headers: vec![],
+            body: body.to_string().into_bytes(),
+        }],
+    }
+}
+
+#[tokio::test]
+async fn an_integration_tightens_bybit() {
+    let kms = FakeKms::default();
+    // The code taken off the list leaves the outcome unknown; another definite one stays a refusal.
+    let http = Script::new(vec![code(110007), code(110007), code(110004)]);
+    let p = signed("POST", "https://bybit.test/v5/order/create", json!({}));
+    let kept = adapter(&kms, &http).send(&p).await;
+    assert_eq!(
+        kept,
+        Sent::Rejected {
+            code: "110007".into()
+        }
+    );
+    let a = adapter(&kms, &http).with_tighten(tighten());
+    assert_eq!(a.send(&p).await, Sent::Unknown);
+    assert_eq!(
+        a.send(&p).await,
+        Sent::Rejected {
+            code: "110004".into()
+        }
+    );
+    assert_eq!(a.settle_window(), std::time::Duration::from_secs(60));
+
+    let key = || {
+        ok(
+            json!({"readOnly": 0, "permissions": {"ContractTrade": ["Order", "Position"]}, "ips": ["10.0.0.1"]}),
+        )
+    };
+    // A key that passes by the code alone is refused for the permission the integration refuses.
+    let http = Script::new(vec![key(), key()]);
+    let plain = adapter(&kms, &http)
+        .check_key(&plain_account(), 1, &mut vec![])
+        .await;
+    assert!(plain.unwrap().trade_only);
+    let a = adapter(&kms, &http).with_tighten(tighten());
+    let v = a.check_key(&plain_account(), 1, &mut vec![]).await.unwrap();
+    assert!(!v.trade_only);
+    let windows: Vec<_> = http
+        .sent()
+        .iter()
+        .map(|r| header(r, "X-BAPI-RECV-WINDOW").to_string())
+        .collect();
+    assert_eq!(windows, ["5000", "3000"]);
+    // The signature covers the shorter window.
+    let r = &http.sent()[1];
+    let want = hex::encode(hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, SECRET),
+        format!("{NOW}test-api-key3000").as_bytes(),
+    ));
+    assert_eq!(header(r, "X-BAPI-SIGN"), want);
 }

@@ -93,6 +93,14 @@
       "Condition": {"Null": {"s3:x-amz-server-side-encryption-customer-algorithm": "false"}}
     },
     {
+      "Sid": "NoServerSideCopy",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::{ops_bucket}/*",
+      "Condition": {"Null": {"s3:x-amz-copy-source": "false"}}
+    },
+    {
       "Sid": "NeverChangeOrDelete",
       "Effect": "Deny",
       "Principal": "*",

@@ -1,6 +1,6 @@
 //! A key's newest record, read from the attested box (FORMATS §27.3; identity-link's link check, §71.51).
 //!
-//! Sidecar route `GET /v1/keys/{key_ref}` → the box's keys-host `GET /v1/keys/{key_ref}` (newest `KeyRecord`).
+//! Sidecar route `GET /v1/keys/{key_ref}` → the same path on the box's PB (mutual-TLS) listener (newest `KeyRecord`).
 //! The box serves the record unsigned, so its authenticity comes from the link: TLS pinned to the attested box key
 //! (the same pin and allow-list as orders), never a CA chain. The answer is checked against the pb-formats type,
 //! its `v` and its `key_ref`, and PB gets only the fields it needs: no KMS ARN, no sealed passphrase.
@@ -127,7 +127,7 @@ pub async fn handle(client: &BoxClient, key_ref: &str) -> KeyAnswer {
         };
     }
     match client
-        .get_keys_host(&format!("/v1/keys/{}", k.0), MAX_KEY_RECORD)
+        .get_pb(&format!("/v1/keys/{}", k.0), MAX_KEY_RECORD)
         .await
     {
         Ok((status, body)) => classify(&k, status, &body),

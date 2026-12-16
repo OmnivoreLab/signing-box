@@ -426,8 +426,8 @@ mod tests {
 
     #[test]
     fn formats_4_1_full_table_evicts_oldest_instead_of_refusing() {
-        let cfg = PasskeyConfig::new(&["keys.capcore.dev"], &["https://docs.capcore.dev"]).unwrap();
-        let host = cfg.served_host("keys.capcore.dev").unwrap().clone();
+        let cfg = PasskeyConfig::new(&["keys.example.org"], &["https://docs.example.org"]).unwrap();
+        let host = cfg.served_host("keys.example.org").unwrap().clone();
         let store = ChallengeStore::new();
         let first = store
             .issue(&cfg, host.as_str(), tn(0))

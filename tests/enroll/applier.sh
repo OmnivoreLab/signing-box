@@ -50,6 +50,11 @@ reset; echo 5 > "$T/fail_at"; run && fail "mid-run 400" "exit 0" || { [ "$(write
 reset; run --dry-run && [ "$(writes)" = 0 ] && grep -q '^put pki/cel/roles/b.sign' "$T/out" && ok "dry run writes nothing" || fail "dry run" "$(cat "$T/calls")"
 reset; : > "$T/tok"; run && fail "empty token" "exit 0" || { [ ! -s "$T/calls" ] && ok "empty token file: no request" || fail "empty token" "$(cat "$T/calls")"; }
 reset; printf 'frobnicate pki/x\n' > "$T/plan"; run && fail "bad op" "exit 0" || ok "unknown plan op stops the run"
-reset; ADDR=http://bao.test:8200 run && fail "http" "exit 0" || { [ ! -s "$T/calls" ] && ok "plain http refused without PB_ENROLL_LOCAL" || fail "http" "requests sent"; }
+# https only: the old local-stack switch (PB_ENROLL_LOCAL=1) no longer opens plain http.
+reset; if (export PB_ENROLL_LOCAL=1; ADDR=http://bao.test:8200 run); then fail "http" "exit 0"
+elif [ ! -s "$T/calls" ] && grep -q "plain http:// is refused" "$T/out"; then ok "plain http refused, even with PB_ENROLL_LOCAL=1"
+else fail "http" "$(cat "$T/calls" "$T/out")"; fi
+reset; run >/dev/null; grep -q -- "--proto =https -" "$T/argv" && ! grep -q -- "https,http" "$T/argv" \
+  && ok "curl may only speak https (--proto =https)" || fail "proto" "$(head -1 "$T/argv")"
 reset; ADDR=bao.test:8200 run && fail "no scheme" "exit 0" || ok "address without a scheme refused"
 echo "failures: $FAILS"; [ "$FAILS" = 0 ]

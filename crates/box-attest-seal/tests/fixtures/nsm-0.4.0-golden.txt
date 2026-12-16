@@ -1,4 +1,4 @@
-# generated from aws-nitro-enclaves-nsm-api 0.4.0 + serde_cbor 0.11 by .build/nsm-golden-gen (capcore-box, throwaway); DO NOT EDIT
+# generated from aws-nitro-enclaves-nsm-api 0.4.0 + serde_cbor 0.11 by .build/nsm-golden-gen (throwaway generator); DO NOT EDIT
 req_attestation_all a16b4174746573746174696f6ea369757365725f6461746143010203656e6f6e63654204056a7075626c69635f6b65794106
 req_attestation_none a16b4174746573746174696f6ea369757365725f64617461f6656e6f6e6365f66a7075626c69635f6b6579f6
 req_describe_pcr_0 a16b4465736372696265504352a165696e64657800

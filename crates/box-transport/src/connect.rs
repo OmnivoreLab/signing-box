@@ -27,8 +27,9 @@ pub const IMDS_PORT: u16 = 80;
 pub enum Via {
     /// vsock-proxy on the door listening on this vsock port, forwarding to the destination.
     VsockProxy { port: u32 },
-    /// Local stand-in build only: plain TCP to `addr` ("host:port").
-    #[cfg(feature = "local-standin")]
+    /// Plain TCP to `addr` ("host:port"), for tests only (feature `loopback-tests`, never in a shipped build;
+    /// FORMATS §71.192).
+    #[cfg(any(test, feature = "loopback-tests"))]
     Tcp { addr: String },
 }
 
@@ -44,6 +45,8 @@ pub struct Route {
 #[derive(Debug)]
 pub struct Connector {
     routes: HashMap<(String, u16), Via>,
+    /// The door port that opens a connection to a server the box names (HTTP CONNECT). None: no exchange is reachable.
+    exchange_proxy: Option<Via>,
     connect_timeout: Duration,
     tls_timeout: Duration,
 }
@@ -71,9 +74,19 @@ impl Connector {
         }
         Ok(Connector {
             routes: map,
+            exchange_proxy: None,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             tls_timeout: DEFAULT_TLS_TIMEOUT,
         })
+    }
+
+    /// The door port for [`Self::connect_exchange`].
+    pub fn with_exchange_proxy(mut self, via: Via) -> Result<Self, Error> {
+        if matches!(via, Via::VsockProxy { port: 0 }) {
+            return Err(Error::Config("the exchange port is vsock port 0".into()));
+        }
+        self.exchange_proxy = Some(via);
+        Ok(self)
     }
 
     pub fn with_timeouts(mut self, connect: Duration, tls: Duration) -> Self {
@@ -94,22 +107,40 @@ impl Connector {
     /// profiles, never a plaintext stream through the door; the single exception is [`Connector::connect_imds`].
     pub(crate) async fn connect(&self, host: &str, port: u16) -> Result<BoxStream, Error> {
         let (_, via) = self.route(host, port)?;
-        let fut = async {
-            match via {
-                Via::VsockProxy { port } => Ok::<_, Error>(BoxStream::Vsock(
-                    VsockStream::connect(VsockAddr::new(DOOR_CID, *port)).await?,
-                )),
-                #[cfg(feature = "local-standin")]
-                Via::Tcp { addr } => {
-                    let s = tokio::net::TcpStream::connect(addr.as_str()).await?;
-                    s.set_nodelay(true)?;
-                    Ok(BoxStream::Tcp(s))
-                }
-            }
-        };
-        tokio::time::timeout(self.connect_timeout, fut)
+        tokio::time::timeout(self.connect_timeout, open(via))
             .await
             .map_err(|_| Error::ConnectTimeout)?
+    }
+
+    /// TLS 1.3 to an exchange server: the door opens `host`:443 on request and relays bytes; TLS runs end to end, for
+    /// `host`, with `config`'s roots. The caller names only the server a key was connected for. The fixed routes are not used. Nothing but the host name is sent before TLS.
+    pub async fn connect_exchange(
+        &self,
+        host: &str,
+        config: Arc<ClientConfig>,
+    ) -> Result<TlsStream<BoxStream>, Error> {
+        let via = self
+            .exchange_proxy
+            .as_ref()
+            .ok_or_else(|| Error::Config("no exchange port".into()))?;
+        let server_name = ServerName::try_from(host.to_string())
+            .map_err(|e| Error::Config(format!("server name: {e}")))?;
+        let raw = tokio::time::timeout(self.connect_timeout, async {
+            let mut s = open(via).await?;
+            connect_through(&mut s, host).await?;
+            Ok::<_, Error>(s)
+        })
+        .await
+        .map_err(|_| Error::ConnectTimeout)??;
+        let s = tokio::time::timeout(
+            self.tls_timeout,
+            tokio_rustls::TlsConnector::from(config).connect(server_name, raw),
+        )
+        .await
+        .map_err(|_| Error::HandshakeTimeout)?
+        .map_err(Error::from_handshake_io)?;
+        tls::require_tls13(s.get_ref().1)?;
+        Ok(s)
     }
 
     /// The door's instance metadata service (FORMATS §63): the ONLY plain-HTTP dial, to a fixed address and port that
@@ -201,5 +232,52 @@ impl Connector {
         let s = self.tls(host, port, config).await?;
         tls::require_tls13(s.get_ref().1)?;
         Ok(s)
+    }
+}
+
+async fn open(via: &Via) -> Result<BoxStream, Error> {
+    match via {
+        Via::VsockProxy { port } => Ok(BoxStream::Vsock(
+            VsockStream::connect(VsockAddr::new(DOOR_CID, *port)).await?,
+        )),
+        #[cfg(any(test, feature = "loopback-tests"))]
+        Via::Tcp { addr } => {
+            let s = tokio::net::TcpStream::connect(addr.as_str()).await?;
+            s.set_nodelay(true)?;
+            Ok(BoxStream::Tcp(s))
+        }
+    }
+}
+
+/// The largest CONNECT answer read from the door.
+const MAX_CONNECT_ANSWER: usize = 1024;
+
+/// Asks the door for `host`:443. Only a complete `200` answer passes; it is read byte by byte, so nothing of the TLS
+/// stream after it is consumed.
+async fn connect_through(s: &mut BoxStream, host: &str) -> Result<(), Error> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let ask = format!("CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n");
+    s.write_all(ask.as_bytes()).await?;
+    s.flush().await?;
+    let mut answer = Vec::new();
+    while !answer.ends_with(b"\r\n\r\n") {
+        if answer.len() >= MAX_CONNECT_ANSWER {
+            return Err(Error::DoorRefused(0));
+        }
+        match s.read_u8().await {
+            Ok(b) => answer.push(b),
+            Err(_) => return Err(Error::DoorRefused(0)),
+        }
+    }
+    let status = answer
+        .strip_prefix(b"HTTP/1.1 ")
+        .and_then(|r| r.get(..3))
+        .filter(|_| matches!(answer.get(12), Some(b' ' | b'\r')))
+        .and_then(|d| std::str::from_utf8(d).ok())
+        .and_then(|d| d.parse::<u16>().ok())
+        .unwrap_or(0);
+    match status {
+        200 => Ok(()),
+        s => Err(Error::DoorRefused(s)),
     }
 }

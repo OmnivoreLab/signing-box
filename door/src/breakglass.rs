@@ -68,6 +68,7 @@ mod tests {
 
     fn report(entries: &[(u64, &str)], total: u64) -> LogReport {
         LogReport {
+            integrations: Default::default(),
             log_id: Hash32("00".repeat(32)),
             head_seq: 0,
             head_hash: Hash32("00".repeat(32)),
@@ -86,6 +87,11 @@ mod tests {
             fresh: true,
             box_versions_off: BTreeMap::new(),
             box_version_periods: BTreeMap::new(),
+            releases: BTreeMap::new(),
+            dev_passed: vec![],
+            dev_runner_since: None,
+            last_off_all: None,
+            last_off_box_version: BTreeMap::new(),
             enrolled_servers: BTreeMap::new(),
             break_glass: entries
                 .iter()

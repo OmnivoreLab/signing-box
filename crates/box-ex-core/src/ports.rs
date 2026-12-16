@@ -1,6 +1,7 @@
 //! The ports an adapter uses (FORMATS §57): KMS signing, plaintext signing for the pasted-secret check,
 //! and one HTTPS request. Implementations live elsewhere: box-attest-seal's AWS client (KMS), box-main
-//! over box-transport (HTTP); test stand-ins behind the `local-standin` feature.
+//! over box-transport (HTTP). Test-only plain HTTP and host clock live in `tests/support/mock_http.rs`,
+//! outside the library.
 
 use aws_lc_rs::{hmac, rand::SystemRandom, signature};
 use pb_formats::record::KmsOp;

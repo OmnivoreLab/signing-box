@@ -384,10 +384,6 @@ impl Attester for NsmAttester {
         }
         Ok(PcrSet(m))
     }
-
-    fn is_local_standin(&self) -> bool {
-        false
-    }
 }
 
 #[cfg(test)]

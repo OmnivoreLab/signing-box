@@ -259,7 +259,7 @@ pub async fn check_ops_bucket(
     door_role_arn: &str,
     object_lock: &LockDefault,
 ) -> Vec<BucketFinding> {
-    // The real ARNs come from aws-infra; an empty list would render a policy nobody may publish
+    // The real ARNs come from infra; an empty list would render a policy nobody may publish
     // under, so it is a finding, not a pass.
     if release_publisher_role_arns.is_empty()
         || release_publisher_role_arns
@@ -552,7 +552,7 @@ mod tests {
                 "a negated IfExists Deny refuses absent headers"
             );
         }
-        // redteam M1: the box role reaches the signing bucket only through the door's endpoints.
+        // security review M1: the box role reaches the signing bucket only through the door's endpoints.
         let m1 = by("BoxOnlyThroughTheDoorEndpoints");
         assert_eq!(
             m1["Principal"],
@@ -580,6 +580,39 @@ mod tests {
         "????????????????????????????????????????????????",
         ".json"
     );
+
+    #[test]
+    fn both_bucket_templates_refuse_a_server_side_copy() {
+        // FORMATS §71.12: a CopyObject (or UploadPartCopy) is s3:PutObject with the copy-source header. A copy is an
+        // object-creating call that takes If-None-Match, so WritesNeedIfNoneMatch alone lets it through; the box,
+        // the door and the publisher never copy. Present-only (Null false), never ...IfExists: a Deny keyed on an
+        // absent header must not touch a normal create-only Put.
+        for (name, t, bucket) in [
+            ("signing", SIGNING_BUCKET, "{signing_bucket}"),
+            ("ops", OPS_BUCKET, "{ops_bucket}"),
+        ] {
+            let p: serde_json::Value = serde_json::from_str(t).unwrap();
+            let copies: Vec<_> = p["Statement"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| s.to_string().contains("x-amz-copy-source"))
+                .cloned()
+                .collect();
+            assert_eq!(
+                copies,
+                vec![serde_json::json!({
+                    "Sid": "NoServerSideCopy",
+                    "Effect": "Deny",
+                    "Principal": "*",
+                    "Action": "s3:PutObject",
+                    "Resource": format!("arn:aws:s3:::{bucket}/*"),
+                    "Condition": {"Null": {"s3:x-amz-copy-source": "false"}}
+                })],
+                "{name} bucket: exactly one copy Deny, for every principal and prefix, with exactly this condition"
+            );
+        }
+    }
 
     // §67.3: only the publisher may create entries, only under 12-character .json names; the
     // public may read and list entries/ only, and (§71.95) read attestations/<pcr0>.json by key.

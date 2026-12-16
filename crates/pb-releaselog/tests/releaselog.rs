@@ -9,9 +9,10 @@ use pb_formats::canonical::canonical_bytes;
 use pb_formats::common::{B64u, Exchange, Hash32, FORMAT_VERSION};
 use pb_formats::releaselog::*;
 use pb_releaselog::{
-    entry_key, key_number, parse_entry, verify_log, Alarm, AlarmKind, EnrolRefusal, Invalid,
-    LogReport, LogVerifier, Outcome, Pause, Pushed, ReplayError, StoredEntry, FOURTEEN_DAYS_MS,
-    MAX_ALARMS_KEPT, MAX_ALARM_TEXT, MAX_OBJECT_BYTES,
+    check_release_box_image, entry_key, key_number, parse_entry, verify_log, Alarm, AlarmKind,
+    DevGateRefusal, EnrolRefusal, Invalid, LogReport, LogVerifier, Outcome, Pause, Pushed,
+    ReplayError, StoredEntry, FOURTEEN_DAYS_MS, MAX_ALARMS_KEPT, MAX_ALARM_TEXT,
+    MAX_DEV_PASSED_KEPT, MAX_OBJECT_BYTES,
 };
 
 enum Kp {
@@ -172,6 +173,7 @@ impl World {
             Signer::ml("manager-2", Role::Manager),
             Signer::ml("manager-3", Role::Manager),
             Signer::ml("staging-runner", Role::StagingRunner),
+            Signer::ml("dev-runner", Role::DevRunner),
             Signer::ml("watcher-off", Role::WatcherOff),
         ];
         let mut w = World {
@@ -313,6 +315,9 @@ fn release_body(pcrs: Option<Pcrs>) -> EntryBody {
 }
 
 fn release_version(version: &str, pcrs: Option<Pcrs>) -> EntryBody {
+    // §71.205: a box release (one with PCRs) carries its signed config hash and box-main past the
+    // log's ceiling, which is 0 for a test log.
+    let boxed = pcrs.is_some();
     EntryBody::Release {
         component: "box".into(),
         version: version.into(),
@@ -321,6 +326,8 @@ fn release_version(version: &str, pcrs: Option<Pcrs>) -> EntryBody {
         images: vec![],
         pcrs,
         build_record: None,
+        box_config_sha256: boxed.then(|| Hash32::of(b"box-config")),
+        box_main: boxed.then(|| bm(b"box-main", "aarch64-unknown-linux-gnu", b"inputs")),
     }
 }
 
@@ -651,13 +658,15 @@ fn spec_formats_13_11_extra_fields_are_non_canonical() {
 }
 
 #[test]
-fn spec_formats_unknown_version_is_noop() {
+fn unknown_version_is_noop_unless_two_engineers_or_managers_signed_it() {
     let mut w = World::new();
     let mut e = w.make(release_body(None), &[]);
     e.v = 2;
-    w.resign(&mut e, &["engineer-1", "engineer-2"]);
     w.push_entry(&e, T0);
     assert_eq!(w.ignored_last(), Invalid::UnknownVersion { v: 2 });
+    w.resign(&mut e, &["engineer-1", "engineer-2"]);
+    w.push_entry(&e, T0);
+    assert_eq!(too_old(&w), 2);
 }
 
 #[test]
@@ -4653,7 +4662,7 @@ fn te_ipv4_mapped_ipv6_is_refused() {
 
 #[test]
 fn enrol_after_revoke_reuses_the_id_and_a_freed_key() {
-    // cli-verify review: a revoked id can be enrolled again, and a key freed by a revoke can be
+    // verifier review: a revoked id can be enrolled again, and a key freed by a revoke can be
     // enrolled under another id. Each refusal's alarm carries the entry's own seq.
     let mut w = World::new();
     let (k1, k2) = (p256_spki(), p256_spki());
@@ -4833,4 +4842,2922 @@ fn break_glass_text_fields_are_bounded() {
     assert_eq!(b.reason.chars().count(), MAX_ALARM_TEXT);
     assert!(!b.reason.contains('\u{1b}'));
     assert_eq!(rep.break_glass_total, 1);
+}
+
+// ---- FORMATS §71.161 / §71.162 / §71.164: dev_passed, the gate into staging ----
+
+fn img(name: &str, d: &str) -> ImageRef {
+    ImageRef {
+        name: name.into(),
+        digest: format!("sha256:{}", Hash32::of(d.as_bytes()).0),
+        inputs_sha256: Hash32::of(format!("in-{d}").as_bytes()),
+    }
+}
+
+fn green() -> TestCounts {
+    TestCounts {
+        passed: 120,
+        failed: 0,
+        skipped: 0,
+        not_run: 0,
+    }
+}
+
+fn dev_passed(src: &[u8], images: Vec<ImageRef>, counts: TestCounts) -> EntryBody {
+    EntryBody::DevPassed {
+        source_sha256: Hash32::of(src),
+        images,
+        box_standin_fingerprint: Some("sha256:standin".into()),
+        standin_images: Some(vec![StandinImage {
+            name: "box".into(),
+            digest: "sha256:standin".into(),
+        }]),
+        dev_log_id: Hash32::of(b"dev log"),
+        suite_sha256: Hash32::of(b"suite"),
+        counts,
+        box_main: None,
+    }
+}
+
+/// A PB-services release (no PCRs) of source `src` with `images`.
+fn svc_release(src: &[u8], images: Vec<ImageRef>) -> EntryBody {
+    EntryBody::Release {
+        component: "pb".into(),
+        version: "2.3.0".into(),
+        commit: "c544f35".into(),
+        source_sha256: Hash32::of(src),
+        images,
+        pcrs: None,
+        build_record: None,
+        box_config_sha256: None,
+        box_main: None,
+    }
+}
+
+fn box_release(src: &[u8], images: Vec<ImageRef>) -> EntryBody {
+    EntryBody::Release {
+        component: "box".into(),
+        version: "1.4.1".into(),
+        commit: "c544f35".into(),
+        source_sha256: Hash32::of(src),
+        images,
+        pcrs: Some(pcrs(PCR_A)),
+        build_record: None,
+        box_config_sha256: None,
+        box_main: None,
+    }
+}
+
+fn pb_images() -> Vec<ImageRef> {
+    vec![img("pb-api", "api"), img("pb-web", "web")]
+}
+
+const KD: &[&str] = &["dev-runner"];
+
+#[test]
+fn spec_71_161_matching_dev_passed_admits_the_release() {
+    let mut w = World::new();
+    let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+    let rep = w.verify().unwrap();
+    assert!(rep.alarms.is_empty(), "{:?}", rep.alarms);
+    assert_eq!(rep.dev_gate(r), Ok(d));
+    // Set comparison: order does not matter.
+    let mut rev = pb_images();
+    rev.reverse();
+    let r2 = w.push(svc_release(b"src", rev), ENG, T0 + 2);
+    assert_eq!(w.verify().unwrap().dev_gate(r2), Ok(d));
+}
+
+#[test]
+fn spec_71_164_box_release_compares_all_but_the_standin_images() {
+    // §71.205: past the ceiling (0 on a test log) a pre-`box_main` box release is refused by replay, so a
+    // pre-`box_main` dev_passed (stand-ins left out) can no longer admit a box release; services still match.
+    let mut w = World::new();
+    let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
+    let mut imgs = pb_images();
+    imgs.push(img("box", "real-box"));
+    imgs.push(img("pb-box-client", "release-sidecar"));
+    w.push(box_release(b"src", imgs), ENG, T0 + 1);
+    assert_eq!(
+        w.ignored_last(),
+        Invalid::BoxFieldsMissing { seq: 3, ceiling: 0 }
+    );
+    let r = w.push(
+        box_release_v2(
+            b"src",
+            dev13_images("real-box"),
+            b"cfg",
+            bm(b"e", AARCH64, b"i"),
+        ),
+        ENG,
+        T0 + 2,
+    );
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::ImageMismatch)
+    );
+    // Positive anchor: a services release still matches the pre-`box_main` dev_passed.
+    let s = w.push(svc_release(b"src", pb_images()), ENG, T0 + 3);
+    assert_eq!(w.verify().unwrap().dev_gate(s), Ok(d));
+}
+
+#[test]
+fn spec_71_161_reject_no_dev_passed() {
+    let mut w = World::new();
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0);
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::Missing)
+    );
+}
+
+#[test]
+fn spec_71_161_reject_dev_passed_signed_by_any_key_but_kd() {
+    for signers in [
+        &["staging-runner"][..],
+        &["engineer-1", "engineer-2"],
+        &["manager-1", "manager-2"],
+        &["watcher-off"],
+    ] {
+        let mut w = World::new();
+        w.push(dev_passed(b"src", pb_images(), green()), signers, T0);
+        let why = w.ignored_last();
+        assert!(
+            is_threshold(why.clone()) || why == Invalid::WatcherKeyMisuse,
+            "{signers:?}: {why:?}"
+        );
+        let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::Missing),
+            "{signers:?}"
+        );
+    }
+}
+
+#[test]
+fn spec_71_161_kd_counts_for_nothing_but_dev_passed() {
+    let mut w = World::new();
+    w.push(
+        svc_release(b"src", pb_images()),
+        &["engineer-1", "dev-runner"],
+        T0,
+    );
+    assert!(is_threshold(w.ignored_last()));
+    w.push(
+        EntryBody::StagingPassed {
+            release_seq: 1,
+            report_sha256: Hash32::of(b"report"),
+        },
+        KD,
+        T0,
+    );
+    assert!(is_threshold(w.ignored_last()));
+}
+
+#[test]
+fn spec_71_161_reject_source_mismatch() {
+    let mut w = World::new();
+    w.push(dev_passed(b"other src", pb_images(), green()), KD, T0);
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::Missing)
+    );
+}
+
+#[test]
+fn spec_71_161_reject_image_mismatch() {
+    let changed_digest = vec![img("pb-api", "api"), img("pb-web", "web-2")];
+    let missing = vec![img("pb-api", "api")];
+    let extra = vec![img("pb-api", "api"), img("pb-web", "web"), img("pb-x", "x")];
+    let mut changed_inputs = pb_images();
+    changed_inputs[0].inputs_sha256 = Hash32::of(b"other inputs");
+    for tested in [changed_digest, missing, extra, changed_inputs] {
+        let mut w = World::new();
+        w.push(dev_passed(b"src", tested.clone(), green()), KD, T0);
+        let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::ImageMismatch),
+            "{tested:?}"
+        );
+    }
+}
+
+#[test]
+fn spec_71_161_reject_any_non_zero_failed_skipped_or_not_run_and_a_suite_that_did_not_run() {
+    let cases = [
+        TestCounts {
+            failed: 1,
+            ..green()
+        },
+        TestCounts {
+            skipped: 1,
+            ..green()
+        },
+        TestCounts {
+            not_run: 1,
+            ..green()
+        },
+        TestCounts {
+            passed: 0,
+            ..green()
+        },
+    ];
+    for c in cases {
+        let mut w = World::new();
+        w.push(dev_passed(b"src", pb_images(), c.clone()), KD, T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::DevNotAllGreen { .. }),
+            "{c:?}"
+        );
+        let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::Missing),
+            "{c:?}"
+        );
+    }
+}
+
+#[test]
+fn spec_71_161_reject_off_switch_after_dev_passed() {
+    let dev = || {
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"exe-x86", X86_64, b"inputs")),
+        )
+    };
+    let rel = || {
+        box_release_v2(
+            b"src",
+            dev13_images("staging-box"),
+            b"staging config",
+            bm(b"exe-aarch64", AARCH64, b"inputs"),
+        )
+    };
+    for scope in [
+        SwitchScope::All,
+        SwitchScope::BoxVersion { pcr0: PCR_A.into() },
+    ] {
+        let mut w = World::new();
+        let d = w.push(dev(), KD, T0);
+        let r = w.push(rel(), ENG, T0 + 1);
+        // Positive anchor: admitted before the off switch.
+        assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d), "{scope:?}");
+        let o = w.push(off(scope.clone()), &["engineer-1"], T0 + 2);
+        // A later on_switch does not undo it: dev must pass again.
+        w.push(
+            EntryBody::OnSwitch {
+                scope: scope.clone(),
+            },
+            ENG,
+            T0 + 3,
+        );
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::OffSwitchAfter {
+                dev_seq: d,
+                off_seq: o
+            }),
+            "{scope:?}"
+        );
+        // A new dev_passed after the off switch admits it again.
+        let d2 = w.push(dev(), KD, T0 + 4);
+        assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d2), "{scope:?}");
+    }
+}
+
+#[test]
+fn spec_71_162_other_off_switch_scopes_or_earlier_ones_do_not_block() {
+    let mut w = World::new();
+    w.push(off(SwitchScope::All), &["engineer-1"], T0);
+    let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0 + 1);
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 2);
+    w.push(
+        off(SwitchScope::Exchange {
+            exchange: Exchange::Binance,
+        }),
+        &["engineer-1"],
+        T0 + 3,
+    );
+    w.push(
+        off(SwitchScope::BoxVersion {
+            pcr0: "b2".repeat(48),
+        }),
+        &["engineer-1"],
+        T0 + 4,
+    );
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+}
+
+#[test]
+fn spec_71_162_box_release_needs_exactly_one_box_image() {
+    for imgs in [
+        pb_images(),
+        vec![img("box", "a"), img("box", "b"), img("pb-api", "api")],
+    ] {
+        let mut w = World::new();
+        w.push(
+            dev_passed_v2(b"src", vec![img("pb-api", "api")], None),
+            KD,
+            T0,
+        );
+        let r = w.push(
+            box_release_v2(b"src", imgs.clone(), b"cfg", bm(b"e", AARCH64, b"i")),
+            ENG,
+            T0 + 1,
+        );
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::BoxImage),
+            "{imgs:?}"
+        );
+    }
+}
+
+#[test]
+fn spec_71_164_standin_images_never_in_dev_passed_images() {
+    for name in ["box", "pb-box-client"] {
+        let mut w = World::new();
+        let mut imgs = pb_images();
+        imgs.push(img(name, "standin"));
+        w.push(dev_passed(b"src", imgs, green()), KD, T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadDevPassed { .. }),
+            "{name}"
+        );
+    }
+    // standin_images may name only stand-ins: it can never widen what the comparison skips.
+    let mut w = World::new();
+    let EntryBody::DevPassed {
+        source_sha256,
+        images,
+        box_standin_fingerprint,
+        dev_log_id,
+        suite_sha256,
+        counts,
+        ..
+    } = dev_passed(b"src", vec![img("pb-api", "api")], green())
+    else {
+        unreachable!()
+    };
+    w.push(
+        EntryBody::DevPassed {
+            source_sha256,
+            images,
+            box_standin_fingerprint,
+            standin_images: Some(vec![StandinImage {
+                name: "pb-web".into(),
+                digest: "sha256:x".into(),
+            }]),
+            dev_log_id,
+            suite_sha256,
+            counts,
+            box_main: None,
+        },
+        KD,
+        T0,
+    );
+    assert!(matches!(w.ignored_last(), Invalid::BadDevPassed { .. }));
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::Missing)
+    );
+}
+
+#[test]
+fn spec_71_161_malformed_dev_passed_is_refused() {
+    // Repeated image name.
+    let mut w = World::new();
+    w.push(
+        dev_passed(
+            b"src",
+            vec![img("pb-api", "a"), img("pb-api", "b")],
+            green(),
+        ),
+        KD,
+        T0,
+    );
+    assert!(matches!(w.ignored_last(), Invalid::BadDevPassed { .. }));
+    // dev_log_id naming this (staging) log: Kd's evidence is always about dev's own log.
+    let mut w = World::new();
+    let EntryBody::DevPassed {
+        source_sha256,
+        images,
+        box_standin_fingerprint,
+        standin_images,
+        suite_sha256,
+        counts,
+        ..
+    } = dev_passed(b"src", pb_images(), green())
+    else {
+        unreachable!()
+    };
+    w.push(
+        EntryBody::DevPassed {
+            source_sha256,
+            images,
+            box_standin_fingerprint,
+            standin_images,
+            dev_log_id: log_id(),
+            suite_sha256,
+            counts,
+            box_main: None,
+        },
+        KD,
+        T0,
+    );
+    assert!(matches!(w.ignored_last(), Invalid::BadDevPassed { .. }));
+}
+
+#[test]
+fn spec_71_161_unknown_release_seq_is_refused() {
+    let w = World::new();
+    assert_eq!(
+        w.verify().unwrap().dev_gate(99),
+        Err(DevGateRefusal::NoSuchRelease { release_seq: 99 })
+    );
+}
+
+/// §71.162 rollout order: a reader whose pb-formats does not know an entry kind cannot parse it.
+/// Shown with a kind no build knows; a pre-§71.161 reader meets `dev_passed` (and a key set with
+/// the `dev_runner` role) exactly like this. Under §24 that object is a no-op + alarm, so an old
+/// reader would skip a key_set that registers Kd and diverge on the key set in force: every
+/// staging-log reader must run this pb-formats before Kd is registered.
+#[test]
+fn spec_71_162_a_reader_that_does_not_know_a_kind_cannot_apply_it() {
+    let mut w = World::new();
+    let e = w.make(dev_passed(b"src", pb_images(), green()), KD);
+    let json = String::from_utf8(canonical_bytes(&e).unwrap()).unwrap();
+    assert!(json.contains("\"kind\":\"dev_passed\""));
+    let unknown = json.replace("\"kind\":\"dev_passed\"", "\"kind\":\"dev_passed_v9\"");
+    w.push_bytes(unknown.into_bytes(), T0);
+    assert!(matches!(w.ignored_last(), Invalid::Unparseable { .. }));
+    // And this reader reads the real one.
+    w.push_entry(&e, T0 + 1);
+    let rep = w.verify().unwrap();
+    assert_eq!(rep.dev_passed.len(), 1);
+}
+
+#[test]
+fn spec_71_162_release_command_refuses_to_create_a_box_release_without_exactly_one_box_image() {
+    for imgs in [vec![], pb_images(), vec![img("box", "a"), img("box", "b")]] {
+        assert_eq!(
+            check_release_box_image(&box_release(b"src", imgs.clone())),
+            Err(DevGateRefusal::BoxImage),
+            "{imgs:?}"
+        );
+    }
+    let mut ok = pb_images();
+    ok.push(img("box", "real-box"));
+    // `box_main`: a new box release also carries box_config_sha256 + box_main (else BoxFields, see
+    // spec_71_187_release_command_requires_the_box_fields_on_new_box_releases).
+    assert_eq!(
+        check_release_box_image(&box_release_v2(b"src", ok, b"cfg", bm(b"e", AARCH64, b"i"))),
+        Ok(())
+    );
+    // No PCRs: not a box release, nothing to check.
+    assert_eq!(
+        check_release_box_image(&svc_release(b"src", pb_images())),
+        Ok(())
+    );
+    assert_eq!(
+        check_release_box_image(&dev_passed(b"src", pb_images(), green())),
+        Ok(())
+    );
+}
+
+/// §71.164 as ruled: standin_images is a CLOSED set {box, pb-box-client}; any other name (a
+/// dev test tool such as verify's stand-in build included) is refused.
+#[test]
+fn spec_71_164_standin_images_is_a_closed_set() {
+    for name in ["capdev-verify-standin", "pb-web", "Box", ""] {
+        let mut w = World::new();
+        let EntryBody::DevPassed {
+            source_sha256,
+            images,
+            box_standin_fingerprint,
+            dev_log_id,
+            suite_sha256,
+            counts,
+            ..
+        } = dev_passed(b"src", pb_images(), green())
+        else {
+            unreachable!()
+        };
+        w.push(
+            EntryBody::DevPassed {
+                source_sha256,
+                images,
+                box_standin_fingerprint,
+                standin_images: Some(vec![StandinImage {
+                    name: name.into(),
+                    digest: "sha256:x".into(),
+                }]),
+                dev_log_id,
+                suite_sha256,
+                counts,
+                box_main: None,
+            },
+            KD,
+            T0,
+        );
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadDevPassed { .. }),
+            "{name:?}"
+        );
+    }
+    // Both members of the set are accepted.
+    let mut w = World::new();
+    let EntryBody::DevPassed {
+        source_sha256,
+        images,
+        box_standin_fingerprint,
+        dev_log_id,
+        suite_sha256,
+        counts,
+        ..
+    } = dev_passed(b"src", pb_images(), green())
+    else {
+        unreachable!()
+    };
+    let d = w.push(
+        EntryBody::DevPassed {
+            source_sha256,
+            images,
+            box_standin_fingerprint,
+            standin_images: Some(vec![
+                StandinImage {
+                    name: "box".into(),
+                    digest: "sha256:a".into(),
+                },
+                StandinImage {
+                    name: "pb-box-client".into(),
+                    digest: "sha256:b".into(),
+                },
+            ]),
+            dev_log_id,
+            suite_sha256,
+            counts,
+            box_main: None,
+        },
+        KD,
+        T0,
+    );
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+}
+
+/// QA finding: the stand-in exception is for a measured box. A release without PCRs naming `box`,
+/// or naming `pb-box-client` twice, would let an untested image skip the comparison.
+#[test]
+fn spec_71_164_unmeasured_box_or_repeated_sidecar_never_skips_the_comparison() {
+    let mut no_pcr_box = pb_images();
+    no_pcr_box.push(img("box", "untested"));
+    let mut two_sidecars = pb_images();
+    two_sidecars.push(img("box", "real-box"));
+    two_sidecars.push(img("pb-box-client", "a"));
+    two_sidecars.push(img("pb-box-client", "b"));
+    let with_fields = |b: EntryBody| match b {
+        EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            ..
+        } => EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            box_config_sha256: Some(Hash32::of(b"cfg")),
+            box_main: Some(bm(b"e", AARCH64, b"i")),
+        },
+        _ => unreachable!(),
+    };
+    for body in [
+        with_fields(svc_release(b"src", no_pcr_box)),
+        with_fields(box_release(b"src", two_sidecars)),
+    ] {
+        assert_eq!(
+            check_release_box_image(&body),
+            Err(DevGateRefusal::BoxImage)
+        );
+        let mut w = World::new();
+        w.push(dev_passed_v2(b"src", pb_images(), None), KD, T0);
+        let r = w.push(body, ENG, T0 + 1);
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::BoxImage)
+        );
+    }
+}
+
+#[test]
+fn spec_71_161_kd_alone_cannot_switch_or_activate() {
+    for body in [
+        off(SwitchScope::All),
+        EntryBody::OnSwitch {
+            scope: SwitchScope::All,
+        },
+        activation(2, true, Some("kd")),
+        EntryBody::RunStaging { release_seq: 2 },
+    ] {
+        let mut w = World::new();
+        w.push(svc_release(b"src", pb_images()), ENG, T0);
+        w.push(body.clone(), KD, T0 + 1);
+        assert!(is_threshold(w.ignored_last()), "{body:?}");
+    }
+}
+
+#[test]
+fn spec_71_162_box_version_off_switch_before_dev_passed_does_not_block() {
+    let dev = || {
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"exe-x86", X86_64, b"inputs")),
+        )
+    };
+    let rel = || {
+        box_release_v2(
+            b"src",
+            dev13_images("staging-box"),
+            b"staging config",
+            bm(b"exe-aarch64", AARCH64, b"inputs"),
+        )
+    };
+    let mut w = World::new();
+    w.push(
+        off(SwitchScope::BoxVersion { pcr0: PCR_A.into() }),
+        &["engineer-1"],
+        T0,
+    );
+    let d = w.push(dev(), KD, T0 + 1);
+    let r = w.push(rel(), ENG, T0 + 2);
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+}
+
+/// QA finding: Kd is one software key, so what the reader keeps of its entries is bounded. Equal
+/// (source, images) entries keep only the newest; beyond the cap the oldest go, which can only
+/// make the gate refuse.
+#[test]
+fn spec_71_161_dev_passed_state_is_bounded() {
+    let mut w = World::new();
+    for i in 0..3 {
+        w.push(dev_passed(b"src", pb_images(), green()), KD, T0 + i);
+    }
+    let rep = w.verify().unwrap();
+    assert_eq!(rep.dev_passed.len(), 1);
+    assert_eq!(rep.dev_passed[0].seq, rep.head_seq);
+
+    let mut w = World::new();
+    let mut v = w.replay();
+    let first = w.push(dev_passed(b"first", pb_images(), green()), KD, T0);
+    v.push(&w.log[w.log.len() - 1].clone()).unwrap();
+    let r = w.push(svc_release(b"first", pb_images()), ENG, T0 + 1);
+    v.push(&w.log[w.log.len() - 1].clone()).unwrap();
+    assert_eq!(v.report().unwrap().dev_gate(r), Ok(first));
+    // Chain from the incremental reader's head: World::push replays the whole log each time.
+    for i in 0..MAX_DEV_PASSED_KEPT as u64 {
+        let head = v.report().unwrap();
+        let mut e = LogEntry {
+            log_id: w.log_id.clone(),
+            ..entry(
+                head.head_seq + 1,
+                Some(head.head_hash),
+                dev_passed(format!("src-{i}").as_bytes(), pb_images(), green()),
+            )
+        };
+        w.resign(&mut e, KD);
+        w.push_entry(&e, T0 + 2);
+        let p = v.push(&w.log[w.log.len() - 1].clone()).unwrap();
+        assert_eq!(p.outcome, Outcome::Applied);
+    }
+    let rep = v.report().unwrap();
+    assert_eq!(rep.dev_passed.len(), MAX_DEV_PASSED_KEPT);
+    assert_eq!(rep.dev_gate(r), Err(DevGateRefusal::Missing));
+}
+
+/// §71.161 (gap 1): Kd's key may not be reused in any other role, and no other role's key
+/// may be reused as Kd. A key set doing either is refused (check_key_set), even by 2 managers.
+#[test]
+fn spec_71_161_kd_key_reused_in_another_role_is_refused() {
+    for other in ["engineer-1", "manager-1", "staging-runner", "watcher-off"] {
+        // Kd's key under another role's id.
+        let mut w = World::new();
+        let mut members = w.members();
+        let kd = members
+            .iter()
+            .find(|m| m.role == Role::DevRunner)
+            .unwrap()
+            .clone();
+        let i = members.iter().position(|m| m.id == other).unwrap();
+        members[i].public_key = kd.public_key.clone();
+        members[i].alg = kd.alg;
+        w.push(
+            EntryBody::KeySet {
+                set_version: 2,
+                members,
+            },
+            &["manager-1", "manager-2"],
+            T0,
+        );
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadKeySet { .. }),
+            "Kd's key as {other}"
+        );
+        // Another role's key as Kd.
+        let mut w = World::new();
+        let mut members = w.members();
+        let src = members.iter().find(|m| m.id == other).unwrap().clone();
+        let d = members
+            .iter()
+            .position(|m| m.role == Role::DevRunner)
+            .unwrap();
+        members[d].public_key = src.public_key.clone();
+        members[d].alg = src.alg;
+        w.push(
+            EntryBody::KeySet {
+                set_version: 2,
+                members,
+            },
+            &["manager-1", "manager-2"],
+            T0,
+        );
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadKeySet { .. }),
+            "{other}'s key as Kd"
+        );
+    }
+}
+
+/// §71.161 installer gate: dev_runner_since is the first key set naming Kd and is never cleared, so removing Kd
+/// later cannot switch the gate off (everything after it is then refused for want of dev_passed).
+#[test]
+fn spec_71_161_dev_runner_since_is_set_once_and_never_cleared() {
+    let mut w = World::new();
+    assert_eq!(w.verify().unwrap().dev_runner_since, Some(1));
+    let members: Vec<KeySetMember> = w
+        .members()
+        .into_iter()
+        .filter(|m| m.role != Role::DevRunner)
+        .collect();
+    w.push(
+        EntryBody::KeySet {
+            set_version: 2,
+            members,
+        },
+        &["manager-1", "manager-2"],
+        T0,
+    );
+    let rep = w.verify().unwrap();
+    assert_eq!(rep.key_set_version, 2);
+    assert_eq!(rep.dev_runner_since, Some(1));
+}
+
+#[test]
+fn spec_71_161_dev_runner_since_is_the_key_set_that_registers_kd() {
+    // A log whose genesis has no Kd (as staging's today), Kd registered later by 2 managers.
+    let mut g = World::new();
+    let kd = g.by("dev-runner").member();
+    g.s.retain(|s| s.role != Role::DevRunner);
+    let mut e1 = entry(
+        1,
+        None,
+        EntryBody::KeySet {
+            set_version: 1,
+            members: g.members(),
+        },
+    );
+    g.resign(&mut e1, &["manager-1", "manager-2"]);
+    let b = canonical_bytes(&e1).unwrap();
+    g.root = Hash32::of(&b);
+    g.log = vec![stored(1, b, T0)];
+    assert_eq!(g.verify().unwrap().dev_runner_since, None);
+    let mut with = g.members();
+    with.push(kd);
+    let s = g.push(
+        EntryBody::KeySet {
+            set_version: 2,
+            members: with,
+        },
+        &["manager-1", "manager-2"],
+        T0,
+    );
+    assert_eq!(g.verify().unwrap().dev_runner_since, Some(s));
+}
+
+/// §71.169: only an APPLIED key_set counts. A key set naming Kd that is junk (1 manager) or refused (wrong
+/// set_version) leaves dev_runner_since unset.
+#[test]
+fn spec_71_169_refused_key_set_naming_kd_does_not_set_dev_runner_since() {
+    let mut g = World::new();
+    let kd = g.by("dev-runner").member();
+    g.s.retain(|s| s.role != Role::DevRunner);
+    let mut e1 = entry(
+        1,
+        None,
+        EntryBody::KeySet {
+            set_version: 1,
+            members: g.members(),
+        },
+    );
+    g.resign(&mut e1, &["manager-1", "manager-2"]);
+    let b = canonical_bytes(&e1).unwrap();
+    g.root = Hash32::of(&b);
+    g.log = vec![stored(1, b, T0)];
+    let mut with = g.members();
+    with.push(kd);
+    for (set_version, signers) in [(2, &["manager-1"][..]), (7, &["manager-1", "manager-2"])] {
+        g.push(
+            EntryBody::KeySet {
+                set_version,
+                members: with.clone(),
+            },
+            signers,
+            T0,
+        );
+        let why = g.ignored_last();
+        assert!(
+            is_threshold(why.clone()) || matches!(why, Invalid::BadKeySet { .. }),
+            "{why:?}"
+        );
+        assert_eq!(g.verify().unwrap().dev_runner_since, None);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// One image per component (FORMATS §71.185, §71.186, §71.187)
+
+fn bm(sha: &[u8], arch: &str, inputs: &[u8]) -> BoxMain {
+    BoxMain {
+        sha256: Hash32::of(sha),
+        arch: arch.into(),
+        inputs_sha256: Hash32::of(inputs),
+        features: vec!["nitro".into()],
+    }
+}
+
+const AARCH64: &str = "aarch64-unknown-linux-gnu";
+const X86_64: &str = "x86_64-unknown-linux-gnu";
+
+/// A `box_main` dev_passed: ALL images, no stand-in fields, box_main for the box image.
+fn dev_passed_v2(src: &[u8], images: Vec<ImageRef>, box_main: Option<BoxMain>) -> EntryBody {
+    EntryBody::DevPassed {
+        source_sha256: Hash32::of(src),
+        images,
+        box_standin_fingerprint: None,
+        standin_images: None,
+        dev_log_id: Hash32::of(b"dev log"),
+        suite_sha256: Hash32::of(b"suite"),
+        counts: green(),
+        box_main,
+    }
+}
+
+/// A `box_main` box release: signed box_config_sha256 and box_main.
+fn box_release_v2(
+    src: &[u8],
+    images: Vec<ImageRef>,
+    config: &[u8],
+    box_main: BoxMain,
+) -> EntryBody {
+    let EntryBody::Release {
+        component,
+        version,
+        commit,
+        source_sha256,
+        pcrs,
+        build_record,
+        ..
+    } = box_release(src, vec![])
+    else {
+        unreachable!()
+    };
+    EntryBody::Release {
+        component,
+        version,
+        commit,
+        source_sha256,
+        images,
+        pcrs,
+        build_record,
+        box_config_sha256: Some(Hash32::of(config)),
+        box_main: Some(box_main),
+    }
+}
+
+/// dev's images: every service + dev's box image (stand-in config baked) + the one pb-box-client.
+fn dev13_images(box_digest: &str) -> Vec<ImageRef> {
+    let mut v = pb_images();
+    v.push(img("box", box_digest));
+    v.push(img("pb-box-client", "sidecar-one-build"));
+    v
+}
+
+#[test]
+fn spec_71_187_old_entries_keep_their_exact_bytes() {
+    // An entry without the `box_main` fields serializes without them (no null keys), so every signature
+    // over a pre-`box_main` entry still verifies.
+    let rel = serde_json::to_value(box_release(b"src", vec![img("box", "b")])).unwrap();
+    assert!(rel.get("box_config_sha256").is_none() && rel.get("box_main").is_none());
+    let dp = serde_json::to_value(dev_passed(b"src", pb_images(), green())).unwrap();
+    assert!(dp.get("box_main").is_none());
+    assert_eq!(dp["box_standin_fingerprint"], "sha256:standin");
+    assert!(dp["standin_images"].is_array());
+    // ...and parses back to the same value.
+    let back: EntryBody = serde_json::from_value(rel.clone()).unwrap();
+    assert_eq!(serde_json::to_value(back).unwrap(), rel);
+    // An old dev_passed with an EMPTY standin_images list keeps it (Some(vec![]), not dropped).
+    let mut empty = dp.clone();
+    empty["standin_images"] = serde_json::json!([]);
+    let back: EntryBody = serde_json::from_value(empty.clone()).unwrap();
+    assert_eq!(serde_json::to_value(back).unwrap(), empty);
+}
+
+#[test]
+fn spec_71_187_unknown_fields_are_still_refused() {
+    let mut rel = serde_json::to_value(box_release(b"src", vec![img("box", "b")])).unwrap();
+    rel["box_config"] = serde_json::json!("x");
+    assert!(serde_json::from_value::<EntryBody>(rel).is_err());
+}
+
+#[test]
+fn spec_71_186_box_main_rule_two_arch_vs_same_binary() {
+    use pb_releaselog::{box_main_matches, BoxMainRule, BOX_MAIN_RULE};
+    // The ruling (arch option 1): one source + one build definition, two arch targets.
+    assert_eq!(BOX_MAIN_RULE, BoxMainRule::SameSourceTwoArch);
+    let eif = bm(b"exe-aarch64", AARCH64, b"inputs");
+    let dev = bm(b"exe-x86", X86_64, b"inputs");
+    assert!(box_main_matches(BoxMainRule::SameSourceTwoArch, &eif, &dev));
+    assert!(!box_main_matches(BoxMainRule::SameBinary, &eif, &dev));
+    assert!(box_main_matches(
+        BoxMainRule::SameBinary,
+        &eif,
+        &eif.clone()
+    ));
+    let other = bm(b"exe-x86", X86_64, b"other inputs");
+    assert!(!box_main_matches(
+        BoxMainRule::SameSourceTwoArch,
+        &eif,
+        &other
+    ));
+}
+
+#[test]
+fn spec_71_186_dev_gate_admits_same_build_definition_on_another_arch() {
+    let mut w = World::new();
+    let d = w.push(
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"exe-x86", X86_64, b"inputs")),
+        ),
+        KD,
+        T0,
+    );
+    // Staging's box image differs (its config is baked in); every other image is the same digest.
+    let mut imgs = dev13_images("staging-box");
+    imgs.retain(|i| i.name != "box");
+    imgs.push(img("box", "staging-box"));
+    let r = w.push(
+        box_release_v2(
+            b"src",
+            imgs,
+            b"staging config",
+            bm(b"exe-aarch64", AARCH64, b"inputs"),
+        ),
+        ENG,
+        T0 + 1,
+    );
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+}
+
+#[test]
+fn spec_71_186_dev_gate_refuses_another_box_build() {
+    let mut w = World::new();
+    w.push(
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"exe-x86", X86_64, b"inputs")),
+        ),
+        KD,
+        T0,
+    );
+    let r = w.push(
+        box_release_v2(
+            b"src",
+            dev13_images("staging-box"),
+            b"staging config",
+            bm(b"exe-aarch64", AARCH64, b"OTHER inputs"),
+        ),
+        ENG,
+        T0 + 1,
+    );
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::BoxMainMismatch)
+    );
+}
+
+#[test]
+fn spec_71_187_dev_gate_compares_every_non_box_digest_exactly() {
+    // pb-box-client is no longer skipped: one build, digest-exact.
+    for (name, digest) in [("pb-box-client", "a-standin-sidecar"), ("pb-api", "api-v2")] {
+        let mut w = World::new();
+        w.push(
+            dev_passed_v2(
+                b"src",
+                dev13_images("dev-box"),
+                Some(bm(b"e", X86_64, b"inputs")),
+            ),
+            KD,
+            T0,
+        );
+        let mut imgs = dev13_images("staging-box");
+        for i in imgs.iter_mut().filter(|i| i.name == name) {
+            *i = img(name, digest);
+        }
+        let r = w.push(
+            box_release_v2(b"src", imgs, b"cfg", bm(b"e2", AARCH64, b"inputs")),
+            ENG,
+            T0 + 1,
+        );
+        assert_eq!(
+            w.verify().unwrap().dev_gate(r),
+            Err(DevGateRefusal::ImageMismatch),
+            "{name} differs"
+        );
+    }
+}
+
+#[test]
+fn spec_71_187_dev_gate_never_falls_back_to_the_standin_comparison() {
+    // A box release WITHOUT the `box_main` fields never reaches dev_gate: past the ceiling (0 here) replay
+    // refuses it (§71.205), even though an older pre-`box_main` dev_passed would have admitted it.
+    let mut w = World::new();
+    w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
+    w.push(
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"e", X86_64, b"inputs")),
+        ),
+        KD,
+        T0 + 1,
+    );
+    let mut imgs = pb_images();
+    imgs.push(img("box", "real-box"));
+    imgs.push(img("pb-box-client", "release-sidecar"));
+    let r = w.push(box_release(b"src", imgs), ENG, T0 + 2);
+    assert_eq!(
+        w.ignored_last(),
+        Invalid::BoxFieldsMissing { seq: r, ceiling: 0 }
+    );
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r),
+        Err(DevGateRefusal::NoSuchRelease { release_seq: r })
+    );
+}
+
+#[test]
+fn spec_71_187_services_release_matches_a_dev13_dev_passed_exactly() {
+    let mut w = World::new();
+    let d = w.push(dev_passed_v2(b"src", pb_images(), None), KD, T0);
+    let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+    let mut other = pb_images();
+    other[0] = img("pb-api", "api-v2");
+    let r2 = w.push(svc_release(b"src", other), ENG, T0 + 2);
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r2),
+        Err(DevGateRefusal::ImageMismatch)
+    );
+}
+
+#[test]
+fn spec_71_187_dev13_dev_passed_shape_is_enforced() {
+    let bad: Vec<(&str, EntryBody)> = vec![
+        (
+            "stand-in fields on a box_main entry",
+            match dev_passed_v2(b"src", dev13_images("b"), Some(bm(b"e", X86_64, b"i"))) {
+                EntryBody::DevPassed {
+                    source_sha256,
+                    images,
+                    dev_log_id,
+                    suite_sha256,
+                    counts,
+                    box_main,
+                    ..
+                } => EntryBody::DevPassed {
+                    source_sha256,
+                    images,
+                    box_standin_fingerprint: Some("sha256:x".into()),
+                    standin_images: Some(vec![]),
+                    dev_log_id,
+                    suite_sha256,
+                    counts,
+                    box_main,
+                },
+                _ => unreachable!(),
+            },
+        ),
+        (
+            "box image without box_main",
+            dev_passed_v2(b"src", dev13_images("b"), None),
+        ),
+        (
+            "box_main without a box image",
+            dev_passed_v2(b"src", pb_images(), Some(bm(b"e", X86_64, b"i"))),
+        ),
+        (
+            "malformed arch",
+            dev_passed_v2(b"src", dev13_images("b"), Some(bm(b"e", "x86 64", b"i"))),
+        ),
+    ];
+    for (why, body) in bad {
+        let mut w = World::new();
+        w.push(body, KD, T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadDevPassed { .. }),
+            "{why}: {:?}",
+            w.ignored_last()
+        );
+    }
+}
+
+#[test]
+fn spec_71_187_no_pre_dev13_dev_passed_after_a_dev13_one() {
+    let mut w = World::new();
+    w.push(dev_passed_v2(b"src", pb_images(), None), KD, T0);
+    w.push(dev_passed(b"src2", pb_images(), green()), KD, T0 + 1);
+    assert!(matches!(w.ignored_last(), Invalid::BadDevPassed { .. }));
+}
+
+#[test]
+fn spec_71_187_release_box_fields_shape_is_enforced_in_replay() {
+    let ok = box_release_v2(
+        b"src",
+        vec![img("box", "b")],
+        b"cfg",
+        bm(b"e", AARCH64, b"i"),
+    );
+    let strip = |b: EntryBody, cfg: bool, main: bool| match b {
+        EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            box_config_sha256,
+            box_main,
+        } => EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            box_config_sha256: if cfg { box_config_sha256 } else { None },
+            box_main: if main { box_main } else { None },
+        },
+        _ => unreachable!(),
+    };
+    for (why, body) in [
+        ("config without box_main", strip(ok.clone(), true, false)),
+        ("box_main without config", strip(ok.clone(), false, true)),
+    ] {
+        let mut w = World::new();
+        w.push(body, ENG, T0);
+        assert_eq!(w.ignored_last(), Invalid::BadReleaseBoxFields, "{why}");
+    }
+    // On a non-box release they are refused.
+    let EntryBody::Release {
+        box_config_sha256,
+        box_main,
+        ..
+    } = ok.clone()
+    else {
+        unreachable!()
+    };
+    let EntryBody::Release {
+        component,
+        version,
+        commit,
+        source_sha256,
+        images,
+        pcrs,
+        build_record,
+        ..
+    } = svc_release(b"src", pb_images())
+    else {
+        unreachable!()
+    };
+    let mut w = World::new();
+    w.push(
+        EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            box_config_sha256,
+            box_main,
+        },
+        ENG,
+        T0,
+    );
+    assert_eq!(w.ignored_last(), Invalid::BadReleaseBoxFields);
+    // The well-formed one is applied (no alarm) and dev_gate sees its fields.
+    let mut w = World::new();
+    let r = w.push(ok, ENG, T0);
+    let rep = w.verify().unwrap();
+    assert!(rep.alarms.is_empty(), "{:?}", rep.alarms);
+    assert!(rep.releases[&r].box_main.is_some() && rep.releases[&r].box_config_sha256.is_some());
+}
+
+#[test]
+fn spec_71_187_release_command_requires_the_box_fields_on_new_box_releases() {
+    let imgs = vec![img("box", "b")];
+    assert_eq!(
+        check_release_box_image(&box_release(b"src", imgs.clone())),
+        Err(DevGateRefusal::BoxFields)
+    );
+    assert_eq!(
+        check_release_box_image(&box_release_v2(
+            b"src",
+            imgs,
+            b"cfg",
+            bm(b"e", AARCH64, b"i")
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        check_release_box_image(&svc_release(b"src", pb_images())),
+        Ok(())
+    );
+}
+
+fn nitro_pem() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/aws-nitro-root-g1.pem"
+    ))
+    .unwrap()
+}
+
+fn other_pem() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/capdev-standin-root.pem"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn spec_71_185_release_tool_refuses_a_standin_config_off_the_capdev_root() {
+    use pb_releaselog::{box_config_refusal, BoxConfigRefusal as R};
+    use serde_json::json;
+    let fx = |n: &str| {
+        std::fs::read_to_string(format!("{}/tests/fixtures/{n}", env!("CARGO_MANIFEST_DIR")))
+            .unwrap()
+    };
+    let amazon = fx("amazon-root-ca-1-4.pem");
+    let gate_ca = other_pem(); // stands in for the gate's CA on capdev
+    let capdev = capdev_root();
+    // The committed release/trust-root.dev.sha256 is STAGING's log: a "dev" NAME never allows it.
+    let staging = Hash32(
+        std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../release/trust-root.dev.sha256"
+        ))
+        .unwrap()
+        .trim()
+        .to_string(),
+    );
+    assert_ne!(staging, capdev);
+    // One shape for every env (FINAL box design); capdev differs only by values.
+    let cfg = |root: &Hash32, att_pem: &str, roots_pem: &str| {
+        json!({
+            "release_log_trust_root_sha256": root.0,
+            "attestation": {"root_pem": att_pem},
+            "aws": {
+                "region": "eu-central-1",
+                "kms_host": "kms.eu-central-1.amazonaws.com",
+                "iam_host": "iam.amazonaws.com",
+                "sealed_bucket_host": "example-sealed.s3.eu-central-1.amazonaws.com",
+                "roots_pem": roots_pem
+            },
+            "listeners": {"orders": {"kind": "vsock", "port": 5001}},
+            "outbound": [{"host": "kms.eu-central-1.amazonaws.com", "port": 443, "via": {"kind": "vsock", "port": 8002}}],
+            "exchange_proxy": {"kind": "vsock", "port": 8001},
+            "ledger": {}
+        })
+    };
+    let refuse = |root: &Hash32, v: &serde_json::Value| {
+        box_config_refusal(root, &serde_json::to_vec(v).unwrap())
+    };
+    let set = |v: &serde_json::Value, ptr: &str, val: serde_json::Value| {
+        let mut v = v.clone();
+        *v.pointer_mut(ptr).unwrap() = val;
+        v
+    };
+    let del = |v: &serde_json::Value, obj: &str, key: &str| {
+        let mut v = v.clone();
+        v.pointer_mut(obj)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        v
+    };
+    let add = |v: &serde_json::Value, obj: &str, key: &str, val: serde_json::Value| {
+        let mut v = v.clone();
+        v.pointer_mut(obj)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert(key.into(), val);
+        v
+    };
+
+    let stg = cfg(&staging, &nitro_pem(), &amazon);
+    let dev = cfg(&capdev, &other_pem(), &gate_ca);
+    assert_eq!(refuse(&staging, &stg), Ok(()));
+    assert_eq!(
+        refuse(
+            &Hash32::of(b"prod"),
+            &cfg(&Hash32::of(b"prod"), &nitro_pem(), &amazon)
+        ),
+        Ok(())
+    );
+    // FORMATS §71.197: capdev values are allowed only in a dev-log build; without the feature the
+    // capdev log is just another log, and its own root is a capdev-only root (refused).
+    if cfg!(feature = "dev-log") {
+        assert_eq!(refuse(&capdev, &dev), Ok(()));
+    } else {
+        assert!(matches!(
+            refuse(&capdev, &dev),
+            Err(R::CapdevRootOffCapdev { .. })
+        ));
+    }
+    // Amazon roots in another order / spacing are the same set.
+    let mut parts: Vec<&str> = amazon
+        .split_inclusive("-----END CERTIFICATE-----")
+        .collect();
+    parts.reverse();
+    assert_eq!(
+        refuse(
+            &staging,
+            &set(&stg, "/aws/roots_pem", json!(parts.join("\n\n")))
+        ),
+        Ok(())
+    );
+
+    // EVERY log (capdev and staging), each a permanent negative.
+    let logs: Vec<(&Hash32, &serde_json::Value)> = if cfg!(feature = "dev-log") {
+        vec![(&capdev, &dev), (&staging, &stg)]
+    } else {
+        vec![(&staging, &stg)]
+    };
+    for (root, good) in logs {
+        let r = |v: serde_json::Value| refuse(root, &v);
+        // standin key anywhere
+        assert!(matches!(
+            r(add(good, "", "standin", json!({}))),
+            Err(R::StandinKey { .. })
+        ));
+        assert!(matches!(
+            r(add(good, "/ledger", "Standin", json!(null))),
+            Err(R::StandinKey { .. })
+        ));
+        // log root binding
+        assert!(matches!(
+            r(del(good, "", "release_log_trust_root_sha256")),
+            Err(R::WrongLogRoot { got: None, .. })
+        ));
+        assert!(matches!(
+            r(set(
+                good,
+                "/release_log_trust_root_sha256",
+                json!(Hash32::of(b"x").0)
+            )),
+            Err(R::WrongLogRoot { .. })
+        ));
+        // attestation = {root_pem} only
+        for (why, v) in [
+            ("missing", del(good, "", "attestation")),
+            (
+                "source",
+                add(good, "/attestation", "source", json!("device")),
+            ),
+            (
+                "endpoint",
+                add(
+                    good,
+                    "/attestation",
+                    "endpoint",
+                    json!("unix:/run/nsm-standin/nsm.sock"),
+                ),
+            ),
+            (
+                "null endpoint",
+                add(good, "/attestation", "endpoint", json!(null)),
+            ),
+            ("no root_pem", del(good, "/attestation", "root_pem")),
+            (
+                "two certs",
+                set(
+                    good,
+                    "/attestation/root_pem",
+                    json!(format!("{}{}", nitro_pem(), nitro_pem())),
+                ),
+            ),
+            (
+                "garbage",
+                set(
+                    good,
+                    "/attestation/root_pem",
+                    json!("-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----"),
+                ),
+            ),
+            ("not a string", set(good, "/attestation/root_pem", json!(1))),
+            ("not an object", set(good, "/attestation", json!("x"))),
+        ] {
+            assert!(
+                matches!(r(v.clone()), Err(R::AttestationShape { .. })),
+                "{why}: {:?}",
+                r(v)
+            );
+        }
+        // vsock only, never the TCP form
+        for (why, v) in [
+            (
+                "tcp listener",
+                set(
+                    good,
+                    "/listeners/orders",
+                    json!({"kind": "tcp", "addr": "0.0.0.0:5001"}),
+                ),
+            ),
+            (
+                "vsock + addr",
+                add(good, "/listeners/orders", "addr", json!("0.0.0.0:5001")),
+            ),
+            (
+                "tcp route",
+                set(
+                    good,
+                    "/outbound/0/via",
+                    json!({"kind": "tcp", "addr": "aws:4443"}),
+                ),
+            ),
+            (
+                "route + addr",
+                add(good, "/outbound/0/via", "addr", json!("x:1")),
+            ),
+            ("no via", del(good, "/outbound/0", "via")),
+            (
+                "tcp exchange port",
+                set(
+                    good,
+                    "/exchange_proxy",
+                    json!({"kind": "tcp", "addr": "x:443"}),
+                ),
+            ),
+            (
+                "exchange port + addr",
+                add(good, "/exchange_proxy", "addr", json!("x:443")),
+            ),
+            ("no kind", del(good, "/listeners/orders", "kind")),
+        ] {
+            assert!(
+                matches!(r(v.clone()), Err(R::NotVsock { .. })),
+                "{why}: {:?}",
+                r(v)
+            );
+        }
+        // aws
+        assert_eq!(
+            r(add(good, "/aws", "extra_ca_pem", json!(gate_ca))),
+            Err(R::ExtraCa)
+        );
+        for h in [
+            "aws",
+            "aws:4443",
+            "kms.eu-central-1.amazonaws.com.evil.example",
+            ".amazonaws.com",
+            "x..amazonaws.com",
+            "KMS.amazonaws.com",
+            "x.amazonaws.com/",
+            "",
+        ] {
+            assert!(
+                matches!(
+                    r(set(good, "/aws/kms_host", json!(h))),
+                    Err(R::NonAmazonEndpoint { .. })
+                ),
+                "{h:?}"
+            );
+        }
+        assert!(matches!(
+            r(add(good, "/aws", "new_host", json!(1))),
+            Err(R::NonAmazonEndpoint { .. })
+        ));
+        for v in [
+            del(good, "/aws", "roots_pem"),
+            set(good, "/aws/roots_pem", json!("")),
+            set(good, "/aws/roots_pem", json!("junk")),
+            del(good, "", "aws"),
+        ] {
+            assert!(
+                matches!(r(v.clone()), Err(R::AwsRootsShape { .. })),
+                "{:?}",
+                r(v)
+            );
+        }
+    }
+
+    // Off capdev only: capdev roots, attestation root, TLS root set.
+    for root in [
+        staging.clone(),
+        Hash32::of(b"prod"),
+        Hash32::of(b"anything"),
+    ] {
+        let good = cfg(&root, &nitro_pem(), &amazon);
+        let r = |v: serde_json::Value| refuse(&root, &v);
+        assert_eq!(
+            r(set(&good, "/attestation/root_pem", json!(other_pem()))),
+            Err(R::AttestationRootOffCapdev)
+        );
+        let three: String = amazon
+            .split_inclusive("-----END CERTIFICATE-----")
+            .take(3)
+            .collect();
+        for bad in [
+            gate_ca.clone(),
+            three,
+            format!("{amazon}\n{}", other_pem()),
+            format!("{amazon}\n{}", nitro_pem()),
+        ] {
+            assert_eq!(
+                r(set(&good, "/aws/roots_pem", json!(bad))),
+                Err(R::AwsRootsOffCapdev)
+            );
+        }
+        let first: String = amazon
+            .split_inclusive("-----END CERTIFICATE-----")
+            .next()
+            .unwrap()
+            .into();
+        assert_eq!(
+            r(set(
+                &good,
+                "/aws/roots_pem",
+                json!(format!("{amazon}\n{first}"))
+            )),
+            Err(R::AwsRootsOffCapdev),
+            "duplicate"
+        );
+        for c in [
+            capdev.0.to_uppercase(),
+            "7606E40948475B72B289C17532D0037F180BE95B6F3691E492354EC771EDBD48".into(),
+        ] {
+            for ledger in [
+                json!({"roots": [format!("sha256:{c}")]}),
+                json!({ c.clone(): true }),
+            ] {
+                assert!(matches!(
+                    r(set(&good, "/ledger", ledger)),
+                    Err(R::CapdevRootOffCapdev { .. })
+                ));
+            }
+        }
+        // dev's values under this root: refused
+        assert!(refuse(&root, &cfg(&root, &other_pem(), &gate_ca)).is_err());
+    }
+    assert_eq!(box_config_refusal(&capdev, b"[1]"), Err(R::NotAnObject));
+    assert_eq!(
+        box_config_refusal(&staging, b"not json"),
+        Err(R::NotAnObject)
+    );
+}
+
+/// User rule 2026-12-12: no stand-in code in any build; dev and AWS run identical code.
+#[test]
+fn user_rule_box_main_features_identical_and_never_standin() {
+    use pb_releaselog::{box_main_matches, has_standin_feature, BoxMainRule};
+    let aws = bm(b"exe-a", AARCH64, b"inputs");
+    let dev = bm(b"exe-x", X86_64, b"inputs");
+    assert!(box_main_matches(BoxMainRule::SameSourceTwoArch, &aws, &dev));
+    let mut dev_more = dev.clone();
+    dev_more.features = vec!["local-standin".into(), "nitro".into()];
+    assert!(has_standin_feature(&dev_more));
+    assert!(!box_main_matches(
+        BoxMainRule::SameSourceTwoArch,
+        &aws,
+        &dev_more
+    ));
+    let mut dev_other = dev.clone();
+    dev_other.features = vec!["debug".into(), "nitro".into()];
+    assert!(!box_main_matches(
+        BoxMainRule::SameSourceTwoArch,
+        &aws,
+        &dev_other
+    ));
+    let mut both = aws.clone();
+    both.features = vec!["StandIn-x".into()];
+    let mut both_dev = dev.clone();
+    both_dev.features = both.features.clone();
+    assert!(!box_main_matches(
+        BoxMainRule::SameSourceTwoArch,
+        &both,
+        &both_dev
+    ));
+    assert!(!box_main_matches(
+        BoxMainRule::SameBinary,
+        &both,
+        &both.clone()
+    ));
+}
+
+#[test]
+fn user_rule_standin_feature_refused_at_create_replay_and_gate() {
+    let mut sf = bm(b"e", AARCH64, b"inputs");
+    sf.features = vec!["local-standin".into(), "nitro".into()];
+    // create time
+    assert_eq!(
+        check_release_box_image(&box_release_v2(
+            b"src",
+            vec![img("box", "b")],
+            b"cfg",
+            sf.clone()
+        )),
+        Err(DevGateRefusal::StandinFeature)
+    );
+    // replay: release and dev_passed
+    let mut w = World::new();
+    w.push(
+        box_release_v2(b"src", vec![img("box", "b")], b"cfg", sf.clone()),
+        ENG,
+        T0,
+    );
+    assert_eq!(w.ignored_last(), Invalid::BadReleaseBoxFields);
+    let mut w = World::new();
+    w.push(
+        dev_passed_v2(b"src", dev13_images("b"), Some(sf.clone())),
+        KD,
+        T0,
+    );
+    assert!(matches!(w.ignored_last(), Invalid::BadDevPassed { .. }));
+    // features must be sorted + unique
+    let mut unsorted = bm(b"e", AARCH64, b"inputs");
+    unsorted.features = vec!["nitro".into(), "aaa".into()];
+    let mut w = World::new();
+    w.push(
+        box_release_v2(b"src", vec![img("box", "b")], b"cfg", unsorted),
+        ENG,
+        T0,
+    );
+    assert_eq!(w.ignored_last(), Invalid::BadReleaseBoxFields);
+    // gate: dev tested identical features → admitted; different features → BoxMainMismatch
+    let mut w = World::new();
+    let d = w.push(
+        dev_passed_v2(
+            b"src",
+            dev13_images("dev-box"),
+            Some(bm(b"x", X86_64, b"inputs")),
+        ),
+        KD,
+        T0,
+    );
+    let r = w.push(
+        box_release_v2(
+            b"src",
+            dev13_images("stg-box"),
+            b"cfg",
+            bm(b"a", AARCH64, b"inputs"),
+        ),
+        ENG,
+        T0 + 1,
+    );
+    assert_eq!(w.verify().unwrap().dev_gate(r), Ok(d));
+    let mut extra = bm(b"a", AARCH64, b"inputs");
+    extra.features = vec!["debug".into(), "nitro".into()];
+    let r2 = w.push(
+        box_release_v2(b"src", dev13_images("stg-box"), b"cfg", extra),
+        ENG,
+        T0 + 2,
+    );
+    assert_eq!(
+        w.verify().unwrap().dev_gate(r2),
+        Err(DevGateRefusal::BoxMainMismatch)
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// FORMATS §71.205: box_config_sha256 / box_main REQUIRED on every box release past the log's pinned
+// ceiling (staging 44, capdev 24, every other log 0). Each negative with a positive anchor.
+
+#[test]
+fn spec_71_205_ceilings_are_pinned_per_trust_root() {
+    use pb_releaselog::{box_fields_ceiling, STAGING_TRUST_ROOT};
+    assert_eq!(box_fields_ceiling(&Hash32(STAGING_TRUST_ROOT.into())), 44);
+    // The capdev ceiling exists only in a dev-log build (FORMATS §71.197).
+    let want = if cfg!(feature = "dev-log") { 24 } else { 0 };
+    assert_eq!(box_fields_ceiling(&capdev_root()), want);
+    // Prod, a test log, any other log: always required.
+    for other in [
+        "00".repeat(32),
+        "ab".repeat(32),
+        STAGING_TRUST_ROOT.to_uppercase(),
+    ] {
+        assert_eq!(box_fields_ceiling(&Hash32(other.clone())), 0, "{other}");
+    }
+    // The staging root is the committed trust-root file's.
+    assert_eq!(
+        include_str!("../../../release/trust-root.dev.sha256").trim_end(),
+        STAGING_TRUST_ROOT
+    );
+}
+
+#[test]
+fn spec_71_205_box_release_without_the_fields_past_the_ceiling_is_refused() {
+    // Positive anchor: the same release WITH the fields applies.
+    let mut w = World::new();
+    let r = w.push(release_body(Some(pcrs(PCR_A))), ENG, T0);
+    assert!(w.verify().unwrap().releases.contains_key(&r));
+    // A release with PCRs (no `box` image named) or with a `box` image (no PCRs) is a box release.
+    let mut box_img_only = svc_release(b"src", vec![img("box", "b")]);
+    if let EntryBody::Release { pcrs, .. } = &mut box_img_only {
+        assert!(pcrs.is_none());
+    }
+    let mut pcrs_only = release_version("2.0.0", None);
+    if let EntryBody::Release { pcrs: p, .. } = &mut pcrs_only {
+        *p = Some(pcrs(PCR_A));
+    }
+    for (why, body) in [
+        ("pcrs, no fields", pcrs_only),
+        ("box image, no fields", box_img_only),
+    ] {
+        let mut w = World::new();
+        let seq = w.push(body, ENG, T0);
+        assert_eq!(
+            w.ignored_last(),
+            Invalid::BoxFieldsMissing { seq, ceiling: 0 },
+            "{why}"
+        );
+        assert!(!w.verify().unwrap().releases.contains_key(&seq), "{why}");
+    }
+    // A services release (no PCRs, no box image) needs neither.
+    let mut w = World::new();
+    let s = w.push(svc_release(b"src", pb_images()), ENG, T0);
+    assert!(w.verify().unwrap().releases.contains_key(&s));
+}
+
+#[test]
+fn spec_71_205_wrong_length_config_hash_is_refused() {
+    let good = box_release_v2(
+        b"src",
+        vec![img("box", "b")],
+        b"cfg",
+        bm(b"e", AARCH64, b"i"),
+    );
+    let mut w = World::new();
+    let r = w.push(good.clone(), ENG, T0);
+    assert!(w.verify().unwrap().releases.contains_key(&r));
+    for bad in [
+        "ab".repeat(31),
+        "ab".repeat(33),
+        "AB".repeat(32),
+        String::new(),
+    ] {
+        let mut body = good.clone();
+        if let EntryBody::Release {
+            box_config_sha256, ..
+        } = &mut body
+        {
+            *box_config_sha256 = Some(Hash32(bad.clone()));
+        }
+        let mut w = World::new();
+        w.push(body, ENG, T0);
+        assert_eq!(w.ignored_last(), Invalid::BadReleaseBoxFields, "{bad:?}");
+    }
+}
+
+#[test]
+fn spec_71_205_unknown_extra_release_field_is_refused() {
+    let good = box_release_v2(
+        b"src",
+        vec![img("box", "b")],
+        b"cfg",
+        bm(b"e", AARCH64, b"i"),
+    );
+    let mut w0 = World::new();
+    let e = w0.make(good, ENG);
+    for (path, field) in [("body", "box_config_sha512"), ("body.box_main", "debug")] {
+        let mut v = serde_json::to_value(&e).unwrap();
+        let obj = if path == "body" {
+            v["body"].as_object_mut().unwrap()
+        } else {
+            v["body"]["box_main"].as_object_mut().unwrap()
+        };
+        obj.insert(field.into(), serde_json::json!("x"));
+        let mut w = World::new();
+        w.push_bytes(serde_json::to_vec(&v).unwrap(), T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::Unparseable { .. }),
+            "{path}.{field}"
+        );
+    }
+    // Positive anchor: the unmodified entry applies (in the log it was signed for).
+    w0.push_entry(&e, T0);
+    assert_eq!(w0.verify().unwrap().head_seq, 2);
+}
+
+/// The capdev release-log root (test code only; no shipped crate holds it, FORMATS §71.197).
+fn capdev_root() -> Hash32 {
+    Hash32(
+        std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../release/trust-root.capdev.sha256"
+        ))
+        .unwrap()
+        .trim()
+        .to_string(),
+    )
+}
+
+#[test]
+fn spec_71_197_capdev_roots_are_known_only_by_fingerprint() {
+    use pb_releaselog::{is_capdev_root, is_dev_log, CAPDEV_ROOT_FINGERPRINTS};
+    let c = capdev_root();
+    assert_eq!(Hash32::of(c.0.as_bytes()).0, CAPDEV_ROOT_FINGERPRINTS[0]);
+    assert!(is_capdev_root(&c.0) && is_capdev_root(&c.0.to_uppercase()));
+    assert!(is_capdev_root(
+        "7606e40948475b72b289c17532d0037f180be95b6f3691e492354ec771edbd48"
+    ));
+    assert!(!is_capdev_root(pb_releaselog::STAGING_TRUST_ROOT));
+    assert!(!is_capdev_root(&c.0[..63]));
+    assert_eq!(is_dev_log(&c), cfg!(feature = "dev-log"));
+    assert!(!is_dev_log(&Hash32(
+        pb_releaselog::STAGING_TRUST_ROOT.into()
+    )));
+}
+
+#[test]
+fn spec_71_197_a_build_without_dev_log_refuses_the_capdev_log() {
+    // The capdev log's real entry 1 (its hash IS the capdev root): no dev-log, nothing is read.
+    let e1 = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/capdev-entry-1.json"
+    ))
+    .unwrap();
+    let root = capdev_root();
+    assert_eq!(
+        Hash32::of(&e1),
+        root,
+        "the fixture is the capdev log's entry 1"
+    );
+    let log = vec![stored(1, e1, T0)];
+    let rep = pb_releaselog::verify_log(&log, &root);
+    if cfg!(feature = "dev-log") {
+        // Positive anchor (dev-log build): the capdev log reads.
+        assert_eq!(rep.unwrap().head_seq, 1);
+    } else {
+        assert!(
+            rep.is_err(),
+            "a build without dev-log must not read the capdev log"
+        );
+    }
+}
+
+#[test]
+fn spec_71_197_a_box_release_listing_dev_log_is_refused_off_the_capdev_log() {
+    // Positive anchor: the nitro build applies.
+    let mut w = World::new();
+    let ok = w.push(
+        box_release_v2(
+            b"src",
+            vec![img("box", "b")],
+            b"cfg",
+            bm(b"e", AARCH64, b"i"),
+        ),
+        ENG,
+        T0,
+    );
+    assert!(w.verify().unwrap().releases.contains_key(&ok));
+    for feats in [vec!["dev-log"], vec!["dev-log", "nitro"]] {
+        let mut b = bm(b"e", AARCH64, b"i");
+        b.features = feats.iter().map(|f| f.to_string()).collect();
+        let mut w = World::new();
+        w.push(
+            box_release_v2(b"src", vec![img("box", "b")], b"cfg", b),
+            ENG,
+            T0,
+        );
+        assert_eq!(w.ignored_last(), Invalid::DevLogOffCapdev, "{feats:?}");
+    }
+}
+
+// FORMATS §71.205 + §71.160 l.2135: SWITCH needs a field-bearing rollback target, or none (retired by a signed
+// BoxVersion off_switch).
+fn activate_version(w: &mut World, pcr0: &str, at: i64) -> (u64, u64) {
+    let r = w.push(release_body(Some(pcrs(pcr0))), ENG, at);
+    w.push(
+        EntryBody::StagingPassed {
+            release_seq: r,
+            report_sha256: Hash32::of(b"r"),
+        },
+        &["staging-runner"],
+        at,
+    );
+    let a = w.push(
+        EntryBody::Activation {
+            release_seq: r,
+            pcr0: pcr0.into(),
+            fast_lane: false,
+            reason: None,
+        },
+        &["manager-1", "manager-2"],
+        at + FOURTEEN_DAYS_MS,
+    );
+    (r, a)
+}
+
+#[test]
+fn spec_71_205_switch_needs_a_signed_config_rollback_target() {
+    use pb_releaselog::RollbackRefusal;
+    let old = "b2".repeat(48);
+    // The old version, then the new one (PCR_A), both activated.
+    let base = || {
+        let mut w = World::new();
+        let (old_rel, old_act) = activate_version(&mut w, &old, T0);
+        activate_version(&mut w, PCR_A, T0 + 2 * FOURTEEN_DAYS_MS);
+        (w, old_rel, old_act)
+    };
+    let (w, old_rel, old_act) = base();
+    let rep = w.verify().unwrap();
+    // Positive: the previous version's release signs its config.
+    assert_eq!(
+        rep.rollback_target(PCR_A),
+        Ok(Some(old_act)),
+        "{:?}",
+        rep.alarms
+    );
+    // Negative: a pre-ceiling previous release (no signed config) is no rollback target.
+    let mut pre = rep.clone();
+    pre.releases.get_mut(&old_rel).unwrap().box_config_sha256 = None;
+    assert_eq!(
+        pre.rollback_target(PCR_A),
+        Err(RollbackRefusal::UnsignedConfig {
+            pcr0: old.clone(),
+            activation_seq: old_act,
+            release_seq: old_rel,
+        })
+    );
+    // The re-signed rollback Release for the old box (same PCRs, signs its config), activated: works,
+    // even when signed after the new version's activation.
+    let (mut w2, _, _) = base();
+    let (_, resigned_act) = activate_version(&mut w2, &old, T0 + 4 * FOURTEEN_DAYS_MS);
+    let mut rep2 = w2.verify().unwrap();
+    rep2.releases.get_mut(&old_rel).unwrap().box_config_sha256 = None;
+    assert_eq!(rep2.rollback_target(PCR_A), Ok(Some(resigned_act)));
+    // Retired by a signed BoxVersion off_switch: explicitly no rollback target.
+    let (mut w3, _, _) = base();
+    box_off(&mut w3, &old, T0 + 4 * FOURTEEN_DAYS_MS);
+    let mut rep3 = w3.verify().unwrap();
+    rep3.releases.get_mut(&old_rel).unwrap().box_config_sha256 = None;
+    assert_eq!(rep3.rollback_target(PCR_A), Ok(None));
+    // The version switched to must itself be activated and on.
+    assert_eq!(
+        rep.rollback_target(&"c3".repeat(48)),
+        Err(RollbackRefusal::NotActivated {
+            pcr0: "c3".repeat(48)
+        })
+    );
+}
+
+// ---------- an entry this build cannot read: genuine (stop), one key (alarm), or junk (no-op) ----------
+
+/// The canonical bytes of the next entry after `change` made it something this build does not parse,
+/// signed over those exact bytes as a newer writer would sign it.
+fn future(
+    w: &World,
+    body: EntryBody,
+    change: impl Fn(&mut serde_json::Value),
+    signers: &[&str],
+) -> Vec<u8> {
+    let mut raw = serde_json::to_value(w.make(body, &[])).unwrap();
+    change(&mut raw);
+    sign_raw(w, raw, signers)
+}
+
+fn sign_raw(w: &World, mut raw: serde_json::Value, signers: &[&str]) -> Vec<u8> {
+    raw["signatures"] = serde_json::json!([]);
+    let msg = canonical_bytes(&raw).unwrap();
+    let sigs: Vec<EntrySignature> = signers.iter().map(|id| w.by(id).sign(&msg)).collect();
+    raw["signatures"] = serde_json::to_value(sigs).unwrap();
+    let bytes = canonical_bytes(&raw).unwrap();
+    assert!(
+        !matches!(parse_entry(&bytes), Ok(e) if e.v == FORMAT_VERSION),
+        "the test entry must not be readable"
+    );
+    bytes
+}
+
+fn new_field(raw: &mut serde_json::Value) {
+    raw["body"]["a_later_field"] = serde_json::json!("x");
+}
+
+fn new_kind(raw: &mut serde_json::Value) {
+    raw["body"] = serde_json::json!({"kind": "a_later_kind", "n": 1});
+}
+
+/// The replay stops as "reader too old"; returns the seq it stopped at.
+fn too_old(w: &World) -> u64 {
+    match w.verify() {
+        Err(ReplayError::Paused(Pause::ReaderTooOld { seq, .. })) => seq,
+        other => panic!("expected reader too old, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_genuine_entry_this_build_cannot_read_stops_the_reader() {
+    type Change = fn(&mut serde_json::Value);
+    let cases: [(&str, Change, [&str; 2]); 6] = [
+        (
+            "new field, 2 engineers",
+            new_field,
+            ["engineer-1", "engineer-2"],
+        ),
+        (
+            "new field, ML-DSA + Ed25519",
+            new_field,
+            ["engineer-1", "engineer-3"],
+        ),
+        (
+            "new field, 2 managers",
+            new_field,
+            ["manager-1", "manager-2"],
+        ),
+        (
+            "new kind, 2 engineers",
+            new_kind,
+            ["engineer-1", "engineer-2"],
+        ),
+        ("new kind, 2 managers", new_kind, ["manager-2", "manager-3"]),
+        (
+            "new top-level field",
+            |r| r["later"] = serde_json::json!(1),
+            ["engineer-1", "engineer-2"],
+        ),
+    ];
+    for (name, change, signers) in cases {
+        let mut w = World::new();
+        let mut v = w.replay();
+        let bytes = future(&w, release_body(None), change, &signers);
+        w.push_bytes(bytes, T0);
+        assert_eq!(too_old(&w), 2, "{name}");
+        // An incremental reader (the box): not fresh, nothing to act on, the position unchanged, and the
+        // same answer every time it looks.
+        assert_eq!(v.push(&end_of_log(2)).unwrap().outcome, Outcome::EndOfLog);
+        assert!(v.is_fresh() && v.switched_off().is_some(), "{name}");
+        for _ in 0..3 {
+            let p = v.push(&w.log[1]).unwrap_err();
+            assert!(
+                matches!(&p, Pause::ReaderTooOld { seq: 2, .. }),
+                "{name}: {p:?}"
+            );
+            assert!(p.to_string().starts_with("reader too old: "), "{name}: {p}");
+            assert!(!v.is_fresh(), "{name}");
+            assert!(v.switched_off().is_none(), "{name}");
+            assert_eq!(v.head().unwrap().0, 1, "{name}");
+            assert_eq!(v.next_key(), entry_key(2), "{name}");
+        }
+    }
+}
+
+#[test]
+fn an_off_switch_after_an_unreadable_genuine_entry_is_never_silently_missed() {
+    let mut w = World::new();
+    let later = future(
+        &w,
+        release_body(None),
+        new_field,
+        &["engineer-1", "engineer-2"],
+    );
+    let later_hash = Hash32::of(&later);
+    w.push_bytes(later, T0);
+    // A newer writer chains the off switch onto it: this build can parse it, but it is not next here.
+    let mut off_switch = LogEntry {
+        log_id: w.log_id.clone(),
+        ..entry(3, Some(later_hash), off(SwitchScope::All))
+    };
+    w.resign(&mut off_switch, &["watcher-off"]);
+    w.push_entry(&off_switch, T0);
+    // Not a report that says nothing is switched off: no report at all.
+    assert_eq!(too_old(&w), 2);
+    let mut v = LogVerifier::new(w.trust_root());
+    v.push(&w.log[0]).unwrap();
+    assert!(v.push(&w.log[1]).is_err());
+    assert!(matches!(v.push(&w.log[2]), Err(Pause::WrongKey { .. })));
+    assert!(v.switched_off().is_none() && !v.is_fresh());
+}
+
+#[test]
+fn an_unreadable_entry_signed_by_too_few_keys_alarms_but_never_stops_the_log() {
+    // One key, whatever its role, or two keys that are neither 2 engineers nor 2 managers.
+    let one_off = || off(SwitchScope::All);
+    for (body, signers) in [
+        (release_body(None), &["engineer-1"][..]),
+        (release_body(None), &["manager-1"]),
+        (release_body(None), &["engineer-1", "manager-1"]),
+        (release_body(None), &["staging-runner"]),
+        (release_body(None), &["dev-runner"]),
+        (release_body(None), &["staging-runner", "dev-runner"]),
+        (release_body(None), &["watcher-off"]),
+        (one_off(), &["watcher-off"]),
+        (one_off(), &["engineer-1"]),
+    ] {
+        let mut w = World::new();
+        let bytes = future(&w, body, new_field, signers);
+        w.push_bytes(bytes, T0);
+        let rep = w.verify().unwrap();
+        assert_eq!(rep.head_seq, 1, "{signers:?}");
+        assert!(
+            matches!(
+                rep.alarms.as_slice(),
+                [Alarm {
+                    key: 2,
+                    kind: AlarmKind::UnreadableSigned {
+                        seq: 2,
+                        reason: Invalid::Unparseable { .. }
+                    },
+                    ..
+                }]
+            ),
+            "{signers:?}: {:?}",
+            rep.alarms
+        );
+        assert!(rep.alarms[0]
+            .to_string()
+            .contains("signed by a key in force"));
+        // Still a no-op: the next valid entry lands on the same head.
+        assert_eq!(
+            w.push(release_body(None), &["engineer-1", "engineer-2"], T0),
+            2
+        );
+        assert_eq!(w.verify().unwrap().head_seq, 2, "{signers:?}");
+    }
+}
+
+#[test]
+fn an_unreadable_entry_without_valid_signatures_is_junk() {
+    let junk = |w: &World, name: &str| {
+        assert!(
+            matches!(
+                w.ignored_last(),
+                Invalid::Unparseable { .. } | Invalid::NonCanonical
+            ),
+            "{name}"
+        );
+        let rep = w.verify().unwrap();
+        assert!(
+            matches!(rep.alarms.last().unwrap().kind, AlarmKind::Ignored { .. }),
+            "{name}"
+        );
+    };
+    let two = ["engineer-1", "engineer-2"];
+    let mut w = World::new();
+    let unsigned = future(&w, release_body(None), new_field, &[]);
+    w.push_bytes(unsigned, T0);
+    junk(&w, "unsigned");
+    let twice = future(
+        &w,
+        release_body(None),
+        new_field,
+        &["engineer-1", "engineer-1"],
+    );
+    w.push_bytes(twice, T0);
+    junk(&w, "the same key twice");
+    // Changed after signing: the signatures cover the part this build does not understand.
+    let good = future(&w, release_body(None), new_field, &two);
+    let text = String::from_utf8(good.clone()).unwrap();
+    let changed = text.replace(r#""a_later_field":"x""#, r#""a_later_field":"y""#);
+    assert_ne!(changed, text);
+    w.push_bytes(changed.into_bytes(), T0);
+    junk(&w, "changed after signing");
+    // Not the canonical bytes: anyone can re-encode a genuine entry.
+    w.push_bytes([good.as_slice(), b" "].concat(), T0);
+    junk(&w, "re-encoded");
+    // Signed by two strangers who use members' names.
+    let other = World::new();
+    let mut raw: serde_json::Value = serde_json::from_slice(&good).unwrap();
+    raw["signatures"] = serde_json::json!([]);
+    w.push_bytes(sign_raw(&other, raw, &two), T0);
+    junk(&w, "unknown keys");
+    // Without a full-object checksum every reader skips it, newer ones too.
+    let mut se = stored(w.next_k(), good, T0);
+    se.full_object_checksum = false;
+    w.log.push(se);
+    assert_eq!(w.ignored_last(), Invalid::MissingChecksum);
+    assert_eq!(w.push(release_body(None), &two, T0), 2);
+    assert_eq!(w.verify().unwrap().head_seq, 2);
+}
+
+#[test]
+fn an_unreadable_entry_signed_by_a_removed_key_is_junk() {
+    let mut w = World::new();
+    let old_e2 = Signer {
+        id: "engineer-2".into(),
+        role: Role::Engineer,
+        kp: match &w.s[1].kp {
+            Kp::Ml(_) => Kp::Ml(PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap()),
+            Kp::Ed(_) => unreachable!(),
+        },
+    };
+    let mut members = w.members();
+    members[1] = old_e2.member();
+    w.push(
+        EntryBody::KeySet {
+            set_version: 2,
+            members,
+        },
+        &["manager-1", "manager-2"],
+        T0,
+    );
+    // engineer-2's first key still signs here, but the key set in force has the new one.
+    let bytes = future(
+        &w,
+        release_body(None),
+        new_field,
+        &["engineer-1", "engineer-2"],
+    );
+    w.push_bytes(bytes, T0);
+    assert!(matches!(w.ignored_last(), Invalid::Unparseable { .. }));
+    // With the new key it is genuine.
+    w.s[1] = old_e2;
+    let bytes = future(
+        &w,
+        release_body(None),
+        new_field,
+        &["engineer-1", "engineer-2"],
+    );
+    w.push_bytes(bytes, T0);
+    assert_eq!(too_old(&w), 3);
+}
+
+#[test]
+fn an_unreadable_entry_that_is_not_next_in_the_chain_never_stops_the_log() {
+    let two = ["engineer-1", "engineer-2"];
+    let mut w = World::new();
+    let replay = future(&w, release_body(None), new_field, &two); // for seq 2, published late
+    w.push(release_body(None), &two, T0);
+    w.push_bytes(replay, T0);
+    assert!(
+        matches!(w.ignored_last(), Invalid::Unparseable { .. }),
+        "a used seq"
+    );
+    for (name, change) in [
+        (
+            "ahead",
+            (|r: &mut serde_json::Value| {
+                new_field(r);
+                r["seq"] = serde_json::json!(9);
+            }) as fn(&mut serde_json::Value),
+        ),
+        ("wrong prev_hash", |r| {
+            new_field(r);
+            r["prev_hash"] = serde_json::json!("0".repeat(64));
+        }),
+        ("no prev_hash", |r| {
+            new_field(r);
+            r["prev_hash"] = serde_json::Value::Null;
+        }),
+        ("another log", |r| {
+            new_field(r);
+            r["log_id"] = serde_json::json!("1".repeat(64));
+        }),
+    ] {
+        let bytes = future(&w, release_body(None), change, &two);
+        w.push_bytes(bytes, T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::Unparseable { .. }),
+            "{name}"
+        );
+    }
+    assert_eq!(w.push(release_body(None), &two, T0), 3);
+    assert_eq!(w.verify().unwrap().head_seq, 3);
+}
+
+// ---------- not fresh after an unreadable entry too few keys signed ----------
+
+/// An incremental reader at the end of the log.
+fn at_end(w: &World) -> LogVerifier {
+    let mut v = w.replay();
+    v.push(&w.end()).unwrap();
+    v
+}
+
+#[test]
+fn an_unreadable_entry_of_one_key_leaves_the_view_unsettled_until_two_keys_void_it() {
+    let two = ["engineer-1", "engineer-2"];
+    for signers in [
+        &["engineer-1"][..],
+        &["watcher-off"],
+        &["engineer-1", "manager-1"],
+    ] {
+        let mut w = World::new();
+        w.push_bytes(future(&w, off(SwitchScope::All), new_field, &[]), T0);
+        assert!(at_end(&w).is_fresh(), "junk unsettles nothing");
+        let bad = future(&w, off(SwitchScope::All), new_field, signers);
+        w.push_bytes(bad.clone(), T0);
+        let v = at_end(&w);
+        assert_eq!(v.unsettled(), Some(2), "{signers:?}");
+        assert!(!v.is_fresh() && v.switched_off().is_none());
+        assert!(!v.on_switch_after(&SwitchScope::All, 0));
+        assert!(!w.verify().unwrap().fresh);
+        // Still no stop: entries after it are read. One that applies with one key clears nothing...
+        let revoke = |id: &str| EntryBody::ServerRevoke {
+            server_id: id.into(),
+        };
+        w.push(revoke("a"), &["engineer-1"], T0);
+        assert_eq!(at_end(&w).head().unwrap().0, 2);
+        assert_eq!(at_end(&w).unsettled(), Some(2), "{signers:?}");
+        // ...nor does one two keys signed that does not apply...
+        w.push_bytes(b"{}".to_vec(), T0);
+        let mut ahead = w.make(revoke("b"), &[]);
+        ahead.seq += 1;
+        w.resign(&mut ahead, &two);
+        w.push_entry(&ahead, T0);
+        assert_eq!(at_end(&w).unsettled(), Some(2), "{signers:?}");
+        // ...nor one that applies but does not name it: its signers may never have seen it...
+        w.push(revoke("b"), &two, T0);
+        assert_eq!(at_end(&w).unsettled(), Some(2), "{signers:?}");
+        // ...a void_entry does, on a later head too: one key cannot stop the readers for good.
+        w.push(void(Hash32::of(&bad)), &two, T0);
+        let v = at_end(&w);
+        assert_eq!(v.unsettled(), None, "{signers:?}");
+        assert!(v.is_fresh() && w.verify().unwrap().fresh);
+        // The alarm stays.
+        let rep = w.verify().unwrap();
+        assert!(rep
+            .alarms
+            .iter()
+            .any(|a| matches!(a.kind, AlarmKind::UnreadableSigned { seq: 2, .. })));
+    }
+}
+
+fn void(stored_sha256: Hash32) -> EntryBody {
+    EntryBody::VoidEntry {
+        stored_sha256,
+        reason: "a stolen key".into(),
+    }
+}
+
+#[test]
+fn a_void_entry_settles_what_its_signers_could_see_and_no_more() {
+    let two = ["manager-1", "manager-2"];
+    let mut w = World::new();
+    let bad: Vec<Vec<u8>> = ["engineer-1", "engineer-2", "engineer-3"]
+        .iter()
+        .map(|id| future(&w, off(SwitchScope::All), new_field, &[id]))
+        .collect();
+    for b in &bad {
+        w.push_bytes(b.clone(), T0);
+    }
+    // Signed when only the first two were there.
+    w.push(void(Hash32::of(&bad[1])), &two, T0);
+    assert_eq!(
+        at_end(&w).unsettled(),
+        Some(2),
+        "the third was not known to them"
+    );
+    w.push(void(Hash32::of(&bad[2])), &two, T0);
+    assert!(at_end(&w).is_fresh());
+    // Copies of one unreadable entry are one: anyone can store them.
+    let again = future(&w, off(SwitchScope::All), new_field, &["engineer-1"]);
+    for _ in 0..3 {
+        w.push_bytes(again.clone(), T0);
+    }
+    w.push(void(Hash32::of(&again)), &two, T0);
+    assert!(at_end(&w).is_fresh());
+    // A copy of a valid entry did not apply, but it cannot be voided.
+    let valid = w.log[0].bytes.clone().unwrap();
+    w.push_bytes(valid.clone(), T0);
+    w.push(void(Hash32::of(&valid)), &two, T0);
+    assert!(
+        matches!(w.ignored_last(), Invalid::BadVoidEntry { reason } if reason.contains("valid entry"))
+    );
+}
+
+#[test]
+fn an_entry_chained_onto_the_unreadable_one_does_not_settle_the_view() {
+    // The unreadable entry was genuine, and the signers went on from it: this reader must stay stopped.
+    let mut w = World::new();
+    let later = future(&w, off(SwitchScope::All), new_field, &["watcher-off"]);
+    let later_hash = Hash32::of(&later);
+    w.push_bytes(later, T0);
+    let mut next = LogEntry {
+        log_id: w.log_id.clone(),
+        ..entry(3, Some(later_hash), release_body(None))
+    };
+    w.resign(&mut next, &["engineer-1", "engineer-2"]);
+    w.push_entry(&next, T0);
+    let v = at_end(&w);
+    assert_eq!((v.unsettled(), v.head().unwrap().0), (Some(2), 1));
+    assert!(!v.is_fresh());
+}
+
+// ---------- integration entries ----------
+
+fn integration(exchange: Exchange, api: &str) -> EntryBody {
+    use pb_formats::integration::*;
+    EntryBody::Integration {
+        integration: Box::new(Integration {
+            exchange,
+            hosts: vec![IntegrationHost {
+                api: api.into(),
+                private_stream: None,
+                tls_roots: vec![B64u::encode(&[0x30, 1, 1])],
+            }],
+            settle_window_ms: 15_000,
+            recv_window_ms: Some(5_000),
+            not_definite: vec!["10001".into()],
+            refuse_permissions: vec!["withdraw".into()],
+        }),
+    }
+}
+
+fn integrate(integration_seq: u64, fast_lane: bool, reason: Option<&str>) -> EntryBody {
+    EntryBody::IntegrationActivation {
+        integration_seq,
+        fast_lane,
+        reason: reason.map(Into::into),
+    }
+}
+
+impl World {
+    /// An integration entry that staging passed; returns its seq.
+    fn integration_staged(&mut self, exchange: Exchange, api: &str, at: i64) -> u64 {
+        let i = self.push(
+            integration(exchange, api),
+            &["engineer-1", "engineer-2"],
+            at,
+        );
+        self.push(
+            EntryBody::StagingPassed {
+                release_seq: i,
+                report_sha256: Hash32::of(b"report"),
+            },
+            &["staging-runner"],
+            at + DAY,
+        );
+        i
+    }
+    /// For a fund that accepts the fast lane: the newest activation.
+    fn in_force(&self, exchange: Exchange) -> Option<String> {
+        let v = at_end(self);
+        let i = v.integration(exchange, true, None)?;
+        assert_eq!(
+            self.verify().unwrap().integrations[&exchange].last(),
+            Some(&i)
+        );
+        Some(i.integration.hosts[0].api.clone())
+    }
+}
+
+#[test]
+fn an_integration_takes_effect_only_once_activated_like_a_release() {
+    let managers = ["manager-1", "manager-2"];
+    let all = ["engineer-1", "engineer-2", "manager-1", "manager-2"];
+    let mut w = World::new();
+    let i = w.integration_staged(Exchange::Bybit, "api.one.example", T0);
+    assert_eq!(
+        w.in_force(Exchange::Bybit),
+        None,
+        "published, not activated"
+    );
+    w.push(
+        integrate(i, false, None),
+        &managers,
+        T0 + FOURTEEN_DAYS_MS - 1,
+    );
+    assert!(matches!(w.ignored_last(), Invalid::TooEarly { .. }));
+    w.push(integrate(i, true, None), &all, T0 + 2 * DAY);
+    assert_eq!(w.ignored_last(), Invalid::FastLaneNoReason);
+    w.push(integrate(i, true, Some("why")), &managers, T0 + 2 * DAY);
+    assert!(is_threshold(w.ignored_last()));
+    w.push(
+        integrate(i, false, None),
+        &["engineer-1", "engineer-2"],
+        T0 + FOURTEEN_DAYS_MS,
+    );
+    assert!(is_threshold(w.ignored_last()));
+    w.push(integrate(i, false, None), &managers, T0 + FOURTEEN_DAYS_MS);
+    assert_eq!(
+        w.in_force(Exchange::Bybit).as_deref(),
+        Some("api.one.example")
+    );
+    assert_eq!(w.in_force(Exchange::Okx), None, "another exchange");
+
+    // The fast lane, for a newer one; the newest activation wins, and only for its exchange.
+    let o = w.integration_staged(Exchange::Okx, "www.okx.example", T0 + 20 * DAY);
+    w.push(integrate(o, true, Some("why")), &all, T0 + 21 * DAY);
+    let b = w.integration_staged(Exchange::Bybit, "api.two.example", T0 + 22 * DAY);
+    w.push(integrate(b, true, Some("why")), &all, T0 + 23 * DAY);
+    assert_eq!(
+        w.in_force(Exchange::Bybit).as_deref(),
+        Some("api.two.example")
+    );
+    assert_eq!(
+        w.in_force(Exchange::Okx).as_deref(),
+        Some("www.okx.example")
+    );
+    // It activates no box version and changes no allow-list entry.
+    let rep = w.verify().unwrap();
+    assert!(rep.activations.is_empty() && rep.pcr0_allow_list().entries.is_empty());
+}
+
+/// `integration` with these hosts, each with these roots (one byte each).
+fn with_hosts(hosts: &[(&str, &[u8])]) -> EntryBody {
+    let EntryBody::Integration { mut integration } = integration(Exchange::Bybit, "x.example")
+    else {
+        unreachable!()
+    };
+    integration.hosts = hosts
+        .iter()
+        .map(|(api, roots)| {
+            let mut d: Vec<Vec<u8>> = roots.iter().map(|r| vec![0x30, 1, *r]).collect();
+            d.sort_by_key(|x| Hash32::of(x).0);
+            pb_formats::integration::IntegrationHost {
+                api: (*api).into(),
+                private_stream: None,
+                tls_roots: d.iter().map(|x| B64u::encode(x)).collect(),
+            }
+        })
+        .collect();
+    EntryBody::Integration { integration }
+}
+
+#[test]
+fn for_a_fund_without_the_fast_lane_tightening_is_immediate_and_loosening_waits_14_days() {
+    let managers = ["manager-1", "manager-2"];
+    let all = ["engineer-1", "engineer-2", "manager-1", "manager-2"];
+    let e = Exchange::Bybit;
+    let mut w = World::new();
+    let fast = |w: &mut World, body: EntryBody, at: i64| {
+        let i = w.push(body, &["engineer-1", "engineer-2"], at);
+        let passed = EntryBody::StagingPassed {
+            release_seq: i,
+            report_sha256: Hash32::of(b"report"),
+        };
+        w.push(passed, &["staging-runner"], at);
+        w.push(integrate(i, true, Some("why")), &all, at);
+        i
+    };
+    // (host, number of roots) for such a fund.
+    let slow = |w: &World, now: Option<i64>| -> Option<Vec<(String, usize)>> {
+        let i = at_end(w).integration(e, false, now)?;
+        Some(
+            i.integration
+                .hosts
+                .iter()
+                .map(|h| (h.api.clone(), h.tls_roots.len()))
+                .collect(),
+        )
+    };
+    let h = |v: &[(&str, usize)]| {
+        Some(
+            v.iter()
+                .map(|(a, n)| (a.to_string(), *n))
+                .collect::<Vec<_>>(),
+        )
+    };
+
+    // The first one ever, by the fast lane: nothing until day 14.
+    let t1 = T0;
+    fast(
+        &mut w,
+        with_hosts(&[("a.example", &[1, 2]), ("b.example", &[1])]),
+        t1,
+    );
+    assert_eq!(w.in_force(e).as_deref(), Some("a.example"));
+    assert_eq!(slow(&w, Some(t1 + FOURTEEN_DAYS_MS - 1)), None);
+    assert_eq!(slow(&w, None), None, "no store time");
+    assert_eq!(
+        slow(&w, Some(t1 + FOURTEEN_DAYS_MS)),
+        h(&[("a.example", 2), ("b.example", 1)])
+    );
+
+    // It adds a host, and takes a root and a host away.
+    let t2 = T0 + 20 * DAY;
+    let two = with_hosts(&[("a.example", &[1]), ("c.example", &[1])]);
+    fast(&mut w, two, t2);
+    assert_eq!(slow(&w, Some(t2)), h(&[("a.example", 1)]));
+    assert_eq!(
+        slow(&w, Some(t2 + FOURTEEN_DAYS_MS - 1)),
+        h(&[("a.example", 1)])
+    );
+    assert_eq!(
+        slow(&w, Some(t2 + FOURTEEN_DAYS_MS)),
+        h(&[("a.example", 1), ("c.example", 1)])
+    );
+    assert_eq!(
+        at_end(&w)
+            .integration(e, true, None)
+            .unwrap()
+            .integration
+            .hosts
+            .len(),
+        2
+    );
+
+    // A third gives back what the second took: that is loosening too, so it waits.
+    let t3 = T0 + 22 * DAY;
+    let three = fast(
+        &mut w,
+        with_hosts(&[("a.example", &[1, 2]), ("b.example", &[1])]),
+        t3,
+    );
+    assert_eq!(slow(&w, Some(t3)), h(&[("a.example", 1)]));
+    assert_eq!(
+        slow(&w, Some(t2 + FOURTEEN_DAYS_MS)),
+        h(&[("a.example", 1)])
+    );
+    assert_eq!(
+        slow(&w, Some(t3 + FOURTEEN_DAYS_MS)),
+        h(&[("a.example", 2), ("b.example", 1)])
+    );
+
+    // Nothing in common: none.
+    fast(&mut w, with_hosts(&[("z.example", &[1])]), T0 + 23 * DAY);
+    assert_eq!(slow(&w, Some(T0 + 23 * DAY)), None);
+
+    // A normal activation counts for everybody at once, so it cannot go back behind the newest.
+    w.push(integrate(three, false, None), &managers, T0 + 40 * DAY);
+    assert!(matches!(w.ignored_last(), Invalid::OlderIntegration { .. }));
+    assert_eq!(
+        at_end(&w)
+            .integration(e, true, None)
+            .unwrap()
+            .integration
+            .hosts[0]
+            .api,
+        "z.example"
+    );
+    // By the fast lane it can, for the funds that accept it; the others wait.
+    w.push(integrate(three, true, Some("back")), &all, T0 + 40 * DAY);
+    assert_eq!(w.in_force(e).as_deref(), Some("a.example"));
+    assert_eq!(slow(&w, Some(T0 + 40 * DAY)), None);
+    // The same one, normally: nothing older is kept.
+    let four = w.push(
+        with_hosts(&[("a.example", &[1, 2]), ("b.example", &[1])]),
+        &["engineer-1", "engineer-2"],
+        T0 + 41 * DAY,
+    );
+    let passed = EntryBody::StagingPassed {
+        release_seq: four,
+        report_sha256: Hash32::of(b"report"),
+    };
+    w.push(passed, &["staging-runner"], T0 + 41 * DAY);
+    w.push(integrate(four, false, None), &managers, T0 + 60 * DAY);
+    assert_eq!(slow(&w, None), h(&[("a.example", 2), ("b.example", 1)]));
+    assert_eq!(w.verify().unwrap().integrations[&e].len(), 1);
+}
+
+#[test]
+fn an_integration_needs_its_own_staging_and_a_valid_entry() {
+    let two = ["engineer-1", "engineer-2"];
+    let managers = ["manager-1", "manager-2"];
+    let mut w = World::new();
+    let late = T0 + 30 * DAY;
+    let i = w.push(integration(Exchange::Bybit, "api.one.example"), &two, T0);
+    w.push(integrate(i, false, None), &managers, late);
+    assert_eq!(w.ignored_last(), Invalid::StagingMissing { release_seq: i });
+    let r = w.release_staged(T0);
+    w.push(integrate(r, false, None), &managers, late);
+    assert_eq!(
+        w.ignored_last(),
+        Invalid::NoSuchIntegration { integration_seq: r },
+        "a release"
+    );
+    w.push(activation(i, false, None), &managers, late);
+    assert!(
+        matches!(w.ignored_last(), Invalid::NoSuchRelease { .. }),
+        "not a release"
+    );
+    w.push(
+        integration(Exchange::Bybit, "api.one.example"),
+        &["engineer-1"],
+        T0,
+    );
+    assert!(is_threshold(w.ignored_last()));
+    // Refused by every reader, whoever signed it.
+    let mut bad = integration(Exchange::Okx, "www.okx.example");
+    if let EntryBody::Integration { integration } = &mut bad {
+        integration.settle_window_ms = 4_999;
+    }
+    let n = w.push(bad, &two, T0);
+    match w.ignored_last() {
+        Invalid::BadIntegration { reason } => {
+            assert!(reason.contains("settle_window_ms"), "{reason}")
+        }
+        other => panic!("{other:?}"),
+    }
+    w.push(integrate(n, false, None), &managers, late);
+    assert_eq!(
+        w.ignored_last(),
+        Invalid::NoSuchIntegration { integration_seq: n }
+    );
+}
+
+#[test]
+fn no_integration_is_in_force_while_the_view_is_not_fresh() {
+    let mut w = World::new();
+    let i = w.integration_staged(Exchange::Bybit, "api.one.example", T0);
+    w.push(
+        integrate(i, false, None),
+        &["manager-1", "manager-2"],
+        T0 + FOURTEEN_DAYS_MS,
+    );
+    assert!(w.in_force(Exchange::Bybit).is_some());
+    assert!(
+        w.replay()
+            .integration(Exchange::Bybit, true, None)
+            .is_none(),
+        "the end not read"
+    );
+    w.push_bytes(
+        future(&w, off(SwitchScope::All), new_field, &["engineer-1"]),
+        T0,
+    );
+    assert!(
+        at_end(&w)
+            .integration(Exchange::Bybit, true, None)
+            .is_none(),
+        "unsettled"
+    );
+}
+
+#[test]
+fn a_void_entry_names_the_bad_object_and_settles_the_view() {
+    let two = ["engineer-1", "engineer-2"];
+    let void = |h: Hash32, reason: &str| EntryBody::VoidEntry {
+        stored_sha256: h,
+        reason: reason.into(),
+    };
+    let mut w = World::new();
+    let bad = future(&w, off(SwitchScope::All), new_field, &["engineer-1"]);
+    let bad_hash = Hash32::of(&bad);
+    w.push_bytes(bad, T0);
+    w.push(void(bad_hash.clone(), "a stolen key"), &["engineer-1"], T0);
+    assert!(is_threshold(w.ignored_last()), "one key cannot void");
+    for (h, reason) in [
+        (bad_hash.clone(), " "),
+        (Hash32("xyz".into()), "why"),
+        (w.trust_root(), "why"),           // an entry that applies
+        (Hash32::of(b"elsewhere"), "why"), // nothing in this log
+    ] {
+        w.push(void(h, reason), &two, T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::BadVoidEntry { .. }),
+            "{reason}"
+        );
+    }
+    assert!(!at_end(&w).is_fresh());
+    w.push(void(bad_hash, "a stolen key"), &two, T0);
+    let v = at_end(&w);
+    assert!(v.is_fresh());
+    assert_eq!(
+        v.head().unwrap().0,
+        2,
+        "it counts as one entry and changes nothing else"
+    );
+    assert!(v.switched_off().unwrap().is_empty());
+}
+
+#[test]
+fn a_void_entry_is_judged_the_same_by_readers_of_every_age() {
+    // A reader that can parse the bad object (here: plain JSON it refuses for its one signature) and one that
+    // cannot must agree on the void entry, or their chains part for good.
+    let mut w = World::new();
+    let e = w.make(release_body(None), &["engineer-1"]);
+    let readable = canonical_bytes(&e).unwrap();
+    w.push_bytes(readable.clone(), T0);
+    assert!(is_threshold(w.ignored_last()));
+    w.push(
+        EntryBody::VoidEntry {
+            stored_sha256: Hash32::of(&readable),
+            reason: "one signature".into(),
+        },
+        &["manager-1", "manager-2"],
+        T0,
+    );
+    assert_eq!(w.verify().unwrap().head_seq, 2);
+}
+
+#[test]
+fn unsigned_junk_of_any_shape_changes_nothing_and_never_stops_a_reader() {
+    let mut w = World::new();
+    let head = w.verify().unwrap();
+    let place = |sigs: serde_json::Value| {
+        serde_json::json!([head.log_id, head.head_seq + 1, head.head_hash, sigs])
+    };
+    let sig = serde_json::json!({"signer": "engineer-1", "alg": "ml-dsa65", "sig": "AA"});
+    for v in [
+        place(serde_json::json!([])),
+        place(serde_json::json!([sig])),
+        serde_json::json!([]),
+        serde_json::json!("x"),
+    ] {
+        w.push_bytes(pb_formats::canonical::canonical_bytes(&v).unwrap(), T0);
+        assert!(
+            matches!(w.ignored_last(), Invalid::Unparseable { .. }),
+            "{v}"
+        );
+    }
+    // A cut-off object, and bytes that are no text at all.
+    let whole =
+        pb_formats::canonical::canonical_bytes(&w.make(off(SwitchScope::All), &[])).unwrap();
+    for bytes in [
+        whole[..whole.len() - 1].to_vec(),
+        vec![0, 159, 146, 150, 255],
+        Vec::new(),
+    ] {
+        w.push_bytes(bytes, T0);
+        assert!(matches!(w.ignored_last(), Invalid::Unparseable { .. }));
+    }
+    let rep = w.verify().unwrap();
+    assert_eq!(
+        (rep.head_seq, &rep.head_hash),
+        (head.head_seq, &head.head_hash)
+    );
+    // The reader goes on: the next real entry applies.
+    w.push(off(SwitchScope::All), &["engineer-1"], T0);
+    assert_eq!(w.verify().unwrap().switched_off, [SwitchScope::All]);
+}
+
+#[test]
+fn a_copy_of_a_refused_entry_with_its_signatures_written_otherwise_is_junk() {
+    let managers = ["manager-1", "manager-2"];
+    // Refused 14 days too early, and refused for want of a second key.
+    for (body, signers) in [
+        (activation(2, false, None), &managers[..]),
+        (release_body(None), &["engineer-1"]),
+    ] {
+        let mut w = World::new();
+        w.release_staged(T0);
+        let head = w.verify().unwrap().head_seq;
+        let e = w.make(body, signers);
+        w.push_entry(&e, T0);
+        assert_eq!(w.verify().unwrap().head_seq, head, "refused");
+        let raw = serde_json::to_value(&e).unwrap();
+        type Rewrite = fn(&serde_json::Value) -> serde_json::Value;
+        let rewrites: [Rewrite; 2] = [
+            |s| serde_json::json!([s["signer"], s["alg"], s["sig"]]),
+            |s| {
+                let alg = s["alg"].as_str().unwrap();
+                serde_json::json!({"signer": s["signer"], "alg": {alg: null}, "sig": s["sig"]})
+            },
+        ];
+        for rewrite in rewrites {
+            let mut copy = raw.clone();
+            let sigs = copy["signatures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(rewrite)
+                .collect();
+            copy["signatures"] = serde_json::Value::Array(sigs);
+            w.push_bytes(canonical_bytes(&copy).unwrap(), T0);
+            assert!(w.verify().is_ok(), "the reader goes on");
+            assert!(at_end(&w).is_fresh(), "nothing is unsettled");
+            assert!(!matches!(
+                w.verify().unwrap().alarms.last().unwrap().kind,
+                AlarmKind::UnreadableSigned { .. }
+            ));
+        }
+        w.push(off(SwitchScope::All), &["engineer-1"], T0);
+        assert_eq!(w.verify().unwrap().switched_off, [SwitchScope::All]);
+    }
 }

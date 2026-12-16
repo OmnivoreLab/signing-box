@@ -530,3 +530,103 @@ async fn heartbeat_refusals_feed_the_clock_and_repeat() {
     let n = seen.requests.lock().unwrap().len();
     assert!(n >= 3, "keeps beating: {n} requests");
 }
+
+// An S3 object may carry many small metadata headers: its answer is read, and one over the limit is an error on the
+// call, long before its deadline.
+#[tokio::test]
+async fn an_answer_with_many_headers_is_read() {
+    let ca = Ca::new();
+    let max = box_transport::MAX_RESPONSE_HEADERS;
+    for (n, ok) in [(110, true), (600, true), (max, true), (max + 1, false)] {
+        // The server adds content-length.
+        let headers = (1..n)
+            .map(|i| &*Box::leak(format!("x-amz-meta-{i}: v").into_boxed_str()))
+            .collect();
+        let (addr, _) = aws(&ca, S3, false, Reply::Answer(200, headers, b"entry")).await;
+        let (http, _) = client(&ca, &[(S3, addr.to_string(), AwsTls::PqPreferred)], 4 * T);
+        let r = tokio::time::timeout(2 * T, http.send(request(S3, 1024)))
+            .await
+            .expect("ends before the call's deadline");
+        match r {
+            Ok(a) => {
+                assert!(ok, "{n}");
+                assert_eq!((a.headers.len(), &a.body[..]), (n, &b"entry"[..]));
+            }
+            Err(e) => assert!(
+                !ok && matches!(e, TransportError::MaybeSent(_)),
+                "{n}: {e:?}"
+            ),
+        }
+    }
+}
+
+/// A TLS server for S3 that answers `per_connection` requests on each connection, then closes it.
+async fn keeps_open(ca: &Ca, per_connection: usize) -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+    let (cert, key) = ca.leaf(S3);
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let count = connections.clone();
+    tokio::spawn(async move {
+        loop {
+            let (tcp, _) = l.accept().await.unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+            let mut s = acceptor.accept(tcp).await.unwrap();
+            for left in (0..per_connection).rev() {
+                let mut seen = Vec::new();
+                while !seen.ends_with(b"\r\n\r\n") {
+                    let mut b = [0u8; 1024];
+                    match s.read(&mut b).await {
+                        Ok(n) if n > 0 => seen.extend_from_slice(&b[..n]),
+                        _ => break,
+                    }
+                }
+                let close = if left == 0 {
+                    "connection: close\r\n"
+                } else {
+                    ""
+                };
+                let out = format!("HTTP/1.1 200 OK\r\n{close}content-length: 2\r\n\r\nok");
+                let _ = s.write_all(out.as_bytes()).await;
+                let _ = s.flush().await;
+            }
+            let _ = s.shutdown().await;
+        }
+    });
+    (addr, connections)
+}
+
+// A run of reads shares a connection for as long as the server keeps it; after that the next read connects anew.
+#[tokio::test]
+async fn a_run_of_reads_keeps_its_connection() {
+    let ca = Ca::new();
+    let (addr, connections) = keeps_open(&ca, 4).await;
+    let (http, _) = client(&ca, &[(S3, addr.to_string(), AwsTls::PqPreferred)], T);
+    let read = || SignedRequest {
+        method: "GET",
+        host: S3.into(),
+        path_and_query: "/".into(),
+        headers: vec![("host".into(), S3.into())],
+        body: vec![],
+        max_response_bytes: 16,
+    };
+    let kept = box_main::aws_http::KeptConnection::new(&http);
+    for _ in 0..10 {
+        assert_eq!(kept.send(read()).await.unwrap().body, b"ok");
+    }
+    assert_eq!(connections.load(Ordering::SeqCst), 3);
+    let other = SignedRequest {
+        host: "sts.amazonaws.com".into(),
+        ..read()
+    };
+    let r = kept.send(other).await;
+    assert!(matches!(r, Err(TransportError::NotSent(_))), "{r:?}");
+}

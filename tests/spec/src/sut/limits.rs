@@ -15,8 +15,8 @@ pub struct Input<'a> {
     pub order: &'a OrderRequest,
     /// The adapter's single reference price (F§56.6): mark for derivatives, last trade for spot.
     pub reference_price: &'a Decimal,
-    /// The adapter's USD notional for the order at the counted price: qty × the **upper** band edge
-    /// for both sides (F§61.5) on linear instruments, the contract's USD amount on inverse ones.
+    /// The adapter's value of the order: qty × its limit price, else the trigger price of a market order that waits
+    /// for one, else the reference; the contract's USD amount on inverse instruments.
     pub notional_usd: &'a Decimal,
     /// Turnover already counted today (UTC day) for the order's account, in USD. box-limits reads
     /// turnover only from the account's rebuilt index (F§40.4, §71.5), so the port rebuilds the order's
@@ -30,9 +30,9 @@ pub struct Input<'a> {
 /// box-limits' decision for one order: Ok = may be approved with `notional_usd`. Switch state has no history here
 /// (`box_limits::NoHistory`: `off_at` is always false, so F§71.7 never applies through this port). Exact decimals:
 /// anything that would need rounding is `Malformed` (F§56.1); the turnover check is
-/// `notional <= cap - turnover` (F§61.6); `leverage = None` is 1× (F§56.3); reduce-only orders are
-/// exempt from the daily-turnover cap only (F§56.4); supported-category symbols only (F§61.7). The band
-/// is box-limits' own `band_for` (the adapter prices the notional on it); nothing is switched off.
+/// `notional <= cap - turnover` (F§61.6); `leverage = None` is not checked; reduce-only orders meet
+/// the band only; supported-category symbols only (F§61.7). The band
+/// is box-limits' own `band_for`; nothing is switched off.
 #[track_caller]
 pub fn check(input: &Input) -> Result<(), RefusalReason> {
     let o = input.order;
@@ -70,6 +70,7 @@ pub fn check(input: &Input) -> Result<(), RefusalReason> {
         reference_price: input.reference_price,
         band: &band,
         notional_usd: input.notional_usd,
+        size_usd: input.notional_usd,
         index: &index,
         switches: Some(&box_limits::NoHistory(|_: &str| false)),
         now: input.now,
@@ -322,33 +323,4 @@ pub fn band(reference: &Decimal, price_band_bps: u32) -> Result<Band, RefusalRea
         lower: box_limits::exact::render(b.lower),
         upper: box_limits::exact::render(b.upper),
     })
-}
-
-fn to_band(b: &Band) -> Result<box_limits::Band, RefusalReason> {
-    Ok(box_limits::Band {
-        lower: box_limits::exact::parse("band.lower", &b.lower)?,
-        upper: box_limits::exact::parse("band.upper", &b.upper)?,
-    })
-}
-
-/// The limit a market order is sent with (F§57.5): its side's band edge rounded to `tick` inside the
-/// band (buy: the upper edge down; sell: the lower edge up). A band narrower than a tick is `Malformed`.
-#[track_caller]
-pub fn market_limit_price(
-    band: &Band,
-    side: pb_formats::order::Side,
-    tick: &Decimal,
-) -> Result<Decimal, RefusalReason> {
-    let t = box_limits::exact::parse("tick", tick)?;
-    Ok(box_limits::exact::render(
-        to_band(band)?.market_limit_price(side, t)?,
-    ))
-}
-
-/// The price the adapter computes the counted notional at, for every order whichever side (F§61.5):
-/// the upper edge rounded to `tick` away from the reference (up), an upper bound on any fill.
-#[track_caller]
-pub fn counted_price(band: &Band, tick: &Decimal) -> Result<Decimal, RefusalReason> {
-    let t = box_limits::exact::parse("tick", tick)?;
-    Ok(box_limits::exact::render(to_band(band)?.counted_price(t)?))
 }

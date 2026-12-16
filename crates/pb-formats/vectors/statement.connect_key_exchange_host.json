@@ -1,0 +1,21 @@
+{
+  "canonical": "{\"body\":{\"exchange\":\"bybit\",\"exchange_host\":\"api.eu.bybit.example\",\"exchange_key_id\":\"XBAPIKEY-EXAMPLE\",\"intake\":\"bring_your_own\",\"key_spec\":\"rsa2048\",\"kind\":\"connect_key\",\"label\":\"Main account\",\"tenant\":\"9f2630e477f0ca7decdb10b385684f2a0b65ab7f18a0995bc3343de9b6682dfd\"},\"identity\":\"7105b703807248dc0d049873204967df342c6c3fb380c2ba8ea7596e69cfd880\",\"issued_at\":1796600000000,\"keys_host\":\"keys.example.com\",\"nonce\":\"CwsLCwsLCwsLCwsLCwsLCw\",\"v\":1}",
+  "object": {
+    "body": {
+      "exchange": "bybit",
+      "exchange_host": "api.eu.bybit.example",
+      "exchange_key_id": "XBAPIKEY-EXAMPLE",
+      "intake": "bring_your_own",
+      "key_spec": "rsa2048",
+      "kind": "connect_key",
+      "label": "Main account",
+      "tenant": "9f2630e477f0ca7decdb10b385684f2a0b65ab7f18a0995bc3343de9b6682dfd"
+    },
+    "identity": "7105b703807248dc0d049873204967df342c6c3fb380c2ba8ea7596e69cfd880",
+    "issued_at": 1796600000000,
+    "keys_host": "keys.example.com",
+    "nonce": "CwsLCwsLCwsLCwsLCwsLCw",
+    "v": 1
+  },
+  "sha256": "bc07b441fbada6241353a942238c514c1415a6ab7be5ebc25a2eb53c8a4e198a"
+}

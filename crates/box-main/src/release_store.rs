@@ -10,13 +10,74 @@
 //!   `Fetched::TooLarge`; a body over the cap with no declared size is a pause (`Unavailable`).
 //! - Errors are short (they end up in alarms): 403 → `Denied`, 404 → `NotFound`, everything else → `Unavailable`.
 
+use std::future::Future;
+use std::time::Duration;
+
 use aws_lc_rs::digest::{digest, SHA256};
 use base64::Engine;
 use box_aws::http::{AwsHttp, CallError, TransportError};
 use box_aws::s3::{EntryKind, PublicS3};
+use box_freshness::follower::{RefreshState, ReleaseLogFollower};
 use box_freshness::store::{Bucket, Fetched, KeyListing, ObjectStore, StoreError, Version};
 
 use crate::s3list::{Entry, Limit, ListingFold, Progress, Step};
+
+/// How long [`read_to_end`] goes on.
+#[derive(Clone, Copy, Debug)]
+pub struct WalkLimits {
+    /// The wait after a failed read, doubled while the same key keeps failing.
+    pub first_wait: Duration,
+    /// Attempts at one key.
+    pub attempts: u32,
+    /// The whole walk, waits included.
+    pub total: Duration,
+}
+
+/// The boot's: one key is given up after about 6 s of waits, the walk after 10 minutes.
+pub const BOOT_WALK: WalkLimits = WalkLimits {
+    first_wait: Duration::from_millis(200),
+    attempts: 6,
+    total: Duration::from_secs(600),
+};
+
+/// Reads the release log to its end, trying a key again when its read fails. What was read before is kept: each attempt
+/// goes on at the key that failed. Over either limit the answer is the pause, and the log counts as not read.
+pub async fn read_to_end<S, W, F>(
+    log: &ReleaseLogFollower,
+    store: &S,
+    limits: WalkLimits,
+    mut sleep: W,
+) -> RefreshState
+where
+    S: ObjectStore,
+    W: FnMut(Duration) -> F,
+    F: Future<Output = ()>,
+{
+    let deadline = tokio::time::Instant::now() + limits.total;
+    let mut failing: Option<String> = None;
+    let (mut attempts, mut wait) = (0, limits.first_wait);
+    loop {
+        let Ok(state) = tokio::time::timeout_at(deadline, log.refresh(store)).await else {
+            return RefreshState::Paused(format!(
+                "not read to its end within {} s",
+                limits.total.as_secs()
+            ));
+        };
+        if !matches!(state, RefreshState::Paused(_)) {
+            return state;
+        }
+        let key = Some(log.next_key());
+        if key != failing {
+            (failing, attempts, wait) = (key, 0, limits.first_wait);
+        }
+        attempts += 1;
+        if attempts >= limits.attempts || tokio::time::Instant::now() + wait >= deadline {
+            return state;
+        }
+        sleep(wait).await;
+        wait = wait.saturating_mul(2);
+    }
+}
 
 pub struct ReleaseLogStore<'a, H> {
     pub s3: PublicS3<'a, H>,

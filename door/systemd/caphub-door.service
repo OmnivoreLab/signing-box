@@ -1,4 +1,4 @@
-# The door server (FORMATS §71.24, §71.30). Installed by caphub-aws-infra's user data; the door changes only by
+# The door server (FORMATS §71.24, §71.30). Installed by infra's user data; the door changes only by
 # instance redeploy. No shell path: there is no sshd or SSM agent on the door, and this unit takes no input.
 [Unit]
 Description=caphub door (relay, vsock-proxy, box installer)
@@ -14,12 +14,14 @@ EnvironmentFile=/etc/caphub-door/door.env
 ExecStart=/usr/local/bin/caphub-door run
 Restart=always
 # No shell path, so the journal is unreadable on the door: alarms and status also go to the serial console,
-# which caphub-aws-infra reads with `ec2 get-console-output` (no secrets are ever logged).
+# which infra reads with `ec2 get-console-output` (no secrets are ever logged).
 StandardOutput=journal+console
 StandardError=journal+console
 # The enclave process lives in this unit's cgroup, so a door restart also restarts the box (a trading pause,
 # like a swap); the installer starts the activated version again. KillMode stays control-group: no orphans.
 RestartSec=5
+# Two handles per relayed connection, on three ports: the default of 1024 is less than their limits allow together.
+LimitNOFILE=65536
 
 # A dedicated user in the Nitro Enclaves group; binds 443/8443 without root.
 User=caphub-door

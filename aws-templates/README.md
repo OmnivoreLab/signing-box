@@ -1,7 +1,7 @@
 # AWS templates (FORMATS §43.1)
 
 Policy templates the box compares its live AWS settings against (box-awsrules) and that
-caphub-aws-infra deploys, rendered from these same files with no tool-added statements.
+infra deploys, rendered from these same files with no tool-added statements.
 They are build inputs of the box image, so PCR0 covers them; changing one is a box release.
 
 Placeholders (string values only, substituted after JSON parsing):
@@ -19,5 +19,5 @@ Placeholders (string values only, substituted after JSON parsing):
 
 Status (FORMATS §50): exchange-key and passphrase-key templates CONFIRMED by keys-intake
 (110449b); rule-book-key template CONFIRMED by box-rulebook (110449b). All remain subject to
-caphub-aws-infra deploying them unchanged. Originally drafted by box-awsrules for the owners of the
+infra deploying them unchanged. Originally drafted by box-awsrules for the owners of the
 crates whose AWS calls the box role permits (box-rulebook, keys-intake, box-ex-*, box-records).

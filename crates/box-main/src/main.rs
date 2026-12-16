@@ -1,6 +1,6 @@
 //! `caphub-box`: start order (SPEC "Checks the box runs"). Read the config baked into the image; bring up both
 //! listeners (TLS handshakes fail closed until the boot installs the box's keys); run the boot (`boot::boot`: heartbeat,
-//! door session, sealing key, sealed keys, install, retention, release log, AWS settings, recorder start); then serve.
+//! door session, own activation (§71.207), sealing key, sealed keys, install, retention, release log, AWS settings, recorder start); then serve.
 //! Any boot stop exits non-zero, so the door restarts the box and a later boot retries. Order routes stay NotWired
 //! until the order ports are wired.
 
@@ -57,84 +57,25 @@ fn main() -> ExitCode {
     }
 }
 
-/// The enclave's attester and the trust anchor its documents chain to.
-#[cfg(feature = "local-standin")]
-fn attester() -> Result<
-    (
-        Arc<dyn box_attest_seal::Attester + Send + Sync>,
-        box_attest_seal::verify::TrustAnchor,
-    ),
-    Box<dyn std::error::Error>,
-> {
-    use rustls::pki_types::pem::PemObject;
-    let a = box_attest_seal::standin::StandinAttester::from_env()?;
-    let dir = std::env::var(box_attest_seal::standin::ENV_ROOT)?;
-    let root = rustls::pki_types::CertificateDer::from_pem_file(format!("{dir}/root.pem"))?;
-    // `local-standin` only: `$PB_STANDIN_ATTEST_DELAY_MS` makes every attest block like a slow NSM ioctl, so the e2e can
-    // prove a slow attestation does not stall handshakes and orders.
-    let a: Arc<dyn box_attest_seal::Attester + Send + Sync> =
-        match std::env::var("PB_STANDIN_ATTEST_DELAY_MS") {
-            Ok(ms) => Arc::new(box_main::blocking_attester::SlowStandin {
-                inner: Arc::new(a),
-                delay: Duration::from_millis(ms.parse()?),
-            }),
-            Err(_) => Arc::new(a),
-        };
-    Ok((
-        a,
-        box_attest_seal::verify::TrustAnchor::Standin(root.to_vec()),
-    ))
-}
-
-#[cfg(all(feature = "nitro", not(feature = "local-standin")))]
-fn attester() -> Result<
-    (
-        Arc<dyn box_attest_seal::Attester + Send + Sync>,
-        box_attest_seal::verify::TrustAnchor,
-    ),
-    Box<dyn std::error::Error>,
-> {
-    Ok((
-        Arc::new(box_attest_seal::nitro::NsmAttester::open()?),
-        box_attest_seal::verify::TrustAnchor::Aws,
-    ))
-}
-
-#[cfg(not(any(feature = "nitro", feature = "local-standin")))]
-fn attester() -> Result<
-    (
-        Arc<dyn box_attest_seal::Attester + Send + Sync>,
-        box_attest_seal::verify::TrustAnchor,
-    ),
-    Box<dyn std::error::Error>,
-> {
-    Err("this build has no attester: build with --features nitro (enclave) or local-standin".into())
-}
-
-/// Roots for AWS endpoints (§71.29): Amazon Root CA 1–4; a local-standin build also reads the local aws-gate CA from
-/// `$PB_AWS_TLS_CA` at run time (`roots::aws_roots_for_build`, which ignores it in every other build).
-fn aws_roots() -> Result<rustls::RootCertStore, Box<dyn std::error::Error>> {
-    let pem = if cfg!(feature = "local-standin") {
-        std::env::var(box_main::roots::ENV_STANDIN_AWS_CA)
-            .ok()
-            .map(std::fs::read)
-            .transpose()?
-    } else {
-        None
-    };
-    Ok(box_main::roots::aws_roots_for_build(pem.as_deref())?)
+/// The enclave's attester: the Nitro Secure Module device, always (FORMATS §71.192). box-attest-seal's `nitro` feature is
+/// always on for box-main (see Cargo.toml). Called right after the config loads, before any unseal or network call.
+fn attester() -> Result<Arc<dyn box_attest_seal::Attester + Send + Sync>, Box<dyn std::error::Error>>
+{
+    Ok(Arc::new(box_attest_seal::nitro::NsmAttester::open()?))
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // Only the local stand-in build may read its config from elsewhere.
-    #[cfg(feature = "local-standin")]
-    let path = std::env::var("CAPHUB_BOX_CONFIG").unwrap_or_else(|_| CONFIG_PATH.to_owned());
-    #[cfg(not(feature = "local-standin"))]
-    let path = CONFIG_PATH.to_owned();
-    let cfg = Arc::new(BoxConfig::from_json(&std::fs::read(&path)?)?);
+    // One fixed path (§71.186 point 4): no override, so the config is always the measured one.
+    let config_bytes = std::fs::read(CONFIG_PATH)?;
+    let cfg = Arc::new(BoxConfig::from_json(&config_bytes)?);
+    // FORMATS §71.197: a `dev-log` build says so first (and its binary carries the marker the release scan refuses).
+    #[cfg(feature = "dev-log")]
+    eprintln!("{}", box_main::roots::DEV_LOG_BUILD_MARKER);
+    // §71.192: the pinned attestation root and the /dev/nsm attester first, before anything is unsealed or dialled.
+    let anchor = cfg.attestation_trust_anchor()?;
+    let attester = attester()?;
     let openbao = cfg.openbao_cas()?;
-    let trust_root = box_main::trust_root::trust_root(cfg.log)?;
-    let (attester, anchor) = attester()?;
+    let trust_root = box_main::trust_root::trust_root(&cfg)?;
     // Every NSM call off the async workers (see box_main::blocking_attester).
     let attester: Arc<dyn box_attest_seal::Attester + Send + Sync> =
         Arc::new(box_main::blocking_attester::BlockingAttester(attester));
@@ -150,16 +91,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The box's one trusted clock (FORMATS §47): fed only by AWS replies (BoxAwsHttp), read by every TLS check that
     // needs trusted time (§64.2) and by the recorder.
     let clock = TrustedClock::new();
-    let connector = Arc::new(Connector::new(cfg.routes()?)?);
+    let connector =
+        Arc::new(Connector::new(cfg.routes()?)?.with_exchange_proxy(cfg.exchange_via()?)?);
     let aws = Arc::new(BoxAwsHttp::new(
         connector.clone(),
         clock.clone(),
-        aws_roots()?,
+        box_main::roots::aws_roots_for_config(&cfg)?,
         cfg.aws.hosts(),
         AWS_CALL_TIMEOUT,
     )?);
 
-    let pb_policy = CallerPolicy::new(openbao, cfg.pb_callers.clone());
+    let pb_policy =
+        CallerPolicy::new(openbao, cfg.pb_callers.clone()).with_canary(cfg.canary_caller.clone());
     let pb_hs = Handshaker::mutual(&tls::mtls_server_config(
         mtls_cert.clone(),
         &pb_policy,
@@ -184,8 +127,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         api.clone(),
         &cfg.served_keys_host,
         &cfg.related_origins,
+        &cfg.keys_hosts,
         &cfg.limits,
     );
+    app.wire_canary_identities(cfg.canary_ids());
     app.wire_keys_page(
         &cfg.link_callbacks,
         &cfg.door_egress_ips,
@@ -298,6 +243,42 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         passkeys.clone(),
     ));
     let rulebook_api = box_main::adapters::rulebook_api::RuleBookApi::new(&production, &deps);
+    // FORMATS §71.153: the boot carry-over walk re-attests every tenant's enforcing record under this box's
+    // key while the previous release is still in the release log; repeated with backoff until done. Never blocks
+    // serving.
+    {
+        let rulebooks = production.rulebooks.clone();
+        let d = deps.clone();
+        tokio::spawn(async move {
+            box_main::carry_over::walk(
+                || {
+                    let (r, now) = (rulebooks.clone(), d.trusted_now());
+                    async move {
+                        let now = now.ok_or("no trusted time yet")?;
+                        r.carry_over(now).await.map_err(|e| format!("{e:?}"))
+                    }
+                },
+                tokio::time::sleep,
+                &|line| eprintln!("{line}"),
+            )
+            .await;
+            // FORMATS §71.158: retention runs here, in the walk's own task (each carry-over pass ran one), then on
+            // this per-boot timer; never on a reader's refresh.
+            box_main::carry_over::retention_timer(
+                || {
+                    let (r, now) = (rulebooks.clone(), d.trusted_now());
+                    async move {
+                        let now = now.ok_or("no trusted time yet")?;
+                        r.retention_pass(now).await;
+                        Ok(())
+                    }
+                },
+                tokio::time::sleep,
+                &|line| eprintln!("{line}"),
+            )
+            .await;
+        });
+    }
     // POST /v1/statements (keys-intake): the order path's one exchange adapter, shared (its never-resend guard).
     let intake = Arc::new(box_main::adapters::intake::production(
         &deps,
@@ -306,9 +287,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         intake_anchor,
         &arn,
     )?);
+    // The exchange's fills against the approvals on record, for the life of the box.
+    let known = intake.clone();
+    drop(
+        production
+            .ports
+            .spawn_fill_checks(box_main::adapters::intake::KEY_CHECK_INTERVAL, move || {
+                known.known_key_refs()
+            }),
+    );
     let orders = box_main::orders::Orders::new(
         production.ports,
-        box_main::orders::OrderConfig::default(),
+        box_main::orders::OrderConfig {
+            max_held_orders: box_main::orders::max_held_orders(cfg.limits.max_body_bytes),
+            ..Default::default()
+        },
         clock,
     )?;
     api.wire_orders(Arc::new(orders));

@@ -188,7 +188,7 @@ where
             .ledger
             .view(chain, id, &subject.owner())
             .await
-            .map_err(RuleBookError::LedgerUnavailable)?;
+            .map_err(crate::error::dependency_error)?;
         if let Some(rs) = &view.stop {
             let mut stops = self.stops.lock().map_err(poisoned)?;
             let generation = self.next_generation();
@@ -206,10 +206,13 @@ where
                 recorded: valid,
             });
         }
-        self.views
-            .lock()
-            .map_err(poisoned)?
-            .insert(subject.clone(), view.clone());
+        // Nothing is kept for a subject the ledger has no record of: anybody can name one. It is read again next time.
+        if view != LedgerView::default() {
+            self.views
+                .lock()
+                .map_err(poisoned)?
+                .insert(subject.clone(), view.clone());
+        }
         Ok(view)
     }
 
@@ -375,6 +378,14 @@ where
     /// The stop in force for a subject in this process, if any.
     pub fn stop_of(&self, subject: &Subject) -> Option<Stop> {
         self.stops.lock().ok()?.get(subject).map(|s| s.stop.clone())
+    }
+
+    /// How many subjects (funds, identities, keys) this process keeps something for.
+    pub fn kept(&self) -> usize {
+        let views = self.views.lock().map_or(0, |m| m.len());
+        let stops = self.stops.lock().map_or(0, |m| m.len());
+        let heads = self.seen_heads.lock().map_or(0, |m| m.len());
+        views.max(stops).max(heads)
     }
 
     /// Whether the stop for this subject has been recorded in the ledger.

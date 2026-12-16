@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "image": "box-eif",
+  "image": "box",
   "log": "prod",
   "commit": "de00469acc7c79b831530735f0cd458cca8033d1",
   "trust_root_sha256": "694ff60b8fa08c3df3bc8acf79dd84ea9da54b66cf1597d9ecc4bd6d02d446c8",

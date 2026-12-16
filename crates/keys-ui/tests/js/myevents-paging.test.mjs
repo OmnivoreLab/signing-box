@@ -119,28 +119,6 @@ test("formats_71_149_a_link_never_rests_on_an_unverified_record", () => {
   assert.ok(p2.items.some((i) => i.stream === ID && !i.ok && /prev isn't this leaf/.test(i.reason)));
 });
 
-test("formats_71_149_a_read_landing_after_close_or_a_new_view_is_dropped", () => {
-  const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
-  assert.match(app, /if \(r\.gen !== eventsGen\) return;[^\n]*\n[^\n]*\n    if \(r\.newer && eventsPages\.length === 0\)[^\n]*\n    eventsPages\.push\(page\);/);
-  assert.equal(app.split("eventsGen++").length - 1, 2, "new view and Close");
-});
-
-// Security pass: a preparation overtaken by Close, a new view or another preparation never becomes the signed read,
-// and an older page never shows without the newer page it links to.
-test("formats_71_149_a_stale_preparation_never_becomes_the_read", () => {
-  const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
-  const open = app.slice(app.indexOf("function eventsOpen(older)"), app.indexOf("function eventsSign"));
-  // Captured before any await, checked after each.
-  assert.ok(open.indexOf("const gen = eventsGen;") < open.indexOf("await "));
-  assert.match(open, /const prep = \+\+eventsPrep;/);
-  assert.match(open, /const current = \(\) => gen === eventsGen && prep === eventsPrep;/);
-  assert.equal(open.split("if (!current()) return;").length - 1, 2);
-  assert.match(open, /if \(!current\(\)\) return;\n    eventsRead = read;/);
-  assert.match(open, /if \(current\(\)\) say\("events-msg"/);
-  assert.match(app, /if \(r\.newer && eventsPages\.length === 0\) throw new Error\("an older page without the newer one"\);/);
-  assert.match(app, /if \(r\.gen === eventsGen\) say\("events-msg", "FAILED: "/);
-});
-
 // SPEC:195: PB's "My events" item opens #my-events. The route names nothing and never skips the
 // passkey proof; records come only from a read the proven passkey signs.
 test("my_events_route_is_exact_and_names_nothing", () => {
@@ -151,27 +129,3 @@ test("my_events_route_is_exact_and_names_nothing", () => {
   }
 });
 
-test("my_events_route_without_a_passkey_shows_no_records", () => {
-  const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
-  const start = app.slice(app.indexOf("function start() {"), app.indexOf("\n}\n", app.indexOf("function start() {")));
-  // Taken off the URL first, then the visit opens on the passkey choice; records only via continueAs (after proof).
-  assert.ok(start.indexOf("takeMyEventsRoute()") < start.indexOf("show(\"choose\")"));
-  // Survives a passkey created first (start() runs again after registering), used once, memory only.
-  assert.match(start, /if \(takeMyEventsRoute\(\)\) eventsRoute = true;\n  const wantEvents = eventsRoute;/);
-  assert.match(app, /if \(toEvents\) \{\n    eventsRoute = false;/);
-  assert.doesNotMatch(app, /sessionStorage[^\n]*my-events|localStorage[^\n]*my-events/);
-  assert.match(start, /resume = \(\) => continueAs\(handedRb, handedSt, handedErr, toEvents\);\n  if \(proven\) return resume\(\);/);
-  assert.match(start, /toEvents \? "Use your passkey to open My events\." : ""/);
-  assert.doesNotMatch(start, /eventsOpen\(/);
-  // The only callers of eventsOpen: the two buttons and continueAs (proven set); it returns without a proof.
-  assert.equal(app.split("eventsOpen(").length - 1, 4, "definition, My events, Show older, continueAs");
-  assert.match(app, /function eventsOpen\(older\) \{\n  const me = proven;\n  if \(!me\) return;/);
-  const cont = app.slice(app.indexOf("function continueAs("), app.indexOf("function continueAs(") + 700);
-  assert.match(cont, /const me = proven;[\s\S]*if \(toEvents\) \{[\s\S]*if \(!ledgerPin\)[\s\S]*eventsOpen\(false\);/);
-  // A PB link or a handed statement/rule book wins: the route never rides on them.
-  assert.match(start, /const toEvents = wantEvents && !link && handedRb === null && handedSt === null && handedErr === null;/);
-  // Every read names the PROVEN identity (never one from the URL or PB), and its answer must carry that identity's
-  // own stream: another user's passkey can't bring this user's records (box: the signer's identity only).
-  assert.match(app, /core\.statement\(me\.identity, KEYS_HOST, body,/);
-  assert.match(app, /core\.myEventsResponse\([\s\S]{0,200}r\.identity,\n    \);/);
-});

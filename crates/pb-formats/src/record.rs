@@ -27,6 +27,7 @@ pub enum KmsOp {
 #[serde(tag = "decision", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Decision {
     /// Written BEFORE the KMS call and the send (contracts-v0.3). Turnover counts approved notional.
+    /// 0 for a cancel.
     Approved {
         notional_usd: Decimal,
     },
@@ -60,6 +61,10 @@ pub enum RecordBody {
         rulebook_version: u64,
         order_hash: Hash32,
         decision: Decision,
+        /// Set when the request cancelled or amended an existing order; absent for a new order, and on older records,
+        /// which re-encode byte-identically.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change: Option<crate::order::OrderChange>,
     },
     /// Every KMS call, with AWS's request id, so the watcher can match AWS's log to these records.
     KmsCall {

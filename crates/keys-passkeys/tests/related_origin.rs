@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use keys_passkeys::*;
 
-const DOCS: &str = "docs.capcore.dev";
+const DOCS: &str = "docs.example.org";
 
 fn host() -> KeysHost {
     KeysHost::parse(HOST).unwrap()
@@ -25,17 +25,17 @@ fn parts(key: &SoftKey) -> AssertParts {
 
 #[test]
 fn formats_71_42_related_origin_refuses_keys_hosts_and_non_hosts() {
-    assert_eq!(docs().origin(), "https://docs.capcore.dev");
+    assert_eq!(docs().origin(), "https://docs.example.org");
     assert_eq!(
         RelatedOrigin::parse(HOST, &[host()]),
         Err(ConfigError::RelatedOriginIsKeysHost(HOST.into()))
     );
     for bad in [
-        "https://docs.capcore.dev",
-        "Docs.capcore.dev",
-        "docs.capcore.dev.",
-        "docs.capcore.dev:443",
-        "docs.capcore.dev/x",
+        "https://docs.example.org",
+        "Docs.example.org",
+        "docs.example.org.",
+        "docs.example.org:443",
+        "docs.example.org/x",
         "192.0.2.1",
         "localhost",
         "",

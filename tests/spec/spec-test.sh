@@ -5,7 +5,7 @@
 #                            then COVERAGE.md (rule → tests → status). Exit 1 on any FAIL or NOT RUN, or a test
 #                            citing an unknown rule. PENDING and UNCOVERED are reported, not fatal.
 #   spec-test.sh --strict    exit 1 unless every non-process rule is PASS (the final gate).
-#   spec-test.sh --stack     run inside the `pb-local` network with stack tests enabled
+#   spec-test.sh --stack     run inside the test network (PB_TEST_NETWORK, default pb-testnet) with stack tests enabled
 #                            (needs PB_SPEC_BOX_URL and PB_SPEC_KEYS_HOST; see README.md).
 #   spec-test.sh --contract  only the always-on tests (what workspace `cargo test` runs).
 #   spec-test.sh --vectors   write the release-log scenarios to vectors/releaselog/ (for readers in other repos).
@@ -36,14 +36,14 @@ case "${1:-}" in
     exit 0 ;;
   --strict) STRICT="--strict" ;;
   --stack)
-    # Stack tests join pb-local. Only variable NAMES go to cargo.sh (values stay off the command line),
+    # Stack tests join the test network. Only variable NAMES go to cargo.sh (values stay off the command line),
     # and only to the test run, never to the build (build scripts and proc macros never see them).
-    # The credentials must be this session's local-stack ones: refuse an endpoint outside pb-local so a
+    # The credentials must be this session's local-stack ones: refuse an endpoint outside it so a
     # forgotten `eval` can never forward real cloud credentials. PB_SPEC_BOX_URL / PB_SPEC_KEYS_HOST are
     # optional: without them the box tests stay PENDING(box-main).
     case "${AWS_ENDPOINT_URL:-}" in
       http://aws:4566 | http://aws-gate:4566 | http://localstack:4566) ;;
-      *) echo "spec-test.sh --stack: run  eval \"\$(local/stack.sh env caphub-spec-tests)\"  first (AWS_ENDPOINT_URL must be the pb-local stand-in)" >&2; exit 2 ;;
+      *) echo "spec-test.sh --stack: run  eval \"\$(local/stack.sh env spec-tests)\"  first (AWS_ENDPOINT_URL must be the local stand-in)" >&2; exit 2 ;;
     esac
     export PB_SPEC_STACK=1
     # Client cert/key files (tests/e2e/run.sh --spec-env tests/spec/out/e2e): host paths inside this worktree are
@@ -57,8 +57,8 @@ case "${1:-}" in
         *) echo "spec-test.sh: $v must be inside $ROOT" >&2; exit 2 ;;
       esac
     done
-    RUN_NETWORK=pb-local
-    RUN_ENV="PB_SPEC_STACK PB_SPEC_BOX_URL PB_SPEC_KEYS_HOST AWS_ENDPOINT_URL AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY PB_STANDIN_PCRS PB_S3_SIGNING_BUCKET PB_S3_UNGUARDED_BUCKET PB_S3_OPS_BUCKET PB_DNS_SUFFIX MOCK_ADMIN_TOKEN PB_SPEC_CLIENT_CERT_FILE PB_SPEC_CLIENT_KEY_FILE PB_SPEC_CA_FILE PB_SPEC_ORDERS_URL"
+    RUN_NETWORK="${PB_TEST_NETWORK:-pb-testnet}"
+    RUN_ENV="PB_SPEC_STACK PB_SPEC_BOX_URL PB_SPEC_KEYS_HOST AWS_ENDPOINT_URL AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY PB_STANDIN_PCRS PB_S3_SIGNING_BUCKET PB_S3_UNGUARDED_BUCKET PB_S3_OPS_BUCKET PB_DNS_SUFFIX MOCK_ADMIN_TOKEN PB_SPEC_CLIENT_CERT_FILE PB_SPEC_CLIENT_KEY_FILE PB_SPEC_CA_FILE PB_SPEC_ORDERS_URL PB_SPEC_FOREIGN_KEY_REF"
     ;;
   "") ;;
   *) sed -n '2,14p' "$0"; exit 2 ;;

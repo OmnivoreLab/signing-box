@@ -1,4 +1,4 @@
-//! Keys-host configuration (FORMATS 13.5), /.well-known/webauthn (SPEC "docs.capcore.dev",
+//! Keys-host configuration (FORMATS 13.5), /.well-known/webauthn (SPEC "docs.example.org",
 //! FORMATS 12) and registration challenges (FORMATS 4.1, 12).
 
 mod common;
@@ -14,7 +14,7 @@ fn spec_docs_well_known_webauthn_lists_docs_site() {
     let body = cfg().well_known_webauthn();
     assert_eq!(
         std::str::from_utf8(&body).unwrap(),
-        r#"{"origins":["https://docs.capcore.dev"]}"#
+        r#"{"origins":["https://docs.example.org"]}"#
     );
     let parsed: WellKnownWebauthn = serde_json::from_slice(&body).unwrap();
     assert_eq!(parsed.origins, vec![DOCS_ORIGIN.to_string()]);
@@ -36,7 +36,7 @@ fn formats_13_5_keys_hosts_are_configuration() {
 
 #[test]
 fn formats_13_5_refuses_related_origin_that_is_a_keys_host() {
-    let r = PasskeyConfig::new(&[HOST, "docs.capcore.dev"], &[DOCS_ORIGIN]).unwrap_err();
+    let r = PasskeyConfig::new(&[HOST, "docs.example.org"], &[DOCS_ORIGIN]).unwrap_err();
     assert_eq!(r, ConfigError::RelatedOriginIsKeysHost(DOCS_ORIGIN.into()));
 }
 
@@ -45,15 +45,15 @@ fn formats_13_5_refuses_bad_hosts_and_origins() {
     for host in [
         "",
         "keys",
-        "Keys.capcore.dev",
-        "keys.capcore.dev.",
-        "keys.capcore.dev:443",
-        "https://keys.capcore.dev",
+        "Keys.example.org",
+        "keys.example.org.",
+        "keys.example.org:443",
+        "https://keys.example.org",
         "127.0.0.1",
-        "-a.capcore.dev",
+        "-a.example.org",
         "a..b",
-        "keys.capcore.dev/x",
-        "kéys.capcore.dev",
+        "keys.example.org/x",
+        "kéys.example.org",
     ] {
         assert!(
             matches!(
@@ -64,10 +64,10 @@ fn formats_13_5_refuses_bad_hosts_and_origins() {
         );
     }
     for origin in [
-        "http://docs.capcore.dev",
-        "https://docs.capcore.dev/",
-        "https://docs.capcore.dev:8443",
-        "docs.capcore.dev",
+        "http://docs.example.org",
+        "https://docs.example.org/",
+        "https://docs.example.org:8443",
+        "docs.example.org",
     ] {
         assert!(
             matches!(
@@ -100,7 +100,7 @@ fn formats_13_5_no_challenge_for_hosts_not_served() {
     let store = ChallengeStore::new();
     assert_eq!(
         store
-            .issue(&cfg(), "docs.capcore.dev", tn(NOW))
+            .issue(&cfg(), "docs.example.org", tn(NOW))
             .unwrap_err(),
         Refusal::KeysHostNotServed
     );
@@ -188,16 +188,16 @@ fn formats_13_5_refuses_overlong_dns_names() {
     let max_name = format!("{}.{}.{}.{}", label(63), label(63), label(63), label(61));
     assert_eq!(max_name.len(), 253);
     for ok in [
-        format!("{}.capcore.dev", label(63)),
+        format!("{}.example.org", label(63)),
         max_name.clone(),
-        "xn--kys-8ma.capcore.dev".to_string(),
+        "xn--kys-8ma.example.org".to_string(),
     ] {
         assert!(KeysHost::parse(&ok).is_ok(), "{ok}");
     }
     for bad in [
-        format!("{}.capcore.dev", label(64)),
+        format!("{}.example.org", label(64)),
         format!("{max_name}a"),
-        "keys-.capcore.dev".to_string(),
+        "keys-.example.org".to_string(),
         "keys.capcore.123".to_string(),
     ] {
         assert!(
@@ -209,9 +209,9 @@ fn formats_13_5_refuses_overlong_dns_names() {
         );
     }
     for origin in [
-        "https://DOCS.capcore.dev",
+        "https://DOCS.example.org",
         "https://127.0.0.1",
-        "https://docs.capcore.dev.",
+        "https://docs.example.org.",
         "https://",
     ] {
         assert!(

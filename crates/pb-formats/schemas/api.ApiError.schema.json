@@ -68,6 +68,10 @@
     "detail": {
       "type": "string"
     },
+    "never_sent": {
+      "description": "Orders only, and only where the box is certain: nothing of this request id was ever signed or sent, and this request sends nothing either. Absent: not known, so the order may be live.",
+      "type": "boolean"
+    },
     "v": {
       "format": "uint16",
       "minimum": 0.0,

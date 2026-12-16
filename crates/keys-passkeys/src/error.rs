@@ -30,7 +30,7 @@ pub enum Refusal {
     RecoveryInFlight,
     /// FORMATS 71.52: the recovery challenge was issued for another identity (PB names its user's linked identity).
     RecoveryNotForIdentity,
-    /// `origin` is not exactly `https://<keys_host>`, for example a `docs.capcore.dev` sign-in.
+    /// `origin` is not exactly `https://<keys_host>`, for example a `docs.example.org` sign-in.
     WrongOrigin,
     /// `crossOrigin` is present and not `false`, or `topOrigin` is present.
     CrossOrigin,

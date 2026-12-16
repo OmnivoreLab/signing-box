@@ -65,11 +65,18 @@
       ],
       "type": "object"
     },
+    "ChangeAction": {
+      "enum": [
+        "cancel",
+        "amend"
+      ],
+      "type": "string"
+    },
     "Decision": {
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "Written BEFORE the KMS call and the send (contracts-v0.3). Turnover counts approved notional.",
+          "description": "Written BEFORE the KMS call and the send (contracts-v0.3). Turnover counts approved notional. 0 for a cancel.",
           "properties": {
             "decision": {
               "enum": [
@@ -192,6 +199,35 @@
         }
       ]
     },
+    "OrderChange": {
+      "additionalProperties": false,
+      "description": "The existing order a request changes, by the exchange's own order id.",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/ChangeAction"
+        },
+        "exchange_order_id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/OrderIdKind"
+        }
+      },
+      "required": [
+        "action",
+        "exchange_order_id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "OrderIdKind": {
+      "description": "What an order id names: some exchanges keep waiting trigger orders apart from working orders.",
+      "enum": [
+        "order",
+        "trigger"
+      ],
+      "type": "string"
+    },
     "PinnedRecordKey": {
       "additionalProperties": false,
       "description": "A record key that a verifier may trust (FORMATS §16): a candidate key becomes a pin only if its SHA-256 equals user_data[32..64] of an attestation document verified per §25 whose PCR0 is activated.",
@@ -273,6 +309,17 @@
         {
           "additionalProperties": false,
           "properties": {
+            "change": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/OrderChange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Set when the request cancelled or amended an existing order; absent for a new order, and on older records, which re-encode byte-identically."
+            },
             "decision": {
               "$ref": "#/definitions/Decision"
             },
@@ -705,6 +752,22 @@
         },
         {
           "additionalProperties": false,
+          "description": "The running box version came into force without the waiting period, and the fund's rule book does not accept that: refused until the period has passed.",
+          "properties": {
+            "reason": {
+              "enum": [
+                "waiting_period"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "reason": {
               "enum": [
@@ -870,6 +933,22 @@
         },
         {
           "additionalProperties": false,
+          "description": "The exchange reports a fill that carries one of the box's order ids, but no approval for it is on record. The key is stopped.",
+          "properties": {
+            "reason": {
+              "enum": [
+                "unrecorded_fill"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "reason": {
               "enum": [
@@ -921,6 +1000,22 @@
             "reason": {
               "enum": [
                 "exchange_unavailable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The rule book in force does not list the key's exchange server.",
+          "properties": {
+            "reason": {
+              "enum": [
+                "exchange_host_not_approved"
               ],
               "type": "string"
             }

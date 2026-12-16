@@ -18,12 +18,12 @@ concurrency:
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
-  CARGO_DENY_VERSION: "0.21.0" # newest that builds on the pinned rustc 1.94
+  CARGO_DENY_VERSION: "0.21.0" # newest that builds on the pinned rustc 1.94; = ci/tools/cargo-deny/pin.txt
 jobs:
   test:
     runs-on: ubuntu-24.04
     needs: release-scripts
-    timeout-minutes: 45 # the stand-in feature sets rebuild from a clean target (below)
+    timeout-minutes: 45 # the config-guard steps rebuild from a clean target (below)
     container:
       image: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
       # The runner's preinstalled toolchains this job never uses, mounted so the first step can empty them
@@ -33,7 +33,7 @@ jobs:
         - /usr/local/lib/android:/unused/android
         - /opt/ghc:/unused/ghc
         - /opt/hostedtoolcache/CodeQL:/unused/codeql
-    # The workspace test plus six stand-in feature sets filled the runner's disk ("No space left on device"
+    # The workspace test plus the (then six) stand-in feature sets filled the runner's disk ("No space left on device"
     # linking caphub-box, 67506f9). Free the unused toolchains, build without debug info or incremental cache,
     # and clean target/ between the two halves; the tests themselves are unchanged.
     env:
@@ -56,11 +56,44 @@ jobs:
             /usr/local/cargo/registry
             /usr/local/cargo/git
           key: test-registry-${{ hashFiles('Cargo.lock') }}
-      - run: cargo test --workspace --locked --exclude pb-spec-tests # all of pb-spec-tests runs un-ignored in spec-gate
+      # box-transport's TCP code (loopback-tests) is test-only; enabling it explicitly means its `transport`
+      # integration test (required-features) can never be skipped silently. All of pb-spec-tests runs un-ignored in
+      # spec-gate.
+      - run: cargo test --workspace --locked --exclude pb-spec-tests --features box-transport/loopback-tests
+      # FORMATS §71.197/§71.205: the capdev side of pb-releaselog and the door, a `dev-log` build (capdev only). The run
+      # above proves a build without it refuses the capdev log; this one proves the dev-log build reads it.
+      - name: "dev-log: pb-releaselog and the door read the capdev log (capdev builds only)"
+        run: CAPHUB_BOX_DEV_LOG_ROOT="$(cat release/trust-root.capdev.sha256)" cargo test --locked -p pb-releaselog -p caphub-door --features caphub-door/dev-log
+      # FORMATS §71.197: the sidecar binary's root step, as ci/pb-box-client/build.sh bakes it. The capdev
+      # sidecar (`dev-log`, both release/ values baked) boots only with the pinned attestation root and refuses two
+      # other roots, a two-certificate PEM and no PEM; the staging build (`dev` log root baked) refuses the env.
+      - name: "dev-log: the capdev sidecar accepts only the baked attestation root (capdev builds only)"
+        run: >-
+          CAPHUB_PBBC_LOG_CLASS=capdev
+          CAPHUB_PBBC_TRUST_ROOT="$(cat release/trust-root.capdev.sha256)"
+          CAPHUB_PBBC_CAPDEV_ATTESTATION_ROOT="$(cat release/standin-attestation-root.capdev.sha256)"
+          cargo test --locked -p pb-box-client --features pb-box-client/dev-log
+      - name: "the staging sidecar build refuses PBBC_ATTESTATION_ROOT_PEM at boot"
+        run: CAPHUB_PBBC_LOG_CLASS=staging CAPHUB_PBBC_TRUST_ROOT="$(cat release/trust-root.dev.sha256)" cargo test --locked -p pb-box-client --test boot
       - run: df -h . && du -sh target && cargo clean && df -h .
-      - run: scripts/test-standin-features.sh
-        env:
-          REQUIRE_TRANSPORT: "1" # box-transport and box-main are in the workspace: a missing crate fails
+      # PERMANENT negative tests, one step per run-time config guard (FORMATS §71.192). Each runs its
+      # tests by exact name and fails if one is renamed away (scripts/test-config-guards.sh). There are no stand-in
+      # guards any more: no component holds stand-in code; the static guards are the no-standin-in-release and
+      # release-scripts jobs.
+      - name: "guard: attestation config is exactly {root_pem}"
+        run: scripts/test-config-guards.sh attestation
+      - name: "guard: TCP listeners and routes are refused (vsock only)"
+        run: scripts/test-config-guards.sh tcp
+      - name: "guard: AWS hosts outside *.amazonaws.com are refused"
+        run: scripts/test-config-guards.sh aws-hosts
+      - name: "guard: aws.roots_pem is required and checked"
+        run: scripts/test-config-guards.sh aws-roots
+      - name: "guard: staging/prod trust only the compiled roots (FORMATS §71.197)"
+        run: scripts/test-config-guards.sh trust-71-197
+      - name: "guard: every config rule refuses with a named reason"
+        run: scripts/test-config-guards.sh reasons
+      - name: "box-attest-seal, nitro feature"
+        run: scripts/test-config-guards.sh nitro
       - if: always()
         run: df -h . && du -sh target
   # The spec gate (tests/spec/spec-test.sh): every spec test including the `#[ignore = "spec gate"]` ones that
@@ -114,24 +147,12 @@ jobs:
       # Same line as ci/rust-tools/Dockerfile (local image for scripts/cargo.sh clippy / fmt).
       - run: rustup component add --toolchain 1.94.1 clippy rustfmt
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # Feature-gated code the default run never type-checks: the enclave set (what the EIF
-      # builds) and the local stand-in set. -p lints only the selected crates, so the gated crates are selected too.
-      # The enclave set. Once a trust-root file exists (after genesis), lint exactly the EIF build: box-main's
-      # own `nitro` with CAPHUB_BOX_LOG, whose build.rs compiles that trust root in (§71.39) and refuses without it.
-      # Without it only box-attest-seal/nitro is linted (box-main/nitro refuses to build without the trust root, §71.39).
+      # Feature-gated code the default run never type-checks: the enclave set, exactly what every staging/prod
+      # box image builds (§71.192, §71.197): box-main's own `nitro`. -p lints only
+      # the selected crates, so the gated crate is selected too. No trust root is compiled in (the baked config
+      # carries it); there is no stand-in feature set.
       - name: clippy, enclave feature set
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -f release/trust-root.dev.sha256 ]; then log=dev; elif [ -f release/trust-root.sha256 ]; then log=prod; else log=""; fi
-          if [ -n "$log" ]; then
-            echo "trust root present: linting the EIF build (CAPHUB_BOX_LOG=$log, -p box-main --features nitro)"
-            CAPHUB_BOX_LOG="$log" cargo clippy -p box-main -p box-attest-seal --features box-main/nitro --all-targets --locked -- -D warnings
-          else
-            echo "no trust root yet: linting box-attest-seal/nitro alone (box-main/nitro needs the trust root, §71.39)"
-            cargo clippy -p box-attest-seal --features box-attest-seal/nitro --all-targets --locked -- -D warnings
-          fi
-      - run: cargo clippy -p box-main -p box-attest-seal -p box-transport --features box-main/local-standin,box-attest-seal/local-standin,box-transport/local-standin --all-targets --locked -- -D warnings
+        run: cargo clippy -p box-main -p box-attest-seal --features box-main/nitro --all-targets --locked -- -D warnings
       # The primary gate for the gated constructors (clippy.toml disallowed-methods, §71.13) proves itself.
       - run: scripts/test-clippy-gates.sh
       - run: cargo fmt --all -- --check
@@ -149,9 +170,13 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (MIT)
         with:
           path: /usr/local/cargo/bin/cargo-deny
-          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-rust1.94.1
+          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-rust1.94.1-${{ hashFiles('ci/tools/cargo-deny/**') }}
+      # The tool is built from its pinned source with our lock (ci/tools/cargo-deny): no yanked crate in it, checked
+      # against the crates.io index on every run, cached or not. A yank, an unknown crate or an unreadable index fails.
+      - run: ci/tools/cargo-deny/test-lockcheck.sh
+      - run: python3 -I ci/tools/cargo-deny/lockcheck.py yanked ci/tools/cargo-deny/Cargo.lock
       - if: steps.deny-bin.outputs.cache-hit != 'true'
-        run: cargo install cargo-deny --locked --version "$CARGO_DENY_VERSION"
+        run: ci/tools/cargo-deny/build.sh /usr/local/cargo/bin
       # Advisories (yanked / vulnerable crates) change without any commit here, so they run in advisories.yml
       # (daily, opens an issue, never blocks): "CI can never be broken" (§71.77).
       # The local merge gate still runs `cargo deny check advisories` BLOCKING before every merge.
@@ -166,15 +191,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: scripts/test-standin-guard.sh
-      - run: scripts/check-no-standin.sh
+      # PERMANENT negative tests of the guard itself (a declared stand-in feature, a stand-in module in a component
+      # crate, a test-only feature such as box-transport loopback-tests in a release set, ... are refused), then the
+      # guard on this tree (FORMATS §71.192).
+      - name: "guard: no stand-in feature or module, no test-only feature in a release set (negative tests)"
+        run: scripts/test-standin-guard.sh
+      - name: "guard: no stand-in feature or module; box-main's release set has no loopback-tests"
+        run: scripts/check-no-standin.sh
         env:
-          # The EIF feature set, fail-closed: box-main with its own `nitro` feature (the EIF build) must resolve without
-          # local-standin and without any test-only feature (box-limits harness, box-rulebook testing, box-records
-          # test-util, ...). cargo tree runs no build script, so this needs no trust root.
+          # The EIF feature set, fail-closed: box-main with its own `nitro` feature (every box image) must resolve
+          # without any test-only feature (box-transport loopback-tests, box-limits harness, box-rulebook testing,
+          # box-records test-util, ...). cargo tree runs no build script, so this needs no trust root.
           EIF_PACKAGE: box-main
           EIF_FEATURES: nitro
           REQUIRE_EIF: "1"
+      - name: "guard: the door's release set"
+        run: scripts/check-no-standin.sh -p caphub-door
+      - name: "guard: a staging/prod door refuses dev-log (FORMATS §71.197; negative, asserts the reason)"
+        # bash: the check uses here-strings, and container jobs default to sh.
+        shell: bash
+        run: |
+          if out="$(scripts/check-no-standin.sh -p caphub-door --features dev-log 2>&1)"; then
+            echo "FAIL: the door's release set accepted dev-log"; exit 1
+          fi
+          grep -q "pb-releaselog: dev-log" <<<"$out" && grep -q "caphub-door: dev-log" <<<"$out" \
+            || { echo "$out"; echo "FAIL: refused for another reason"; exit 1; }
+      - name: "guard: the sidecar's release set"
+        run: scripts/check-no-standin.sh -p pb-box-client
   pb-box-client-image-context:
     # The sidecar image's build context holds every workspace member: its `src` stage runs `cargo metadata --locked`
     # on exactly what the image build copies, so a member added outside crates/ (door/ was the first) or an ignore
@@ -188,7 +231,8 @@ jobs:
           persist-credentials: false
       - run: docker build -f crates/pb-box-client/Dockerfile --target src .
   release-scripts:
-    # Pinned-input fingerprinting, rebuild selection and the box EIF build script (fake tools; no Docker).
+    # Pinned-input fingerprinting, rebuild selection, the box EIF build script (fake tools; no Docker) and the
+    # stand-in / release-config guards that need no Rust toolchain.
     # Runs on the plain runner image, which has git and jq.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -202,3 +246,17 @@ jobs:
       - run: scripts/test-cargo-direct.sh # in-container cases
       - run: scripts/check-gated-constructors.sh # FORMATS §67.15: trusted-time and switched-off gates
       - run: scripts/test-gated-constructors.sh
+      - run: crates/keys-ui/tests/test-host-root.sh # PB_HOST_ROOT required, never docker inspect (fake docker)
+      # FORMATS §71.192, PERMANENT negative tests: staging/prod configs AWS-only (jq is on this runner),
+      # the built-binary stand-in/shim/capdev-root scan, and the image rootfs shared-object check.
+      - run: scripts/test-release-configs.sh
+      - run: scripts/check-release-configs.sh
+      - run: scripts/test-check-binary-no-standin.sh
+      - run: scripts/test-check-rootfs-libs.sh
+      - run: scripts/test-check-eif-so-manifest.sh
+      # FORMATS §71.197.4: pb-enroll and pb-enroll-renew speak https only. Hermetic suites (sh, openssl, curl; a stub
+      # curl, or a loopback `openssl s_server`; no OpenBao, no secrets): plain http refused even with the retired
+      # local switch, curl limited to https, a wrong PB_BAO_CACERT fails the handshake (the right one is the control).
+      - run: sh tests/enroll/applier.sh
+      - run: sh tests/enroll/renew-chain.sh
+      - run: sh tests/enroll/tls.sh

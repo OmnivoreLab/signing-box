@@ -12,6 +12,18 @@ use serde::Deserialize;
 /// FORMATS 71.75: most canary identities a config may name.
 pub const MAX_CANARY_IDENTITIES: usize = 16;
 
+/// FORMATS §71.41, §71.168: the capdev services' domain. A staging or production config never carries a link callback on it (the
+/// domain itself or any name under it, dot-anchored), §71.197 rule 4.
+pub const DEV_DOMAIN: &str = "capcore.dev";
+
+/// Whether `name` is [`DEV_DOMAIN`] or a name under it (`x.capcore.dev`, not `xcapcore.dev`).
+pub fn is_dev_domain(name: &str) -> bool {
+    name == DEV_DOMAIN
+        || name
+            .strip_suffix(DEV_DOMAIN)
+            .is_some_and(|p| p.ends_with('.'))
+}
+
 /// FORMATS §71.127: a canary identity named in the measured box-config.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +67,11 @@ pub struct BoxConfig {
     pub listeners: Listeners,
     /// DNS SANs of enrolled PB servers allowed to call the order API (FORMATS §13.14).
     pub pb_callers: Vec<String>,
+    /// DNS SAN of the canary client's own certificate on the mutual-TLS listener (same pinned CA and lifetime rule as
+    /// `pb_callers`, never one of them). It reaches only the canary's routes, only for `canary_identities`. Absent: no
+    /// canary client is accepted.
+    #[serde(default)]
+    pub canary_caller: Option<String>,
     /// Pinned OpenBao issuing CA (pki_int), PEM.
     pub openbao_ca_pem: String,
     /// DNS SAN on the box's self-issued mTLS certificate.
@@ -63,15 +80,22 @@ pub struct BoxConfig {
     pub limits: Limits,
     /// The fixed outbound list (door vsock-proxy ports).
     pub outbound: Vec<OutboundRoute>,
-    /// AWS accounts, endpoints and ARNs (from aws-infra). Required: no field has a default and every one is checked
+    /// AWS accounts, endpoints and ARNs (from infra). Required: no field has a default and every one is checked
     /// for shape, so a missing, empty or malformed value refuses the whole config.
     pub aws: AwsConfig,
     /// The mode A rule-book KMS key ARNs (§71.17, §71.18), oldest first; the last one encrypts. Key ARNs only, never
     /// aliases, lowercase. They go to box-rulebook's TenantKms (`mode_a_arns()`); the build checks the release
     /// manifest carries the same list.
     pub rulebook_mode_a_kms_arns: Vec<String>,
-    /// The exchanges this box trades on, each with its API base URL and its own roots (§71.29).
+    /// The exchanges this box can talk to, each with its own roots. Which server a key uses comes only from its
+    /// signed rule book.
     pub exchanges: Vec<ExchangeConfig>,
+    /// The door's exchange port: the box names an approved server there with HTTP CONNECT, always on 443. The fixed
+    /// `outbound` routes never serve an exchange.
+    pub exchange_proxy: ListenAddr,
+    /// The servers of keys connected before connect statements named one. Absent: such a key has none.
+    #[serde(default)]
+    pub old_keys: Option<box_ex_core::host::OldKeys>,
     /// The ledger's box listener (FORMATS §71.39).
     pub ledger: LedgerConfig,
     /// The door's egress IP addresses (§52.7): an exchange key's reported IP lock must equal this set.
@@ -80,6 +104,25 @@ pub struct BoxConfig {
     /// empty (absent means empty): a mode C envelope is then RuleBookUnavailable + alarm, and never a KMS call.
     #[serde(default)]
     pub rulebook_mode_c_keys: Vec<ModeCKeys>,
+    /// FORMATS §71.192, §71.197: the attestation root its documents must chain to (config-supplied on the `capdev` log
+    /// only; see [`BoxConfig::attestation_trust_anchor`]).
+    pub attestation: AttestationConfig,
+    /// FORMATS §9, §16, §71.192: the release log's trust root (the canonical hash of the log's entry 1), 64 lowercase
+    /// hex. Measured via PCR0 with the rest of this file. §71.197: in a `dev-log` build it also selects the
+    /// `dev-log` path: only the build's `capdev` log root (`crate::roots::DEV_LOG_TRUST_ROOTS`) lets the config supply AWS and
+    /// attestation roots. A build without `dev-log` (staging/prod) has no `dev-log` path.
+    pub release_log_trust_root_sha256: String,
+}
+
+/// FORMATS §71.192, §71.197: the attestation root (public). The box always attests with the `/dev/nsm` device.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AttestationConfig {
+    /// Exactly one PEM certificate: the root attestation documents must chain to. Required on the `capdev` log (its
+    /// own root). Off the `dev-log` path (staging, prod, any unknown log) the box pins the compiled AWS Nitro root; this field
+    /// is then absent or that same root (same DER), anything else is refused (§71.197).
+    #[serde(default)]
+    pub root_pem: Option<String>,
 }
 
 /// One mode C keys host's rule-book key (§71.37): one key ARN (rotation comes with tenant-kit), by §71.18's rules.
@@ -232,26 +275,17 @@ pub struct BucketEndpoint {
     pub path_style_bucket: Option<String>,
 }
 
-/// One exchange (§71.29): its API base URL and the root CAs its TLS chain must end in. These roots are for this
+/// One exchange: the root CAs its servers' TLS chains must end in. These roots are for this
 /// exchange only, never AWS or the ledger, and a CA change is a config release.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ExchangeConfig {
     pub exchange: pb_formats::Exchange,
-    /// `https://<lowercase host>`, with no path or port; the host needs an outbound route on 443.
-    pub base_url: String,
     /// PEM root certificates, at least one.
     pub roots_pem: String,
 }
 
 impl ExchangeConfig {
-    /// The API host, if `base_url` is exactly `https://<lowercase DNS name>`.
-    pub fn host(&self) -> Option<&str> {
-        self.base_url
-            .strip_prefix("https://")
-            .filter(|h| is_dns_name(h))
-    }
-
     /// The exchange's roots as DER.
     pub fn roots(&self) -> Result<Vec<CertificateDer<'static>>, ConfigError> {
         let certs: Vec<CertificateDer<'static>> =
@@ -281,9 +315,6 @@ pub enum ReleaseLog {
     Dev,
 }
 
-/// The local stand-in's single AWS host (the local stack's aws-gate), accepted only in `local-standin` builds (§64.9).
-pub const STANDIN_AWS_HOST: &str = "aws";
-
 /// The box's AWS settings (FORMATS §26.3, §37, §45, §53.8, §57.2). Measured: part of the image config, so covered by
 /// PCR0. TLS profiles follow from each endpoint's purpose, never from config: KMS requires X25519MLKEM768, the others
 /// prefer it (SPEC "Connections").
@@ -303,7 +334,7 @@ pub struct AwsConfig {
     /// IAM reads for the box's own settings checks (box-awsrules).
     pub iam_host: String,
     /// The signing bucket's host (sealed files, rule books, identity and key records): `<signing_bucket>.s3.<region>
-    /// .amazonaws.com`, or the stand-in's `aws` in local builds. The sealing key is never configured: the box finds it
+    /// .amazonaws.com`. The sealing key is never configured: the box finds it
     /// from its own PCR0 (§71.32).
     pub sealed_bucket_host: String,
     /// The public release-log bucket's host, built the same way from `release_log_bucket`.
@@ -336,6 +367,11 @@ pub struct AwsConfig {
     pub key_admin_role_arn: String,
     /// The door's VPC endpoint ids for KMS and S3 (§67.2): the door role's statements are pinned to them.
     pub door_vpce_ids: Vec<String>,
+    /// FORMATS §71.192, §71.197: the TLS roots for every AWS endpoint, a PEM bundle. Required on the `capdev` log and
+    /// trusted exactly there. Off the `dev-log` path the box trusts the compiled Amazon Root CA 1–4 ([`crate::roots`]); this
+    /// field is then absent or byte-equal to the compiled bundle, anything else is refused.
+    #[serde(default)]
+    pub roots_pem: Option<String>,
 }
 
 /// An Object Lock default retention (box-awsrules' `LockDefault`): `COMPLIANCE` or `GOVERNANCE`, for whole days or
@@ -385,6 +421,7 @@ impl BucketLock {
 }
 
 impl AwsConfig {
+    /// Every host must be the exact `*.amazonaws.com` one box-aws pins (§64.9), with an outbound route on 443.
     pub fn validate(&self, outbound: &[OutboundRoute]) -> Result<(), ConfigError> {
         let (region, account) = (self.region.as_str(), self.account_id.as_str());
         if region.is_empty()
@@ -408,19 +445,18 @@ impl AwsConfig {
             if !is_dns_name(host) {
                 return err(format!("aws.{name} must be a lowercase DNS name"));
             }
-            // §64.9: only AWS endpoints feed trusted time. Local builds also accept the stand-in's one host, `aws`.
-            let standin = cfg!(feature = "local-standin") && host == STANDIN_AWS_HOST;
-            if !standin && !host.ends_with(".amazonaws.com") {
+            // §64.9: only AWS endpoints feed trusted time.
+            if !host.ends_with(".amazonaws.com") {
                 return err(format!("aws.{name} must end in .amazonaws.com"));
             }
-            if !standin && !seen.insert(host) {
+            if !seen.insert(host) {
                 return err(format!("aws.{name} repeats another AWS host"));
             }
             if !outbound.iter().any(|r| r.host == host && r.port == 443) {
                 return err(format!("aws.{name} has no outbound route on port 443"));
             }
         }
-        // Service hosts exactly as box-aws pins them (no FIPS or VPC-endpoint names), or the stand-in's `aws`.
+        // AWS service hosts exactly as box-aws pins them (no FIPS or VPC-endpoint names).
         for (name, host, want) in [
             (
                 "kms_host",
@@ -434,12 +470,11 @@ impl AwsConfig {
             ),
             ("iam_host", &self.iam_host, "iam.amazonaws.com".to_string()),
         ] {
-            let standin = cfg!(feature = "local-standin") && host == STANDIN_AWS_HOST;
-            if !standin && *host != want {
+            if *host != want {
                 return err(format!("aws.{name} must be {want}"));
             }
         }
-        // Bucket names, and hosts that are exactly `<bucket>.s3.<region>.amazonaws.com` (or the stand-in's `aws`).
+        // Bucket names, and AWS hosts that are exactly `<bucket>.s3.<region>.amazonaws.com`.
         for (name, bucket, host) in [
             (
                 "signing_bucket",
@@ -461,8 +496,7 @@ impl AwsConfig {
             if !ok {
                 return err(format!("aws.{name} must be an S3 bucket name"));
             }
-            let standin = cfg!(feature = "local-standin") && host == STANDIN_AWS_HOST;
-            if !standin && *host != format!("{bucket}.s3.{region}.amazonaws.com") {
+            if *host != format!("{bucket}.s3.{region}.amazonaws.com") {
                 return err(format!(
                     "aws.{name}'s host must be {bucket}.s3.{region}.amazonaws.com"
                 ));
@@ -565,17 +599,38 @@ impl AwsConfig {
         Ok(())
     }
 
+    /// `roots_pem`'s certificates: present, at least one, every one a parsable certificate. Which roots the box
+    /// actually trusts is [`crate::roots::aws_roots_for_config`] (§71.197).
+    pub fn roots(&self) -> Result<Vec<CertificateDer<'static>>, ConfigError> {
+        let pem = self
+            .roots_pem
+            .as_deref()
+            .ok_or_else(|| ConfigError("aws.roots_pem is absent".into()))?;
+        let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(pem.as_bytes())
+            .collect::<Result<_, _>>()
+            .map_err(|_| ConfigError("aws.roots_pem is not PEM certificates".into()))?;
+        if certs.is_empty() {
+            return err("aws.roots_pem holds no certificate");
+        }
+        for c in &certs {
+            if x509_parser::parse_x509_certificate(c.as_ref()).is_err() {
+                return err("aws.roots_pem holds a certificate that does not parse");
+            }
+        }
+        Ok(certs)
+    }
+
     /// The signing bucket's S3 endpoint (sealed files, rule books, identity and key records).
     pub fn signing_bucket(&self) -> BucketEndpoint {
-        self.bucket(&self.sealed_bucket_host, &self.signing_bucket)
+        self.bucket(&self.sealed_bucket_host)
     }
 
     /// The release-log bucket's S3 endpoint.
     pub fn release_log_bucket(&self) -> BucketEndpoint {
-        self.bucket(&self.release_log_bucket_host, &self.release_log_bucket)
+        self.bucket(&self.release_log_bucket_host)
     }
 
-    fn bucket(&self, host: &str, bucket: &str) -> BucketEndpoint {
+    fn bucket(&self, host: &str) -> BucketEndpoint {
         BucketEndpoint {
             endpoint: box_aws::client::Endpoint {
                 host: host.to_string(),
@@ -584,8 +639,8 @@ impl AwsConfig {
                     service: "s3".into(),
                 },
             },
-            // Virtual-hosted on AWS; the stand-in's one host is path-style.
-            path_style_bucket: (host == STANDIN_AWS_HOST).then(|| bucket.to_string()),
+            // Always virtual-hosted (`<bucket>.s3.<region>.amazonaws.com`).
+            path_style_bucket: None,
         }
     }
 
@@ -607,7 +662,7 @@ impl AwsConfig {
         use crate::aws_http::AwsTls;
         self.named_hosts()
             .into_iter()
-            // Distinct hosts except the local stand-in's one `aws`: keep its first (strictest: KMS) profile.
+            // Hosts are distinct (validated); keep the first profile if one ever repeats.
             .filter({
                 let mut seen = BTreeSet::new();
                 move |(_, host)| seen.insert(*host)
@@ -647,13 +702,8 @@ pub struct Listeners {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ListenAddr {
-    Vsock {
-        port: u32,
-    },
-    /// Local stand-in build only; refused otherwise.
-    Tcp {
-        addr: String,
-    },
+    /// The only kind (FORMATS §71.192): the box listens and dials over vsock only.
+    Vsock { port: u32 },
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -681,6 +731,9 @@ pub struct Limits {
     /// State-changing requests still running per surface. They outlive a closed connection, so they get their own
     /// cap; beyond it the box answers 503 before doing anything.
     pub max_detached_keys_page: usize,
+    /// Order requests not answered yet. This cap is first come, first served over all tenants, so it stays above
+    /// `orders::max_held_orders`, where the tenants' lines decide who is refused; the rest is for duplicates that wait
+    /// for the same answer.
     pub max_detached_orders: usize,
     /// Concurrent attestation requests (each one asks the NSM).
     pub attestation_concurrency: usize,
@@ -703,7 +756,7 @@ impl Default for Limits {
             max_handshakes_keys_page: 64,
             max_handshakes_orders: 16,
             max_detached_keys_page: 256,
-            max_detached_orders: 256,
+            max_detached_orders: 5120,
             attestation_concurrency: 4,
             challenge_rate_per_sec: 10,
             challenge_burst: 50,
@@ -746,28 +799,19 @@ fn err<T>(m: impl Into<String>) -> Result<T, ConfigError> {
 use box_transport::peer::is_dns_name;
 
 impl ListenAddr {
+    /// The vsock port a listener binds (any CID).
     pub fn to_bind(&self) -> Result<BindAddr, ConfigError> {
         match self {
             ListenAddr::Vsock { port } if *port > 0 => Ok(BindAddr::Vsock { port: *port }),
             ListenAddr::Vsock { .. } => err("vsock port 0"),
-            #[cfg(feature = "local-standin")]
-            ListenAddr::Tcp { addr } => addr
-                .parse()
-                .map(BindAddr::Tcp)
-                .map_err(|_| ConfigError(format!("bad tcp address {addr:?}"))),
-            #[cfg(not(feature = "local-standin"))]
-            ListenAddr::Tcp { .. } => err("tcp listeners exist only in the local stand-in build"),
         }
     }
 
+    /// The door's vsock-proxy port for an outbound route.
     fn to_via(&self) -> Result<Via, ConfigError> {
         match self {
             ListenAddr::Vsock { port } if *port > 0 => Ok(Via::VsockProxy { port: *port }),
             ListenAddr::Vsock { .. } => err("vsock port 0"),
-            #[cfg(feature = "local-standin")]
-            ListenAddr::Tcp { addr } => Ok(Via::Tcp { addr: addr.clone() }),
-            #[cfg(not(feature = "local-standin"))]
-            ListenAddr::Tcp { .. } => err("tcp routes exist only in the local stand-in build"),
         }
     }
 }
@@ -788,7 +832,77 @@ impl BoxConfig {
         Ok(cfg)
     }
 
+    /// FORMATS §71.197: no `dev-log` config can change what staging/prod trust. Off the `dev-log` path (every config in a build
+    /// without the `dev-log` feature, i.e. every staging/prod build; in a `dev-log` build every config whose trust root
+    /// is not the build's `capdev` log root) `attestation.root_pem` and `aws.roots_pem` are each absent or equal to the
+    /// compiled root (attestation: same DER as the AWS Nitro root; AWS: byte-equal to Amazon Root CA 1–4), else the
+    /// config is refused and the box does not start. Only a `dev-log` build has the `dev-log` path: there both are required
+    /// and valid.
+    pub fn check_trust_anchors(&self) -> Result<(), ConfigError> {
+        use box_attest_seal::verify::TrustAnchor;
+        #[cfg(feature = "dev-log")]
+        if crate::roots::is_dev_log(self) {
+            return self.check_dev_log_roots();
+        }
+        if let Some(pem) = self.attestation.root_pem.as_deref() {
+            let a =
+                TrustAnchor::from_pem(pem).map_err(|e| ConfigError(format!("attestation.{e}")))?;
+            if a != TrustAnchor::aws_nitro() {
+                return err(
+                    "attestation.root_pem is not the compiled AWS Nitro root: a staging/prod box trusts only the \
+                     compiled root (§71.197)",
+                );
+            }
+        }
+        if let Some(pem) = self.aws.roots_pem.as_deref() {
+            if pem.as_bytes() != crate::roots::AMAZON_ROOTS_PEM {
+                return err(
+                    "aws.roots_pem is not the compiled Amazon Root CA 1-4 bundle: a staging/prod box trusts only \
+                     the compiled roots (§71.197)",
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// FORMATS §71.197, `dev-log` builds only: on the `capdev` log both roots come from the config, so both are required.
+    #[cfg(feature = "dev-log")]
+    fn check_dev_log_roots(&self) -> Result<(), ConfigError> {
+        let Some(pem) = self.attestation.root_pem.as_deref() else {
+            return err("attestation.root_pem is required on the dev log (dev-log build, §71.197)");
+        };
+        box_attest_seal::verify::TrustAnchor::from_pem(pem)
+            .map_err(|e| ConfigError(format!("attestation.{e}")))?;
+        if self.aws.roots_pem.is_none() {
+            return err("aws.roots_pem is required on the dev log (dev-log build, §71.197)");
+        }
+        self.aws.roots()?;
+        Ok(())
+    }
+
+    /// The attestation root documents must chain to (§71.192, §71.197): the compiled AWS Nitro root off the `dev-log` path,
+    /// the config's `attestation.root_pem` on the `capdev` log (`dev-log` builds only).
+    pub fn attestation_trust_anchor(
+        &self,
+    ) -> Result<box_attest_seal::verify::TrustAnchor, ConfigError> {
+        self.check_trust_anchors()?;
+        #[cfg(feature = "dev-log")]
+        if crate::roots::is_dev_log(self) {
+            let Some(pem) = self.attestation.root_pem.as_deref() else {
+                return err(
+                    "attestation.root_pem is required on the dev log (dev-log build, §71.197)",
+                );
+            };
+            return box_attest_seal::verify::TrustAnchor::from_pem(pem)
+                .map_err(|e| ConfigError(format!("attestation.{e}")));
+        }
+        Ok(box_attest_seal::verify::TrustAnchor::aws_nitro())
+    }
+
     pub fn validate(&self) -> Result<(), ConfigError> {
+        // FORMATS §71.192: the release log's trust root, then (§71.197) the AWS and attestation roots it selects.
+        crate::trust_root::trust_root(self).map_err(ConfigError)?;
+        self.check_trust_anchors()?;
         let mut hosts = BTreeSet::new();
         for h in &self.keys_hosts {
             if !is_dns_name(h) {
@@ -806,22 +920,37 @@ impl BoxConfig {
         if self.link_callbacks.len() > 16 {
             return err("at most 16 link_callbacks");
         }
+        // FORMATS §71.41: the only source of the keys page's PB return addresses. https only, at most 16; a staging or
+        // production config (every config off the `dev-log` path, §71.197) refuses localhost, IP literals and `DEV_DOMAIN` origins.
+        let dev_side = crate::roots::is_dev_log(self);
         for u in &self.link_callbacks {
-            // A production page never returns to a local or plain-http callback (as the page's built-in split).
-            if self.log == ReleaseLog::Prod && (u.starts_with("http://") || u.contains("localhost"))
-            {
-                return err(format!(
-                    "link callback {u:?}: no http or localhost callback in a prod config"
-                ));
-            }
-            let rest = u
+            let host = u
                 .strip_prefix("https://")
-                .or_else(|| u.strip_prefix("http://localhost"));
+                .map(|r| r.split('/').next().unwrap_or(""))
+                .unwrap_or("");
+            // The keys page's own rule: a URL in normal form (lower-case host, no trailing dot, no default port, a
+            // path), so the page's exact-string comparison and this check agree.
+            let path_present = u.len() > "https://".len() + host.len();
             let ok = u.len() <= 256
-                && rest.is_some_and(|r| !r.is_empty())
-                && !u.contains(['?', '#', '@', ' ', '\\']);
+                && !host.is_empty()
+                && path_present
+                && !u.contains(['?', '#', '@', ' ', '\\'])
+                && !host.chars().any(|c| c.is_ascii_uppercase())
+                && !host.split(':').next().unwrap_or("").ends_with('.')
+                && !host.ends_with(":443")
+                && !host.ends_with(':');
             if !ok {
-                return err(format!("link callback {u:?} must be https://host/path with no query, fragment or userinfo"));
+                return err(format!("link callback {u:?} must be https://host/path in normal form with no query, fragment or userinfo (§71.41)"));
+            }
+            let name = host.split(':').next().unwrap_or("");
+            let local = name == "localhost"
+                || name.ends_with(".localhost")
+                || name.parse::<std::net::Ipv4Addr>().is_ok()
+                || host.starts_with('[');
+            if !dev_side && (local || is_dev_domain(name)) {
+                return err(format!(
+                    "link callback {u:?}: a staging or production config refuses localhost, IP and dev origins (§71.41)"
+                ));
             }
         }
         if self.canary_identities.len() > MAX_CANARY_IDENTITIES {
@@ -875,6 +1004,17 @@ impl BoxConfig {
         }
         if self.pb_callers.is_empty() || !self.pb_callers.iter().all(|n| is_dns_name(n)) {
             return err("pb_callers must be a non-empty list of lowercase DNS names");
+        }
+        if let Some(c) = &self.canary_caller {
+            if !is_dns_name(c) {
+                return err("canary_caller must be a lowercase DNS name");
+            }
+            if self.pb_callers.contains(c) {
+                return err("canary_caller must not be one of pb_callers");
+            }
+            if self.canary_identities.is_empty() {
+                return err("canary_caller needs canary_identities");
+            }
         }
         if !is_dns_name(&self.box_mtls_name) {
             return err("box_mtls_name must be a lowercase DNS name");
@@ -961,29 +1101,35 @@ impl BoxConfig {
         if ips.is_empty() {
             return err("door_egress_ips must name the door's egress addresses (§52.7)");
         }
-        // §71.29: one entry per exchange, an https base URL with an outbound route, and its own roots.
+        // One entry per exchange with its own roots, and one door port for all of them, shared with nothing else.
+        let proxy = self.exchange_proxy.to_bind()?;
+        if [&self.listeners.keys_page, &self.listeners.orders]
+            .into_iter()
+            .chain(self.outbound.iter().map(|r| &r.via))
+            .any(|a| a.to_bind().is_ok_and(|b| b == proxy))
+        {
+            return err("exchange_proxy must have a vsock port of its own");
+        }
         let mut exchanges = BTreeSet::new();
         for e in &self.exchanges {
             if !exchanges.insert(e.exchange) {
                 return err(format!("exchange {:?} is listed twice", e.exchange));
             }
-            let Some(host) = e.host() else {
-                return err(format!(
-                    "{:?} base_url must be https://<lowercase host> with no path or port",
-                    e.exchange
-                ));
-            };
-            if !self
-                .outbound
+            e.roots()?;
+        }
+        if let Some(old) = &self.old_keys {
+            old.check()
+                .map_err(|e| ConfigError(format!("old_keys: {e}")))?;
+            if let Some(s) = old
+                .servers
                 .iter()
-                .any(|r| r.host == host && r.port == 443)
+                .find(|s| !exchanges.contains(&s.exchange))
             {
                 return err(format!(
-                    "{:?} has no outbound route to {host}:443",
-                    e.exchange
+                    "old_keys: exchange {:?} is not configured",
+                    s.exchange
                 ));
             }
-            e.roots()?;
         }
         // §71.17: the shared check (pb-formats), so the box, the build and pb-cli-release agree on one rule.
         pb_formats::releaselog::check_mode_a_kms_arns(&self.rulebook_mode_a_kms_arns, None)
@@ -1042,6 +1188,11 @@ impl BoxConfig {
             .collect()
     }
 
+    /// The door's port for exchange servers.
+    pub fn exchange_via(&self) -> Result<Via, ConfigError> {
+        self.exchange_proxy.to_via()
+    }
+
     /// The pinned OpenBao issuing CA(s). Each must be an intermediate (CA:true, not self-signed): pasting OpenBao's
     /// `ca_chain` (pki_int + root) would make the root a trust anchor again. During a pki_int
     /// rotation, list the old and the new intermediate.
@@ -1072,7 +1223,7 @@ pub(crate) mod tests {
         let root = rp.self_signed(&rk).unwrap();
         let ip = ca("pki_int");
         let int = ip.signed_by(&ik, &Issuer::from_params(&rp, &rk)).unwrap();
-        let leaf = CertificateParams::new(vec!["x.pb-local".to_string()])
+        let leaf = CertificateParams::new(vec!["x.pb-tests".to_string()])
             .unwrap()
             .signed_by(&lk, &Issuer::from_params(&ip, &ik))
             .unwrap();
@@ -1091,31 +1242,43 @@ pub(crate) mod tests {
             "keys_hosts": ["keys.capcore.dev", "keys.tenant-c.example"],
             "related_origins": ["https://docs.capcore.dev"],
             "listeners": { "keys_page": { "kind": "vsock", "port": 5000 }, "orders": { "kind": "vsock", "port": 5001 } },
-            "pb_callers": ["pb-api.pb-local"],
+            "pb_callers": ["pb-api.pb-tests"],
             "openbao_ca_pem": pki().1,
-            "box_mtls_name": "box.pb-local",
+            "box_mtls_name": "box.pb-tests",
             "outbound": [
-                { "host": "api.bybit.com", "port": 443, "via": { "kind": "vsock", "port": 8001 } },
                 { "host": "kms.eu-central-1.amazonaws.com", "port": 443, "via": { "kind": "vsock", "port": 8002 } },
                 { "host": "rolesanywhere.eu-central-1.amazonaws.com", "port": 443, "via": { "kind": "vsock", "port": 8003 } },
                 { "host": "iam.amazonaws.com", "port": 443, "via": { "kind": "vsock", "port": 8004 } },
                 { "host": "pb-sealed.s3.eu-central-1.amazonaws.com", "port": 443, "via": { "kind": "vsock", "port": 8005 } },
                 { "host": "pb-release-log.s3.eu-central-1.amazonaws.com", "port": 443, "via": { "kind": "vsock", "port": 8006 } },
                 { "host": "169.254.169.254", "port": 80, "via": { "kind": "vsock", "port": 8007 } },
-                { "host": "ledger.pb-local", "port": 443, "via": { "kind": "vsock", "port": 8008 } }
+                { "host": "ledger.pb-tests", "port": 443, "via": { "kind": "vsock", "port": 8008 } }
             ],
-            "ledger": { "host": "ledger.pb-local", "port": 443, "ca_pem": pki().1 },
+            "ledger": { "host": "ledger.pb-tests", "port": 443, "ca_pem": pki().1 },
             "aws": aws_sample(),
             "door_egress_ips": ["203.0.113.10"],
             "exchanges": [
-                { "exchange": "bybit", "base_url": "https://api.bybit.com", "roots_pem": pki().0 }
+                { "exchange": "bybit", "roots_pem": pki().0 }
             ],
+            "exchange_proxy": { "kind": "vsock", "port": 8001 },
             "rulebook_mode_a_kms_arns": [
                 "arn:aws:kms:eu-central-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab",
                 "arn:aws:kms:eu-central-1:111122223333:key/mrk-1234abcd12ab34cd56ef1234567890ab"
-            ]
+            ],
+            "attestation": {
+                "root_pem": box_attest_seal::verify::AWS_NITRO_ROOT_PEM
+            },
+            "release_log_trust_root_sha256": TEST_LOG_ROOT
         })
     }
+
+    /// Amazon Root CA 1–4 (the test fixture the release check also uses).
+    pub(crate) const AMAZON_ROOTS_PEM: &str =
+        include_str!("../../../tests/fixtures/amazon-root-ca-1-4.pem");
+
+    /// The sample's release log trust root (a placeholder, not any real log's).
+    pub(crate) const TEST_LOG_ROOT: &str =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     /// Placeholder AWS values: well-formed, never real.
     fn aws_sample() -> serde_json::Value {
@@ -1142,7 +1305,8 @@ pub(crate) mod tests {
             "signing_bucket_lock": { "mode": "COMPLIANCE", "years": 10 },
             "passphrase_key_arn": "arn:aws:kms:eu-central-1:111122223333:key/00000000-0000-4000-8000-000000000002",
             "key_admin_role_arn": "arn:aws:iam::111122223333:role/pb-key-admin",
-            "door_vpce_ids": ["vpce-0123456789abcdef0", "vpce-0123456789abcdef1"]
+            "door_vpce_ids": ["vpce-0123456789abcdef0", "vpce-0123456789abcdef1"],
+            "roots_pem": AMAZON_ROOTS_PEM
         })
     }
 
@@ -1206,20 +1370,98 @@ pub(crate) mod tests {
             "https://u@pb.example/cb",
             "javascript:alert(1)",
             "https://",
+            "https://pb.example.com",
+            "https://pb.example.com.:8443/cb",
+            "https://pb.example.com./cb",
+            "https://PB.example.com/cb",
+            "https://pb.example.com:443/cb",
+            "https://pb.example.com/cb?",
         ] {
             assert!(
                 with(|v| v["link_callbacks"] = serde_json::json!([bad])).is_err(),
                 "{bad}"
             );
         }
-        // A localhost callback is accepted on the `dev` log, refused on `prod`.
-        let local = "http://localhost:5173/box-link/callback";
-        assert!(with(|v| v["link_callbacks"] = serde_json::json!([local])).is_ok());
-        assert!(with(|v| {
-            v["log"] = serde_json::json!("prod");
-            v["link_callbacks"] = serde_json::json!([local]);
-        })
-        .is_err_and(|e| e.to_string().contains("prod config")));
+        // More than 16 is refused.
+        let many: Vec<String> = (0..17)
+            .map(|i| format!("https://pb{i}.example.com/cb"))
+            .collect();
+        assert!(with(|v| v["link_callbacks"] = serde_json::json!(many)).is_err());
+    }
+
+    // FORMATS §71.41: a staging or production config (here the sample's log and the staging log, `dev` and `prod`)
+    // refuses http, localhost, IP and `DEV_DOMAIN` origins, in every build.
+    #[test]
+    fn formats_71_41_staging_and_prod_refuse_local_and_dev_callbacks() {
+        for root in [TEST_LOG_ROOT, STAGING_LOG_ROOT] {
+            for log in ["dev", "prod"] {
+                for bad in [
+                    "http://localhost:5173/box-link/callback",
+                    "http://pb.example.com/box-link/callback",
+                    "https://localhost:5173/box-link/callback",
+                    "https://app.localhost/box-link/callback",
+                    "https://127.0.0.1/box-link/callback",
+                    "https://[::1]/box-link/callback",
+                    "https://dev.capcore.dev/box-link/callback",
+                    "https://pb-temp.capcore.dev/box-link/callback",
+                    "https://dev.capcore.dev:443/box-link/callback",
+                    "https://pb.example.com\\@dev.capcore.dev/box-link/callback",
+                    "https://pb.capcore.dev/box-link/callback",
+                    "https://capcore.dev/box-link/callback",
+                    "https://a.b.capcore.dev/box-link/callback",
+                    "https://pb.capcore.dev:8443/box-link/callback",
+                    "https://Dev.CapCore.dev/box-link/callback",
+                    "https://dev.capcore.dev./box-link/callback",
+                    "https://capcore.dev./box-link/callback",
+                ] {
+                    let r = with(|v| {
+                        v["release_log_trust_root_sha256"] = root.into();
+                        v["log"] = log.into();
+                        if log == "prod" {
+                            v["aws"]["signing_bucket_lock"] =
+                                serde_json::json!({"mode": "COMPLIANCE", "years": 10});
+                        }
+                        v["link_callbacks"] =
+                            serde_json::json!(["https://pb.example.com/box-link/callback", bad]);
+                    });
+                    assert!(
+                        r.as_ref().is_err_and(|e| e.0.contains("§71.41")),
+                        "{root} {log} {bad}: {r:?}"
+                    );
+                }
+                // The `DEV_DOMAIN` match is dot-anchored: a name that only ends in the same letters is not under it.
+                for good in [
+                    "https://pb-staging.caphub.app/box-link/callback",
+                    "https://notcapcore.dev/box-link/callback",
+                ] {
+                    let r = with(|v| {
+                        v["release_log_trust_root_sha256"] = root.into();
+                        v["log"] = log.into();
+                        if log == "prod" {
+                            v["aws"]["signing_bucket_lock"] =
+                                serde_json::json!({"mode": "COMPLIANCE", "years": 10});
+                        }
+                        v["link_callbacks"] = serde_json::json!([good]);
+                    });
+                    assert!(r.is_ok(), "{root} {log} {good}: {r:?}");
+                }
+            }
+        }
+        assert!(is_dev_domain("capcore.dev") && is_dev_domain("a.b.capcore.dev"));
+        assert!(!is_dev_domain("xcapcore.dev") && !is_dev_domain("capcore.dev.example.com"));
+    }
+
+    // FORMATS §71.41, `dev-log` builds: the capdev log's own config may name its `capcore.dev` PB; http stays refused.
+    #[cfg(feature = "dev-log")]
+    #[test]
+    fn formats_71_41_capdev_config_may_name_its_dev_pb() {
+        let mut v: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json"))
+                .unwrap();
+        v["link_callbacks"] = serde_json::json!(["https://dev.capcore.dev/box-link/callback"]);
+        assert!(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()).is_ok());
+        v["link_callbacks"] = serde_json::json!(["http://localhost:5173/box-link/callback"]);
+        assert!(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()).is_err());
     }
 
     // covers: FORMATS-71.75
@@ -1276,6 +1518,42 @@ pub(crate) mod tests {
         );
     }
 
+    // The canary client is optional, has a name of its own and is of no use without a canary identity.
+    #[test]
+    fn canary_caller_is_optional_and_never_a_pb_caller() {
+        assert_eq!(with(|_| {}).unwrap().canary_caller, None, "absent: none");
+        // An Ed25519 COSE_Key and the id that is its SHA-256.
+        let mut cose = vec![0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21, 0x58, 0x20];
+        cose.extend([1; 32]);
+        let canary = |caller: serde_json::Value| {
+            with(|v| {
+                v["canary_identities"] = serde_json::json!([{
+                    "identity": pb_formats::Hash32::of(&cose).0,
+                    "cose_public_key": pb_formats::B64u::encode(&cose).0,
+                }]);
+                v["canary_caller"] = caller;
+            })
+        };
+        assert_eq!(
+            canary("canary.pb-tests".into()).unwrap().canary_caller,
+            Some("canary.pb-tests".to_string())
+        );
+        for bad in [
+            "pb-api.pb-tests",
+            "Canary.pb-tests",
+            "*.pb-tests",
+            "canary.pb-tests.",
+            "",
+        ] {
+            assert!(canary(bad.into()).is_err(), "{bad:?}");
+        }
+        assert!(canary(serde_json::json!(["canary.pb-tests"])).is_err());
+        assert!(
+            with(|v| v["canary_caller"] = "canary.pb-tests".into()).is_err(),
+            "no canary identity"
+        );
+    }
+
     // covers: FORMATS-71.84
     #[test]
     fn acme_account_thumbprint_is_optional_and_checked() {
@@ -1303,15 +1581,16 @@ pub(crate) mod tests {
 
     // §71.18: a box config written by caphub-release's writer (`caphub sign pin box-config --log dev`, verify
     // release tool v0.29b) loads as-is: the measured file and BoxConfig agree on every field,
-    // including `log` and `rulebook_mode_a_kms_arns`. The fixture's bytes are pinned.
-    /// The committed `dev` box-config (the one the `dev`-log EIF bakes) loads and validates as box-main reads it.
+    // including `log` and `rulebook_mode_a_kms_arns`. The fixture's bytes are pinned. FORMATS §71.192 added `attestation`,
+    // `release_log_trust_root_sha256` and `aws.roots_pem` (canonical JSON, keys sorted).
+    /// The committed `dev` log box-config (the one the `LOG=dev` EIF bakes) loads and validates as box-main reads it.
     #[test]
     fn committed_release_box_config_dev_loads() {
         let c = BoxConfig::from_json(include_bytes!("../../../release/box-config.dev.json"))
             .expect("release/box-config.dev.json loads");
         c.validate().expect("release/box-config.dev.json validates");
         assert_eq!(c.log, ReleaseLog::Dev);
-        // FORMATS 71.146: without the ledger's log_id the my-events routes answer 503. The dev-log config names the
+        // FORMATS 71.146: without the ledger's log_id the my-events routes answer 503. The `dev-log` config names the
         // `pb-ledger-staging` ledger (pb-ledger's config/ledger.yaml.tmpl log_id).
         assert_eq!(c.ledger.log_id.as_deref(), Some("pb-ledger-staging"));
         // The keys page checks records under the staging ledger's pinned root key and links the explorer
@@ -1331,13 +1610,75 @@ pub(crate) mod tests {
         );
     }
 
+    // FORMATS §71.192, §71.197: the `dev` log (EIF; staging) config repeats the compiled AWS Nitro root and Amazon Root CA 1–4.
+    #[test]
+    fn committed_release_box_configs_follow_71_192() {
+        let dev =
+            BoxConfig::from_json(include_bytes!("../../../release/box-config.dev.json")).unwrap();
+        assert_eq!(
+            dev.attestation_trust_anchor().unwrap(),
+            box_attest_seal::verify::TrustAnchor::aws_nitro()
+        );
+        assert_eq!(dev.aws.roots_pem.as_deref(), Some(AMAZON_ROOTS_PEM));
+        assert!(
+            !crate::roots::is_dev_log(&dev),
+            "staging is not on the dev side (§71.197)"
+        );
+    }
+
+    // FORMATS §71.192, §71.197 (`dev-log` builds): the capdev config pins its own attestation root and the gate's CA, with
+    // the same vsock ports and real AWS host names. A build without `dev-log` refuses it
+    // (formats_71_197_capdev_root_refused_without_dev_log).
+    #[cfg(feature = "dev-log")]
+    #[test]
+    fn committed_capdev_box_config_loads_in_a_dev_log_build() {
+        let capdev =
+            BoxConfig::from_json(include_bytes!("../tests/fixtures/box-config.capdev.json"))
+                .unwrap();
+        assert_ne!(
+            capdev.attestation_trust_anchor().unwrap(),
+            box_attest_seal::verify::TrustAnchor::aws_nitro()
+        );
+        assert!(
+            crate::roots::is_dev_log(&capdev),
+            "capdev is on the dev side (§71.197)"
+        );
+        assert_ne!(capdev.aws.roots_pem.as_deref(), Some(AMAZON_ROOTS_PEM));
+        assert_eq!(capdev.aws.roots().unwrap().len(), 1);
+        assert_eq!(
+            capdev.listeners.keys_page.to_bind().unwrap(),
+            BindAddr::Vsock { port: 5000 }
+        );
+        assert_eq!(
+            capdev.listeners.orders.to_bind().unwrap(),
+            BindAddr::Vsock { port: 5001 }
+        );
+        let ports: Vec<(String, u16, u32)> = capdev
+            .routes()
+            .unwrap()
+            .into_iter()
+            .map(|r| match r.via {
+                Via::VsockProxy { port } => (r.host, r.port, port),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(ports.len(), 7);
+        assert_eq!(
+            capdev.exchange_proxy.to_bind().unwrap(),
+            BindAddr::Vsock { port: 8001 }
+        );
+        assert!(ports.contains(&("kms.eu-central-1.amazonaws.com".into(), 443, 8002)));
+        assert!(ports.contains(&("169.254.169.254".into(), 80, 8007)));
+        assert!(ports.contains(&("ledger.example.com".into(), 8444, 8008)));
+    }
+
     #[test]
     fn release_writer_box_config_loads() {
         use sha2::{Digest, Sha256};
         let bytes = include_bytes!("../tests/fixtures/box-config.dev.json");
         assert_eq!(
             hex::encode(Sha256::digest(bytes)),
-            "c74837840bdc71af0780c0515b1fc6bb56ce9609c69c765e6c09b43ff685c4f0"
+            "21216bf501603ffe2b4c85ec786405ffa242cbdb37fd8d4cfc4d58c32b212f60"
         );
         let c = BoxConfig::from_json(bytes).expect("the writer's file loads");
         assert_eq!(c.log, ReleaseLog::Dev);
@@ -1348,7 +1689,6 @@ pub(crate) mod tests {
         );
         assert_eq!(c.aws.door_vpce_ids.len(), 2);
         assert!(c.aws.passphrase_key_arn.starts_with("arn:aws:kms:"));
-        assert_eq!(c.exchanges[0].host(), Some("api.bybit.com"));
         assert_eq!(c.exchanges[0].roots().unwrap().len(), 1);
     }
 
@@ -1544,14 +1884,12 @@ pub(crate) mod tests {
         );
     }
 
-    // §71.29: each exchange once, an https base URL (no path or port) with an outbound route on 443, and its own
-    // roots (PEM, at least one). An unknown exchange name or an unknown field is refused.
+    // Each exchange once with its own roots (PEM, at least one), and no address: a config that names one is refused.
     #[test]
-    fn exchanges_follow_71_29() {
+    fn exchanges_have_roots_and_no_address() {
         let roots = pki().0;
-        let ok = serde_json::json!({ "exchange": "bybit", "base_url": "https://api.bybit.com", "roots_pem": roots });
+        let ok = serde_json::json!({ "exchange": "bybit", "roots_pem": roots });
         let c = with(|v| v["exchanges"] = serde_json::json!([ok.clone()])).unwrap();
-        assert_eq!(c.exchanges[0].host(), Some("api.bybit.com"));
         assert_eq!(c.exchanges[0].roots().unwrap().len(), 1);
         let edit = |f: &dyn Fn(&mut serde_json::Value)| {
             let mut e = ok.clone();
@@ -1561,12 +1899,8 @@ pub(crate) mod tests {
         let bad = vec![
             serde_json::json!([ok.clone(), ok.clone()]),
             serde_json::json!([edit(&|e| e["exchange"] = "kraken".into())]),
-            serde_json::json!([edit(&|e| e["base_url"] = "http://api.bybit.com".into())]),
-            serde_json::json!([edit(&|e| e["base_url"] = "https://api.bybit.com/v5".into())]),
-            serde_json::json!([edit(
-                &|e| e["base_url"] = "https://api.bybit.com:8443".into()
-            )]),
-            serde_json::json!([edit(&|e| e["base_url"] = "https://api.okx.com".into())]),
+            serde_json::json!([edit(&|e| e["base_url"] = "https://api.bybit.com".into())]),
+            serde_json::json!([edit(&|e| e["host"] = "api.bybit.com".into())]),
             serde_json::json!([edit(&|e| e["roots_pem"] = "".into())]),
             serde_json::json!([edit(&|e| e["roots_pem"] = "not pem".into())]),
             serde_json::json!([edit(&|e| e["extra"] = 1.into())]),
@@ -1578,6 +1912,50 @@ pub(crate) mod tests {
             v.as_object_mut().unwrap().remove("exchanges");
         })
         .is_err());
+        // The door port is required, a real vsock port, and not a listener's or a route's.
+        assert!(with(|v| {
+            v.as_object_mut().unwrap().remove("exchange_proxy");
+        })
+        .is_err());
+        for port in [0, 5000, 5001, 8002, 8007] {
+            assert!(
+                with(|v| v["exchange_proxy"] = serde_json::json!({ "kind": "vsock", "port": port }))
+                    .is_err(),
+                "{port}"
+            );
+        }
+    }
+
+    // The servers of older keys: optional, and refused as a whole if anything in the block is off.
+    #[test]
+    fn old_keys_are_optional_and_checked() {
+        assert!(sample_config().old_keys.is_none());
+        let ok = serde_json::json!({
+            "boxes": ["ab".repeat(48)],
+            "servers": [{ "exchange": "bybit", "host": "api.bybit.example" }]
+        });
+        let c = with(|v| v["old_keys"] = ok.clone()).unwrap();
+        assert_eq!(c.old_keys.unwrap().servers[0].host, "api.bybit.example");
+        for (field, bad) in [
+            ("boxes", serde_json::json!([])),
+            (
+                "servers",
+                serde_json::json!([{ "exchange": "bybit", "host": "https://api.bybit.example" }]),
+            ),
+            // The sample configures no OKX.
+            (
+                "servers",
+                serde_json::json!([{ "exchange": "okx", "host": "www.okx.example" }]),
+            ),
+            ("extra", serde_json::json!(1)),
+        ] {
+            let mut block = ok.clone();
+            block[field] = bad.clone();
+            assert!(
+                with(|v| v["old_keys"] = block.clone()).is_err(),
+                "{field}: {bad}"
+            );
+        }
     }
 
     // §71.17 + §71.18: the mode A key list is required and checked by pb-formats' shared rule: non-empty, key ARNs
@@ -1608,7 +1986,7 @@ pub(crate) mod tests {
         assert_eq!(c.rulebook_mode_a_kms_arns, [k]);
     }
 
-    // §71.27: the config names its release log (prod or dev; nothing else, and required). In prod the signing bucket's
+    // §71.27: the config names its release log (`prod` or `dev`; nothing else, and required). In prod the signing bucket's
     // lock must be COMPLIANCE: GOVERNANCE is refused there and accepted with log `dev`.
     #[test]
     fn prod_requires_a_compliance_signing_bucket() {
@@ -1634,18 +2012,20 @@ pub(crate) mod tests {
         .is_err());
     }
 
-    // The AWS settings are typed and measured; every field is required, and a missing or empty one refuses
-    // the config (nothing defaults silently).
+    // The AWS settings are typed and measured; every field but roots_pem is required (absent roots_pem = the compiled
+    // Amazon roots off the `dev-log` path, §71.197), and a missing or empty one refuses the config.
     #[test]
     fn aws_fields_are_required_and_non_empty() {
         let fields: Vec<String> = aws_sample().as_object().unwrap().keys().cloned().collect();
-        assert_eq!(fields.len(), 23);
+        assert_eq!(fields.len(), 24);
         for f in &fields {
-            assert!(
+            let required = f != "roots_pem";
+            assert_eq!(
                 with(|v| {
                     v["aws"].as_object_mut().unwrap().remove(f);
                 })
                 .is_err(),
+                required,
                 "missing {f}"
             );
             if aws_sample()[f].is_string() {
@@ -1843,8 +2223,7 @@ pub(crate) mod tests {
         }
     }
 
-    // §64.9: AWS hosts must end in .amazonaws.com, even with a route; only local builds accept the stand-in host `aws`
-    // (shared by every service there, so it appears once, with the KMS profile).
+    // §64.9/§71.192: every AWS host is the exact *.amazonaws.com one, even with a route; no other host is accepted.
     #[test]
     fn aws_hosts_are_aws() {
         fn routed(v: &mut serde_json::Value, host: &str) {
@@ -1852,39 +2231,381 @@ pub(crate) mod tests {
                     serde_json::json!({ "host": host, "port": 443, "via": { "kind": "vsock", "port": 8200 } }),
                 );
         }
+        for (field, host) in [
+            ("kms_host", "kms.example.com"),
+            ("kms_host", "kms.us-east-1.amazonaws.com"),
+            ("kms_host", "aws"),
+            ("iam_host", "aws"),
+            ("sealed_bucket_host", "aws"),
+            (
+                "release_log_bucket_host",
+                "pb-release-log.s3.us-east-1.amazonaws.com",
+            ),
+        ] {
+            assert!(
+                with(|v| {
+                    routed(v, host);
+                    v["aws"][field] = host.into();
+                })
+                .is_err(),
+                "{field} = {host}"
+            );
+        }
+        let c = with(|_| {}).unwrap();
+        assert_eq!(c.aws.hosts().len(), 5);
+        assert_eq!(
+            c.aws.signing_bucket().path_style_bucket,
+            None,
+            "always virtual-hosted"
+        );
+        assert_eq!(c.aws.release_log_bucket().path_style_bucket, None);
+    }
+
+    // FORMATS §71.192, §71.197: the attestation block is exactly { root_pem }, one PEM certificate. Off the `dev-log` path the
+    // root is the compiled AWS Nitro root (the config may repeat it; another root is refused); in a `dev-log` build, on the
+    // `capdev` log, the root comes from it.
+    #[test]
+    fn attestation_root_from_config() {
+        let c = with(|_| {}).unwrap();
+        assert_eq!(
+            c.attestation_trust_anchor().unwrap(),
+            box_attest_seal::verify::TrustAnchor::aws_nitro()
+        );
+        let own = pki().0;
+        assert!(with(|v| v["attestation"]["root_pem"] = own.clone().into()).is_err());
+        #[cfg(feature = "dev-log")]
+        {
+            let c = with(|v| {
+                v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
+                v["attestation"]["root_pem"] = own.clone().into();
+            })
+            .unwrap();
+            let anchor = c.attestation_trust_anchor().unwrap();
+            assert_ne!(
+                anchor,
+                box_attest_seal::verify::TrustAnchor::aws_nitro(),
+                "the root comes from the config"
+            );
+            assert_eq!(
+                anchor,
+                box_attest_seal::verify::TrustAnchor::from_pem(&own).unwrap()
+            );
+        }
+        type Edit = Box<dyn Fn(&mut serde_json::Value)>;
+        fn edit(f: impl Fn(&mut serde_json::Value) + 'static) -> Edit {
+            Box::new(f)
+        }
+        let cases: Vec<(&str, Edit)> = vec![
+            (
+                "missing",
+                edit(|v| {
+                    v.as_object_mut().unwrap().remove("attestation");
+                }),
+            ),
+            (
+                "source field",
+                edit(|v| v["attestation"]["source"] = "device".into()),
+            ),
+            (
+                "endpoint field",
+                edit(|v| v["attestation"]["endpoint"] = "unix:/run/x.sock".into()),
+            ),
+            (
+                "two roots",
+                edit(|v| v["attestation"]["root_pem"] = format!("{}{}", pki().0, pki().0).into()),
+            ),
+            (
+                "junk root",
+                edit(|v| v["attestation"]["root_pem"] = "not pem".into()),
+            ),
+        ];
+        for (why, f) in cases {
+            assert!(with(|v| f(v)).is_err(), "{why}");
+        }
+    }
+
+    // FORMATS §71.192: the release log's trust root comes from the config: required, 64 lowercase hex.
+    #[test]
+    fn release_log_trust_root_from_config() {
+        let c = with(|_| {}).unwrap();
+        assert_eq!(crate::trust_root::trust_root(&c).unwrap().0, TEST_LOG_ROOT);
+        let other = "ab".repeat(32);
+        let c = with(|v| v["release_log_trust_root_sha256"] = other.clone().into()).unwrap();
+        assert_eq!(crate::trust_root::trust_root(&c).unwrap().0, other);
+        for bad in [
+            "",
+            "AB".repeat(32).as_str(),
+            "a".repeat(63).as_str(),
+            "g".repeat(64).as_str(),
+        ] {
+            assert!(
+                with(|v| v["release_log_trust_root_sha256"] = bad.into()).is_err(),
+                "{bad}"
+            );
+        }
         assert!(with(|v| {
-            routed(v, "kms.example.com");
-            v["aws"]["kms_host"] = "kms.example.com".into();
+            v.as_object_mut()
+                .unwrap()
+                .remove("release_log_trust_root_sha256");
         })
         .is_err());
-        let all_aws = with(|v| {
-            routed(v, "aws");
-            for f in [
-                "kms_host",
-                "roles_anywhere_host",
-                "iam_host",
-                "sealed_bucket_host",
-                "release_log_bucket_host",
-            ] {
-                v["aws"][f] = "aws".into();
-            }
-        });
-        if cfg!(feature = "local-standin") {
-            let hosts = all_aws.unwrap().aws.hosts();
-            assert_eq!(
-                hosts,
-                [("aws".to_string(), crate::aws_http::AwsTls::PqRequired)]
+    }
+
+    // FORMATS §71.192, §71.197: off the `dev-log` path aws.roots_pem is absent or the compiled bundle, byte for byte; in a
+    // `dev-log` build, on the `capdev` log, it is required and trusted exactly (every certificate in it, nothing else).
+    #[test]
+    fn aws_roots_pem_is_required_and_checked() {
+        assert!(with(|_| {}).is_ok());
+        assert!(with(|v| {
+            v["aws"].as_object_mut().unwrap().remove("roots_pem");
+        })
+        .is_ok());
+        assert!(with(|v| v["aws"]["roots_pem"] = format!("{AMAZON_ROOTS_PEM}\n").into()).is_err());
+        assert!(with(|v| v["aws"]["roots_pem"] = "".into()).is_err());
+        assert!(with(|v| v["aws"]["roots_pem"] = "junk".into()).is_err());
+        assert!(with(|v| v["aws"]["roots_pem"] = pki().0.into()).is_err());
+        assert!(
+            with(|v| v["aws"]["extra_ca_pem"] = pki().0.into()).is_err(),
+            "no extra-CA field"
+        );
+        #[cfg(feature = "dev-log")]
+        {
+            let dev = |f: &dyn Fn(&mut serde_json::Value)| {
+                with(|v| {
+                    v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
+                    f(v)
+                })
+            };
+            assert_eq!(dev(&|_| {}).unwrap().aws.roots().unwrap().len(), 4);
+            let one = dev(&|v| v["aws"]["roots_pem"] = pki().0.into()).unwrap();
+            assert_eq!(one.aws.roots().unwrap().len(), 1);
+            assert!(dev(&|v| v["aws"]["roots_pem"] = "".into()).is_err());
+            assert!(dev(&|v| v["aws"]["roots_pem"] = "junk".into()).is_err());
+            assert!(dev(&|v| {
+                v["aws"].as_object_mut().unwrap().remove("roots_pem");
+            })
+            .is_err());
+            assert!(
+                dev(&|v| v["aws"]["extra_ca_pem"] = pki().0.into()).is_err(),
+                "no extra-CA field"
             );
-        } else {
-            assert!(all_aws.is_err(), "the stand-in host only in local builds");
         }
+    }
+
+    /// The capdev log's trust root (release/trust-root.capdev.sha256): the one log a `dev-log` build trusts config roots for (§71.197).
+    pub(crate) const CAPDEV_LOG_ROOT: &str =
+        "37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4";
+
+    /// The staging log's trust root (release/trust-root.dev.sha256; staging continues the `dev` log).
+    pub(crate) const STAGING_LOG_ROOT: &str =
+        "f1402fc97f2adecbdf446f69bb8ccf0ec60003acd2c45a2d70732ae51b0f59b9";
+
+    /// A staging-log sample with no roots in its config: the box uses the compiled ones.
+    pub(crate) fn staging_without_roots() -> BoxConfig {
+        with(|v| {
+            v["release_log_trust_root_sha256"] = STAGING_LOG_ROOT.into();
+            v["aws"].as_object_mut().unwrap().remove("roots_pem");
+            v["attestation"].as_object_mut().unwrap().remove("root_pem");
+        })
+        .unwrap()
+    }
+
+    /// A capdev-log sample naming its own AWS root and attestation root (`dev-log` builds).
+    #[cfg(feature = "dev-log")]
+    pub(crate) fn capdev_with_own_roots() -> BoxConfig {
+        with(|v| {
+            v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
+            v["aws"]["roots_pem"] = pki().0.into();
+            v["attestation"]["root_pem"] = pki().0.into();
+        })
+        .unwrap()
+    }
+
+    fn refusal(r: Result<BoxConfig, ConfigError>) -> String {
+        match r {
+            Err(ConfigError(m)) => m,
+            Ok(_) => panic!("expected a refusal"),
+        }
+    }
+
+    // ---- FORMATS §71.197 PERMANENT negatives: no `dev-log` config can change what staging/prod trust ----
+
+    // A staging-log config naming a non-Amazon CA in aws.roots_pem (alone or added to Amazon's) is refused.
+    #[test]
+    fn formats_71_197_staging_refuses_non_amazon_aws_roots() {
+        for roots in [pki().0, format!("{AMAZON_ROOTS_PEM}{}", pki().0)] {
+            let m = refusal(with(|v| {
+                v["release_log_trust_root_sha256"] = STAGING_LOG_ROOT.into();
+                v["aws"]["roots_pem"] = roots.clone().into();
+            }));
+            assert!(m.contains("aws.roots_pem") && m.contains("§71.197"), "{m}");
+        }
+    }
+
+    // A staging-log config naming a non-Nitro attestation root is refused.
+    #[test]
+    fn formats_71_197_staging_refuses_non_nitro_attestation_root() {
+        let m = refusal(with(|v| {
+            v["release_log_trust_root_sha256"] = STAGING_LOG_ROOT.into();
+            v["attestation"]["root_pem"] = pki().0.into();
+        }));
+        assert!(
+            m.contains("attestation.root_pem") && m.contains("§71.197"),
+            "{m}"
+        );
+    }
+
+    // Fail closed: a trust root that is not on the `dev-log` path, even one nobody knows, cannot bring its own roots.
+    #[test]
+    fn formats_71_197_unknown_log_refuses_config_roots() {
+        let unknown = "ab".repeat(32);
+        let m = refusal(with(|v| {
+            v["release_log_trust_root_sha256"] = unknown.clone().into();
+            v["aws"]["roots_pem"] = pki().0.into();
+        }));
+        assert!(m.contains("aws.roots_pem") && m.contains("§71.197"), "{m}");
+        let m = refusal(with(|v| {
+            v["release_log_trust_root_sha256"] = unknown.clone().into();
+            v["attestation"]["root_pem"] = pki().0.into();
+        }));
+        assert!(
+            m.contains("attestation.root_pem") && m.contains("§71.197"),
+            "{m}"
+        );
+        let m = refusal(with(|v| {
+            v["release_log_trust_root_sha256"] = unknown.clone().into();
+            v["attestation"]["root_pem"] = pki().0.into();
+            v["aws"]["roots_pem"] = pki().0.into();
+        }));
+        assert!(m.contains("§71.197"), "{m}");
+    }
+
+    // In every build (with or without `dev-log`): the capdev config's own roots and values, put under any log that is not
+    // on the `dev-log` path (the staging log, or any other trust root), are refused whatever the rest of the config says.
+    #[test]
+    fn formats_71_197_capdev_values_refused_off_the_dev_side() {
+        let capdev: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json"))
+                .unwrap();
+        for root in [
+            STAGING_LOG_ROOT.to_owned(),
+            "ab".repeat(32),
+            CAPDEV_LOG_ROOT.to_uppercase(),
+        ] {
+            let mut v = capdev.clone();
+            v["release_log_trust_root_sha256"] = root.clone().into();
+            let m = refusal(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()));
+            // An upper-case copy of the capdev root is not even a trust root (lower-case hex only): refused earlier.
+            assert!(
+                m.contains("§71.197") || m.contains("64 lowercase hex"),
+                "{root}: {m}"
+            );
+            for log in ["dev", "prod"] {
+                v["log"] = log.into();
+                let m = refusal(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()));
+                assert!(
+                    m.contains("§71.197") || m.contains("64 lowercase hex"),
+                    "{root} log={log}: {m}"
+                );
+            }
+        }
+    }
+
+    // A staging-log config without roots gets the compiled Amazon roots and the compiled Nitro root.
+    #[test]
+    fn formats_71_197_staging_without_roots_uses_compiled() {
+        let c = staging_without_roots();
+        assert_eq!(c.aws.roots_pem, None);
+        assert_eq!(c.attestation.root_pem, None);
+        assert_eq!(crate::roots::aws_roots_for_config(&c).unwrap().len(), 4);
+        assert_eq!(
+            c.attestation_trust_anchor().unwrap(),
+            box_attest_seal::verify::TrustAnchor::aws_nitro()
+        );
+    }
+
+    // Without `dev-log` (every staging/prod build) there is no `dev-log` path: a capdev-root config naming its own roots is
+    // refused like any other, and so is the committed capdev config.
+    #[cfg(not(feature = "dev-log"))]
+    #[test]
+    fn formats_71_197_capdev_root_refused_without_dev_log() {
+        assert!(!crate::roots::is_dev_log_root(CAPDEV_LOG_ROOT));
+        let m = refusal(with(|v| {
+            v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
+            v["aws"]["roots_pem"] = pki().0.into();
+        }));
+        assert!(m.contains("aws.roots_pem") && m.contains("§71.197"), "{m}");
+        let m = refusal(with(|v| {
+            v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
+            v["attestation"]["root_pem"] = pki().0.into();
+        }));
+        assert!(
+            m.contains("attestation.root_pem") && m.contains("§71.197"),
+            "{m}"
+        );
+        let m = refusal(BoxConfig::from_json(include_bytes!(
+            "../tests/fixtures/box-config.capdev.json"
+        )));
+        assert!(m.contains("§71.197"), "{m}");
+        // Its roots absent, a capdev-root config gets the compiled roots like any staging/prod one.
+        let c = with(|v| {
+            v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
+            v["aws"].as_object_mut().unwrap().remove("roots_pem");
+            v["attestation"].as_object_mut().unwrap().remove("root_pem");
+        })
+        .unwrap();
+        assert_eq!(crate::roots::aws_roots_for_config(&c).unwrap().len(), 4);
+        assert_eq!(
+            c.attestation_trust_anchor().unwrap(),
+            box_attest_seal::verify::TrustAnchor::aws_nitro()
+        );
+    }
+
+    // `dev-log` builds: a capdev-log config uses its own roots.
+    #[cfg(feature = "dev-log")]
+    #[test]
+    fn formats_71_197_capdev_uses_config_roots() {
+        let own = pki().0;
+        let c = with(|v| {
+            v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
+            v["aws"]["roots_pem"] = pki().0.into();
+            v["attestation"]["root_pem"] = own.clone().into();
+        })
+        .unwrap();
+        assert_eq!(crate::roots::aws_roots_for_config(&c).unwrap().len(), 1);
+        assert_eq!(
+            c.attestation_trust_anchor().unwrap(),
+            box_attest_seal::verify::TrustAnchor::from_pem(&own).unwrap()
+        );
+    }
+
+    // `dev-log` builds: a capdev-log config without its roots is refused (no silent fallback either way).
+    #[cfg(feature = "dev-log")]
+    #[test]
+    fn formats_71_197_capdev_without_roots_is_refused() {
+        let m = refusal(with(|v| {
+            v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
+            v["aws"].as_object_mut().unwrap().remove("roots_pem");
+        }));
+        assert!(
+            m.contains("aws.roots_pem is required") && m.contains("§71.197"),
+            "{m}"
+        );
+        let m = refusal(with(|v| {
+            v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
+            v["attestation"].as_object_mut().unwrap().remove("root_pem");
+        }));
+        assert!(
+            m.contains("attestation.root_pem is required") && m.contains("§71.197"),
+            "{m}"
+        );
     }
 
     #[test]
     fn sample_is_valid() {
         let c = with(|_| {}).unwrap();
         assert_eq!(c.limits.max_body_bytes, 64 * 1024);
-        assert_eq!(c.routes().unwrap().len(), 8, "with the ledger's route");
+        assert_eq!(c.routes().unwrap().len(), 7, "with the ledger's route");
     }
 
     // FORMATS §13.5: config refuses any overlap between keys hosts and related origins.
@@ -1940,13 +2661,25 @@ pub(crate) mod tests {
         assert!(with(|v| v["listeners"]["orders"] = v["listeners"]["keys_page"].clone()).is_err());
     }
 
-    // The local stand-in's TCP listeners are refused outside the local build.
-    #[cfg(not(feature = "local-standin"))]
+    // FORMATS §71.192: vsock only; a TCP listener or route is refused.
     #[test]
-    fn tcp_listener_refused_in_release_build() {
+    fn tcp_is_refused() {
         assert!(with(|v| v["listeners"]["orders"] =
             serde_json::json!({ "kind": "tcp", "addr": "0.0.0.0:8443" }))
         .is_err());
+        assert!(with(|v| v["outbound"][0]["via"] =
+            serde_json::json!({ "kind": "tcp", "addr": "api.bybit.com:443" }))
+        .is_err());
+        let c = with(|_| {}).unwrap();
+        assert_eq!(
+            c.listeners.orders.to_bind().unwrap(),
+            BindAddr::Vsock { port: 5001 }
+        );
+        assert!(c
+            .routes()
+            .unwrap()
+            .iter()
+            .all(|r| matches!(r.via, Via::VsockProxy { .. })));
     }
 
     // ---- proposed ----

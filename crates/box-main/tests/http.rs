@@ -1,13 +1,13 @@
-//! box-main's HTTP layer over real box-transport TLS (loopback, local stand-in build), with a fake API behind it.
+//! box-main's HTTP layer over real box-transport TLS (loopback TCP, always compiled; FORMATS §71.186), with a fake API behind it.
 //! Rules: pb-formats `api.rs` status codes (FORMATS §12), FORMATS §13.5 (related origins), §14 (an order is never
 //! abandoned half-way), SPEC "The sealed box" (lean surface: order API only on mutual TLS).
-#![cfg(feature = "local-standin")]
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use box_main::config::Limits;
+use box_main::entry::{BROWSER_COOKIE, THEME_COOKIE, VISIT_COOKIE};
 use box_main::http::{serve, App};
 use box_main::ports::{api_error, ApiResult, BoxApi, NotWired, StaticAsset};
 use box_main::routes::Surface;
@@ -19,23 +19,81 @@ use pb_formats::api::*;
 use pb_formats::attestation::{AttestationResponse, AwsSettingsBody, AwsSettingsReadout};
 use pb_formats::identity::{IdentityRecord, IdentityRegistration, RecoveryRequest};
 use pb_formats::keys::KeyRecord;
-use pb_formats::order::{OrderOutcome, OrderRequest, OrderResponse};
+use pb_formats::order::{
+    ChangeAction, OrderChange, OrderIdKind, OrderOutcome, OrderRequest, OrderResponse, OrderType,
+    Side,
+};
 use pb_formats::record::BoxRecord;
 use pb_formats::rulebook::RuleBookFile;
-use pb_formats::{B64u, Hash32, FORMAT_VERSION};
+use pb_formats::{B64u, Decimal, Exchange, Hash32, FORMAT_VERSION};
 use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const KEYS_HOST: &str = "keys.capcore.dev";
-const PB: &str = "pb-api.pb-local";
-const BOX: &str = "box.pb-local";
+const KEYS_HOST: &str = "keys.example.org";
+/// The config's `keys_hosts`, deliberately not sorted (FORMATS §5 item 5: config order is kept).
+const KEYS_HOSTS: [&str; 3] = [
+    "keys.tenant-c.example",
+    "keys.example.org",
+    "keys.b.example",
+];
+const PB: &str = "pb-api.pb-tests";
+const BOX: &str = "box.pb-tests";
+/// The canary client's certificate name.
+const CANARY: &str = "canary.pb-tests";
 const ORDER_VECTOR: &str = include_str!("../../pb-formats/vectors/order.request.json");
 
 /// The canonical OrderRequest from the pb-formats vector.
 fn order_body() -> String {
     let v: serde_json::Value = serde_json::from_str(ORDER_VECTOR).unwrap();
     v["canonical"].as_str().unwrap().to_owned()
+}
+
+const CANCEL_ID: &str = "019afc3e-0000-7000-8000-000000000002";
+const AMEND_ID: &str = "019afc3e-0000-7000-8000-000000000003";
+
+/// A CancelRequest for an order of the vector's tenant and key.
+fn cancel_body() -> String {
+    let order: serde_json::Value = serde_json::from_str(&order_body()).unwrap();
+    serde_json::json!({
+        "v": 1,
+        "request_id": CANCEL_ID,
+        "tenant": order["tenant"],
+        "key_ref": order["key_ref"],
+        "rulebook_version_seen": 14,
+        "exchange": "bybit",
+        "symbol": "linear:BTCUSDT",
+        "exchange_order_id": "ex-7",
+        "kind": "trigger",
+    })
+    .to_string()
+}
+
+/// An AmendRequest for an order of the vector's tenant and key.
+fn amend_body() -> String {
+    let mut v: serde_json::Value = serde_json::from_str(&cancel_body()).unwrap();
+    v["request_id"] = AMEND_ID.into();
+    v["kind"] = "order".into();
+    v["qty"] = "0.02".into();
+    v["price"] = "63000".into();
+    v.to_string()
+}
+
+/// Every order route with a body it accepts.
+fn order_routes() -> [(&'static str, String); 3] {
+    [
+        ("/v1/orders", order_body()),
+        ("/v1/orders/cancel", cancel_body()),
+        ("/v1/orders/amend", amend_body()),
+    ]
+}
+
+/// `body` with `field` set to `value`.
+fn with_field(body: &str, field: &str, value: serde_json::Value) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(body).unwrap();
+    v[field] = value;
+    v.to_string()
 }
 
 #[derive(Default)]
@@ -49,6 +107,11 @@ struct Fake {
     /// The last check_box_settings run passed (the read-out is served only then).
     aws_settings_passing: bool,
     orders: AtomicUsize,
+    /// Every order the API was given.
+    order_requests: Mutex<Vec<OrderRequest>>,
+    /// The fund of every integrations read.
+    integration_reads: Mutex<Vec<Option<Hash32>>>,
+    integrations_error: Option<ApiErrorCode>,
     callers: Mutex<Vec<String>>,
 }
 
@@ -71,7 +134,6 @@ impl BoxApi for FakeApi {
             nonce: B64u::encode(&nonce),
             document: B64u::encode(b"doc"),
             ca_cert_der: B64u::encode(b"ca"),
-            local_standin: true,
         })
     }
     async fn attestation(&self, nonce: [u8; 32]) -> ApiResult<AttestationResponse> {
@@ -83,7 +145,7 @@ impl BoxApi for FakeApi {
             tls_spki_sha256: Hash32::of(b"spki"),
             record_key_id: Hash32::of(b"rk"),
             record_public_key: B64u::encode(b"rk"),
-            local_standin: true,
+            attestation_root_sha256: pb_formats::Hash32("ab".repeat(32)),
         })
     }
     async fn aws_settings(&self, nonce: [u8; 32]) -> ApiResult<AwsSettingsReadout> {
@@ -101,7 +163,6 @@ impl BoxApi for FakeApi {
                 items: vec![],
             },
             document: B64u::encode(b"doc"),
-            local_standin: true,
         })
     }
     async fn registration_challenge(
@@ -175,8 +236,19 @@ impl BoxApi for FakeApi {
     async fn enforced(&self, _: Hash32) -> ApiResult<BoxRecord> {
         Err(api_error(ApiErrorCode::NotFound, "none"))
     }
+    async fn integrations(&self, tenant: Option<Hash32>) -> ApiResult<IntegrationsResponse> {
+        self.integration_reads.lock().unwrap().push(tenant);
+        if let Some(code) = self.integrations_error {
+            return Err(api_error(code, "scripted"));
+        }
+        Ok(IntegrationsResponse::new(vec![IntegrationNow {
+            exchange: Exchange::Bybit,
+            hosts: vec!["api.bybit.com".into()],
+        }]))
+    }
     async fn order(&self, caller: PeerIdentity, req: OrderRequest) -> ApiResult<OrderResponse> {
         self.callers.lock().unwrap().push(caller.matched_name);
+        self.order_requests.lock().unwrap().push(req.clone());
         tokio::time::sleep(Duration::from_millis(self.order_delay_ms)).await;
         assert!(!self.order_panics, "order handler panicked (test)");
         if let Some(code) = self.order_error {
@@ -216,12 +288,23 @@ impl Ca {
         Ca { params, key, cert }
     }
     fn leaf(&self, name: &str, eku: ExtendedKeyUsagePurpose) -> (CertificateDer<'static>, Vec<u8>) {
+        self.leaf_valid(&[name], eku, -30, 3600 - 30)
+    }
+    /// A leaf for `names`, valid from `from_s` to `to_s` seconds from now.
+    fn leaf_valid(
+        &self,
+        names: &[&str],
+        eku: ExtendedKeyUsagePurpose,
+        from_s: i64,
+        to_s: i64,
+    ) -> (CertificateDer<'static>, Vec<u8>) {
         let key = KeyPair::generate().unwrap();
-        let mut p = CertificateParams::new(vec![name.to_string()]).unwrap();
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        let mut p = CertificateParams::new(names).unwrap();
         p.extended_key_usages = vec![eku];
         let now = time::OffsetDateTime::now_utc();
-        p.not_before = now - time::Duration::seconds(30);
-        p.not_after = now + time::Duration::seconds(3600 - 30);
+        p.not_before = now + time::Duration::seconds(from_s);
+        p.not_after = now + time::Duration::seconds(to_s);
         let cert = p
             .signed_by(&key, &Issuer::from_params(&self.params, &self.key))
             .unwrap()
@@ -290,6 +373,17 @@ async fn serve_api_at<A: BoxApi>(
     ready: bool,
     time: Arc<dyn rustls::time_provider::TimeProvider>,
 ) -> (Net, Arc<App<A>>) {
+    serve_api_for(api, limits, ready, time, Some(CANARY)).await
+}
+
+/// As [`serve_api_at`], admitting `canary` as the canary client (None: none configured).
+async fn serve_api_for<A: BoxApi>(
+    api: A,
+    limits: Limits,
+    ready: bool,
+    time: Arc<dyn rustls::time_provider::TimeProvider>,
+    canary: Option<&str>,
+) -> (Net, Arc<App<A>>) {
     let ca = Ca::new();
     let (kc, kk) = ca.leaf(KEYS_HOST, ExtendedKeyUsagePurpose::ServerAuth);
     let (bc, bk) = ca.leaf(BOX, ExtendedKeyUsagePurpose::ServerAuth);
@@ -310,16 +404,19 @@ async fn serve_api_at<A: BoxApi>(
     let app = App::new(
         api,
         KEYS_HOST,
-        &["https://docs.capcore.dev".to_string()],
+        &["https://docs.example.org".to_string()],
+        &KEYS_HOSTS.map(String::from),
         &limits,
     );
+    app.wire_canary_identities(vec![canary_identity()]);
     if ready {
         app.set_ready();
     }
     let (kl, keys_addr) = tcp_listener().await;
     let (pl, pb_addr) = tcp_listener().await;
     let browser = Handshaker::browser(tls::browser_server_config(keys_slot).unwrap());
-    let policy = CallerPolicy::new(vec![ca.cert.clone()], vec![PB.into()]);
+    let policy = CallerPolicy::new(vec![ca.cert.clone()], vec![PB.into()])
+        .with_canary(canary.map(String::from));
     let mutual = Handshaker::mutual(&tls::mtls_server_config(box_slot, &policy, time).unwrap());
     tokio::spawn(serve(
         app.clone(),
@@ -381,6 +478,7 @@ async fn connect(h: &Net, pb: bool) -> Result<Tls, String> {
 
 struct Resp {
     status: u16,
+    raw_head: String,
     head: String,
     body: String,
 }
@@ -393,9 +491,21 @@ async fn request(
     host: Option<&str>,
     body: &str,
 ) -> Resp {
+    request_with(h, pb, method, path, host, "", body).await
+}
+
+async fn request_with(
+    h: &Net,
+    pb: bool,
+    method: &str,
+    path: &str,
+    host: Option<&str>,
+    extra: &str,
+    body: &str,
+) -> Resp {
     let mut s = connect(h, pb).await.unwrap();
     let host_line = host.map(|h| format!("Host: {h}\r\n")).unwrap_or_default();
-    let req = format!("{method} {path} HTTP/1.1\r\n{host_line}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    let req = format!("{method} {path} HTTP/1.1\r\n{host_line}{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = s.read_to_end(&mut out).await;
@@ -408,13 +518,83 @@ async fn request(
         .unwrap_or(0);
     Resp {
         status,
+        raw_head: head.to_owned(),
         head: head.to_ascii_lowercase(),
         body: body.to_owned(),
     }
 }
 
+/// A request from a browser on a visit, started the only way there is: through PB.
 async fn keys(h: &Net, method: &str, path: &str, body: &str) -> Resp {
-    request(h, false, method, path, Some(KEYS_HOST), body).await
+    let visit = enter(h).await;
+    browser(h, method, path, &visit, body).await
+}
+
+/// A request from a browser with exactly these cookies (`""`: none, a stranger).
+async fn browser(h: &Net, method: &str, path: &str, cookies: &str, body: &str) -> Resp {
+    let extra = if cookies.is_empty() {
+        String::new()
+    } else {
+        format!("Cookie: {cookies}\r\n")
+    };
+    request_with(h, false, method, path, Some(KEYS_HOST), &extra, body).await
+}
+
+/// The `name=value` a response sets for cookie `name`.
+fn set(r: &Resp, name: &str) -> String {
+    r.raw_head
+        .lines()
+        .filter_map(|l| l.split_once(": "))
+        .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+        .filter_map(|(_, v)| v.split(';').next())
+        .find(|v| v.starts_with(&format!("{name}=")))
+        .unwrap_or_else(|| panic!("no {name} in {}", r.raw_head))
+        .to_owned()
+}
+
+fn location(r: &Resp) -> String {
+    r.raw_head
+        .lines()
+        .find_map(|l| {
+            l.split_once(": ")
+                .filter(|(k, _)| k.eq_ignore_ascii_case("location"))
+        })
+        .map(|(_, v)| v.to_owned())
+        .unwrap_or_default()
+}
+
+const FRESH: [u8; 32] = [0x42; 32];
+
+/// The entry cookie of a browser, as it would send it.
+fn entry_cookie(b: &[u8; 32]) -> String {
+    format!("{BROWSER_COOKIE}={}", B64u::encode(b).0)
+}
+
+/// PB asks for a ticket for the browser whose cookie is `b`.
+async fn ticket(h: &Net, b: &[u8; 32]) -> String {
+    let body = format!(
+        r#"{{"browser":"{}","keys_host":"{KEYS_HOST}","v":1}}"#,
+        B64u::encode(&Sha256::digest(b)).0
+    );
+    let r = pb(h, "POST", "/v1/page-entry", &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let e: PageEntry = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(e.expires_in_s, 120);
+    e.ticket.0
+}
+
+/// A new visit's cookie.
+async fn enter(h: &Net) -> String {
+    let t = ticket(h, &FRESH).await;
+    let r = hand_over(h, &entry_cookie(&FRESH), &t, "null").await;
+    assert_eq!((r.status, r.body.as_str()), (204, ""), "{}", r.head);
+    set(&r, VISIT_COOKIE)
+}
+
+/// What the entry page's script sends.
+async fn hand_over(h: &Net, cookies: &str, ticket: &str, theme: &str) -> Resp {
+    let body = format!(r#"{{"ticket":"{ticket}","theme":{theme}}}"#);
+    browser(h, "POST", "/enter", cookies, &body).await
 }
 
 /// A request on the PB mTLS listener (§71.43: challenges live there).
@@ -436,20 +616,20 @@ async fn starting_box_answers_503_but_serves_well_known() {
         &h,
         "POST",
         "/v1/registration/challenge",
-        r#"{"v":1,"keys_host":"keys.capcore.dev","pb_user":"pb-user-1"}"#,
+        r#"{"v":1,"keys_host":"keys.example.org","pb_user":"pb-user-1"}"#,
     )
     .await;
     assert_eq!((r.status, code(&r)), (503, "Starting".into()));
     let r = keys(&h, "GET", "/.well-known/webauthn", "").await;
     assert_eq!(r.status, 200);
     let wk: WellKnownWebauthn = serde_json::from_str(&r.body).unwrap();
-    assert_eq!(wk.origins, vec!["https://docs.capcore.dev".to_string()]);
+    assert_eq!(wk.origins, vec!["https://docs.example.org".to_string()]);
     h.app.set_ready();
     let r = pb(
         &h,
         "POST",
         "/v1/registration/challenge",
-        r#"{"v":1,"keys_host":"keys.capcore.dev","pb_user":"pb-user-1"}"#,
+        r#"{"v":1,"keys_host":"keys.example.org","pb_user":"pb-user-1"}"#,
     )
     .await;
     assert_eq!(r.status, 200);
@@ -476,18 +656,19 @@ async fn status_codes_follow_the_contract() {
 async fn wrong_or_missing_host_is_refused() {
     let h = harness(Fake::default(), Limits::default(), true).await;
     for host in [
-        Some("docs.capcore.dev"),
-        Some("keys.capcore.dev.evil"),
+        Some("docs.example.org"),
+        Some("keys.example.org.evil"),
         None,
     ] {
         let r = request(&h, false, "GET", "/", host, "").await;
         assert_eq!((r.status, code(&r)), (400, "Malformed".into()), "{host:?}");
     }
     assert_eq!(
-        request(&h, false, "GET", "/", Some("KEYS.capcore.dev:443"), "")
+        request(&h, false, "GET", "/", Some("KEYS.example.org:443"), "")
             .await
             .status,
-        200
+        403,
+        "past the host check; refused only as a stranger"
     );
 }
 
@@ -588,7 +769,7 @@ async fn bodies_are_strict() {
     )
     .await;
     let p = "/v1/registration/challenge";
-    let r = pb(&h, "POST", p, r#"{"v":2,"keys_host":"keys.capcore.dev"}"#).await;
+    let r = pb(&h, "POST", p, r#"{"v":2,"keys_host":"keys.example.org"}"#).await;
     assert_eq!((r.status, code(&r)), (400, "UnsupportedVersion".into()));
     let rb = keys(
         &h,
@@ -599,11 +780,11 @@ async fn bodies_are_strict() {
     .await;
     assert_eq!((rb.status, code(&rb)), (400, "UnsupportedVersion".into()));
     for body in [
-        r#"{"keys_host":"keys.capcore.dev"}"#,
-        r#"{"v":1,"keys_host":"keys.capcore.dev","extra":1}"#,
+        r#"{"keys_host":"keys.example.org"}"#,
+        r#"{"v":1,"keys_host":"keys.example.org","extra":1}"#,
         r#"{"v":1,"keys_host":"a","keys_host":"b"}"#,
-        r#"{"v":1,"keys_host":"keys.capcore.dev"} trailing"#,
-        r#"{"v":"1","keys_host":"keys.capcore.dev"}"#,
+        r#"{"v":1,"keys_host":"keys.example.org"} trailing"#,
+        r#"{"v":"1","keys_host":"keys.example.org"}"#,
         "not json",
         &format!(r#"{{"v":1,"keys_host":"{}"}}"#, "a".repeat(300)),
     ] {
@@ -618,7 +799,7 @@ async fn errors_never_echo_input() {
     let h = harness(Fake::default(), Limits::default(), true).await;
     for body in [
         r#"{"v":1,"signed":"SECRET-VALUE-123","pasted":null}"#,
-        r#"{"v":1,"keys_host":"keys.capcore.dev","SECRET-VALUE-123":1}"#,
+        r#"{"v":1,"keys_host":"keys.example.org","SECRET-VALUE-123":1}"#,
         r#"{"v":1,"keys_host":["SECRET-VALUE-123"]}"#,
     ] {
         for p in ["/v1/statements", "/v1/registration/challenge"] {
@@ -653,6 +834,138 @@ async fn order_api_only_on_mutual_tls() {
             "{p}"
         );
     }
+}
+
+// Cancel and amend exist only where orders do: on the PB listener, and only as POST.
+#[tokio::test]
+async fn cancel_and_amend_only_as_post_on_the_pb_listener() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    for (path, body) in order_routes() {
+        for m in ["POST", "GET"] {
+            let r = keys(&h, m, path, &body).await;
+            assert_eq!((r.status, code(&r)), (404, "NotFound".into()), "{m} {path}");
+        }
+        for m in ["GET", "PUT", "DELETE", "PATCH"] {
+            let r = pb(&h, m, path, &body).await;
+            assert_eq!(r.status, 405, "{m} {path}: {}", r.body);
+        }
+    }
+    for path in ["/v1/orders/", "/v1/orders/cancel/", "/v1/orders/replace"] {
+        let r = pb(&h, "POST", path, &cancel_body()).await;
+        assert_eq!((r.status, code(&r)), (404, "NotFound".into()), "{path}");
+    }
+    assert!(h.fake.order_requests.lock().unwrap().is_empty());
+}
+
+// Each route takes its own type only, with no unknown field and no missing one.
+#[tokio::test]
+async fn order_routes_refuse_each_others_bodies_and_unknown_fields() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let routes = order_routes();
+    for (i, (path, own)) in routes.iter().enumerate() {
+        let mut bad = vec![
+            with_field(own, "extra", 1.into()),
+            with_field(own, "symbol", serde_json::Value::Null),
+            with_field(own, "rulebook_version_seen", 14.5.into()),
+        ];
+        for (j, (_, other)) in routes.iter().enumerate() {
+            if i != j {
+                bad.push(other.clone());
+            }
+        }
+        for body in bad {
+            let r = pb(&h, "POST", path, &body).await;
+            assert_eq!(
+                (r.status, code(&r)),
+                (400, "Malformed".into()),
+                "{path}: {body}"
+            );
+        }
+        let r = pb(&h, "POST", path, &with_field(own, "v", 2.into())).await;
+        assert_eq!(
+            (r.status, code(&r)),
+            (400, "UnsupportedVersion".into()),
+            "{path}"
+        );
+    }
+    assert!(h.fake.order_requests.lock().unwrap().is_empty());
+}
+
+// `change` is the box's own field: a new order that carries it is refused before the order API. Null is no change.
+#[tokio::test]
+async fn a_new_order_with_change_is_malformed() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    for action in ["cancel", "amend"] {
+        let change =
+            serde_json::json!({"action": action, "exchange_order_id": "ex-7", "kind": "order"});
+        let body = with_field(&order_body(), "change", change);
+        let r = pb(&h, "POST", "/v1/orders", &body).await;
+        assert_eq!((r.status, code(&r)), (400, "Malformed".into()), "{action}");
+    }
+    assert!(h.fake.order_requests.lock().unwrap().is_empty());
+    let body = with_field(&order_body(), "change", serde_json::Value::Null);
+    let r = pb(&h, "POST", "/v1/orders", &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let plain: OrderRequest = serde_json::from_str(&order_body()).unwrap();
+    assert_eq!(*h.fake.order_requests.lock().unwrap(), [plain]);
+}
+
+// What the order API is given for a cancel and an amend, with the verified caller; the answer names the request.
+#[tokio::test]
+async fn cancel_and_amend_reach_the_order_api_as_orders() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    for (path, body, id) in [
+        ("/v1/orders/cancel", cancel_body(), CANCEL_ID),
+        ("/v1/orders/amend", amend_body(), AMEND_ID),
+    ] {
+        let r = pb(&h, "POST", path, &body).await;
+        assert_eq!(r.status, 200, "{path}: {}", r.body);
+        let resp: OrderResponse = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(resp.request_id, id);
+    }
+    let order: OrderRequest = serde_json::from_str(&order_body()).unwrap();
+    let cancel = OrderRequest {
+        v: FORMAT_VERSION,
+        request_id: CANCEL_ID.into(),
+        tenant: order.tenant,
+        key_ref: order.key_ref,
+        rulebook_version_seen: 14,
+        exchange: Exchange::Bybit,
+        symbol: "linear:BTCUSDT".into(),
+        side: Side::Buy,
+        order_type: OrderType::Market,
+        qty: Decimal("0".into()),
+        price: None,
+        leverage: None,
+        reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: Some(OrderChange {
+            action: ChangeAction::Cancel,
+            exchange_order_id: "ex-7".into(),
+            kind: OrderIdKind::Trigger,
+        }),
+    };
+    let amend = OrderRequest {
+        request_id: AMEND_ID.into(),
+        order_type: OrderType::Limit,
+        qty: Decimal("0.02".into()),
+        price: Some(Decimal("63000".into())),
+        change: Some(OrderChange {
+            action: ChangeAction::Amend,
+            exchange_order_id: "ex-7".into(),
+            kind: OrderIdKind::Order,
+        }),
+        ..cancel.clone()
+    };
+    assert_eq!(*h.fake.order_requests.lock().unwrap(), [cancel, amend]);
+    assert_eq!(
+        h.fake.callers.lock().unwrap().as_slice(),
+        [PB.to_string(), PB.to_string()]
+    );
 }
 
 // FORMATS §14: an order is never abandoned half-way. PB hanging up mid-request does not cancel the order task.
@@ -696,7 +1009,7 @@ async fn connection_cap_is_enforced() {
     let _held = connect(&h, false).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     // §64.10: the slot is taken after the handshake, so the second connection is closed then, before any answer.
-    let r = keys(&h, "GET", "/", "").await;
+    let r = browser(&h, "GET", "/", "", "").await;
     assert_eq!(
         r.status, 0,
         "second connection should be refused: {}",
@@ -778,7 +1091,7 @@ async fn statuses_on_one_connection(
     out
 }
 
-const CHALLENGE: &str = r#"{"v":1,"keys_host":"keys.capcore.dev","pb_user":"pb-user-1"}"#;
+const CHALLENGE: &str = r#"{"v":1,"keys_host":"keys.example.org","pb_user":"pb-user-1"}"#;
 
 // keys-passkeys agreement: at most `challenges_per_connection` challenge requests per TLS connection.
 #[tokio::test]
@@ -921,9 +1234,10 @@ async fn slow_body_hits_request_timeout() {
         ..Limits::default()
     };
     let h = harness(Fake::default(), limits, true).await;
+    let visit = enter(&h).await;
     let mut s = connect(&h, false).await.unwrap();
     let head = format!(
-        "POST /v1/statements HTTP/1.1\r\nHost: {KEYS_HOST}\r\nContent-Length: 100\r\n\r\n{{\"v\":1"
+        "POST /v1/statements HTTP/1.1\r\nHost: {KEYS_HOST}\r\nCookie: {visit}\r\nContent-Length: 100\r\n\r\n{{\"v\":1"
     );
     s.write_all(head.as_bytes()).await.unwrap();
     let mut out = Vec::new();
@@ -1038,7 +1352,7 @@ async fn connection_slots_are_released_and_independent() {
 #[tokio::test]
 async fn host_with_other_port_is_refused() {
     let h = harness(Fake::default(), Limits::default(), true).await;
-    let r = request(&h, false, "GET", "/", Some("keys.capcore.dev:8443"), "").await;
+    let r = request(&h, false, "GET", "/", Some("keys.example.org:8443"), "").await;
     assert_eq!((r.status, code(&r)), (400, "Malformed".into()));
 }
 
@@ -1066,7 +1380,7 @@ async fn connection_lifetime_is_enforced() {
     };
     let h = harness(Fake::default(), limits, true).await;
     let mut s = connect(&h, false).await.unwrap();
-    let req = format!("GET / HTTP/1.1\r\nHost: {KEYS_HOST}\r\n\r\n");
+    let req = format!("GET /.well-known/webauthn HTTP/1.1\r\nHost: {KEYS_HOST}\r\n\r\n");
     s.write_all(req.as_bytes()).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     let _ = s.write_all(req.as_bytes()).await;
@@ -1248,11 +1562,25 @@ async fn not_wired_box_refuses_every_api_route() {
     let original: serde_json::Value =
         serde_json::from_str(v["canonical"].as_str().unwrap()).unwrap();
     let statement = submit_statement_with(original["body"].clone());
-    let recovery = format!(r#"{{"v":1,"keys_host":"keys.capcore.dev","identity":"{h64}"}}"#);
-    let order = order_body();
+    let recovery = format!(r#"{{"v":1,"keys_host":"keys.example.org","identity":"{h64}"}}"#);
+    let (order, cancel, amend) = (order_body(), cancel_body(), amend_body());
     // (PB surface?, method, path, body, reaches the port when ready)
     let routes: Vec<(bool, &str, String, &str, bool)> = vec![
         (true, "POST", "/v1/orders".into(), order.as_str(), true),
+        (
+            true,
+            "POST",
+            "/v1/orders/cancel".into(),
+            cancel.as_str(),
+            true,
+        ),
+        (
+            true,
+            "POST",
+            "/v1/orders/amend".into(),
+            amend.as_str(),
+            true,
+        ),
         (
             false,
             "GET",
@@ -1290,6 +1618,7 @@ async fn not_wired_box_refuses_every_api_route() {
             statement.as_str(),
             true,
         ),
+        (true, "GET", "/v1/integrations".into(), "", true),
         (false, "GET", format!("/v1/identities/{h64}"), "", true),
         (false, "GET", format!("/v1/keys/{h64}"), "", true),
         (
@@ -1305,9 +1634,13 @@ async fn not_wired_box_refuses_every_api_route() {
     ];
     for ready in [false, true] {
         let (net, _app) = serve_api(NotWired, Limits::default(), ready).await;
+        let visit = enter(&net).await;
         for (pb, method, path, body, reaches) in &routes {
-            let host = if *pb { BOX } else { KEYS_HOST };
-            let r = request(&net, *pb, method, path, Some(host), body).await;
+            let r = if *pb {
+                request(&net, true, method, path, Some(BOX), body).await
+            } else {
+                browser(&net, method, path, &visit, body).await
+            };
             let want = if !ready || *reaches {
                 (503, "Starting".to_string())
             } else {
@@ -1509,4 +1842,1015 @@ async fn my_events_cursor_with_a_duplicate_stream_is_malformed() {
         "{}",
         r.body
     );
+}
+
+// ---- GET /v1/keys-hosts (FORMATS §5 item 5) ----
+
+// "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers `api::KeysHostsResponse { keys_hosts:
+// [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no other field": 200, the exact body, config order
+// kept, and served while the box is still starting (the body comes from the measured config).
+#[tokio::test]
+async fn formats_5_5_pb_get_answers_the_config_keys_hosts_in_order() {
+    for ready in [false, true] {
+        let h = harness(Fake::default(), Limits::default(), ready).await;
+        let r = pb(&h, "GET", "/v1/keys-hosts", "").await;
+        assert_eq!(r.status, 200, "ready={ready}: {}", r.body);
+        assert!(
+            r.head.contains("content-type: application/json"),
+            "{}",
+            r.head
+        );
+        assert!(r.head.contains("cache-control: no-store"), "{}", r.head);
+        assert_eq!(
+            r.body,
+            r#"{"keys_hosts":["keys.tenant-c.example","keys.example.org","keys.b.example"]}"#
+        );
+        let back: KeysHostsResponse = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(back.keys_hosts, KEYS_HOSTS.map(String::from));
+        let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(v.as_object().unwrap().len(), 1, "no other field");
+    }
+}
+
+// "any other method 405 ... There is no write route."
+#[tokio::test]
+async fn formats_5_5_pb_other_methods_are_405() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    for m in ["POST", "PUT", "DELETE", "PATCH"] {
+        let r = pb(
+            &h,
+            m,
+            "/v1/keys-hosts",
+            r#"{"keys_hosts":["evil.example"]}"#,
+        )
+        .await;
+        assert_eq!(r.status, 405, "{m}: {}", r.body);
+    }
+    // Nothing was written: the answer is unchanged.
+    let r = pb(&h, "GET", "/v1/keys-hosts", "").await;
+    let back: KeysHostsResponse = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(back.keys_hosts, KEYS_HOSTS.map(String::from));
+}
+
+// "The same path on the keys-host surface answers 404" (any method).
+#[tokio::test]
+async fn formats_5_5_keys_host_answers_404() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    for m in ["GET", "POST"] {
+        let r = keys(&h, m, "/v1/keys-hosts", "").await;
+        assert_eq!((r.status, code(&r)), (404, "NotFound".into()), "{m}");
+        assert!(!r.body.contains("keys.tenant-c.example"), "{m}");
+    }
+}
+
+/// GET /v1/keys-hosts on the PB listener presenting `client`, as [`pb_request_with`].
+async fn pb_keys_hosts_with(
+    h: &Net,
+    client: Option<&(CertificateDer<'static>, Vec<u8>)>,
+) -> (u16, String) {
+    as_client(h, client, "GET", "/v1/keys-hosts", "").await
+}
+
+/// One request on the mutual-TLS listener presenting `client` (None: no certificate): the status and the whole answer;
+/// 0 when the box refuses the caller during or right after the handshake.
+async fn as_client(
+    h: &Net,
+    client: Option<&(CertificateDer<'static>, Vec<u8>)>,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> (u16, String) {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(h.ca.cert.clone()).unwrap();
+    let b = rustls::ClientConfig::builder_with_provider(tls::pq_only_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(roots);
+    let cfg = match client {
+        Some((c, k)) => b.with_client_auth_cert(vec![c.clone()], key(k)).unwrap(),
+        None => b.with_no_client_auth(),
+    };
+    let Ok(tcp) = tokio::net::TcpStream::connect(h.pb_addr).await else {
+        return (0, String::new());
+    };
+    let Ok(mut s) = tokio_rustls::TlsConnector::from(Arc::new(cfg))
+        .connect(ServerName::try_from(BOX).unwrap(), tcp)
+        .await
+    else {
+        return (0, String::new());
+    };
+    let req = format!("{method} {path} HTTP/1.1\r\nHost: {BOX}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    if s.write_all(req.as_bytes()).await.is_err() {
+        return (0, String::new());
+    }
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out).await;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let status = text
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    (status, text)
+}
+
+// "a non-PB client certificate is refused by the listener": no certificate, a certificate from another CA, and a
+// certificate from the right CA naming another caller never get the list.
+#[tokio::test]
+async fn formats_5_5_non_pb_client_certificate_is_refused() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    assert_eq!(pb_keys_hosts_with(&h, Some(&h.pb_cert)).await.0, 200);
+    let other_ca = Ca::new().leaf(PB, ExtendedKeyUsagePurpose::ClientAuth);
+    let other_name =
+        h.ca.leaf("not-pb.pb-tests", ExtendedKeyUsagePurpose::ClientAuth);
+    for (why, client) in [
+        ("no certificate", None),
+        ("another CA", Some(&other_ca)),
+        ("not an enrolled PB caller", Some(&other_name)),
+    ] {
+        let (status, text) = pb_keys_hosts_with(&h, client).await;
+        assert_eq!(status, 0, "{why}: {text}");
+        assert!(!text.contains("keys.tenant-c.example"), "{why}");
+    }
+}
+
+// The order routes need an enrolled PB certificate: without one, or with another caller's, nothing reaches the API.
+#[tokio::test]
+async fn order_routes_need_the_pb_client_certificate() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let other_name =
+        h.ca.leaf("not-pb.pb-tests", ExtendedKeyUsagePurpose::ClientAuth);
+    for (path, body) in order_routes() {
+        for client in [None, Some(&other_name)] {
+            let (status, text) = as_client(&h, client, "POST", path, &body).await;
+            assert_eq!(status, 0, "{path}: {text}");
+        }
+    }
+    assert!(h.fake.order_requests.lock().unwrap().is_empty());
+    for (path, body) in order_routes() {
+        let (status, text) = as_client(&h, Some(&h.pb_cert), "POST", path, &body).await;
+        assert_eq!(status, 200, "{path}: {text}");
+    }
+}
+
+// ---------------------------------------------------------------- the canary client on the mutual-TLS listener
+
+fn canary_identity() -> Hash32 {
+    Hash32::of(b"canary identity")
+}
+
+fn canary_leaf(h: &Net) -> (CertificateDer<'static>, Vec<u8>) {
+    h.ca.leaf(CANARY, ExtendedKeyUsagePurpose::ClientAuth)
+}
+
+/// A SubmitStatement of `identity` (the signature is not checked at this layer).
+fn statement_of(identity: &Hash32, body: serde_json::Value) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(&submit_statement_with(body)).unwrap();
+    v["signed"]["statement"]["identity"] = identity.0.clone().into();
+    v.to_string()
+}
+
+fn pasted_connect() -> serde_json::Value {
+    serde_json::json!({
+        "kind": "connect_key",
+        "exchange": "bybit",
+        "intake": "pasted",
+        "key_spec": "hmac_sha256",
+        "exchange_key_id": "key-1",
+        "label": null,
+        "canary_role": "W",
+        "tenant": Hash32::of(b"fund").0,
+        "exchange_host": "api.bybit.com"
+    })
+}
+
+fn removal() -> serde_json::Value {
+    serde_json::json!({ "kind": "remove_key", "key_ref": Hash32::of(b"key").0 })
+}
+
+/// The refusal in a 200 answer.
+fn refusal_in(answer: &str) -> Option<StatementRefusal> {
+    let (_, body) = answer.split_once("\r\n\r\n")?;
+    match serde_json::from_str(body).ok()? {
+        StatementOutcome::Refused { refusal } => Some(refusal),
+        StatementOutcome::Accepted { .. } => None,
+    }
+}
+
+// The canary's two statements reach the handler (which answers BadSignature here), and nothing else of it does.
+#[tokio::test]
+async fn canary_client_connects_and_removes_keys() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let canary = canary_leaf(&h);
+    for (n, body) in [pasted_connect(), removal()].into_iter().enumerate() {
+        let body = statement_of(&canary_identity(), body);
+        let (status, answer) = as_client(&h, Some(&canary), "POST", "/v1/statements", &body).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(refusal_in(&answer), Some(StatementRefusal::BadSignature));
+        assert_eq!(h.fake.statements.load(Ordering::SeqCst), n + 1);
+    }
+}
+
+// One request per class of route that is not the canary's, each with a body PB (or a browser) could send: 404, and no
+// handler runs.
+#[tokio::test]
+async fn canary_client_is_refused_every_other_route() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let canary = canary_leaf(&h);
+    let h64 = Hash32::of(b"x").0;
+    let nonce = B64u::encode(&[1; 32]).0;
+    let order = order_body();
+    let recovery = format!(r#"{{"v":1,"keys_host":"keys.example.org","identity":"{h64}"}}"#);
+    for (class, method, path, body) in [
+        ("orders", "POST", "/v1/orders".to_string(), order.as_str()),
+        ("cancel", "POST", "/v1/orders/cancel".into(), order.as_str()),
+        ("amend", "POST", "/v1/orders/amend".into(), order.as_str()),
+        ("rule books", "POST", "/v1/rulebooks".into(), "{}"),
+        (
+            "registration challenge",
+            "POST",
+            "/v1/registration/challenge".into(),
+            CHALLENGE,
+        ),
+        (
+            "challenge status",
+            "POST",
+            "/v1/registration/challenge/status".into(),
+            "{}",
+        ),
+        (
+            "link challenge",
+            "POST",
+            "/v1/link/challenge".into(),
+            CHALLENGE,
+        ),
+        (
+            "recovery challenge",
+            "POST",
+            "/v1/recovery/challenge".into(),
+            recovery.as_str(),
+        ),
+        ("registration", "POST", "/v1/registration".into(), "{}"),
+        ("link", "POST", "/v1/link".into(), "{}"),
+        ("recovery", "POST", "/v1/recovery".into(), "{}"),
+        ("events", "POST", "/v1/my-events".into(), "{}"),
+        (
+            "events challenge",
+            "POST",
+            "/v1/my-events/challenge".into(),
+            "{}",
+        ),
+        ("a tenant", "GET", format!("/v1/tenants/{h64}/enforced"), ""),
+        ("an identity", "GET", format!("/v1/identities/{h64}"), ""),
+        ("a key", "GET", format!("/v1/keys/{h64}"), ""),
+        ("keys hosts", "GET", "/v1/keys-hosts".into(), ""),
+        ("a page entry", "POST", "/v1/page-entry".into(), "{}"),
+        ("the entry page", "GET", "/enter".into(), ""),
+        ("integrations", "GET", "/v1/integrations".into(), ""),
+        (
+            "a fund's integrations",
+            "GET",
+            format!("/v1/integrations?tenant={h64}"),
+            "",
+        ),
+        (
+            "attestation",
+            "GET",
+            format!("/.well-known/attestation?nonce={nonce}"),
+            "",
+        ),
+        ("page", "GET", "/".into(), ""),
+        ("unknown", "POST", "/v1/not-a-route-yet".into(), "{}"),
+    ] {
+        let (status, answer) = as_client(&h, Some(&canary), method, &path, body).await;
+        assert_eq!(status, 404, "{class}: {answer}");
+        assert!(answer.contains("no such route"), "{class}: {answer}");
+    }
+    assert_eq!(h.fake.orders.load(Ordering::SeqCst), 0);
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
+    assert!(h.fake.callers.lock().unwrap().is_empty());
+    assert!(h.fake.integration_reads.lock().unwrap().is_empty());
+}
+
+// The canary's certificate never speaks for a user: any statement of another identity is refused before the handler.
+#[tokio::test]
+async fn canary_client_with_a_users_identity_is_refused() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let canary = canary_leaf(&h);
+    for body in [pasted_connect(), removal()] {
+        let body = statement_of(&Hash32::of(b"a user"), body);
+        let (status, answer) = as_client(&h, Some(&canary), "POST", "/v1/statements", &body).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(
+            refusal_in(&answer),
+            Some(StatementRefusal::NotAllowedForIdentity)
+        );
+    }
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
+}
+
+// Every other kind of statement is refused for the canary identity too.
+#[tokio::test]
+async fn canary_client_sends_no_other_statement() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let canary = canary_leaf(&h);
+    let h64 = Hash32::of(b"x").0;
+    let mut own_key = pasted_connect();
+    own_key["intake"] = "bring_your_own".into();
+    for body in [
+        own_key,
+        serde_json::json!({ "kind": "attach_to_tenant", "key_ref": h64, "tenant": h64 }),
+        serde_json::json!({ "kind": "detach_from_tenant", "key_ref": h64, "tenant": h64 }),
+        serde_json::json!({
+            "kind": "replace_key", "key_ref": h64, "intake": "pasted",
+            "key_spec": "hmac_sha256", "exchange_key_id": "key-2"
+        }),
+        serde_json::json!({
+            "kind": "rule_book_version", "tenant": h64, "version": 2, "rulebook_hash": h64
+        }),
+        serde_json::json!({ "kind": "remove_passkey", "credential_id": B64u::encode(b"c").0 }),
+        serde_json::json!({
+            "kind": "read_my_events",
+            "challenge": B64u::encode(&[1; 32]).0,
+            "reader_pub": B64u::encode(&[2; 32]).0
+        }),
+    ] {
+        let sent = statement_of(&canary_identity(), body.clone());
+        let (status, answer) = as_client(&h, Some(&canary), "POST", "/v1/statements", &sent).await;
+        assert_eq!(status, 200, "{body}: {answer}");
+        assert_eq!(
+            refusal_in(&answer),
+            Some(StatementRefusal::NotAllowedForIdentity),
+            "{body}"
+        );
+    }
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
+}
+
+// PB's certificate gets nothing on the canary's route, not even with a well-formed canary statement.
+#[tokio::test]
+async fn pb_client_is_refused_the_canary_route() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let body = statement_of(&canary_identity(), pasted_connect());
+    let (status, answer) = as_client(&h, Some(&h.pb_cert), "POST", "/v1/statements", &body).await;
+    assert_eq!(status, 404, "{answer}");
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
+}
+
+// The keys host serves no canary: its statements and reads are refused there, a user's still pass.
+#[tokio::test]
+async fn keys_host_refuses_the_canary_identity() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    for body in [pasted_connect(), removal()] {
+        let sent = statement_of(&canary_identity(), body);
+        let r = keys(&h, "POST", "/v1/statements", &sent).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(
+            serde_json::from_str::<StatementOutcome>(&r.body).unwrap(),
+            StatementOutcome::Refused {
+                refusal: StatementRefusal::NotAllowedForIdentity
+            }
+        );
+    }
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
+    let mut read: serde_json::Value = serde_json::from_str(&statement_of(
+        &canary_identity(),
+        serde_json::json!({
+            "kind": "read_my_events",
+            "challenge": B64u::encode(&[1; 32]).0,
+            "reader_pub": B64u::encode(&[2; 32]).0
+        }),
+    ))
+    .unwrap();
+    read.as_object_mut().unwrap().remove("pasted");
+    let r = keys(&h, "POST", "/v1/my-events", &read.to_string()).await;
+    assert_eq!((r.status, code(&r)), (400, "Malformed".into()));
+    assert!(r.body.contains("read refused"), "{}", r.body);
+    let user = statement_of(&Hash32::of(b"a user"), removal());
+    assert_eq!(keys(&h, "POST", "/v1/statements", &user).await.status, 200);
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 1);
+}
+
+// Clients refused at the handshake: no certificate, an expired one, one not valid yet, one that lives too long, another
+// CA, an unknown name, a server certificate, and one naming both the canary and PB (or anyone else).
+#[tokio::test]
+async fn expired_or_unknown_canary_clients_are_refused() {
+    use ExtendedKeyUsagePurpose::{ClientAuth, ServerAuth};
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let body = statement_of(&canary_identity(), removal());
+    for (why, client) in [
+        ("no certificate", None),
+        (
+            "expired",
+            Some(h.ca.leaf_valid(&[CANARY], ClientAuth, -3600, -60)),
+        ),
+        (
+            "not valid yet",
+            Some(h.ca.leaf_valid(&[CANARY], ClientAuth, 600, 1200)),
+        ),
+        (
+            "lives too long",
+            Some(h.ca.leaf_valid(&[CANARY], ClientAuth, -30, 7200)),
+        ),
+        ("another CA", Some(Ca::new().leaf(CANARY, ClientAuth))),
+        (
+            "unknown name",
+            Some(h.ca.leaf("other-canary.pb-tests", ClientAuth)),
+        ),
+        ("server certificate", Some(h.ca.leaf(CANARY, ServerAuth))),
+        (
+            "the canary and PB",
+            Some(h.ca.leaf_valid(&[PB, CANARY], ClientAuth, -30, 3570)),
+        ),
+        (
+            "the canary and another name",
+            Some(h.ca.leaf_valid(&[CANARY, "x.pb-tests"], ClientAuth, -30, 3570)),
+        ),
+    ] {
+        for (method, path) in [("POST", "/v1/statements"), ("GET", "/v1/keys-hosts")] {
+            let (status, answer) = as_client(&h, client.as_ref(), method, path, &body).await;
+            assert_eq!(status, 0, "{why} {path}: {answer}");
+        }
+    }
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
+}
+
+// No canary configured: its certificate is an unknown caller like any other; PB is served as before.
+#[tokio::test]
+async fn without_a_configured_canary_none_is_accepted() {
+    let fake = Arc::new(Fake::default());
+    let (net, _app) = serve_api_for(
+        FakeApi(fake.clone()),
+        Limits::default(),
+        true,
+        Arc::new(rustls::time_provider::DefaultTimeProvider),
+        None,
+    )
+    .await;
+    let canary = canary_leaf(&net);
+    let body = statement_of(&canary_identity(), removal());
+    let (status, answer) = as_client(&net, Some(&canary), "POST", "/v1/statements", &body).await;
+    assert_eq!(status, 0, "{answer}");
+    assert_eq!(fake.statements.load(Ordering::SeqCst), 0);
+    assert_eq!(pb_keys_hosts_with(&net, Some(&net.pb_cert)).await.0, 200);
+}
+
+// The limits of the statement route hold for the canary: not before the box is ready, and no body above the cap.
+#[tokio::test]
+async fn canary_client_keeps_the_statement_limits() {
+    let body = statement_of(&canary_identity(), removal());
+    let h = harness(Fake::default(), Limits::default(), false).await;
+    let canary = canary_leaf(&h);
+    let (status, _) = as_client(&h, Some(&canary), "POST", "/v1/statements", &body).await;
+    assert_eq!(status, 503);
+    let limits = Limits {
+        max_body_bytes: 64,
+        ..Limits::default()
+    };
+    let h = harness(Fake::default(), limits, true).await;
+    let canary = canary_leaf(&h);
+    let (status, answer) = as_client(&h, Some(&canary), "POST", "/v1/statements", &body).await;
+    assert_eq!(status, 400, "{answer}");
+    assert!(answer.contains("body larger than 64 bytes"), "{answer}");
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
+}
+
+// ---------------------------------------------------------------- GET /v1/integrations
+
+#[tokio::test]
+async fn integrations_are_read_for_the_named_fund_or_none() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let fund = Hash32::of(b"fund");
+    for path in [
+        format!("/v1/integrations?tenant={}", fund.0),
+        "/v1/integrations".into(),
+        "/v1/integrations?".into(),
+    ] {
+        let r = pb(&h, "GET", &path, "").await;
+        assert_eq!(r.status, 200, "{path}: {}", r.body);
+        assert!(r.head.contains("cache-control: no-store"), "{}", r.head);
+        assert_eq!(
+            r.body,
+            r#"{"v":1,"integrations":[{"exchange":"bybit","hosts":["api.bybit.com"]}]}"#
+        );
+    }
+    assert_eq!(
+        *h.fake.integration_reads.lock().unwrap(),
+        [Some(fund), None, None]
+    );
+}
+
+// Every name in a request on the PB listener is checked where it is parsed: a wrong one is 400 and reaches no handler.
+#[tokio::test]
+async fn a_name_that_cannot_exist_is_malformed_on_every_pb_route() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let t = Hash32::of(b"fund").0;
+    let bad_hashes = [
+        String::new(),
+        t[..63].to_string(),
+        format!("{t}0"),
+        t.to_uppercase(),
+        format!("{}g", &t[..63]),
+        "a".repeat(60_000),
+    ];
+    let long = |n: usize| "x".repeat(n);
+    let mut bodies: Vec<(&str, String)> = vec![];
+    for (path, body) in order_routes() {
+        for bad in &bad_hashes {
+            for field in ["tenant", "key_ref"] {
+                bodies.push((path, with_field(&body, field, bad.clone().into())));
+            }
+        }
+        for bad in [
+            String::new(),
+            long(65),
+            long(60_000),
+            "linear:BTC USDT".into(),
+        ] {
+            bodies.push((path, with_field(&body, "symbol", bad.into())));
+        }
+        for bad in ["x".to_string(), long(60_000)] {
+            bodies.push((path, with_field(&body, "request_id", bad.into())));
+        }
+        if path != "/v1/orders" {
+            for bad in [String::new(), long(65), long(60_000), "a&b=1".into()] {
+                bodies.push((path, with_field(&body, "exchange_order_id", bad.into())));
+            }
+        }
+    }
+    for bad in &bad_hashes {
+        let body = serde_json::json!({"v": 1, "keys_host": KEYS_HOST, "identity": bad});
+        bodies.push(("/v1/recovery/challenge", body.to_string()));
+    }
+    for (path, body) in &bodies {
+        let r = pb(&h, "POST", path, body).await;
+        let got = (r.status, code(&r));
+        assert_eq!(got, (400, "Malformed".into()), "{path} {body:.200}");
+        assert!(r.body.len() < 200, "the answer repeats nothing");
+    }
+    assert_eq!(h.fake.orders.load(Ordering::SeqCst), 0);
+    // The longest names that can exist are passed on.
+    let symbol = format!("option:{}", long(57));
+    let ok = with_field(&order_body(), "symbol", symbol.into());
+    assert_eq!(pb(&h, "POST", "/v1/orders", &ok).await.status, 200);
+    let ok = with_field(&cancel_body(), "exchange_order_id", long(64).into());
+    assert_eq!(pb(&h, "POST", "/v1/orders/cancel", &ok).await.status, 200);
+    assert_eq!(h.fake.orders.load(Ordering::SeqCst), 2);
+}
+
+// The request can't say whether the fund accepts the fast lane, and a tenant is one whole hash, once.
+#[tokio::test]
+async fn integrations_refuse_every_other_query() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let t = Hash32::of(b"fund").0;
+    for query in [
+        "tenant=".to_string(),
+        "tenant".into(),
+        format!("tenant={}", &t[..63]),
+        format!("tenant={t}0"),
+        format!("tenant={}", "AB".repeat(32)),
+        format!("tenant=%66{}", &t[..63]),
+        format!("tenant={t}&tenant={t}"),
+        format!("tenant={t}&"),
+        format!("&tenant={t}"),
+        format!("Tenant={t}"),
+        format!("tenant={t}&accept_fast_lane=true"),
+        "accept_fast_lane=true".into(),
+        "x=1".into(),
+    ] {
+        let r = pb(&h, "GET", &format!("/v1/integrations?{query}"), "").await;
+        assert_eq!((r.status, code(&r)), (400, "Malformed".into()), "{query}");
+    }
+    assert!(h.fake.integration_reads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn integrations_unavailable_is_an_error_not_a_list() {
+    for (error, name) in [
+        (ApiErrorCode::S3Unavailable, "S3Unavailable"),
+        (ApiErrorCode::Starting, "Starting"),
+    ] {
+        let fake = Fake {
+            integrations_error: Some(error),
+            ..Fake::default()
+        };
+        let h = harness(fake, Limits::default(), true).await;
+        let r = pb(&h, "GET", "/v1/integrations", "").await;
+        assert_eq!((r.status, code(&r)), (503, name.into()));
+    }
+}
+
+// Only PB's certificate, only its listener, only GET.
+#[tokio::test]
+async fn integrations_only_for_pb() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let path = format!("/v1/integrations?tenant={}", Hash32::of(b"fund").0);
+    for m in ["GET", "POST"] {
+        let r = keys(&h, m, &path, "").await;
+        assert_eq!((r.status, code(&r)), (404, "NotFound".into()), "{m}");
+    }
+    for m in ["POST", "PUT", "DELETE", "PATCH"] {
+        assert_eq!(pb(&h, m, &path, "").await.status, 405, "{m}");
+    }
+    let other_name =
+        h.ca.leaf("not-pb.pb-tests", ExtendedKeyUsagePurpose::ClientAuth);
+    for client in [None, Some(&other_name)] {
+        let (status, text) = as_client(&h, client, "GET", &path, "").await;
+        assert_eq!(status, 0, "{text}");
+    }
+    assert!(h.fake.integration_reads.lock().unwrap().is_empty());
+}
+
+// ---- the keys page is only for browsers PB sent
+
+const PB_ENTRY: &str = "https://pb.example.com/keys-entry";
+const H64: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+async fn wired(ready: bool) -> Harness {
+    let h = harness(Fake::default(), Limits::default(), ready).await;
+    h.app.wire_keys_page(
+        &[
+            "https://pb.example.com/box-link".to_string(),
+            PB_ENTRY.to_string(),
+        ],
+        &[],
+        None,
+        [None, None],
+    );
+    h
+}
+
+/// Sent to PB, with nothing of the page: no body, and only the hash of the browser's cookie in the address.
+fn assert_sent_to_pb(r: &Resp, again: bool, what: &str) {
+    assert_eq!(r.status, 303, "{what}: {}", r.head);
+    assert_eq!(r.body, "", "{what}");
+    let to = location(r);
+    let q = to
+        .strip_prefix(&format!("{PB_ENTRY}?browser="))
+        .expect(what);
+    let (hash, rest) = q.split_at(43);
+    assert_eq!(B64u(hash.into()).decode().unwrap().len(), 32, "{what}");
+    assert_eq!(rest, if again { "&again=1" } else { "" }, "{what}");
+    assert!(!r.head.contains("__host-visit"), "{what}: no visit");
+}
+
+fn assert_shows_nothing(r: &Resp, what: &str) {
+    assert_eq!((r.status, r.body.as_str()), (403, ""), "{what}: {}", r.head);
+}
+
+const PAGE_FILES: [&str; 8] = [
+    "/",
+    "/index.html",
+    "/app.js",
+    "/core.js",
+    "/style.css",
+    "/brand.css",
+    "/no-such-file",
+    "/a/../index.html",
+];
+const PAGE_ROUTES: [(&str, &str); 8] = [
+    ("POST", "/v1/registration"),
+    ("POST", "/v1/link"),
+    ("POST", "/v1/statements"),
+    ("POST", "/v1/rulebooks"),
+    ("POST", "/v1/recovery"),
+    ("POST", "/v1/my-events"),
+    ("GET", "/v1/identities/"),
+    ("GET", "/v1/keys/"),
+];
+
+#[tokio::test]
+async fn a_stranger_is_sent_to_pb_and_sees_nothing() {
+    for ready in [false, true] {
+        let h = wired(ready).await;
+        for p in PAGE_FILES {
+            let r = browser(&h, "GET", p, "", "").await;
+            assert_sent_to_pb(&r, false, p);
+            // The cookie and the address belong together; the cookie is this host's, TLS only, out of scripts' reach.
+            let c = set(&r, BROWSER_COOKIE);
+            let raw = B64u(c[BROWSER_COOKIE.len() + 1..].into()).decode().unwrap();
+            assert!(location(&r).contains(&B64u::encode(&Sha256::digest(&raw)).0));
+            for a in ["path=/", "secure", "httponly", "samesite=lax"] {
+                assert!(r.head.contains(a), "{a}");
+            }
+            assert!(!r.head.contains("domain="));
+        }
+    }
+    let h = wired(true).await;
+    for (m, p) in PAGE_ROUTES {
+        let p = if p.ends_with('/') {
+            format!("{p}{H64}")
+        } else {
+            p.to_owned()
+        };
+        for body in ["", "{}", "not json"] {
+            assert_shows_nothing(&browser(&h, m, &p, "", body).await, &p);
+        }
+    }
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn without_one_pb_origin_a_stranger_gets_an_empty_refusal() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    assert_shows_nothing(&browser(&h, "GET", "/", "", "").await, "no PB configured");
+    // Callbacks without the entry page are no way in either: no address is ever made up.
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    h.app.wire_keys_page(
+        &["https://pb.example.com/box-link".to_string()],
+        &[],
+        None,
+        [None, None],
+    );
+    let r = browser(&h, "GET", "/", "", "").await;
+    assert_shows_nothing(&r, "no entry page listed");
+}
+
+#[tokio::test]
+async fn machine_paths_stay_open_and_show_nothing_of_the_page() {
+    let h = wired(true).await;
+    let nonce = B64u::encode(&[7; 32]).0;
+    for (p, status) in [
+        (format!("/.well-known/attestation?nonce={nonce}"), 200),
+        (
+            format!("/.well-known/attestation/login-authority?nonce={nonce}"),
+            200,
+        ),
+        (format!("/.well-known/aws-settings?nonce={nonce}"), 503),
+        ("/.well-known/webauthn".to_owned(), 200),
+        ("/.well-known/keys-csr".to_owned(), 503),
+        ("/.well-known/keys-page".to_owned(), 200),
+        (format!("/v1/tenants/{H64}/enforced"), 404), // the fake has none
+    ] {
+        let r = browser(&h, "GET", &p, "", "").await;
+        assert_eq!(r.status, status, "{p}: {}", r.body);
+        assert!(
+            r.head.contains("application/json") && !r.body.contains('<'),
+            "{p}"
+        );
+        assert!(!r.head.contains("set-cookie"), "{p}");
+    }
+}
+
+// Anyone can verify the box, and nobody sees the page: the same stranger, side by side.
+#[tokio::test]
+async fn a_stranger_gets_the_attestation_and_nothing_of_the_page() {
+    let h = wired(true).await;
+    let nonce = B64u::encode(&[7; 32]).0;
+    let r = browser(
+        &h,
+        "GET",
+        &format!("/.well-known/attestation?nonce={nonce}"),
+        "",
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let a: AttestationResponse = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(a.nonce.0, nonce);
+    for p in PAGE_FILES {
+        assert_sent_to_pb(&browser(&h, "GET", p, "", "").await, false, p);
+    }
+    for (m, p) in PAGE_ROUTES {
+        let p = if p.ends_with('/') {
+            format!("{p}{H64}")
+        } else {
+            p.to_owned()
+        };
+        assert_shows_nothing(&browser(&h, m, &p, "", "{}").await, &p);
+    }
+}
+
+#[tokio::test]
+async fn a_visit_opens_the_page_and_its_routes() {
+    let h = wired(true).await;
+    let visit = enter(&h).await;
+    let r = browser(&h, "GET", "/", &visit, "").await;
+    assert_eq!(r.status, 200);
+    assert!(r.head.contains("cache-control: no-store"));
+    assert_eq!(
+        browser(&h, "GET", "/.well-known/keys-page", &visit, "")
+            .await
+            .status,
+        200
+    );
+    // Refused on its content, not by the gate.
+    assert_eq!(
+        browser(&h, "POST", "/v1/statements", &visit, "{}")
+            .await
+            .status,
+        400
+    );
+    // Coming back while visiting goes to the page.
+    let r = browser(&h, "GET", "/enter?again=1", &visit, "").await;
+    assert_eq!((r.status, location(&r).as_str()), (303, "/"));
+}
+
+#[tokio::test]
+async fn a_ticket_counts_once_for_its_browser_and_never_from_the_query() {
+    let h = wired(true).await;
+    let (me, other) = ([1u8; 32], [2u8; 32]);
+    let t = ticket(&h, &me).await;
+    let mine = entry_cookie(&me);
+    for (what, tk, cookie) in [
+        ("empty", "", mine.clone()),
+        ("forged", B64u::encode(&[9; 32]).0.as_str(), mine.clone()),
+        ("with more", &format!("{t}A"), mine.clone()),
+        ("another browser", &t, entry_cookie(&other)),
+        ("no cookie", &t, String::new()),
+        ("cookie twice", &t, format!("{mine}; {mine}")),
+    ] {
+        assert_shows_nothing(&hand_over(&h, &cookie, tk, "null").await, what);
+    }
+    for body in [
+        "",
+        "{}",
+        "not json",
+        &format!(r#"{{"ticket":"{t}","theme":null,"x":1}}"#),
+    ] {
+        assert_shows_nothing(&browser(&h, "POST", "/enter", &mine, body).await, body);
+    }
+    let long = format!(r#"{{"ticket":"{t}","theme":"{}"}}"#, "x".repeat(2000));
+    assert_shows_nothing(
+        &browser(&h, "POST", "/enter", &mine, &long).await,
+        "oversized",
+    );
+    // In the query it is not even looked at: back to PB, no visit, and not used up.
+    for p in [
+        format!("/enter?ticket={t}"),
+        format!("/enter?ticket={t}&theme=dark"),
+    ] {
+        assert_sent_to_pb(&browser(&h, "GET", &p, &mine, "").await, true, &p);
+        let r = browser(&h, "POST", &p, &mine, "").await;
+        assert_shows_nothing(&r, "posted in the query");
+    }
+    // None of that spent it; its own browser uses it once.
+    let r = hand_over(&h, &mine, &t, "null").await;
+    assert_eq!(r.status, 204);
+    set(&r, VISIT_COOKIE);
+    assert_shows_nothing(&hand_over(&h, &mine, &t, "null").await, "replay");
+}
+
+// PB's sign-out: the visit is over at once, and the browser goes back only to an address from the config.
+#[tokio::test]
+async fn leaving_ends_the_visit_and_returns_only_to_pb() {
+    let h = wired(true).await;
+    let encoded = PB_ENTRY.replace(':', "%3A").replace('/', "%2F");
+    for to in [
+        PB_ENTRY,
+        encoded.as_str(),
+        "https://pb.example.com/box-link",
+    ] {
+        let (visit, other) = (enter(&h).await, enter(&h).await);
+        assert_eq!(browser(&h, "GET", "/", &visit, "").await.status, 200);
+        let r = browser(&h, "GET", &format!("/leave?return_to={to}"), &visit, "").await;
+        assert_eq!((r.status, r.body.as_str()), (303, ""), "{to}");
+        assert_eq!(location(&r), to.replace("%3A", ":").replace("%2F", "/"));
+        for c in [VISIT_COOKIE, BROWSER_COOKIE, THEME_COOKIE] {
+            assert_eq!(set(&r, c), format!("{c}="), "cleared");
+        }
+        // The old cookie is worth nothing any more; another browser's visit goes on.
+        assert_sent_to_pb(
+            &browser(&h, "GET", "/", &visit, "").await,
+            false,
+            "after leaving",
+        );
+        assert_shows_nothing(
+            &browser(&h, "POST", "/v1/statements", &visit, "{}").await,
+            "after leaving",
+        );
+        assert_eq!(browser(&h, "GET", "/", &other, "").await.status, 200);
+    }
+    // Without a visit: harmless, back to PB.
+    let r = browser(&h, "GET", &format!("/leave?return_to={PB_ENTRY}"), "", "").await;
+    assert_eq!((r.status, location(&r).as_str()), (303, PB_ENTRY));
+    // Any other address is refused, and the visit ends all the same.
+    for bad in [
+        "/leave".to_owned(),
+        "/leave?return_to=https://evil.example/keys-entry".into(),
+        format!("/leave?return_to={PB_ENTRY}&x=1"),
+        format!("/leave?return_to={PB_ENTRY}/"),
+    ] {
+        let visit = enter(&h).await;
+        let r = browser(&h, "GET", &bad, &visit, "").await;
+        assert_shows_nothing(&r, &bad);
+        assert_eq!(location(&r), "", "{bad}");
+        assert_sent_to_pb(&browser(&h, "GET", "/", &visit, "").await, false, &bad);
+    }
+}
+
+// The entry page is empty, and only for a browser PB was asked about.
+#[tokio::test]
+async fn the_entry_page_shows_nothing() {
+    let h = wired(true).await;
+    let r = browser(&h, "GET", "/enter", &entry_cookie(&FRESH), "").await;
+    assert_eq!(r.status, 200);
+    assert!(r.body.contains("<body></body>"), "{}", r.body);
+    for d in [
+        "style-src 'self'",
+        "frame-ancestors 'none'",
+        "script-src 'self'",
+    ] {
+        assert!(r.head.contains(d), "{d}");
+    }
+    assert!(r.head.contains("referrer-policy: no-referrer") && !r.head.contains("set-cookie"));
+    assert_sent_to_pb(
+        &browser(&h, "GET", "/enter", "", "").await,
+        true,
+        "a stranger",
+    );
+    assert_eq!(browser(&h, "GET", "/enter.js", "", "").await.status, 200);
+}
+
+// PB's theme changes one attribute of the page; a theme alone opens nothing.
+#[tokio::test]
+async fn pb_can_pass_its_theme_and_nothing_else() {
+    let h = wired(true).await;
+    let me = entry_cookie(&FRESH);
+    for (theme, media) in [("light", "media=\"all\""), ("dark", "media=\"not all\"")] {
+        let t = ticket(&h, &FRESH).await;
+        let r = hand_over(&h, &me, &t, &format!("\"{theme}\"")).await;
+        let (visit, look) = (set(&r, VISIT_COOKIE), set(&r, THEME_COOKIE));
+        assert_eq!(look, format!("{THEME_COOKIE}={theme}"));
+        let page = browser(&h, "GET", "/", &format!("{visit}; {look}"), "").await;
+        assert_eq!(page.status, 200);
+        assert_eq!(page.body.matches(media).count(), 1, "{theme}");
+        assert_sent_to_pb(&browser(&h, "GET", "/", &look, "").await, false, theme);
+    }
+    let t = ticket(&h, &FRESH).await;
+    let r = hand_over(&h, &me, &t, "\"purple\"").await;
+    assert_eq!(r.status, 204);
+    assert_eq!(set(&r, THEME_COOKIE), format!("{THEME_COOKIE}="), "cleared");
+}
+
+#[tokio::test]
+async fn made_up_visits_do_not_count() {
+    let h = wired(true).await;
+    let visit = enter(&h).await;
+    let v = &visit[VISIT_COOKIE.len() + 1..];
+    for c in [
+        format!("{VISIT_COOKIE}={}", B64u::encode(&[0; 32]).0),
+        format!("{VISIT_COOKIE}="),
+        format!("{visit}; {visit}"),
+        format!("{BROWSER_COOKIE}={v}"),
+        format!("visit={v}"),
+    ] {
+        let r = browser(&h, "GET", "/app.js", &c, "").await;
+        assert_eq!((r.status, r.body.as_str()), (303, ""), "{c}");
+        assert_shows_nothing(&browser(&h, "POST", "/v1/statements", &c, "{}").await, &c);
+    }
+}
+
+#[tokio::test]
+async fn only_pb_gets_tickets_and_only_for_this_host() {
+    let h = wired(true).await;
+    let ok = format!(
+        r#"{{"browser":"{}","keys_host":"{KEYS_HOST}","v":1}}"#,
+        B64u::encode(&[1; 32]).0
+    );
+    let visit = enter(&h).await;
+    for c in ["", visit.as_str()] {
+        assert_eq!(
+            browser(&h, "POST", "/v1/page-entry", c, &ok).await.status,
+            404
+        );
+    }
+    for bad in [
+        ok.replace(KEYS_HOST, "keys.b.example"),
+        ok.replace(&B64u::encode(&[1; 32]).0, "AA"),
+        ok.replace("\"v\":1", "\"v\":2"),
+        ok.replace("\"v\":1", "\"user\":\"x\",\"v\":1"),
+        "{}".to_owned(),
+    ] {
+        assert_eq!(
+            pb(&h, "POST", "/v1/page-entry", &bad).await.status,
+            400,
+            "{bad}"
+        );
+    }
+}
+
+// A visit is not an approval: the same statement gets the same answer from the handler whoever's visit carries it.
+// Without one it never reaches the handler, whichever identity it names: a configured canary is no exception.
+#[tokio::test]
+async fn a_statement_is_judged_the_same_with_any_visit_and_never_without_one() {
+    let h = wired(true).await;
+    let body = submit_statement_with(serde_json::json!({ "kind": "remove_key", "key_ref": H64 }));
+    let mut named: serde_json::Value = serde_json::from_str(&body).unwrap();
+    named["signed"]["statement"]["identity"] = canary_identity().0.into();
+    for (what, b) in [
+        ("a stranger", body.clone()),
+        ("a canary", named.to_string()),
+    ] {
+        let r = browser(&h, "POST", "/v1/statements", "", &b).await;
+        assert_shows_nothing(&r, what);
+    }
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
+    let (a, b) = (enter(&h).await, enter(&h).await);
+    let (ra, rb) = (
+        browser(&h, "POST", "/v1/statements", &a, &body).await,
+        browser(&h, "POST", "/v1/statements", &b, &body).await,
+    );
+    assert_eq!((ra.status, &ra.body), (rb.status, &rb.body));
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 2);
 }

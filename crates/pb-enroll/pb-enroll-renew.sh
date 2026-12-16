@@ -23,7 +23,7 @@
 #
 # Environment:
 #   PB_SERVER_ID               the enrolled server_id (one DNS label)
-#   PB_BAO_ADDR                https://<openbao>:8200 (http:// only with PB_ENROLL_LOCAL=1, the local stack)
+#   PB_BAO_ADDR                https://<openbao>:8200 (https only; plain http:// is refused)
 #   PB_SERVER_CA               PEM of the CA the certificate must chain to. Pin pki_int itself: pinning the root
 #                              would also accept a sibling intermediate's certificate for this key.
 #   PB_BAO_CACERT              CA bundle for the OpenBao listener (required for https)
@@ -71,8 +71,7 @@ before="${PB_RENEW_BEFORE_SECS:-2400}"; maxttl="${PB_MAX_TTL_SECS:-3600}"
 num PB_RENEW_BEFORE_SECS "$before"; num PB_MAX_TTL_SECS "$maxttl"
 case "$PB_BAO_ADDR" in
   https://*) [ -s "${PB_BAO_CACERT:-}" ] || die "PB_BAO_CACERT is required for https (no system trust store)" ;;
-  http://*) [ "${PB_ENROLL_LOCAL:-}" = 1 ] || die "plain http:// only for the local stack (PB_ENROLL_LOCAL=1)" ;;
-  *) die "PB_BAO_ADDR must be https://..." ;;
+  *) die "PB_BAO_ADDR must be https://... (plain http:// is refused)" ;;
 esac
 [ -s "$key" ] || die "$key missing (run keygen, then get it enrolled)"
 [ -s "$PB_SERVER_CA" ] || die "PB_SERVER_CA $PB_SERVER_CA missing"
@@ -122,7 +121,7 @@ once() {
   l="$(left)"
   if [ "$force" != --force ] && [ "$l" -gt "$before" ]; then echo "fresh: ${l}s left"; return 0; fi
   w="$(mktemp -d)" || { echo "pb-enroll-renew: ALARM: cannot create a temp dir" >&2; return 1; }
-  set -- -sS --path-as-is --proto '=https,http' --connect-timeout 10 --max-time 60
+  set -- -sS --path-as-is --proto '=https' --connect-timeout 10 --max-time 60
   [ -n "${PB_BAO_CACERT:-}" ] && set -- "$@" --cacert "$PB_BAO_CACERT"
   [ -n "${PB_BAO_CLIENT_CERT:-}" ] && set -- "$@" --cert "$PB_BAO_CLIENT_CERT" --key "${PB_BAO_CLIENT_KEY:?}"
   code="$(curl "$@" -X POST -H 'Content-Type: application/json' --data-binary "{\"role_id\":\"$id\"}" \

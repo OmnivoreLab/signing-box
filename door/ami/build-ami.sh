@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create the door AMI from a builder instance that ran provision.sh and has stopped, tagged with the source commit and
-# every artifact's sha256 (aws-infra pins the resulting id as doorAmiId). Run by caphub-aws-infra in the signing
+# every artifact's sha256 (infra pins the resulting id as doorAmiId). Run by infra in the signing
 # account with its own AWS credentials; nothing here holds or prints secrets.
 #
 # Usage: build-ami.sh <instance id> <artifact dir> <dev|prod> <artifact sums sha256>

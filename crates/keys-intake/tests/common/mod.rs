@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
 use zeroize::Zeroizing;
 
-pub const HOST: &str = "keys.capcore.dev";
+pub const HOST: &str = "keys.example.org";
 pub const NOW: UnixMillis = 1_796_600_000_000;
 pub const DOOR_IP: &str = "203.0.113.7";
 
@@ -62,6 +62,8 @@ pub fn connect_body(
     spec: KeySpec,
 ) -> StatementBody {
     StatementBody::ConnectKey {
+        tenant: None,
+        exchange_host: None,
         canary_role: None,
         exchange,
         intake,

@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Exchange": {
+      "description": "Exchanges wired.",
+      "enum": [
+        "bybit",
+        "okx",
+        "binance",
+        "deribit",
+        "coinbase"
+      ],
+      "type": "string"
+    },
+    "OrderIdKind": {
+      "description": "What an order id names: some exchanges keep waiting trigger orders apart from working orders.",
+      "enum": [
+        "order",
+        "trigger"
+      ],
+      "type": "string"
+    }
+  },
+  "description": "POST /v1/orders/cancel",
+  "properties": {
+    "exchange": {
+      "$ref": "#/definitions/Exchange"
+    },
+    "exchange_order_id": {
+      "type": "string"
+    },
+    "key_ref": {
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/definitions/OrderIdKind"
+    },
+    "request_id": {
+      "description": "A new id of its own, under the same rules as an order's.",
+      "type": "string"
+    },
+    "rulebook_version_seen": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "symbol": {
+      "type": "string"
+    },
+    "tenant": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "exchange",
+    "exchange_order_id",
+    "key_ref",
+    "kind",
+    "request_id",
+    "rulebook_version_seen",
+    "symbol",
+    "tenant",
+    "v"
+  ],
+  "title": "CancelRequest",
+  "type": "object"
+}

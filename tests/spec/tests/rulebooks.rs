@@ -340,7 +340,7 @@ fn approval_must_match_the_exact_rule_book() {
     );
     let docs = t.pk.sign_statement(
         &statement(&t.who.identity, &t.b.keys_host, approval_body(&v2)),
-        &Ceremony::get(&t.b.keys_host).origin("https://docs.capcore.dev"),
+        &Ceremony::get(&t.b.keys_host).origin("https://docs.example.org"),
     );
     assert_refused!(
         t.b.submit_rulebook(&file(&v2, vec![docs])),

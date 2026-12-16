@@ -340,6 +340,13 @@
             "exchange": {
               "$ref": "#/definitions/Exchange"
             },
+            "exchange_host": {
+              "description": "The only exchange server this key is ever used at: a bare host name, dialled on 443. Omitted when None; then refused.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "exchange_key_id": {
               "type": [
                 "string",
@@ -359,6 +366,13 @@
               "type": "string"
             },
             "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tenant": {
+              "description": "The tenant this key is for; the signer must be one of its approvers. Omitted when None (existing statements and hashes are unchanged); a connect without it is refused.",
               "type": [
                 "string",
                 "null"
@@ -478,6 +492,13 @@
           "properties": {
             "exchange": {
               "$ref": "#/definitions/Exchange"
+            },
+            "exchange_host": {
+              "description": "The only exchange server this key is ever used at, as for ConnectKey. Omitted when None; then refused.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "exchange_key_id": {
               "description": "As for ConnectKey (FORMATS §71.125).",

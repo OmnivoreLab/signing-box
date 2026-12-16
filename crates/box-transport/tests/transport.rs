@@ -1,7 +1,7 @@
-//! box-transport over loopback TCP (local stand-in build). Each test names the rule it covers:
+//! box-transport over loopback TCP (feature `loopback-tests`). Each test names the rule it covers:
 //! - CC: SPEC "Connections and cryptography" (TLS 1.3; X25519MLKEM768 only on our links and the keys page; mutual
 //!   TLS; 1-hour OpenBao certificates for servers; quantum-safe to KMS; classic allowed to STS/exchanges)
-//! - DOOR: SPEC "The door" (vsock-proxy outbound to a fixed list of addresses; TCP only with `local-standin`)
+//! - DOOR: SPEC "The door" (vsock-proxy outbound to a fixed list of addresses; TCP only with `loopback-tests`)
 //! - KEYS: SPEC "The sealed box" keys table (1-hour certificate renewed every hour; keys sealed until unsealed)
 //! - F10: FORMATS §10 (tls_spki_sha256 = SHA-256 of the SPKI DER of the certificate on the connection)
 //! - F1314: FORMATS §13.14 (caller cert: ≤ 1 h + 60 s, EKU clientAuth, SAN on the listener's allow-list)
@@ -659,7 +659,7 @@ async fn plain_http_gets_no_http_reply() {
     let (_, hs) = keys_page();
     let (addr, task) = serve(hs, 1).await;
     let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
-    s.write_all(b"GET / HTTP/1.1\r\nHost: keys.capcore.dev\r\n\r\n")
+    s.write_all(b"GET / HTTP/1.1\r\nHost: keys.example.org\r\n\r\n")
         .await
         .unwrap();
     let mut buf = Vec::new();
@@ -1383,12 +1383,6 @@ fn client_profiles_need_pinned_roots() {
     ));
 }
 
-// SPEC "Testing": the stand-in flag is on in the local build (and off without it, see the crate's unit test).
-#[test]
-fn local_standin_flag_is_visible() {
-    const { assert!(box_transport::LOCAL_STANDIN) };
-}
-
 // ---- Mutation survivors -------------------------------------------------------------------
 
 // F1314 + A4: with several allow-listed callers, a caller is attributed to the name its SAN matches.
@@ -1479,7 +1473,7 @@ async fn outbound_connect_timeout() {
 #[test]
 fn allow_list_rejects_bad_labels_and_lengths() {
     let ca = Ca::new("ca");
-    let long_label = format!("{}.pb-local", "a".repeat(64));
+    let long_label = format!("{}.pb-tests", "a".repeat(64));
     let long_name = format!("{}.pb", "a.".repeat(126));
     assert!(long_name.len() > 253);
     for bad in [
@@ -1497,7 +1491,7 @@ fn allow_list_rejects_bad_labels_and_lengths() {
             "{bad:.30}"
         );
     }
-    let ok = format!("{}.pb-local", "a".repeat(63));
+    let ok = format!("{}.pb-tests", "a".repeat(63));
     let p = CallerPolicy::new(vec![ca.cert.clone()], vec![ok]);
     assert!(tls::mtls_server_config(CertSlot::new(), &p, sys()).is_ok());
 }
@@ -1732,7 +1726,7 @@ async fn public_links_judge_expiry_by_the_given_time() {
 async fn ledger_is_checked_against_its_enrolled_identity() {
     use rcgen::ExtendedKeyUsagePurpose::ServerAuth;
     const ID: &str = "ledger.example.test";
-    const ROUTE: &str = "ledger-door.pb-local";
+    const ROUTE: &str = "ledger-door.pb-tests";
     let openbao = Ca::new("openbao-test-ca");
     for (names, ok) in [
         (vec![ID], true),
@@ -1760,4 +1754,25 @@ async fn ledger_is_checked_against_its_enrolled_identity() {
         "10.0.0.1"
     )
     .is_err());
+}
+
+// An exchange is reached only through the door's exchange port: without one nothing is dialled, a listed route is not a
+// way around it, and vsock port 0 is refused.
+#[tokio::test]
+async fn an_exchange_needs_the_doors_exchange_port() {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let c = route_to("api.exchange.test", l.local_addr().unwrap());
+    let cfg = tls::public_client_config(roots_of(&Ca::new("x")), sys()).unwrap();
+    let r = c.connect_exchange("api.exchange.test", cfg).await;
+    assert!(matches!(r, Err(Error::Config(_))), "{:?}", r.err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), l.accept())
+            .await
+            .is_err(),
+        "a socket was opened"
+    );
+    assert!(matches!(
+        c.with_exchange_proxy(Via::VsockProxy { port: 0 }),
+        Err(Error::Config(_))
+    ));
 }

@@ -81,6 +81,10 @@ pub struct MemStore<'c> {
     /// GetObjectRetention alone fails (the box role cannot read retention).
     pub retention_read_down: AtomicBool,
     pub retention_calls: AtomicU32,
+    /// Every store call, in order, as "<op> <key or prefix>" (FORMATS §71.158: which tenant a call touched).
+    pub ops: Mutex<Vec<String>>,
+    /// Get/PutObjectRetention on a key under any of these prefixes fail (one tenant's retention down).
+    pub retention_fail_prefixes: Mutex<Vec<String>>,
 }
 
 impl<'c> MemStore<'c> {
@@ -97,6 +101,8 @@ impl<'c> MemStore<'c> {
             retention_down: AtomicBool::new(false),
             retention_read_down: AtomicBool::new(false),
             retention_calls: AtomicU32::new(0),
+            ops: Mutex::new(Vec::new()),
+            retention_fail_prefixes: Mutex::new(Vec::new()),
         }
     }
     /// retain-until of the first object version under `key`.
@@ -119,6 +125,29 @@ impl<'c> MemStore<'c> {
         {
             v.retain_until = Some(until);
         }
+    }
+    /// The store calls so far whose key or prefix starts with `prefix`.
+    pub fn ops_under(&self, prefix: &str) -> Vec<String> {
+        self.ops
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|o| {
+                o.split_once(' ')
+                    .is_some_and(|(_, k)| k.starts_with(prefix))
+            })
+            .cloned()
+            .collect()
+    }
+    fn record(&self, op: &str, key: &str) {
+        self.ops.lock().unwrap().push(format!("{op} {key}"));
+    }
+    fn retention_fails_for(&self, key: &str) -> bool {
+        self.retention_fail_prefixes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| key.starts_with(p.as_str()))
     }
     fn up(&self) -> Result<(), StoreError> {
         if self.down.load(Ordering::SeqCst) {
@@ -194,6 +223,7 @@ impl<'c> MemStore<'c> {
 
 impl ObjectStore for MemStore<'_> {
     async fn put_if_absent(&self, key: &str, bytes: &[u8]) -> Result<PutOutcome, StoreError> {
+        self.record("PutObject", key);
         self.up()?;
         self.puts.fetch_add(1, Ordering::SeqCst);
         let rival = self.rival_puts.lock().unwrap().pop();
@@ -229,6 +259,7 @@ impl ObjectStore for MemStore<'_> {
         }
     }
     async fn list_versions(&self, prefix: &str) -> Result<Vec<ObjectVersion>, StoreError> {
+        self.record("ListObjectVersions", prefix);
         self.up()?;
         let m = self.objects.lock().unwrap();
         Ok(m.iter()
@@ -248,6 +279,7 @@ impl ObjectStore for MemStore<'_> {
         key: &str,
         version_id: &str,
     ) -> Result<Option<Vec<u8>>, StoreError> {
+        self.record("GetObject", key);
         self.up()?;
         Ok(self
             .objects
@@ -262,9 +294,11 @@ impl ObjectStore for MemStore<'_> {
         key: &str,
         version_id: &str,
     ) -> Result<Option<UnixMillis>, StoreError> {
+        self.record("GetObjectRetention", key);
         self.up()?;
         if self.retention_down.load(Ordering::SeqCst)
             || self.retention_read_down.load(Ordering::SeqCst)
+            || self.retention_fails_for(key)
         {
             return Err(StoreError("GetObjectRetention failed".into()));
         }
@@ -282,9 +316,10 @@ impl ObjectStore for MemStore<'_> {
         version_id: &str,
         until: UnixMillis,
     ) -> Result<(), StoreError> {
+        self.record("PutObjectRetention", key);
         self.up()?;
         self.retention_calls.fetch_add(1, Ordering::SeqCst);
-        if self.retention_down.load(Ordering::SeqCst) {
+        if self.retention_down.load(Ordering::SeqCst) || self.retention_fails_for(key) {
             return Err(StoreError("PutObjectRetention failed".into()));
         }
         let mut m = self.objects.lock().unwrap();
@@ -996,6 +1031,14 @@ pub struct MemLedger<'c> {
     pub written: Mutex<Vec<(Option<TenantId>, Option<IdentityId>, RecordBody, UnixMillis)>>,
     pub down: AtomicBool,
     pub reads_down: AtomicBool,
+    /// Reads of this one subject (a tenant or identity id) fail; others are served.
+    pub reads_down_for: Mutex<Option<Hash32>>,
+    /// Writes to this identity stream are refused as pb-ledger refuses a shredded one (`stream_closed`).
+    pub closed_identity: Mutex<Option<IdentityId>>,
+    /// FORMATS §71.158: reads of this subject fail as box-main's pin check does for a signer absent from the report;
+    /// `stranded_reads` counts them.
+    pub stranded_for: Mutex<Option<Hash32>>,
+    pub stranded_reads: AtomicU64,
     /// Refuse only head records (`StatementAccepted`, `EnforcingVersion`): a crash between the
     /// S3 write and the ledger write (§21.3).
     pub refuse_heads: AtomicBool,
@@ -1016,6 +1059,10 @@ impl<'c> MemLedger<'c> {
             written: Mutex::new(Vec::new()),
             down: AtomicBool::new(false),
             reads_down: AtomicBool::new(false),
+            reads_down_for: Mutex::new(None),
+            closed_identity: Mutex::new(None),
+            stranded_for: Mutex::new(None),
+            stranded_reads: AtomicU64::new(0),
             refuse_heads: AtomicBool::new(false),
             queue_heads: AtomicBool::new(false),
             drop_heads: AtomicBool::new(false),
@@ -1023,12 +1070,25 @@ impl<'c> MemLedger<'c> {
             foreign_before: AtomicU64::new(0),
         }
     }
+    /// Every record written, except the §71.158 approver copies (an `EnforcingVersion` also filed in an identity
+    /// stream); those are [`Self::approver_copies`].
     pub fn bodies(&self) -> Vec<RecordBody> {
         self.written
             .lock()
             .unwrap()
             .iter()
+            .filter(|(_, i, b, _)| !is_approver_copy(i, b))
             .map(|(_, _, b, _)| b.clone())
+            .collect()
+    }
+    /// FORMATS §71.158: the `EnforcingVersion` copies filed in approvers' identity streams, with that identity.
+    pub fn approver_copies(&self) -> Vec<(IdentityId, RecordBody)> {
+        self.written
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, i, b, _)| is_approver_copy(i, b))
+            .map(|(_, i, b, _)| (i.clone().expect("an identity stream"), b.clone()))
             .collect()
     }
     /// Forget records (a ledger that lost or withheld them).
@@ -1053,6 +1113,9 @@ impl RecordWriter for MemLedger<'_> {
         );
         if head && self.refuse_heads.load(Ordering::SeqCst) {
             return Err(WriteError::Failed("ledger unreachable".into()));
+        }
+        if identity.is_some() && self.closed_identity.lock().unwrap().as_ref() == identity {
+            return Err(WriteError::Dropped("stream_closed".into()));
         }
         if self.drop_all.load(Ordering::SeqCst) {
             return Err(WriteError::Dropped("stream closed".into()));
@@ -1082,7 +1145,13 @@ impl LedgerReader for MemLedger<'_> {
         id: &Hash32,
         owner: &HeadOwner,
     ) -> Result<LedgerView, String> {
-        if self.reads_down.load(Ordering::SeqCst) {
+        if self.stranded_for.lock().unwrap().as_ref() == Some(id) {
+            self.stranded_reads.fetch_add(1, Ordering::SeqCst);
+            return Err(format!("{}{}", crate::STRANDED_SIGNER, "e2".repeat(48)));
+        }
+        if self.reads_down.load(Ordering::SeqCst)
+            || self.reads_down_for.lock().unwrap().as_ref() == Some(id)
+        {
             return Err("ledger unreachable".into());
         }
         let mut v = LedgerView::default();
@@ -1105,14 +1174,31 @@ impl LedgerReader for MemLedger<'_> {
                     rulebook_kms_key_arn,
                 } if chain == "rulebook" && tenant == id => {
                     v.head = Some(v.head.unwrap_or(0).max(*version));
-                    if v.enforced.as_ref().is_none_or(|(e, _)| *version >= *e) {
-                        v.enforced = Some((*version, rulebook_hash.clone()));
-                        v.enforced_by_other_key = ix < foreign;
-                        // Once recorded, a key is never unset by a key-less record (a
-                        // pre-v0.29 box after a rollback).
-                        if rulebook_kms_key_arn.is_some() {
-                            v.enforced_key_arn = rulebook_kms_key_arn.clone();
+                    // As pb-ledger serves it (boxread.go pickRulebookSeq, FORMATS §71.153): a newer
+                    // version replaces; at the same version the FIRST-arrived content (version, hash) stays, and
+                    // of the rows with that content one signed by a pinned (this box's) key comes first, then
+                    // arrival. A later row with other content at the same version is never served.
+                    let this_foreign = ix < foreign;
+                    let take = match &v.enforced {
+                        None => true,
+                        Some((e, _)) if *version > *e => true,
+                        Some((e, h)) if *version == *e && h == rulebook_hash => {
+                            v.enforced_by_other_key && !this_foreign
                         }
+                        Some(_) => false,
+                    };
+                    if take {
+                        v.enforced = Some((*version, rulebook_hash.clone()));
+                        v.enforced_by_other_key = this_foreign;
+                    }
+                    let served = v
+                        .enforced
+                        .as_ref()
+                        .is_some_and(|(e, h)| e == version && h == rulebook_hash);
+                    // Once recorded, a key is never unset by a key-less record (a
+                    // pre-v0.29 box after a rollback).
+                    if served && rulebook_kms_key_arn.is_some() {
+                        v.enforced_key_arn = rulebook_kms_key_arn.clone();
                     }
                 }
                 RecordBody::StatementAccepted { head: Some(h), .. }
@@ -1267,4 +1353,8 @@ pub type TestEnv<'a> = crate::env::Env<
 
 pub fn canonical(v: &impl serde::Serialize) -> Vec<u8> {
     canonical_bytes(v).unwrap()
+}
+
+fn is_approver_copy(identity: &Option<IdentityId>, body: &RecordBody) -> bool {
+    identity.is_some() && matches!(body, RecordBody::EnforcingVersion { .. })
 }

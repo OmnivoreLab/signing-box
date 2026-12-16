@@ -391,6 +391,15 @@ pub fn release(label: &str) -> EntryBody {
         }],
         pcrs: Some(pcrs(label)),
         build_record: None,
+        // FORMATS §71.205: a box release past its log's ceiling (0 for a test log) signs its box
+        // config hash and box-main.
+        box_config_sha256: Some(Hash32(hex_label(&format!("{label} box config"), 64))),
+        box_main: Some(BoxMain {
+            sha256: Hash32(hex_label(&format!("{label} box-main"), 64)),
+            arch: "aarch64-unknown-linux-gnu".into(),
+            inputs_sha256: Hash32(hex_label(&format!("{label} box-main inputs"), 64)),
+            features: vec!["nitro".into()],
+        }),
     }
 }
 

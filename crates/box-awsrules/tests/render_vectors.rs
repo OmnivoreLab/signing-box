@@ -1,12 +1,14 @@
-//! Shared render vectors (caphub-aws-infra `infra/test/vectors/render-vectors.json`, read in place from this repo):
+//! Shared render vectors (infra `infra/test/vectors/render-vectors.json`, read in place from this repo):
 //! the TypeScript renderer that deploys the templates and box-awsrules' `policy::render` must agree.
 //!
 //! - `ok` vectors: `render(template, vars)` normalizes to the same document as `expected` (the raw TS render).
-//! - refusal vectors (`error`): `render` must refuse. The message text is TS's and isn't compared. Vectors marked
-//!   `ts_only` are skipped: TS refuses an unused value, Rust doesn't.
+//! - refusal vectors (`error`): `render` must refuse. The message text is TS's and isn't compared. Both renderers
+//!   refuse the same inputs, an unused value included (FORMATS §43 item 2), so no vector is limited to one side: a
+//!   vector marked `ts_only` fails this test.
 //!
-//! The file is append-only on aws-infra's side (a changed template gets a new `<file>#<n>` vector), so new vectors
-//! are checked here automatically.
+//! The file is append-only on infra's side (a changed template gets a new `<file>#<n>` vector). The exact
+//! numbers of ok and refusal vectors are pinned below, so an added, dropped or truncated vector fails here until the
+//! counts are updated with it.
 
 use box_awsrules::policy::{normalize, render, Vars};
 use serde_json::Value;
@@ -38,16 +40,16 @@ fn ts_and_rust_renderers_agree() {
     let doc: Value = serde_json::from_str(VECTORS).unwrap();
     assert_eq!(doc["v"], 1, "vector format version");
     let vectors = doc["vectors"].as_array().unwrap();
-    let (mut ok, mut refused, mut skipped) = (0, 0, 0);
+    let (mut ok, mut refused) = (0, 0);
     for v in vectors {
         let name = v["name"].as_str().unwrap();
+        assert!(
+            v.get("ts_only").is_none(),
+            "{name}: a vector limited to one renderer"
+        );
         let template = serde_json::to_string(&v["template"]).unwrap();
         let vs = vars(&v["vars"]);
         if v.get("error").is_some() {
-            if v["ts_only"] == true {
-                skipped += 1;
-                continue;
-            }
             assert!(render(&template, &vs).is_err(), "{name}: must be refused");
             refused += 1;
         } else {
@@ -59,9 +61,7 @@ fn ts_and_rust_renderers_agree() {
             ok += 1;
         }
     }
-    // Guard against an empty or truncated copy.
-    assert!(
-        ok >= 15 && refused >= 5,
-        "ok {ok}, refused {refused}, skipped {skipped}"
-    );
+    // Exactly the vectors in the file: 21 renders and 7 refusals.
+    assert_eq!((ok, refused), (23, 7), "ok and refused vector counts");
+    assert_eq!(vectors.len(), ok + refused);
 }

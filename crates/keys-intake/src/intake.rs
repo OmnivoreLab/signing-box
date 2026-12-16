@@ -498,12 +498,12 @@ impl<
         // §71.121: a first-key statement takes the same KMS path; its seq 1 names the new tenant.
         let (exchange, intake, key_spec, exchange_key_id, label) = match &st.body {
             StatementBody::ConnectKey {
-                canary_role: _,
                 exchange,
                 intake,
                 key_spec,
                 exchange_key_id,
                 label,
+                ..
             }
             | StatementBody::ConnectKeyNewTenant {
                 exchange,

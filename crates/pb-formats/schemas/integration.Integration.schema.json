@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Exchange": {
+      "description": "Exchanges wired.",
+      "enum": [
+        "bybit",
+        "okx",
+        "binance",
+        "deribit",
+        "coinbase"
+      ],
+      "type": "string"
+    },
+    "IntegrationHost": {
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "description": "REST host: a bare name, port 443.",
+          "type": "string"
+        },
+        "private_stream": {
+          "description": "The private stream host that belongs to this `api` host, if the exchange has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tls_roots": {
+          "description": "The only TLS roots accepted from these two names, for this exchange and nowhere else: one DER certificate each, ordered by their SHA-256.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "api",
+        "tls_roots"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Everything exchange-specific that is data, not code. Lists are strictly ascending, so one integration has one encoding.",
+  "properties": {
+    "exchange": {
+      "$ref": "#/definitions/Exchange"
+    },
+    "hosts": {
+      "description": "The exchange's own servers, by `api`. A key is used only at the `api` host its connect statement names, and only while that host is listed here.",
+      "items": {
+        "$ref": "#/definitions/IntegrationHost"
+      },
+      "type": "array"
+    },
+    "not_definite": {
+      "description": "Error codes the box must NOT take as proof that an order was not placed, whatever its code says.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "recv_window_ms": {
+      "description": "The receive window sent with a request, where the exchange has one. The box uses the SHORTER of this and its own; None leaves its own.",
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "refuse_permissions": {
+      "description": "Names of key permissions the box must refuse, on top of those it refuses itself. Which names may trade is in the box's code only; a name neither knows is refused too.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "settle_window_ms": {
+      "description": "How long \"not found\" must repeat before an unanswered order counts as not placed. The box uses the LONGER of this and its own.",
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "exchange",
+    "hosts",
+    "not_definite",
+    "refuse_permissions",
+    "settle_window_ms"
+  ],
+  "title": "Integration",
+  "type": "object"
+}

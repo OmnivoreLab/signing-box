@@ -1,4 +1,4 @@
-//! PB → box order flow against fake box listeners (stand-in attestation, rustls servers).
+//! PB → box order flow against fake box listeners (a test-only software attestation signer, rustls servers).
 //! Each test names the SPEC / FORMATS rule it covers.
 
 use std::convert::Infallible;
@@ -6,9 +6,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use box_attest_seal::attest::attestation_response;
-use box_attest_seal::standin::StandinAttester;
-use box_attest_seal::verify::TrustAnchor;
 use box_transport::identity::{CertSlot, TlsIdentity};
 use box_transport::tls::pq_only_provider;
 use bytes::Bytes;
@@ -16,13 +13,17 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use pb_box_client::allow::AllowFile;
+use pb_box_client::attempts::Attempts;
 use pb_box_client::client::{BoxClient, Endpoint, Timeouts};
-use pb_box_client::gateway::{handle_order, GatewayAnswer};
+use pb_box_client::gateway::{self, GatewayAnswer};
+use pb_box_client::order::OrderRoute;
 use pb_box_client::pin::{BoxPin, PinStore};
+use pb_box_client::root::AttestationRoot;
 use pb_formats::api::{ApiError, ApiErrorCode};
+use pb_formats::attestation::AttestationResponse;
 use pb_formats::canonical::canonical_bytes;
 use pb_formats::order::{OrderOutcome, OrderResponse, RefusalReason};
-use pb_formats::releaselog::{Pcr0AllowList, Pcr0Allowed};
+use pb_formats::releaselog::{Pcr0AllowListV2, Pcr0Allowed};
 use pb_formats::{Hash32, FORMAT_VERSION};
 use rustls::crypto::{aws_lc_rs, CryptoProvider};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -43,21 +44,165 @@ fn vector_bytes() -> Bytes {
     Bytes::from(v["canonical"].as_str().unwrap().to_owned())
 }
 
+/// One body on `POST /v1/orders`.
+async fn handle_order(client: &BoxClient, body: Bytes) -> GatewayAnswer {
+    gateway::handle_order(client, OrderRoute::New, body).await
+}
+
+/// Canonical bodies for the routes that change an existing order.
+fn change_bodies() -> [(OrderRoute, Bytes); 2] {
+    let order: serde_json::Value = serde_json::from_slice(&vector_bytes()).unwrap();
+    let cancel = serde_json::json!({
+        "v": 1,
+        "request_id": order["request_id"],
+        "tenant": order["tenant"],
+        "key_ref": order["key_ref"],
+        "rulebook_version_seen": 14,
+        "exchange": "bybit",
+        "symbol": "linear:BTCUSDT",
+        "exchange_order_id": "ex-1",
+        "kind": "order",
+    });
+    let mut amend = cancel.clone();
+    amend["qty"] = "0.02".into();
+    amend["price"] = "64000".into();
+    [(OrderRoute::Cancel, cancel), (OrderRoute::Amend, amend)]
+        .map(|(r, v)| (r, Bytes::from(canonical_bytes(&v).unwrap())))
+}
+
 fn release_pcrs(b: u8) -> [[u8; PCR]; 3] {
     [[b; PCR], [b.wrapping_add(1); PCR], [b.wrapping_add(2); PCR]]
 }
 
-fn standin_root() -> (String, String, Vec<u8>) {
+/// A throwaway attestation root for these tests: (PEM, key PEM).
+fn test_root() -> (String, String) {
     let kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
     let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
-    p.distinguished_name.push(
-        rcgen::DnType::CommonName,
-        "PB LOCAL STAND-IN ROOT - NOT AWS (test)",
-    );
+    let cn = "PB TEST ATTESTATION ROOT - NOT AWS";
+    p.distinguished_name.push(rcgen::DnType::CommonName, cn);
     p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
     p.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
     let c = p.self_signed(&kp).unwrap();
-    (c.pem(), kp.serialize_pem(), c.der().to_vec())
+    (c.pem(), kp.serialize_pem())
+}
+
+fn cbor(v: &ciborium::value::Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    ciborium::ser::into_writer(v, &mut out).unwrap();
+    out
+}
+
+/// Test-only signer of Nitro-shaped attestation documents (FORMATS §10, §13.8): untagged COSE_Sign1 (ES384,
+/// protected `{1: -35}`), payload = the Nitro attestation map, leaf P-384 signed by the test root. The sidecar
+/// verifies it like any other document: it only has to chain to the root the sidecar pins.
+struct TestSigner {
+    leaf_key: ::aws_lc_rs::signature::EcdsaKeyPair,
+    leaf_der: Vec<u8>,
+    root_der: Vec<u8>,
+    pcrs: [[u8; PCR]; 3],
+}
+
+impl TestSigner {
+    fn new(root_pem: &str, root_key_pem: &str, pcrs: [[u8; PCR]; 3]) -> Self {
+        use ::aws_lc_rs::signature::{EcdsaKeyPair, ECDSA_P384_SHA384_FIXED_SIGNING};
+        use rustls::pki_types::pem::PemObject;
+        let root_der = CertificateDer::from_pem_slice(root_pem.as_bytes())
+            .unwrap()
+            .to_vec();
+        let root_key = rcgen::KeyPair::from_pem(root_key_pem).unwrap();
+        let issuer = rcgen::Issuer::from_ca_cert_pem(root_pem, root_key).unwrap();
+        let leaf_key = EcdsaKeyPair::generate(&ECDSA_P384_SHA384_FIXED_SIGNING).unwrap();
+        let leaf_pkcs8 = leaf_key.to_pkcs8v1().unwrap();
+        let leaf_rc = rcgen::KeyPair::try_from(leaf_pkcs8.as_ref()).unwrap();
+        let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        let cn = "PB test enclave - NOT AWS";
+        p.distinguished_name.push(rcgen::DnType::CommonName, cn);
+        p.is_ca = rcgen::IsCa::ExplicitNoCa;
+        p.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
+        let leaf_der = p.signed_by(&leaf_rc, &issuer).unwrap().der().to_vec();
+        TestSigner {
+            leaf_key,
+            leaf_der,
+            root_der,
+            pcrs,
+        }
+    }
+
+    /// SHA-256 (hex) of the root certificate's DER: what a box reports as `attestation_root_sha256`.
+    fn root_sha256(&self) -> String {
+        hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&self.root_der))
+    }
+
+    fn document(&self, nonce: &[u8], user_data: &[u8]) -> Vec<u8> {
+        use ciborium::value::Value;
+        let ts = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let pcrs = (0..16u8)
+            .map(|i| {
+                let v = match self.pcrs.get(usize::from(i)) {
+                    Some(p) => p.to_vec(),
+                    None => vec![0u8; PCR],
+                };
+                (Value::Integer(i.into()), Value::Bytes(v))
+            })
+            .collect();
+        let t = |s: &str| Value::Text(s.into());
+        let payload = cbor(&Value::Map(vec![
+            (t("module_id"), t("pb-test-enclave")),
+            (t("digest"), t("SHA384")),
+            (t("timestamp"), Value::Integer(ts.into())),
+            (t("pcrs"), Value::Map(pcrs)),
+            (t("certificate"), Value::Bytes(self.leaf_der.clone())),
+            (
+                t("cabundle"),
+                Value::Array(vec![Value::Bytes(self.root_der.clone())]),
+            ),
+            (t("public_key"), Value::Null),
+            (t("user_data"), Value::Bytes(user_data.to_vec())),
+            (t("nonce"), Value::Bytes(nonce.to_vec())),
+        ]));
+        let protected = cbor(&Value::Map(vec![(
+            Value::Integer(1.into()),
+            Value::Integer((-35).into()),
+        )]));
+        let sig_structure = cbor(&Value::Array(vec![
+            t("Signature1"),
+            Value::Bytes(protected.clone()),
+            Value::Bytes(vec![]),
+            Value::Bytes(payload.clone()),
+        ]));
+        let sig = self
+            .leaf_key
+            .sign(&::aws_lc_rs::rand::SystemRandom::new(), &sig_structure)
+            .unwrap();
+        cbor(&Value::Array(vec![
+            Value::Bytes(protected),
+            Value::Map(vec![]),
+            Value::Bytes(payload),
+            Value::Bytes(sig.as_ref().to_vec()),
+        ]))
+    }
+
+    /// The box's `/.well-known/attestation` answer for `nonce` (base64url, as the request carries it): user_data =
+    /// SHA-256(TLS SPKI) || SHA-256(record public key) (FORMATS §10).
+    fn response(&self, nonce: &str, spki_der: &[u8], record_pk: &[u8]) -> AttestationResponse {
+        use sha2::{Digest, Sha256};
+        let raw_nonce = pb_formats::B64u(nonce.to_string()).decode().unwrap();
+        let spki_sha = Sha256::digest(spki_der);
+        let pk_sha = Sha256::digest(record_pk);
+        let user_data = [spki_sha.as_slice(), pk_sha.as_slice()].concat();
+        AttestationResponse {
+            v: FORMAT_VERSION,
+            nonce: pb_formats::B64u(nonce.to_string()),
+            document: pb_formats::B64u::encode(&self.document(&raw_nonce, &user_data)),
+            tls_spki_sha256: Hash32(hex::encode(spki_sha)),
+            record_key_id: Hash32(hex::encode(pk_sha)),
+            record_public_key: pb_formats::B64u::encode(record_pk),
+            attestation_root_sha256: Hash32(self.root_sha256()),
+        }
+    }
 }
 
 /// A P-256 key and a self-issued certificate over it (the box's mutual-TLS certificate, FORMATS §27.3).
@@ -207,7 +352,7 @@ async fn spawn_with_delay(
     (addr, hits)
 }
 
-fn write_allow(path: &PathBuf, pcr0s: &[[u8; PCR]], bump: u64) {
+fn write_allow(path: &PathBuf, pcr0s: &[[u8; PCR]], root: &Hash32, bump: u64) {
     let mut entries: Vec<Pcr0Allowed> = pcr0s
         .iter()
         .enumerate()
@@ -217,11 +362,12 @@ fn write_allow(path: &PathBuf, pcr0s: &[[u8; PCR]], bump: u64) {
         })
         .collect();
     entries.sort_by(|a, b| a.pcr0.cmp(&b.pcr0));
-    let list = Pcr0AllowList {
-        v: FORMAT_VERSION,
+    let list = Pcr0AllowListV2 {
+        v: 2,
         log_id: Hash32::of(b"log"),
         log_seq: 10 + bump,
         log_head_hash: Hash32::of(b"head"),
+        attestation_root_sha256: root.clone(),
         entries,
     };
     std::fs::write(path, canonical_bytes(&list).unwrap()).unwrap();
@@ -246,8 +392,16 @@ fn api_error(code: ApiErrorCode) -> Vec<u8> {
         v: FORMAT_VERSION,
         code,
         detail: "x".into(),
+        never_sent: false,
     })
     .unwrap()
+}
+
+/// An `ApiError` with which the box says that nothing of the request id was ever signed or sent.
+fn never_sent(code: ApiErrorCode) -> Vec<u8> {
+    let mut e: ApiError = serde_json::from_slice(&api_error(code)).unwrap();
+    e.never_sent = true;
+    canonical_bytes(&e).unwrap()
 }
 
 /// The world for one test.
@@ -298,7 +452,7 @@ struct Opts {
     /// Dial a closed port instead of the order listener / the keys host.
     orders_down: bool,
     keys_down: bool,
-    /// Serves `/v1/keys/...` on the keys host.
+    /// Serves `/v1/keys/...` on the PB listener (the keys host serves it only to a visiting browser).
     keys_route: Option<Handler>,
 }
 
@@ -332,9 +486,9 @@ impl Default for Opts {
 
 async fn world(o: Opts) -> World {
     let provider = pq_only_provider();
-    let (root_pem, root_key, root_der) = standin_root();
+    let (root_pem, root_key) = test_root();
     let pcrs = release_pcrs(7);
-    let attester = Arc::new(StandinAttester::new(&root_pem, &root_key, pcrs).unwrap());
+    let signer = Arc::new(TestSigner::new(&root_pem, &root_key, pcrs));
     let bk = box_key();
     let record_pk = test_record_key().public_key().as_ref().to_vec();
     let bao = bao();
@@ -343,22 +497,19 @@ async fn world(o: Opts) -> World {
     let attest_spki = o.attest_spki.clone().unwrap_or(bk.spki_der.clone());
     let wrong_nonce = o.wrong_nonce;
     let tamper = o.tamper;
-    let keys_route = o.keys_route.clone();
-    let a2 = attester.clone();
+    let s2 = signer.clone();
     let keys_handler: Handler = Arc::new(move |_m, pq, _b| {
-        if pq.starts_with("/v1/keys/") {
-            return match &keys_route {
-                Some(h) => h("GET", pq, &[]),
-                None => (404, api_error(ApiErrorCode::NotFound)),
-            };
-        }
+        assert!(
+            !pq.starts_with("/v1/"),
+            "the sidecar reads only the attestation from the keys host: {pq}"
+        );
         let nonce = pq.split("nonce=").nth(1).unwrap_or("").to_string();
         let nonce = if wrong_nonce {
             pb_formats::B64u::encode(&[1u8; 32]).0
         } else {
             nonce
         };
-        let mut r = attestation_response(a2.as_ref(), &nonce, &attest_spki, &record_pk).unwrap();
+        let mut r = s2.response(&nonce, &attest_spki, &record_pk);
         if let Some(t) = tamper {
             t(&mut r);
         }
@@ -389,20 +540,37 @@ async fn world(o: Opts) -> World {
         (None, Some(signer)) => (bk.cert.clone(), signer.clone()),
         (None, None) => (bk.cert.clone(), bk.key_der.clone()),
     };
+    let (keys_route, order_handler) = (o.keys_route, o.order_handler);
+    let pb_handler: Handler = Arc::new(move |m, pq, b| {
+        if pq.starts_with("/v1/keys/") {
+            return match &keys_route {
+                Some(h) => h(m, pq, b),
+                None => (404, api_error(ApiErrorCode::NotFound)),
+            };
+        }
+        order_handler(m, pq, b)
+    });
     let (orders_addr, order_hits) = spawn_with_delay(
         server_config(
             order_provider.clone(),
             certified(&order_provider, &ocert, &okey),
             Some(&bao.ca_der),
         ),
-        o.order_handler,
+        pb_handler,
         o.order_delay,
     )
     .await;
 
     let dir = temp_dir();
     let allow_path = dir.0.join("pcr0-allow.json");
-    write_allow(&allow_path, &o.allow_pcrs.unwrap_or(vec![pcrs[0]]), 0);
+    // Generic root pinning: the sidecar trusts the root it is configured with, here the test root.
+    let root = AttestationRoot::from_pem(&root_pem).unwrap();
+    write_allow(
+        &allow_path,
+        &o.allow_pcrs.unwrap_or(vec![pcrs[0]]),
+        &root.sha256,
+        0,
+    );
 
     let slot = CertSlot::new();
     if !o.no_client_cert {
@@ -425,8 +593,8 @@ async fn world(o: Opts) -> World {
     let keys_addr = if o.keys_down { closed } else { keys_addr };
     let client = BoxClient {
         pins,
-        allow: Arc::new(AllowFile::open(&allow_path).unwrap()),
-        anchor: TrustAnchor::Standin(root_der),
+        allow: Arc::new(AllowFile::open(&allow_path, &root.sha256).unwrap()),
+        root,
         client_cert: slot,
         orders: Endpoint {
             addr: orders_addr,
@@ -441,6 +609,8 @@ async fn world(o: Opts) -> World {
             tls: Duration::from_secs(2),
             exchange: Duration::from_secs(3),
         },
+        // Started long before the vector's request id was made.
+        attempts: Attempts::new(0),
     };
     World {
         client,
@@ -454,11 +624,12 @@ fn hits(w: &World) -> u32 {
     *w.order_hits.lock().unwrap()
 }
 
-fn not_sent(a: &GatewayAnswer) -> bool {
+/// No answer from the box: whether the order is live is not known, though nothing may have left this time.
+fn unknown(a: &GatewayAnswer) -> bool {
     matches!(
         a,
         GatewayAnswer::Retry {
-            sent: false,
+            sent: true,
             code: None,
             ..
         }
@@ -535,11 +706,11 @@ async fn outcome_unknown_is_retry_and_maybe_live() {
     );
 }
 
-// FORMATS §9, §23.2: 503 Starting / LedgerUnavailable → retry; nothing was decided.
+// A first attempt the box ended before anything was signed, and says so → retry, certainly not live.
 #[tokio::test]
-async fn starting_is_retry_not_live() {
+async fn a_first_attempt_that_ended_unsigned_is_not_live() {
     let w = world(Opts {
-        order_handler: Arc::new(|_, _, _| (503, api_error(ApiErrorCode::Starting))),
+        order_handler: Arc::new(|_, _, _| (503, never_sent(ApiErrorCode::Starting))),
         ..Opts::default()
     })
     .await;
@@ -645,7 +816,7 @@ async fn attested_cert_with_other_private_key_is_refused() {
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
@@ -657,7 +828,7 @@ async fn unpinned_box_key_is_refused() {
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
@@ -669,7 +840,7 @@ async fn pcr0_not_activated_is_refused() {
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
@@ -681,8 +852,8 @@ async fn off_switch_takes_effect_on_next_order() {
         handle_order(&w.client, vector_bytes()).await,
         GatewayAnswer::Decided { .. }
     ));
-    write_allow(&w.allow_path, &[[0x55; PCR]], 1);
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    write_allow(&w.allow_path, &[[0x55; PCR]], &w.client.root.sha256, 1);
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 1);
 }
 
@@ -694,7 +865,7 @@ async fn attestation_for_another_tls_key_is_refused() {
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
@@ -706,7 +877,7 @@ async fn wrong_nonce_is_refused() {
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
@@ -731,7 +902,7 @@ async fn classic_key_exchange_is_refused() {
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
@@ -771,6 +942,273 @@ async fn forwards_exact_bytes() {
     assert!(seen.iter().all(|b| b.as_slice() == vector_bytes().as_ref()));
 }
 
+type SeenBodies = Arc<Mutex<Vec<(String, String, Vec<u8>)>>>;
+
+// A cancel and an amend go out as PB's exact bytes on their own path, and a lost answer is retried the same way.
+#[tokio::test]
+async fn cancel_and_amend_keep_path_and_bytes_on_every_retry() {
+    for (route, body) in change_bodies() {
+        let seen = SeenBodies::default();
+        let s2 = seen.clone();
+        let w = world(Opts {
+            order_handler: Arc::new(move |m, p, b| {
+                let mut s = s2.lock().unwrap();
+                s.push((m.into(), p.into(), b.to_vec()));
+                match s.len() {
+                    1 => (503, api_error(ApiErrorCode::OutcomeUnknown)),
+                    _ => (
+                        200,
+                        order_response(OrderOutcome::Sent {
+                            exchange_order_id: "ex-1".into(),
+                        }),
+                    ),
+                }
+            }),
+            ..Opts::default()
+        })
+        .await;
+        let first = gateway::handle_order(&w.client, route, body.clone()).await;
+        assert!(
+            matches!(
+                first,
+                GatewayAnswer::Retry {
+                    sent: true,
+                    code: Some(ApiErrorCode::OutcomeUnknown),
+                    ..
+                }
+            ),
+            "{first:?}"
+        );
+        match gateway::handle_order(&w.client, route, body.clone()).await {
+            GatewayAnswer::Decided { response, .. } => assert_eq!(
+                response.outcome,
+                OrderOutcome::Sent {
+                    exchange_order_id: "ex-1".into()
+                }
+            ),
+            other => panic!("{other:?}"),
+        }
+        let want = (
+            "POST".to_string(),
+            match route {
+                OrderRoute::Cancel => "/v1/orders/cancel",
+                _ => "/v1/orders/amend",
+            }
+            .to_string(),
+            body.to_vec(),
+        );
+        assert_eq!(*seen.lock().unwrap(), [want.clone(), want]);
+    }
+}
+
+// The box's answers to a cancel and an amend are read as those to an order.
+#[tokio::test]
+async fn cancel_and_amend_answers_are_mapped_like_an_orders() {
+    for (route, body) in change_bodies() {
+        for (status, answer, want) in [
+            (
+                400u16,
+                api_error(ApiErrorCode::Malformed),
+                GatewayAnswer::Malformed {
+                    v: FORMAT_VERSION,
+                    detail: "x".into(),
+                },
+            ),
+            (
+                409,
+                api_error(ApiErrorCode::RequestIdConflict),
+                GatewayAnswer::Conflict {
+                    v: FORMAT_VERSION,
+                    detail: "x".into(),
+                },
+            ),
+            (
+                503,
+                never_sent(ApiErrorCode::Starting),
+                GatewayAnswer::Retry {
+                    v: FORMAT_VERSION,
+                    code: Some(ApiErrorCode::Starting),
+                    sent: false,
+                    detail: "x".into(),
+                },
+            ),
+            (
+                500,
+                b"{}".to_vec(),
+                GatewayAnswer::Retry {
+                    v: FORMAT_VERSION,
+                    code: None,
+                    sent: true,
+                    detail: "unexpected HTTP status 500".into(),
+                },
+            ),
+        ] {
+            let w = world(Opts {
+                order_handler: Arc::new(move |_, _, _| (status, answer.clone())),
+                ..Opts::default()
+            })
+            .await;
+            assert_eq!(
+                gateway::handle_order(&w.client, route, body.clone()).await,
+                want,
+                "{route:?} {status}"
+            );
+        }
+    }
+}
+
+// Refused in the sidecar, so nothing reaches the box: a body on another route, `change` in a new order, an optional
+// field sent as null.
+#[tokio::test]
+async fn bodies_for_another_route_change_and_nulls_never_leave() {
+    let w = world(Opts::default()).await;
+    let [(_, cancel), (_, amend)] = change_bodies();
+    let order_with = |field: &str, value: serde_json::Value| {
+        let mut v: serde_json::Value = serde_json::from_slice(&vector_bytes()).unwrap();
+        v[field] = value;
+        Bytes::from(canonical_bytes(&v).unwrap())
+    };
+    let change =
+        serde_json::json!({"action": "cancel", "exchange_order_id": "ex-1", "kind": "order"});
+    for (route, body) in [
+        (OrderRoute::New, cancel.clone()),
+        (OrderRoute::New, amend.clone()),
+        (OrderRoute::Cancel, vector_bytes()),
+        (OrderRoute::Cancel, amend),
+        (OrderRoute::Amend, vector_bytes()),
+        (OrderRoute::Amend, cancel),
+        (OrderRoute::New, order_with("change", change)),
+        (
+            OrderRoute::New,
+            order_with("stop_loss", serde_json::Value::Null),
+        ),
+    ] {
+        let a = gateway::handle_order(&w.client, route, body).await;
+        assert!(
+            matches!(a, GatewayAnswer::Rejected { .. }),
+            "{route:?}: {a:?}"
+        );
+    }
+    assert_eq!(hits(&w), 0);
+}
+
+// A cancel and an amend need the same pinned box and client certificate as an order.
+#[tokio::test]
+async fn cancel_and_amend_need_the_pin_and_the_client_certificate() {
+    for (route, body) in change_bodies() {
+        let w = world(Opts {
+            no_client_cert: true,
+            ..Opts::default()
+        })
+        .await;
+        let a = gateway::handle_order(&w.client, route, body.clone()).await;
+        assert!(matches!(a, GatewayAnswer::Retry { .. }), "{a:?}");
+        assert_eq!(hits(&w), 0);
+        let w = world(Opts {
+            order_key: Some(box_key()),
+            ..Opts::default()
+        })
+        .await;
+        let a = gateway::handle_order(&w.client, route, body).await;
+        assert!(unknown(&a), "{a:?}");
+        assert_eq!(hits(&w), 0);
+    }
+}
+
+/// A box giving these answers in turn, then the last one again.
+fn in_turn(answers: Vec<(u16, Vec<u8>)>) -> Handler {
+    let n = Mutex::new(0);
+    Arc::new(move |_, _, _| {
+        let mut n = n.lock().unwrap();
+        let a = answers[(*n).min(answers.len() - 1)].clone();
+        *n += 1;
+        a
+    })
+}
+
+/// (code, sent) of a `retry`.
+fn retry_of(a: GatewayAnswer) -> (Option<ApiErrorCode>, bool) {
+    match a {
+        GatewayAnswer::Retry { code, sent, .. } => (code, sent),
+        other => panic!("{other:?}"),
+    }
+}
+
+// The order was handed over and its answer lost. Whatever the box answers to the retries, even that it never saw the
+// id, the first copy may still be on its way: never "not sent".
+#[tokio::test]
+async fn after_a_lost_answer_no_retry_is_ever_not_sent() {
+    use ApiErrorCode::{LedgerUnavailable, Malformed, Starting};
+    for body in [api_error, never_sent] {
+        let w = world(Opts {
+            order_handler: in_turn(vec![
+                (200, b"{".to_vec()),
+                (503, body(LedgerUnavailable)),
+                (503, body(Starting)),
+                (400, body(Malformed)),
+            ]),
+            ..Opts::default()
+        })
+        .await;
+        for code in [
+            None,
+            Some(LedgerUnavailable),
+            Some(Starting),
+            Some(Malformed),
+        ] {
+            let a = handle_order(&w.client, vector_bytes()).await;
+            assert_eq!(retry_of(a), (code, true));
+        }
+    }
+}
+
+// Without the box's word a first attempt is in doubt too, and OutcomeUnknown is in doubt whatever else it says.
+#[tokio::test]
+async fn only_the_boxs_word_makes_a_first_attempt_not_sent() {
+    use ApiErrorCode::{Busy, LedgerUnavailable, OutcomeUnknown, Starting};
+    for (code, body, sent) in [
+        (Starting, api_error(Starting), true),
+        (Busy, api_error(Busy), true),
+        (LedgerUnavailable, api_error(LedgerUnavailable), true),
+        (LedgerUnavailable, never_sent(LedgerUnavailable), false),
+        (OutcomeUnknown, never_sent(OutcomeUnknown), true),
+    ] {
+        let w = world(Opts {
+            order_handler: in_turn(vec![(503, body)]),
+            ..Opts::default()
+        })
+        .await;
+        let a = handle_order(&w.client, vector_bytes()).await;
+        assert_eq!(retry_of(a), (Some(code), sent));
+    }
+}
+
+// A restarted sidecar knows nothing about ids made before it started: no answer says "not sent", not even one that is
+// refused without reaching the box.
+#[tokio::test]
+async fn after_a_sidecar_restart_nothing_is_not_sent() {
+    use ApiErrorCode::{Malformed, Starting};
+    let mut w = world(Opts {
+        order_handler: in_turn(vec![
+            (503, never_sent(Starting)),
+            (400, api_error(Malformed)),
+        ]),
+        ..Opts::default()
+    })
+    .await;
+    w.client.attempts = Attempts::new(pb_box_client::client::now_ms());
+    for code in [Starting, Malformed] {
+        let a = handle_order(&w.client, vector_bytes()).await;
+        assert_eq!(retry_of(a), (Some(code), true));
+    }
+    let mut body: serde_json::Value = serde_json::from_slice(&vector_bytes()).unwrap();
+    body["extra"] = 1.into();
+    let body = Bytes::from(canonical_bytes(&body).unwrap());
+    let a = handle_order(&w.client, body).await;
+    assert_eq!(retry_of(a), (None, true));
+    assert_eq!(hits(&w), 2);
+}
+
 /// An address nothing listens on.
 async fn closed_port() -> String {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -804,7 +1242,7 @@ async fn tampered_attestation_signature_is_refused() {
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
@@ -816,51 +1254,68 @@ async fn record_key_mismatch_is_refused() {
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §10, §13.8: `local_standin` must match the root the document chained to.
+// FORMATS §10, §13.8: the root the box reports (`attestation_root_sha256`) must be the root the sidecar pins.
 #[tokio::test]
-async fn standin_flag_mismatch_is_refused() {
+async fn attestation_root_mismatch_is_refused() {
     let w = world(Opts {
-        tamper: Some(|r| r.local_standin = false),
+        tamper: Some(|r| r.attestation_root_sha256 = Hash32("00".repeat(32))),
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §10: a stand-in document is refused by a verifier anchored on the AWS root.
+// FORMATS §10: a document from another root is refused; a sidecar pinning the AWS Nitro root (the default)
+// never accepts a document chained to a test or capdev root.
 #[tokio::test]
-async fn standin_document_under_aws_anchor_is_refused() {
+async fn document_from_another_root_is_refused() {
     let mut w = world(Opts::default()).await;
-    w.client.anchor = TrustAnchor::Aws;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    w.client.root = AttestationRoot::aws();
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+    let (other, _) = test_root();
+    w.client.root = AttestationRoot::from_pem(&other).unwrap();
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
+    assert_eq!(hits(&w), 0);
+}
+
+// FORMATS §71.197: a staging/prod sidecar build takes the compiled AWS Nitro root only (root::select), so a box
+// document chained to any other root (here the test root, as a capdev or stand-in box would serve) is refused at pin.
+#[cfg(not(feature = "dev-log"))]
+#[tokio::test]
+async fn formats_71_197_release_build_refuses_document_from_non_nitro_root() {
+    let mut w = world(Opts::default()).await;
+    w.client.root = pb_box_client::root::select(false, || unreachable!()).unwrap();
+    assert_eq!(w.client.root, AttestationRoot::aws());
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
 // SPEC "Testing" (unreachable dependency → refuse): no order listener → not sent.
 #[tokio::test]
-async fn unreachable_order_listener_is_not_sent() {
+async fn unreachable_order_listener_is_unknown() {
     let w = world(Opts {
         orders_down: true,
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
 }
 
 // SPEC "Testing" (unreachable dependency → refuse): no keys host → cannot pin → not sent.
 #[tokio::test]
-async fn unreachable_keys_host_is_not_sent() {
+async fn unreachable_keys_host_is_unknown() {
     let w = world(Opts {
         keys_down: true,
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
@@ -910,7 +1365,7 @@ async fn second_key_for_pinned_pcr0_is_refused_end_to_end() {
         ..Opts::default()
     })
     .await;
-    assert!(not_sent(&handle_order(&w.client, vector_bytes()).await));
+    assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
     assert_eq!(hits(&w), 0);
 }
 
@@ -935,7 +1390,27 @@ async fn corrupt_allow_list_keeps_previous() {
 // FORMATS §31: the sidecar does not start without a readable list.
 #[test]
 fn missing_allow_list_refuses_to_open() {
-    assert!(AllowFile::open(std::path::Path::new("/nonexistent/pcr0-allow.json")).is_err());
+    assert!(AllowFile::open(
+        std::path::Path::new("/nonexistent/pcr0-allow.json"),
+        &Hash32::of(b"root")
+    )
+    .is_err());
+}
+
+// A re-read list bound to another attestation root is refused; the previous list stays in force.
+#[tokio::test]
+async fn allow_list_for_another_root_keeps_previous() {
+    let w = world(Opts::default()).await;
+    write_allow(&w.allow_path, &[[0x55; PCR]], &Hash32::of(b"other root"), 1);
+    assert!(matches!(
+        w.client.allow.refresh(),
+        Err(pb_box_client::allow::AllowError::WrongAttestationRoot { .. })
+    ));
+    assert_eq!(w.client.allow.log_seq(), Some(10));
+    assert!(matches!(
+        handle_order(&w.client, vector_bytes()).await,
+        GatewayAnswer::Decided { .. }
+    ));
 }
 
 // The PB ↔ sidecar envelope. These exact strings are also asserted in PB's
@@ -1011,7 +1486,7 @@ fn reg_req() -> Bytes {
     Bytes::from(
         canonical_bytes(&RegistrationChallengeRequest {
             v: 1,
-            keys_host: "keys.capcore.dev".into(),
+            keys_host: "keys.example.org".into(),
             pb_user: "pb-user-1".into(),
         })
         .unwrap(),
@@ -1215,6 +1690,8 @@ const KREF: &str = "da824329568320eb7302c062a808a05696cb80ddc5698150c339f7478696
 fn key_record(key_ref: &str, status: KeyStatus) -> Vec<u8> {
     canonical_bytes(&KeyRecord {
         canary_role: None,
+        host_tenant: None,
+        exchange_host: None,
         v: 1,
         key_ref: Hash32(key_ref.into()),
         kms_key_arn: "arn:aws:kms:eu-central-1:000000000000:key/test".into(),
@@ -1286,7 +1763,7 @@ async fn unknown_key_is_not_found() {
 #[tokio::test]
 async fn wrong_or_malformed_key_record_is_unavailable() {
     let other = "aa".repeat(32);
-    // Redteam: unknown or extra fields are refused (KeyRecord is deny_unknown_fields).
+    // Security review: unknown or extra fields are refused (KeyRecord is deny_unknown_fields).
     let mut extra: serde_json::Value =
         serde_json::from_slice(&key_record(KREF, KeyStatus::Active)).unwrap();
     extra["admin"] = serde_json::json!(true);
@@ -1333,7 +1810,7 @@ async fn key_record_needs_a_live_pin() {
         kr::handle(&w.client, KREF).await,
         KeyAnswer::Ok { .. }
     ));
-    write_allow(&w.allow_path, &[[0x55; PCR]], 1);
+    write_allow(&w.allow_path, &[[0x55; PCR]], &w.client.root.sha256, 1);
     assert!(matches!(
         kr::handle(&w.client, KREF).await,
         KeyAnswer::Unavailable { .. }
@@ -1348,7 +1825,7 @@ fn recovery_req(identity: &str) -> Bytes {
     Bytes::from(
         canonical_bytes(&RecoveryChallengeRequest {
             v: 1,
-            keys_host: "keys.capcore.dev".into(),
+            keys_host: "keys.example.org".into(),
             identity: Hash32(identity.into()),
         })
         .unwrap(),
@@ -1556,7 +2033,7 @@ fn reg_req_user(pb_user: &str) -> Bytes {
     Bytes::from(
         canonical_bytes(&RegistrationChallengeRequest {
             v: 1,
-            keys_host: "keys.capcore.dev".into(),
+            keys_host: "keys.example.org".into(),
             pb_user: pb_user.into(),
         })
         .unwrap(),
@@ -1601,4 +2078,523 @@ async fn registration_in_flight_is_a_box_error() {
         matches!(&a, ChallengeAnswer::BoxError { status: 409, error, .. } if error.code == ApiErrorCode::RegistrationInFlight),
         "{a:?}"
     );
+}
+
+// ---- The keys hosts the box serves (FORMATS §5 item 5) ----
+
+use pb_box_client::keys_hosts::{self as kh, KeysHostsAnswer};
+
+const HOSTS: [&str; 3] = [
+    "keys.tenant-c.example",
+    "keys.example.org",
+    "keys.b.example",
+];
+
+/// A box PB listener answering `status` + `body` to GET /v1/keys-hosts, recording what it was asked.
+fn keys_hosts_box(status: u16, body: Vec<u8>, seen: Arc<Mutex<Vec<String>>>) -> Handler {
+    Arc::new(move |m, p, b| {
+        seen.lock().unwrap().push(format!("{m} {p} {}", b.len()));
+        (status, body.clone())
+    })
+}
+
+fn hosts_body(hosts: &[&str]) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({ "keys_hosts": hosts })).unwrap()
+}
+
+async fn keys_hosts_answer(status: u16, body: Vec<u8>) -> KeysHostsAnswer {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let w = world(Opts {
+        order_handler: keys_hosts_box(status, body, seen.clone()),
+        ..Opts::default()
+    })
+    .await;
+    let a = kh::handle(&w.client).await;
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        ["GET /v1/keys-hosts 0".to_string()],
+        "one GET, no body, on the PB listener"
+    );
+    a
+}
+
+fn unavailable_detail(a: &KeysHostsAnswer) -> &str {
+    match a {
+        KeysHostsAnswer::Unavailable { detail, .. } => detail,
+        other => panic!("expected unavailable, got {other:?}"),
+    }
+}
+
+// §5 item 5: the box's list comes back to PB unchanged, in the box's (config) order.
+#[tokio::test]
+async fn formats_5_5_keys_hosts_round_trip_keeps_order() {
+    let a = keys_hosts_answer(200, hosts_body(&HOSTS)).await;
+    assert_eq!(
+        a,
+        KeysHostsAnswer::Ok {
+            v: 1,
+            keys_hosts: HOSTS.map(String::from).to_vec(),
+        }
+    );
+    assert_eq!(
+        serde_json::to_string(&a).unwrap(),
+        r#"{"result":"ok","v":1,"keys_hosts":["keys.tenant-c.example","keys.example.org","keys.b.example"]}"#
+    );
+    // One host, digits and inner hyphens, 63-byte labels and a 253-byte name are all valid.
+    let l63 = "a".repeat(63);
+    let long = format!("{l63}.{l63}.{l63}.{}", "b".repeat(61));
+    assert_eq!(long.len(), 253);
+    let l63_host = format!("{l63}.example");
+    for hosts in [
+        vec!["keys.example.org"],
+        vec!["k-1.x9.example", "a.b"],
+        vec![long.as_str(), l63_host.as_str()],
+    ] {
+        assert!(
+            matches!(
+                keys_hosts_answer(200, hosts_body(&hosts)).await,
+                KeysHostsAnswer::Ok { .. }
+            ),
+            "{hosts:?}"
+        );
+    }
+}
+
+// §5 item 5 re-check: each broken rule is unavailable, and the detail names the rule.
+#[tokio::test]
+async fn formats_5_5_keys_hosts_rule_violations_are_unavailable() {
+    let l64 = "a".repeat(64);
+    let too_long = format!("{0}.{0}.{0}.{1}", "a".repeat(63), "b".repeat(62));
+    assert_eq!(too_long.len(), 254);
+    let cases: Vec<(&str, Vec<&str>, &str)> = vec![
+        ("empty list", vec![], "keys_hosts is empty"),
+        ("uppercase", vec!["Keys.example.org"], "lowercase DNS name"),
+        (
+            "trailing dot",
+            vec!["keys.example.org."],
+            "lowercase DNS name",
+        ),
+        ("port", vec!["keys.example.org:443"], "lowercase DNS name"),
+        (
+            "scheme",
+            vec!["https://keys.example.org"],
+            "lowercase DNS name",
+        ),
+        ("path", vec!["keys.example.org/x"], "lowercase DNS name"),
+        ("one label", vec!["localhost"], "lowercase DNS name"),
+        (
+            "empty label",
+            vec!["keys..example.org"],
+            "lowercase DNS name",
+        ),
+        (
+            "leading hyphen",
+            vec!["-keys.example.org"],
+            "lowercase DNS name",
+        ),
+        (
+            "trailing hyphen",
+            vec!["keys-.example.org"],
+            "lowercase DNS name",
+        ),
+        (
+            "underscore",
+            vec!["keys_1.example.org"],
+            "lowercase DNS name",
+        ),
+        ("empty name", vec![""], "lowercase DNS name"),
+        (
+            "64-byte label",
+            vec![l64.as_str(), "keys.example.org"],
+            "lowercase DNS name",
+        ),
+        ("254 bytes", vec![too_long.as_str()], "lowercase DNS name"),
+        (
+            "duplicate",
+            vec!["keys.example.org", "keys.b.example", "keys.example.org"],
+            "duplicate",
+        ),
+    ];
+    for (why, hosts, rule) in cases {
+        let a = keys_hosts_answer(200, hosts_body(&hosts)).await;
+        let d = unavailable_detail(&a);
+        assert!(d.contains(rule), "{why}: {d}");
+    }
+}
+
+// §5 item 5: "with no other field (unknown fields are refused, as everywhere)"; anything that is not the contract
+// type, or is larger than 16 KiB, is unavailable.
+#[tokio::test]
+async fn formats_5_5_keys_hosts_bad_bodies_are_unavailable() {
+    let mut extra: serde_json::Value = serde_json::from_slice(&hosts_body(&HOSTS)).unwrap();
+    extra["v"] = serde_json::json!(1);
+    let not_contract = "answer is not a KeysHostsResponse";
+    for (why, body, want) in [
+        (
+            "unknown field",
+            serde_json::to_vec(&extra).unwrap(),
+            not_contract,
+        ),
+        ("non-JSON", b"keys.example.org".to_vec(), not_contract),
+        ("empty body", Vec::new(), not_contract),
+        ("missing field", b"{}".to_vec(), not_contract),
+        (
+            "duplicate key",
+            br#"{"keys_hosts":["a.b"],"keys_hosts":["c.d"]}"#.to_vec(),
+            not_contract,
+        ),
+    ] {
+        let a = keys_hosts_answer(200, body).await;
+        assert_eq!(unavailable_detail(&a), want, "{why}");
+    }
+    // Over 16 KiB: refused even though every entry is a valid, distinct name.
+    let many: Vec<String> = (0..1200).map(|i| format!("k{i}.example.com")).collect();
+    let big = serde_json::to_vec(&serde_json::json!({ "keys_hosts": many })).unwrap();
+    assert!(big.len() > kh::MAX_KEYS_HOSTS_ANSWER);
+    assert!(matches!(
+        keys_hosts_answer(200, big.clone()).await,
+        KeysHostsAnswer::Unavailable { .. }
+    ));
+    assert_eq!(
+        kh::classify(200, &big),
+        KeysHostsAnswer::Unavailable {
+            v: 1,
+            detail: "answer too large".into()
+        }
+    );
+}
+
+// §5 item 5: a non-2xx answer with an ApiError body is box_error; any other non-2xx answer is unavailable.
+#[tokio::test]
+async fn formats_5_5_keys_hosts_box_errors() {
+    for (status, code) in [
+        (503, ApiErrorCode::Starting),
+        (404, ApiErrorCode::NotFound),
+        (400, ApiErrorCode::Malformed),
+    ] {
+        let a = keys_hosts_answer(status, api_error(code)).await;
+        assert!(
+            matches!(&a, KeysHostsAnswer::BoxError { status: s, error, .. } if *s == status && error.code == code),
+            "{a:?}"
+        );
+        let json = serde_json::to_string(&a).unwrap();
+        assert!(
+            json.starts_with(&format!(
+                r#"{{"result":"box_error","v":1,"status":{status},"error":{{"#
+            )),
+            "{json}"
+        );
+    }
+    // A non-2xx answer whose body is not an ApiError (empty, plain text, another type) is unavailable.
+    for (status, body) in [
+        (405, Vec::new()),
+        (500, b"internal".to_vec()),
+        (502, hosts_body(&HOSTS)),
+    ] {
+        let a = keys_hosts_answer(status, body).await;
+        assert_eq!(
+            unavailable_detail(&a),
+            "error without an ApiError",
+            "{status}"
+        );
+    }
+}
+
+// The answer comes only from the attested box: once its PCR0 is switched off, nothing is read; an unreachable listener
+// is unavailable.
+#[tokio::test]
+async fn formats_5_5_keys_hosts_needs_a_live_pin() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let w = world(Opts {
+        order_handler: keys_hosts_box(200, hosts_body(&HOSTS), seen.clone()),
+        ..Opts::default()
+    })
+    .await;
+    assert!(matches!(
+        kh::handle(&w.client).await,
+        KeysHostsAnswer::Ok { .. }
+    ));
+    write_allow(&w.allow_path, &[[0x55; PCR]], &w.client.root.sha256, 1);
+    assert!(matches!(
+        kh::handle(&w.client).await,
+        KeysHostsAnswer::Unavailable { .. }
+    ));
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "nothing sent without a live pin"
+    );
+    let w = world(Opts {
+        orders_down: true,
+        ..Opts::default()
+    })
+    .await;
+    assert!(matches!(
+        kh::handle(&w.client).await,
+        KeysHostsAnswer::Unavailable { .. }
+    ));
+}
+
+// Sidecar routing: GET /v1/keys-hosts is served; any other method is 405 (nothing sent); other paths are not this route.
+#[test]
+fn formats_5_5_keys_hosts_wrong_method_is_405() {
+    assert_eq!(kh::route("GET", "/v1/keys-hosts"), Some(kh::Routed::Serve));
+    for m in ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"] {
+        assert_eq!(
+            kh::route(m, "/v1/keys-hosts"),
+            Some(kh::Routed::MethodNotAllowed),
+            "{m}"
+        );
+    }
+    for p in [
+        "/v1/keys-hosts/",
+        "/v1/keys-hosts/x",
+        "/v1/keys-host",
+        "/v1/keys",
+    ] {
+        assert_eq!(kh::route("GET", p), None, "{p}");
+    }
+}
+
+// The answer envelope PB parses: flat, tagged by "result".
+#[test]
+fn formats_5_5_keys_hosts_answer_envelope_is_stable() {
+    let cases = [
+        (
+            KeysHostsAnswer::Ok {
+                v: 1,
+                keys_hosts: vec!["keys.example.org".into(), "keys.b.example".into()],
+            },
+            r#"{"result":"ok","v":1,"keys_hosts":["keys.example.org","keys.b.example"]}"#,
+        ),
+        (
+            KeysHostsAnswer::BoxError {
+                v: 1,
+                status: 503,
+                error: ApiError {
+                    v: 1,
+                    code: ApiErrorCode::Starting,
+                    detail: "box is starting".into(),
+                    never_sent: false,
+                },
+            },
+            r#"{"result":"box_error","v":1,"status":503,"error":{"v":1,"code":"starting","detail":"box is starting"}}"#,
+        ),
+        (
+            KeysHostsAnswer::Unavailable {
+                v: 1,
+                detail: "d".into(),
+            },
+            r#"{"result":"unavailable","v":1,"detail":"d"}"#,
+        ),
+    ];
+    for (a, want) in cases {
+        assert_eq!(serde_json::to_string(&a).unwrap(), want);
+    }
+}
+
+// ---------------------------------------------------------------- GET /v1/integrations
+
+use pb_box_client::integrations::{self as int, IntegrationsAnswer};
+
+const INTEGRATIONS: &str = r#"{"v":1,"integrations":[{"exchange":"bybit","hosts":["api.bybit.com"]},{"exchange":"okx","hosts":["eea.okx.com","www.okx.com"]}]}"#;
+
+/// The sidecar's answer to one read, and the one request the box got for it.
+async fn integrations_answer(
+    query: Option<&str>,
+    status: u16,
+    body: &[u8],
+) -> (IntegrationsAnswer, String) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let w = world(Opts {
+        order_handler: keys_hosts_box(status, body.to_vec(), seen.clone()),
+        ..Opts::default()
+    })
+    .await;
+    let a = int::handle(&w.client, query).await;
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    (a, seen[0].clone())
+}
+
+#[tokio::test]
+async fn integrations_round_trip() {
+    let tenant = format!("tenant={}", Hash32::of(b"fund").0);
+    for (query, want) in [
+        (
+            Some(tenant.as_str()),
+            format!("GET /v1/integrations?{tenant} 0"),
+        ),
+        (None, "GET /v1/integrations 0".to_string()),
+    ] {
+        let (a, asked) = integrations_answer(query, 200, INTEGRATIONS.as_bytes()).await;
+        assert_eq!(asked, want);
+        assert_eq!(
+            serde_json::to_string(&a).unwrap(),
+            r#"{"result":"ok","v":1,"integrations":[{"exchange":"bybit","hosts":["api.bybit.com"]},{"exchange":"okx","hosts":["eea.okx.com","www.okx.com"]}]}"#
+        );
+    }
+    let (a, _) = integrations_answer(None, 200, br#"{"v":1,"integrations":[]}"#).await;
+    assert_eq!(
+        serde_json::to_string(&a).unwrap(),
+        r#"{"result":"ok","v":1,"integrations":[]}"#
+    );
+}
+
+// A query the box refuses and a log it can't read reach PB as the box's own error.
+#[tokio::test]
+async fn integrations_box_errors_pass_through() {
+    for (status, code) in [
+        (400, ApiErrorCode::Malformed),
+        (503, ApiErrorCode::S3Unavailable),
+    ] {
+        let (a, asked) = integrations_answer(Some("x=1&x=2"), status, &api_error(code)).await;
+        assert_eq!(asked, "GET /v1/integrations?x=1&x=2 0");
+        let error = ApiError {
+            v: 1,
+            code,
+            detail: "x".into(),
+            never_sent: false,
+        };
+        assert_eq!(
+            a,
+            IntegrationsAnswer::BoxError {
+                v: 1,
+                status,
+                error
+            }
+        );
+    }
+}
+
+#[test]
+fn integrations_outside_the_contract_are_unavailable() {
+    let not = "answer is not an IntegrationsResponse";
+    let order = "integrations repeated or out of order";
+    let big = vec![b' '; int::MAX_INTEGRATIONS_ANSWER + 1];
+    let cases: [(u16, &[u8], &str); 8] = [
+        (200, b"", not),
+        (200, br#"{"v":1,"integrations":[],"extra":1}"#, not),
+        (200, br#"{"v":1,"v":1,"integrations":[]}"#, not),
+        (200, br#"{"v":2,"integrations":[]}"#, "unsupported v"),
+        (
+            200,
+            br#"{"v":1,"integrations":[{"exchange":"okx","hosts":["a.b"]},{"exchange":"bybit","hosts":["a.b"]}]}"#,
+            order,
+        ),
+        (
+            200,
+            br#"{"v":1,"integrations":[{"exchange":"okx","hosts":[]}]}"#,
+            "an integration has no hosts, or too many",
+        ),
+        (200, &big, "answer too large"),
+        (500, b"{}", "error without an ApiError"),
+    ];
+    for (status, body, want) in cases {
+        assert_eq!(
+            int::classify(status, body),
+            IntegrationsAnswer::Unavailable {
+                v: 1,
+                detail: want.into()
+            }
+        );
+    }
+}
+
+// Every read asks the attested box again: nothing is kept, and without a live pin there is no answer.
+#[tokio::test]
+async fn integrations_are_never_cached() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let w = world(Opts {
+        order_handler: keys_hosts_box(200, INTEGRATIONS.into(), seen.clone()),
+        ..Opts::default()
+    })
+    .await;
+    for n in 1..=2 {
+        let a = int::handle(&w.client, None).await;
+        assert!(matches!(a, IntegrationsAnswer::Ok { .. }), "{a:?}");
+        assert_eq!(seen.lock().unwrap().len(), n);
+    }
+    write_allow(&w.allow_path, &[[0x55; PCR]], &w.client.root.sha256, 1);
+    let a = int::handle(&w.client, None).await;
+    assert!(matches!(a, IntegrationsAnswer::Unavailable { .. }), "{a:?}");
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn integrations_route_is_get_only() {
+    assert_eq!(
+        int::route("GET", "/v1/integrations"),
+        Some(kh::Routed::Serve)
+    );
+    for m in ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"] {
+        assert_eq!(
+            int::route(m, "/v1/integrations"),
+            Some(kh::Routed::MethodNotAllowed),
+            "{m}"
+        );
+    }
+    for p in ["/v1/integrations/", "/v1/integrations/bybit", "/v1/orders"] {
+        assert_eq!(int::route("GET", p), None, "{p}");
+    }
+}
+
+// ---- page entry
+
+use pb_formats::api::{PageEntry, PageEntryRequest};
+
+fn entry_req(browser: &[u8]) -> Bytes {
+    Bytes::from(
+        canonical_bytes(&PageEntryRequest {
+            v: 1,
+            keys_host: "keys.example.com".into(),
+            browser: pb_formats::B64u::encode(browser),
+        })
+        .unwrap(),
+    )
+}
+
+#[test]
+fn page_entry_bodies_are_checked_before_anything_is_sent() {
+    let r = ChallengeRoute::from_path("/v1/page-entry").unwrap();
+    assert_eq!(r.box_path(), "/v1/page-entry");
+    pb_box_client::challenge::check_request(r, &entry_req(&[1; 32])).unwrap();
+    for bad in [
+        entry_req(&[1; 31]),
+        entry_req(&[]),
+        Bytes::from_static(b"{}"),
+        Bytes::from(format!(
+            r#"{{"browser":"{}","keys_host":"keys.example.com","pb_user":"x","v":1}}"#,
+            pb_formats::B64u::encode(&[1; 32]).0
+        )),
+    ] {
+        assert!(
+            pb_box_client::challenge::check_request(r, &bad).is_err(),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn a_page_entry_answer_must_carry_a_32_byte_ticket() {
+    use pb_box_client::challenge::{classify, ChallengeAnswer};
+    let r = ChallengeRoute::PageEntry;
+    let answer = |n: usize| {
+        canonical_bytes(&PageEntry {
+            v: 1,
+            ticket: pb_formats::B64u::encode(&vec![3; n]),
+            expires_in_s: 120,
+        })
+        .unwrap()
+    };
+    assert!(matches!(
+        classify(r, 200, &answer(32)),
+        ChallengeAnswer::Ok { .. }
+    ));
+    for (status, body) in [(200, answer(16)), (200, b"{}".to_vec()), (303, answer(32))] {
+        assert!(matches!(
+            classify(r, status, &body),
+            ChallengeAnswer::Unavailable { .. }
+        ));
+    }
 }

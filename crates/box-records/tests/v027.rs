@@ -190,6 +190,12 @@ fn formats_62_1_an_outside_integer_beyond_2_53_is_refused_before_any_seq_is_used
         price: None,
         leverage: None,
         reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: None,
     };
     let approved = || Decision::Approved {
         notional_usd: Decimal("1".into()),

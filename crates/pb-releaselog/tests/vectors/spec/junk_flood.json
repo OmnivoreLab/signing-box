@@ -37,7 +37,7 @@
     "equivocations": [],
     "paused_at": null
   },
-  "format": "FORMATS §24 (contracts-v0.10)",
+  "format": "FORMATS §24, §34–36 (contracts-v0.21)",
   "name": "junk_flood",
   "objects": [
     {

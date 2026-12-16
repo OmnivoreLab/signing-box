@@ -1,5 +1,5 @@
 //! The image's AWS templates (FORMATS §43.1), compiled in so PCR0 covers them.
-//! Source: `signing-box/aws-templates/` (shared with caphub-aws-infra, which deploys them).
+//! Source: `signing-box/aws-templates/` (shared with infra, which deploys them).
 
 pub const SEALING_KEY: &str = include_str!("../../../aws-templates/sealing-key.policy.json");
 pub const PASSPHRASE_KEY: &str = include_str!("../../../aws-templates/passphrase-key.policy.json");
@@ -24,7 +24,8 @@ mod tests {
     //! bad edit here would pass every check test; these pin each rule from FORMATS §26.4, §42.1,
     //! §43, §50–§53 directly.
     use super::*;
-    use crate::policy::{render, Vars};
+    use crate::check::render_template;
+    use crate::policy::Vars;
     use serde_json::{json, Value};
 
     const ALL: [&str; 8] = [
@@ -245,7 +246,7 @@ mod tests {
             }
         }
         let rendered: Value = serde_json::from_str(
-            &render(SEALING_KEY, &vars().many("pcr0s", vec!["0a".repeat(48)]))
+            &render_template(SEALING_KEY, &vars().many("pcr0s", vec!["0a".repeat(48)]))
                 .unwrap()
                 .to_string(),
         )
@@ -264,7 +265,7 @@ mod tests {
     }
 
     // FORMATS §63.7: the door's own policy is S3 sealed/ only: list with the prefix, read, and
-    // redteam M1: the box role carries the door role's two endpoint Denies, identical (kms:* and s3:*, one
+    // security review M1: the box role carries the door role's two endpoint Denies, identical (kms:* and s3:*, one
     // statement per key so either mismatch denies; IAM only, never a key policy: §71.3).
     #[test]
     fn box_role_only_through_the_door_endpoints() {
@@ -352,11 +353,11 @@ mod tests {
         );
     }
 
-    // §43.1: every template renders with the documented placeholders only and has no duplicate keys.
+    // §43.1: every template renders with its own placeholders' values and has no duplicate keys.
     #[test]
     fn templates_render() {
         for t in ALL {
-            render(t, &vars()).unwrap();
+            render_template(t, &vars()).unwrap();
         }
     }
 
@@ -833,7 +834,7 @@ mod tests {
             d["Condition"],
             json!({"Null": {"kms:RecipientAttestation:PCR0": "true"}})
         );
-        // qa-lead F1: no IAM Allow grants signing, MAC, import or deletion. Those come only from
+        // review F1: no IAM Allow grants signing, MAC, import or deletion. Those come only from
         // the exchange-key policy (a same-account key-policy grant suffices), so retagging any
         // other key (TagExchangeKeys) can never widen what the role may do with it.
         for s in stmts(BOX_ROLE_PERMISSIONS)

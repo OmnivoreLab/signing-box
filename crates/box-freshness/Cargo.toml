@@ -13,6 +13,7 @@ pb-releaselog = { workspace = true }
 tokio = { version = "1", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "sync"] }
 serde_json.workspace = true
 

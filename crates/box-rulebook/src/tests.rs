@@ -580,22 +580,36 @@ fn spec_rulebook_refuses_non_approver_and_changed_content() {
 #[test]
 fn spec_rulebook_caps_approvers_and_approvals() {
     // one oversized file must not stall the box
+    use crate::accept::{approval_identities, validate_shape};
     let w = World::new();
     let (c, r) = w.person(1);
     let mut rb = genesis(&[&r], 1);
     rb.approvers
         .identities
-        .extend((0..20u8).map(|i| Hash32::of(&[i])));
-    assert!(matches!(
+        .extend((0..254u8).map(|i| Hash32::of(&[i])));
+    assert_eq!(rb.approvers.identities.len(), 255);
+    for threshold in [1, 255] {
+        rb.approvers.threshold = threshold;
+        assert_eq!(validate_shape(&rb, &hosts()), Ok(()), "{threshold} of 255");
+    }
+    rb.approvers.threshold = 1;
+    rb.approvers.identities.push(Hash32::of(&[254]));
+    let too_many = RuleBookError::InvalidRuleBook("at most 255 approvers".into());
+    assert_eq!(validate_shape(&rb, &hosts()), Err(too_many.clone()));
+    assert_eq!(
         w.submit(&w.boot(), &file(rb.clone(), vec![approve(&w, &c, &r, &rb)])),
-        Err(RuleBookError::InvalidRuleBook(_))
-    ));
+        Err(too_many)
+    );
     let rb = genesis(&[&r], 1);
-    let many: Vec<_> = (0..21).map(|_| approve(&w, &c, &r, &rb)).collect();
-    assert!(matches!(
-        w.submit(&w.boot(), &file(rb, many)),
-        Err(RuleBookError::InvalidRuleBook(_))
-    ));
+    let one = approve(&w, &c, &r, &rb);
+    assert_eq!(
+        approval_identities(&file(rb.clone(), vec![one.clone(); 255])),
+        Ok(vec![r.identity.clone()])
+    );
+    let too_many = RuleBookError::InvalidRuleBook("at most 255 approvals".into());
+    let oversized = file(rb, vec![one; 256]);
+    assert_eq!(approval_identities(&oversized), Err(too_many.clone()));
+    assert_eq!(w.submit(&w.boot(), &oversized), Err(too_many));
 }
 
 #[test]
@@ -1226,6 +1240,83 @@ fn spec_identity_recovery_with_code() {
     append(&w, &f).unwrap();
 }
 
+// FORMATS §20.4, §21.1, §21.3: a recovery whose identity file lands in S3 while the ledger step fails. The stored file
+// carries the old code in its proof, so that code must be dead from then on: the chain read from S3 is current (the
+// missing head record is backfilled, never ignored), its record holds the NEW code hash, and a second recovery with
+// the OLD code is refused, both while the ledger is still down and after it is back.
+#[test]
+fn spec_recovery_written_to_s3_with_ledger_down_kills_the_old_code() {
+    let w = World::new();
+    let (_, r1) = w.person(1);
+    let recovery = |code: &str, newc: &Credential, prev: &IdentityRecord, new_code: &str| {
+        let reg = fake_registration(
+            newc,
+            HOST,
+            recovery_code_hash(new_code),
+            Some(prev.identity.clone()),
+        );
+        let req = RecoveryRequest {
+            v: 1,
+            identity: prev.identity.clone(),
+            recovery_code: RecoveryCode(code.into()),
+            new_registration: reg.clone(),
+        };
+        let mut spent = req.clone();
+        spent.recovery_code = RecoveryCode(String::new());
+        let mut rec = next_record(
+            prev,
+            vec![newc.clone()],
+            canonical_hash(&spent).unwrap(),
+            w.now(),
+        );
+        rec.recovery_code_hash = reg.recovery_code_hash.clone();
+        IdentityRecordFile {
+            box_signature: None,
+            record: rec,
+            proof: IdentityProof::Recovery { request: req },
+        }
+    };
+    // The right old code; S3 put lands, the ledger refuses the head record.
+    let f = recovery("CODE-1", &passkey(9), &r1, "new-code");
+    w.ledger.refuse_heads.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        append(&w, &f),
+        Err(RuleBookError::WrittenHeadPending(_))
+    ));
+    // (b) The reader adopts the S3 file as current even with the ledger still down: the stored record is the head and
+    // holds the new code hash, not the old one.
+    let chain = block_on(w.boot().env().identity_chain(&r1.identity)).unwrap();
+    assert_eq!(chain.len(), 2, "the S3 file is the chain's head");
+    let head = &chain.last().unwrap().record;
+    assert_eq!(head.recovery_code_hash, recovery_code_hash("new-code"));
+    assert_ne!(head.recovery_code_hash, recovery_code_hash("CODE-1"));
+    // (a) The OLD code is refused against the new head, ledger still down and after it is back, and refused as a
+    // wrong code (the same refusal as a code that never existed), not merely as a write that collided.
+    for ledger_down in [true, false] {
+        w.ledger.refuse_heads.store(ledger_down, Ordering::SeqCst);
+        let wrong =
+            append(&w, &recovery("never-a-code", &passkey(12), head, "x-code")).unwrap_err();
+        let old = append(&w, &recovery("CODE-1", &passkey(10), head, "another-code"));
+        let old = old.expect_err("old code accepted");
+        assert_eq!(
+            std::mem::discriminant(&old),
+            std::mem::discriminant(&wrong),
+            "old code (ledger down: {ledger_down}) refused as {old:?}, not as a wrong code ({wrong:?})"
+        );
+        assert!(
+            !matches!(
+                old,
+                RuleBookError::VersionTaken { .. } | RuleBookError::RecordExists(_)
+            ),
+            "{old:?}"
+        );
+    }
+    // The head record was backfilled once the ledger was back (§21.3), and the new code still works.
+    assert!(w.ledger.bodies().iter().any(|b| matches!(b, RecordBody::StatementAccepted { head: Some(h), .. } if h.chain == "identity" && h.seq == 2)));
+    let ok = recovery("new-code", &passkey(11), head, "third-code");
+    append(&w, &ok).unwrap();
+}
+
 #[test]
 fn spec_identity_ledger_down_after_write_then_backfilled() {
     // FORMATS §21.1 / §21.3 for identity chains
@@ -1321,6 +1412,8 @@ fn key_put(w: &World, f: &KeyRecordFile) -> Result<(), RuleBookError> {
 
 fn new_key(owner: &IdentityRecord, at: i64) -> KeyRecord {
     KeyRecord {
+        host_tenant: None,
+        exchange_host: None,
         canary_role: None,
         passphrase: None,
         v: 1,
@@ -1345,6 +1438,8 @@ fn new_key(owner: &IdentityRecord, at: i64) -> KeyRecord {
 fn connect_body() -> StatementBody {
     StatementBody::ConnectKey {
         canary_role: None,
+        tenant: None,
+        exchange_host: None,
         exchange: Exchange::Bybit,
         intake: KeyIntake::BringYourOwn,
         key_spec: KeySpec::Rsa2048,
@@ -1854,6 +1949,19 @@ fn spec_rulebook_unknown_tenant_refuses() {
     let e = w.refresh(&w.boot(), &nobody).unwrap_err();
     assert_eq!(e, RuleBookError::NoRuleBook(nobody));
     assert_eq!(e.refusal(), RefusalReason::RuleBookUnavailable);
+}
+
+#[test]
+fn invented_funds_and_identities_leave_nothing_behind() {
+    let w = World::new();
+    let b = w.boot();
+    for n in 0..1_000u32 {
+        let id = Hash32::of(&n.to_be_bytes());
+        assert!(w.refresh(&b, &id).is_err());
+        let (records, _) = block_on(b.env().identity_chain_verified(&id)).unwrap();
+        assert!(records.is_empty());
+    }
+    assert_eq!(b.env().kept(), 0);
 }
 
 #[test]
@@ -4535,7 +4643,7 @@ fn spec_mode_c_configuration_is_validated() {
 
 #[test]
 fn spec_keys_append_checks_statement_live() {
-    // Security review round 3 #1 / qa-lead: append_key also runs the live check (±5 min)
+    // Security review round 3 #1: append_key also runs the live check (±5 min)
     let w = World::new();
     let (c, r) = w.person(1);
     let k1 = connected(&w, &c, &r);
@@ -4561,7 +4669,7 @@ fn spec_keys_append_checks_statement_live() {
 
 #[test]
 fn spec_records_refused_write_releases_replay_claim() {
-    // qa-lead advisory 3: a write refused before S3 gives back the statement's replay claim
+    // Review advisory 3: a write refused before S3 gives back the statement's replay claim
     let w = World::new();
     let (c, r) = w.person(1);
     let k1 = connected(&w, &c, &r);
@@ -4807,12 +4915,13 @@ fn spec_retention_adoption_extends_replaced_version() {
     let v2 = successor(&v1);
     plant(&w, &t, v2.clone(), vec![approve(&w, &c, &r, &v2)]);
     assert_eq!(w.refresh(&a, &t).unwrap(), v2);
+    block_on(a.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
     assert!(w.store.retention_of(&rulebook_key(&t, 1)).unwrap() >= w.now() - 10 + TEN_Y);
 }
 
 #[test]
 fn spec_retention_failure_keeps_new_version_and_is_retried() {
-    // FORMATS §51(c): N+1 stays in force; retried at every refresh
+    // FORMATS §51(c): N+1 stays in force; retried at every retention pass (§71.158: the walk's, not a refresh)
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let b = w.boot();
@@ -4830,6 +4939,7 @@ fn spec_retention_failure_keeps_new_version_and_is_retried() {
     assert!(b.env().retention_backlog() >= 1);
     w.store.retention_down.store(false, Ordering::SeqCst);
     w.refresh(&b, &t).unwrap();
+    block_on(b.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
     assert!(w.store.retention_of(&rulebook_key(&t, 1)).unwrap() >= w.now() - 10 + TEN_Y);
     assert_eq!(b.env().retention_backlog(), 0);
 }
@@ -4854,10 +4964,12 @@ fn spec_retention_never_shortens_and_long_heads_are_left_alone() {
     let calls = w.store.retention_calls.load(Ordering::SeqCst);
     let b = w.boot();
     w.refresh(&b, &t).unwrap();
+    block_on(b.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
     w.refresh(&b, &t).unwrap();
+    block_on(b.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
     assert!(
         w.store.retention_calls.load(Ordering::SeqCst) <= calls + 1,
-        "a long head is not re-extended on every order"
+        "a long head is not re-extended on every pass"
     );
 }
 
@@ -5148,7 +5260,8 @@ fn spec_keys_replacement_passphrase_is_bound_to_its_key() {
 #[test]
 fn spec_retention_predecessor_checked_at_every_load_and_refresh() {
     // FORMATS §67.4: the head's predecessor (N−1) is checked and, when short, extended
-    // at every load and refresh, so a failed extension is retried with nothing persisted; a
+    // at every load and retention pass (§71.158: the walk's pass, not a reader's refresh), so a failed extension is
+    // retried with nothing persisted; a
     // retain-until that cannot be read is extended anyway (compliance only lengthens).
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
@@ -5159,6 +5272,7 @@ fn spec_retention_predecessor_checked_at_every_load_and_refresh() {
     w.store.set_retention(&rulebook_key(&t, 1), w.now() + 1000);
     let b = w.boot();
     w.refresh(&b, &t).unwrap();
+    block_on(b.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
     assert!(
         w.store.retention_of(&rulebook_key(&t, 1)).unwrap() >= w.now() - 10 + TEN_Y,
         "extended at the next load"
@@ -5169,6 +5283,7 @@ fn spec_retention_predecessor_checked_at_every_load_and_refresh() {
     w.store.retention_read_down.store(true, Ordering::SeqCst);
     let b2 = w.boot();
     w.refresh(&b2, &t).unwrap();
+    block_on(b2.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
     assert!(
         w.store.retention_of(&rulebook_key(&t, 1)).unwrap() >= w.now() - 10 + TEN_Y,
         "N−1 extended blind"
@@ -5494,6 +5609,7 @@ fn spec_retention_predecessor_rechecked_in_a_long_running_process() {
         .unwrap();
     w.clock.advance(2 * crate::retention::ONE_YEAR_MS);
     w.refresh(&b, &t).unwrap();
+    block_on(b.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
     let later = w.store.retention_of(&rulebook_key(&t, 1)).unwrap();
     assert!(
         later >= w.now() - 10 + TEN_Y,
@@ -6706,6 +6822,7 @@ fn first_key_body(rulebook_hash: Hash32) -> StatementBody {
         exchange_key_id: Some("pub-1".into()),
         label: None,
         rulebook_hash,
+        exchange_host: None,
     }
 }
 
@@ -6961,4 +7078,458 @@ fn formats_71_153_adoption_re_attests_an_enforcing_record_another_box_signed() {
     // Now this box's own: the next adoption re-signs nothing.
     assert_eq!(w.refresh(&w.boot(), &t).unwrap(), rb);
     assert_eq!(enforcing(&w).len(), after.len());
+}
+
+/// FORMATS §71.153: the ledger stand-in serves an EnforcingVersion as pb-ledger does, the
+/// first-arrived content at a version, then a pinned (this box's) row of that content, then arrival. A
+/// stand-in serving the LAST row at a version would hide that the real ledger keeps the old box's row.
+#[test]
+fn formats_71_153_ledger_serves_the_first_arrived_content_then_this_boxs_row() {
+    use crate::ports::LedgerReader;
+    use pb_formats::api::HeadOwner;
+    use std::sync::atomic::Ordering;
+    let w = World::new();
+    let t = Hash32::of(b"tenant");
+    let (a, b) = (Hash32::of(b"rule book A"), Hash32::of(b"rule book B"));
+    let arn = "arn:aws:kms:eu-central-1:111122223333:key/00000000-0000-4000-8000-0000000000a1";
+    let ev = |h: &Hash32| RecordBody::EnforcingVersion {
+        tenant: t.clone(),
+        version: 2,
+        rulebook_hash: h.clone(),
+        rulebook_kms_key_arn: Some(arn.into()),
+    };
+    let view = || block_on(w.ledger.view("rulebook", &t, &HeadOwner::Tenant(t.clone()))).unwrap();
+    // The old box's record (everything so far is "foreign").
+    block_on(w.ledger.write(Some(&t), None, ev(&a))).unwrap();
+    w.ledger.foreign_before.store(1, Ordering::SeqCst);
+    assert_eq!(view().enforced, Some((2, a.clone())));
+    assert!(view().enforced_by_other_key);
+    // Other content at the same version arriving later is never served (a last-row stand-in would serve it).
+    block_on(w.ledger.write(Some(&t), None, ev(&b))).unwrap();
+    assert_eq!(
+        view().enforced,
+        Some((2, a.clone())),
+        "first-arrived content"
+    );
+    assert!(view().enforced_by_other_key, "still the old box's row");
+    // This box's re-attestation of the same content is preferred over the old box's row.
+    block_on(w.ledger.write(Some(&t), None, ev(&a))).unwrap();
+    let v = view();
+    assert_eq!(v.enforced, Some((2, a)));
+    assert!(
+        !v.enforced_by_other_key,
+        "the pinned row of the served content"
+    );
+    assert_eq!(v.enforced_key_arn.as_deref(), Some(arn));
+}
+
+/// Boot carry-over (FORMATS §71.153): one pass refreshes every tenant in the store. Each tenant whose
+/// enforcing record another box signed gets this box's re-attestation once; a stopped tenant is counted as stopped;
+/// a tenant that can't be refreshed now is listed as failing without stopping the pass; and the next boot of the same
+/// box writes nothing.
+#[test]
+fn formats_71_153_carry_over_re_attests_every_tenant_once_and_skips_stopped() {
+    use std::sync::atomic::Ordering;
+    let w = World::new();
+    let make = |n: u8| {
+        let (c, r) = w.person(n);
+        let rb = genesis(&[&r], 1);
+        let t = tenant_of(&rb).unwrap();
+        w.submit(&w.boot(), &file(rb.clone(), vec![approve(&w, &c, &r, &rb)]))
+            .unwrap();
+        t
+    };
+    let (t1, t2, t3) = (make(1), make(2), make(3));
+    let evs = |t: &TenantId| {
+        w.ledger
+            .bodies()
+            .into_iter()
+            .filter(|b| matches!(b, RecordBody::EnforcingVersion { tenant, .. } if tenant == t))
+            .collect::<Vec<_>>()
+    };
+    let before = [evs(&t1), evs(&t2)];
+    // An upgrade: everything so far was signed by the old box. t3's chain carries a delete marker.
+    let n = w.ledger.written.lock().unwrap().len() as u64;
+    w.ledger.foreign_before.store(n, Ordering::SeqCst);
+    w.store.delete(&rulebook_key(&t3, 1));
+    // The ledger can't be read: every live tenant is failing, and the pass still visits them all.
+    w.ledger.reads_down.store(true, Ordering::SeqCst);
+    let c = block_on(w.boot().carry_over(tn(w.now()))).unwrap();
+    assert!(c.current.is_empty());
+    for t in [&t1, &t2] {
+        assert!(c.failing.iter().any(|(f, _)| f == t), "{t:?} failing");
+    }
+    assert!(!c.done());
+    // One pass, mixed: t2 can't be read, yet t1 is carried over and t3 is stopped.
+    w.ledger.reads_down.store(false, Ordering::SeqCst);
+    *w.ledger.reads_down_for.lock().unwrap() = Some(t2.clone());
+    let b = w.boot();
+    let c = block_on(b.carry_over(tn(w.now()))).unwrap();
+    assert_eq!(c.current, vec![t1.clone()]);
+    assert_eq!(c.stopped, vec![t3.clone()]);
+    assert_eq!(c.failing.len(), 1);
+    assert_eq!(c.failing[0].0, t2);
+    assert!(!c.done());
+    assert_eq!(evs(&t1).len(), before[0].len() + 1, "t1 re-attested");
+    assert_eq!(evs(&t2).len(), before[1].len(), "t2 untouched");
+    // The next pass: t2 carried over; t1 is not written again.
+    *w.ledger.reads_down_for.lock().unwrap() = None;
+    let c = block_on(b.carry_over(tn(w.now()))).unwrap();
+    assert!(c.done(), "{c:?}");
+    let mut current = c.current.clone();
+    current.sort();
+    let mut want = vec![t1.clone(), t2.clone()];
+    want.sort();
+    assert_eq!(current, want);
+    assert_eq!(c.stopped, vec![t3.clone()]);
+    for (t, old) in [(&t1, &before[0]), (&t2, &before[1])] {
+        let now = evs(t);
+        assert_eq!(now.len(), old.len() + 1, "re-attested once");
+        assert_eq!(now.last(), old.last(), "same version, hash and key");
+    }
+    // The same pass again in this boot, and a new boot of the same box: nothing more is written.
+    block_on(b.carry_over(tn(w.now()))).unwrap();
+    let c = block_on(w.boot().carry_over(tn(w.now()))).unwrap();
+    assert!(c.done());
+    assert_eq!(evs(&t1).len(), before[0].len() + 1);
+    assert_eq!(evs(&t2).len(), before[1].len() + 1);
+}
+
+/// FORMATS §71.158: when the box enforces a version, the same `EnforcingVersion` is filed in the identity stream of
+/// EVERY listed approver, including one who never signed; a successor version gets its own copies; the carry-over
+/// re-sign writes them too.
+#[test]
+fn formats_71_158_enforcing_is_copied_to_every_listed_approver_even_one_who_never_signed() {
+    use std::sync::atomic::Ordering;
+    let w = World::new();
+    let (c1, r1) = w.person(1);
+    let (_, r2) = w.person(2);
+    // Two approvers, threshold 1: only r1 signs.
+    let rb = genesis(&[&r1, &r2], 1);
+    let t = tenant_of(&rb).unwrap();
+    w.submit(
+        &w.boot(),
+        &file(rb.clone(), vec![approve(&w, &c1, &r1, &rb)]),
+    )
+    .unwrap();
+    let ev = w
+        .ledger
+        .bodies()
+        .into_iter()
+        .find(|b| matches!(b, RecordBody::EnforcingVersion { tenant, .. } if *tenant == t))
+        .expect("the tenant's EnforcingVersion");
+    let copies = |w: &World| w.ledger.approver_copies();
+    let mut who: Vec<_> = copies(&w)
+        .into_iter()
+        .map(|(i, b)| {
+            assert_eq!(b, ev);
+            i
+        })
+        .collect();
+    who.sort();
+    let mut want = vec![r1.identity.clone(), r2.identity.clone()];
+    want.sort();
+    assert_eq!(
+        who, want,
+        "both listed approvers, the one who never signed included"
+    );
+    // A carry-over re-sign (another box signed everything so far) writes the copies again under this box.
+    let n = w.ledger.written.lock().unwrap().len() as u64;
+    w.ledger.foreign_before.store(n, Ordering::SeqCst);
+    let b = w.boot();
+    let c = block_on(b.carry_over(tn(w.now()))).unwrap();
+    assert_eq!(c.current, vec![t.clone()]);
+    assert_eq!(copies(&w).len(), 4, "re-signed: one more copy per approver");
+    // Verified this boot: the never-signing approver finds the tenant (the My events index).
+    assert_eq!(b.tenants_approved_by(&r2.identity), vec![t.clone()]);
+    assert!(b.tenants_approved_by(&w.person(9).1.identity).is_empty());
+    // A rerun after reboot writes no copy twice.
+    let c = block_on(w.boot().carry_over(tn(w.now()))).unwrap();
+    assert!(c.done());
+    assert_eq!(copies(&w).len(), 4, "nothing re-signed twice");
+}
+
+/// FORMATS §71.158: an approver whose identity stream the ledger refuses for good (a shredded
+/// identity's closed stream) doesn't block publishing. The version is enforced and published once; later refreshes
+/// write nothing more, so a closed stream can't make every refresh re-sign forever.
+#[test]
+fn formats_71_158_a_closed_approver_stream_never_blocks_publishing() {
+    let w = World::new();
+    let (c1, r1) = w.person(1);
+    let (_, r2) = w.person(2);
+    *w.ledger.closed_identity.lock().unwrap() = Some(r2.identity.clone());
+    let rb = genesis(&[&r1, &r2], 1);
+    let t = tenant_of(&rb).unwrap();
+    let b = w.boot();
+    w.submit(&b, &file(rb.clone(), vec![approve(&w, &c1, &r1, &rb)]))
+        .unwrap();
+    let evs = |w: &World| {
+        w.ledger
+            .bodies()
+            .into_iter()
+            .filter(|x| matches!(x, RecordBody::EnforcingVersion { tenant, .. } if *tenant == t))
+            .count()
+    };
+    assert_eq!(evs(&w), 1);
+    let who: Vec<_> = w
+        .ledger
+        .approver_copies()
+        .into_iter()
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(who, vec![r1.identity.clone()]);
+    block_on(b.refresh(&t, tn(w.now()))).unwrap();
+    block_on(w.boot().refresh(&t, tn(w.now()))).unwrap();
+    assert_eq!(evs(&w), 1, "published once, not re-signed at each refresh");
+    assert_eq!(w.ledger.approver_copies().len(), 1);
+}
+
+/// FORMATS §71.158: a stranded tenant (its served head signed by a box version absent from this
+/// boot's release report) is terminal for the boot: attempted exactly once, counted as stranded, never retried, and
+/// the walk is done with it. A transient failure is still retried.
+#[test]
+fn formats_71_158_a_stranded_tenant_is_attempted_once_and_the_walk_is_done() {
+    use std::sync::atomic::Ordering;
+    let w = World::new();
+    let make = |n: u8| {
+        let (c, r) = w.person(n);
+        let rb = genesis(&[&r], 1);
+        let t = tenant_of(&rb).unwrap();
+        w.submit(&w.boot(), &file(rb.clone(), vec![approve(&w, &c, &r, &rb)]))
+            .unwrap();
+        t
+    };
+    let (t1, t2, t3) = (make(1), make(2), make(3));
+    *w.ledger.stranded_for.lock().unwrap() = Some(t2.clone());
+    *w.ledger.reads_down_for.lock().unwrap() = Some(t3.clone());
+    let b = w.boot();
+    let c = block_on(b.carry_over(tn(w.now()))).unwrap();
+    assert_eq!(c.current, vec![t1.clone()]);
+    assert_eq!(c.stranded, vec![(t2.clone(), "e2".repeat(48))]);
+    assert_eq!(c.failing.len(), 1, "t3's transient failure");
+    assert!(!c.done());
+    // The transient failure clears: the walk is done with K = 1, and t2 was never attempted again.
+    *w.ledger.reads_down_for.lock().unwrap() = None;
+    let c = block_on(b.carry_over(tn(w.now()))).unwrap();
+    assert!(c.done(), "{c:?}");
+    assert_eq!(c.stranded, vec![(t2.clone(), "e2".repeat(48))]);
+    assert_eq!(w.ledger.stranded_reads.load(Ordering::SeqCst), 1);
+    // A stranded tenant is never a stop: orders refuse it as unavailable.
+    let e = block_on(b.refresh(&t2, tn(w.now()))).unwrap_err();
+    assert!(matches!(e, RuleBookError::Stranded(_)), "{e:?}");
+}
+
+// ---- FORMATS §71.158: retention is inside "no other tenant is ever touched" ----
+
+/// A tenant at version `n` approved by person `seed` (distinct seeds = distinct tenants and identities).
+fn tenant_by(w: &World, seed: u8, n: u64) -> (TenantId, RuleBook, Credential, IdentityRecord) {
+    let (c, r) = w.person(seed);
+    let mut rb = genesis(&[&r], 1);
+    let t = tenant_of(&rb).unwrap();
+    let b = w.boot();
+    w.submit(&b, &file(rb.clone(), vec![approve(w, &c, &r, &rb)]))
+        .unwrap();
+    for _ in 1..n {
+        rb = successor(&rb);
+        w.submit(&b, &file(rb.clone(), vec![approve(w, &c, &r, &rb)]))
+            .unwrap();
+    }
+    (t, rb, c, r)
+}
+
+/// Every object prefix that belongs to tenant `t` approved by `r`: its rule-book chain and the approver's identity.
+fn prefixes_of(t: &TenantId, r: &IdentityRecord) -> Vec<String> {
+    vec![
+        crate::paths::rulebook_prefix(t),
+        crate::paths::identity_prefix(&r.identity),
+    ]
+}
+
+fn touches(w: &World, prefixes: &[String]) -> Vec<String> {
+    prefixes.iter().flat_map(|p| w.store.ops_under(p)).collect()
+}
+
+// covers: FORMATS-71.158
+#[test]
+fn formats_71_158_a_readers_refresh_touches_no_other_tenant_even_when_its_retention_fails() {
+    let w = World::new();
+    let (a, _, _, ra) = tenant_by(&w, 1, 2);
+    let (bt, _, _, rb) = tenant_by(&w, 2, 2);
+    let b_objs = prefixes_of(&bt, &rb);
+    // B's retention cannot be read or set, so nothing about B is cached: any later pass would retry B.
+    *w.store.retention_fail_prefixes.lock().unwrap() = b_objs.clone();
+    let books = w.boot();
+    // The boot's carry-over loads both tenants (noting B's head and predecessor for retention) and runs its pass,
+    // which tries B and fails.
+    let c = block_on(books.carry_over(tn(w.now()))).unwrap();
+    assert_eq!(c.current.len(), 2, "{c:?}");
+    assert!(
+        touches(&w, &b_objs)
+            .iter()
+            .any(|o| o.starts_with("GetObjectRetention ")),
+        "the carry-over pass did try B's retention (else this test proves nothing)"
+    );
+    w.store.ops.lock().unwrap().clear();
+    // A reader of A refreshes A (My events' scoped path is RuleBooks::refresh per candidate).
+    w.clock.advance(1000);
+    assert!(
+        w.refresh(&books, &a).is_ok(),
+        "the reader's own tenant is served"
+    );
+    assert_eq!(
+        touches(&w, &b_objs),
+        Vec::<String>::new(),
+        "a refresh of A must not touch B in any way (retention included)"
+    );
+    assert!(
+        !touches(&w, &prefixes_of(&a, &ra)).is_empty(),
+        "liveness: the refresh did read A"
+    );
+    assert_eq!(
+        w.store
+            .ops
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|o| o.contains("ObjectRetention "))
+            .count(),
+        0,
+        "a refresh does no retention work at all"
+    );
+}
+
+// covers: FORMATS-71.158, FORMATS-67.4
+#[test]
+fn formats_71_158_the_walks_retention_pass_retries_a_failed_extension_with_the_floors() {
+    let w = World::new();
+    let (bt, _, _, rb) = tenant_by(&w, 2, 2);
+    let pred = rulebook_key(&bt, 1);
+    let head = rulebook_key(&bt, 2);
+    // Both short: the predecessor under its 9-year floor, the head under its 1-year floor.
+    w.store.set_retention(&pred, w.now() + 1000);
+    w.store.set_retention(&head, w.now() + 1000);
+    *w.store.retention_fail_prefixes.lock().unwrap() = prefixes_of(&bt, &rb);
+    let books = w.boot();
+    block_on(books.carry_over(tn(w.now()))).unwrap();
+    assert!(
+        w.store.retention_of(&pred).unwrap() < w.now() + 24 * 60 * 60 * 1000,
+        "failed: still short"
+    );
+    // The fault clears; the timer's next pass (in the walk's task) extends both to now + 10 years.
+    w.store.retention_fail_prefixes.lock().unwrap().clear();
+    w.clock.advance(60 * 60 * 1000);
+    block_on(books.retention_pass(tn(w.now())));
+    assert!(w.store.retention_of(&pred).unwrap() >= w.now() - 10 + TEN_Y);
+    assert!(w.store.retention_of(&head).unwrap() >= w.now() - 10 + TEN_Y);
+}
+
+// covers: FORMATS-71.158
+#[test]
+fn formats_71_158_the_carry_over_pass_itself_extends_short_objects() {
+    let w = World::new();
+    let (bt, _, _, _) = tenant_by(&w, 2, 2);
+    let head = rulebook_key(&bt, 2);
+    w.store.set_retention(&head, w.now() + 1000);
+    let books = w.boot();
+    block_on(books.carry_over(tn(w.now()))).unwrap();
+    assert!(
+        w.store.retention_of(&head).unwrap() >= w.now() - 10 + TEN_Y,
+        "the carry-over pass ran retention with the head's 1-year floor"
+    );
+}
+
+// covers: FORMATS-71.158 (the submit path is noted only, unchanged)
+#[test]
+fn formats_71_158_a_tenants_own_submit_still_extends_its_replaced_version() {
+    let w = World::new();
+    let (t, v1, c, r) = tenant_by(&w, 1, 1);
+    let v2 = successor(&v1);
+    let books = w.boot();
+    w.submit(&books, &file(v2.clone(), vec![approve(&w, &c, &r, &v2)]))
+        .unwrap();
+    assert!(
+        w.store.retention_of(&rulebook_key(&t, 1)).unwrap() >= w.now() - 10 + TEN_Y,
+        "N is extended on the submit of N+1, with no refresh or timer"
+    );
+}
+
+#[test]
+fn a_key_record_names_exactly_the_server_its_connect_statement_signed() {
+    let body = |tenant: &Option<TenantId>, host: &Option<String>| {
+        let mut b = connect_body();
+        if let StatementBody::ConnectKey {
+            tenant: t,
+            exchange_host: h,
+            ..
+        } = &mut b
+        {
+            (*t, *h) = (tenant.clone(), host.clone());
+        }
+        b
+    };
+    let (fund, other) = (Some(Hash32::of(b"fund")), Some(Hash32::of(b"other")));
+    let (good, evil) = (
+        Some("api.bybit.example".to_string()),
+        Some("evil.example".to_string()),
+    );
+    for (tenant, host, ok) in [
+        (&fund, &good, true),
+        (&fund, &evil, false),
+        (&other, &good, false),
+        (&fund, &None, false),
+        (&None, &good, false),
+    ] {
+        let w = World::new();
+        let (c, r) = w.person(1);
+        let mut key = new_key(&r, w.now());
+        (key.host_tenant, key.exchange_host) = (tenant.clone(), host.clone());
+        let f = key_file(None, key, key_stmt(&w, &r, &c, body(&fund, &good)));
+        assert_eq!(key_put(&w, &f).is_ok(), ok, "{tenant:?} {host:?}");
+    }
+}
+
+/// A key connected before statements named a server: its chain still verifies, it can be removed, and the same exchange
+/// key is connected again as a new key, this time with a server.
+#[test]
+fn an_old_key_can_be_removed_and_its_exchange_key_connected_again_with_a_server() {
+    let w = World::new();
+    let (c, r) = w.person(1);
+    let old = key_file(
+        None,
+        new_key(&r, w.now()),
+        key_stmt(&w, &r, &c, connect_body()),
+    );
+    let text = String::from_utf8(canonical(&old)).unwrap();
+    assert!(!text.contains("exchange_host") && !text.contains("host_tenant"));
+    key_put(&w, &old).unwrap();
+    let remove = StatementBody::RemoveKey {
+        key_ref: old.record.key_ref.clone(),
+    };
+    let mut base = old.record.clone();
+    base.status = KeyStatus::Removed;
+    let removed = key_file(Some(&old.record), base, key_stmt(&w, &r, &c, remove));
+    key_put(&w, &removed).unwrap();
+
+    let (fund, host) = (
+        Some(Hash32::of(b"fund")),
+        Some("api.bybit.example".to_string()),
+    );
+    let mut body = connect_body();
+    if let StatementBody::ConnectKey {
+        tenant,
+        exchange_host,
+        ..
+    } = &mut body
+    {
+        (*tenant, *exchange_host) = (fund.clone(), host.clone());
+    }
+    let arn = "arn:aws:kms:eu-central-1:000000000000:key/k2";
+    let mut again = new_key(&r, w.now());
+    again.kms_key_arn = arn.into();
+    again.key_ref = Hash32::of(arn.as_bytes());
+    (again.host_tenant, again.exchange_host) = (fund, host);
+    assert_eq!(again.exchange_key_id, old.record.exchange_key_id);
+    let f = key_file(None, again, key_stmt(&w, &r, &c, body));
+    key_put(&w, &f).unwrap();
+    assert!(w.stops().is_empty());
 }

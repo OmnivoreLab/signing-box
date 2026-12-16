@@ -39,6 +39,12 @@ fn order(id: &str) -> OrderRequest {
         price: None,
         leverage: None,
         reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: None,
     }
 }
 

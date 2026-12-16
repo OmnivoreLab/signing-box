@@ -2,7 +2,7 @@
 
 Every rule in `SPEC.md`, refined by `crates/pb-formats/FORMATS.md`, has an ID in
 [`RULES.md`](RULES.md) and at least one test that names it. [`COVERAGE.md`](COVERAGE.md) is the generated
-rule → test → status table. Owner: caphub-spec-tests.
+rule → test → status table. Owner: spec-tests.
 
 ## Run
 
@@ -10,7 +10,7 @@ rule → test → status table. Owner: caphub-spec-tests.
 | --- | --- |
 | `tests/spec/spec-test.sh` (`make -C tests/spec spec-test`) | Runs every test, including component and stack tests (`--include-ignored`), then writes `COVERAGE.md`. Exit 1 on any FAIL or NOT RUN, or a test citing an unknown rule. PENDING and UNCOVERED are reported, not fatal. |
 | `tests/spec/spec-test.sh --strict` | The final gate: exit 1 unless every non-process rule is PASS. |
-| `tests/spec/spec-test.sh --stack` | The same run on the `pb-local` network with stack tests on (scripts/cargo.sh `PB_DOCKER_NETWORK` / `PB_DOCKER_ENV`). First run `eval "$(local/stack.sh env caphub-spec-tests)"` and set `PB_SPEC_BOX_URL` and `PB_SPEC_KEYS_HOST`. |
+| `tests/spec/spec-test.sh --stack` | The same run on the local test network with stack tests on (scripts/cargo.sh `PB_DOCKER_NETWORK` / `PB_DOCKER_ENV`). First run `eval "$(local/stack.sh env spec-tests)"` and set `PB_SPEC_BOX_URL` and `PB_SPEC_KEYS_HOST`. |
 | `tests/spec/spec-test.sh --contract` | Only the always-on tests (what workspace `cargo test` runs). |
 | `tests/spec/spec-test.sh --vectors` | Rewrites `vectors/releaselog/*.json` from the release-log scenarios. |
 
@@ -40,7 +40,7 @@ When a crate lands on `integration`, add it as a dependency of `pb-spec-tests` a
 - `sut::limits::check`: call box-limits.
 - `sut::boxapi::BoxClient::connect`: the HTTPS transport to box-main in the stack.
 
-Tests don't change. Ask caphub-spec-tests, or follow the existing port signatures.
+Tests don't change. Ask spec-tests, or follow the existing port signatures.
 
 ## Vectors for other repos
 

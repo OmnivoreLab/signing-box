@@ -22,10 +22,14 @@ fn check<T: serde::de::DeserializeOwned + serde::Serialize>(name: &str) {
 fn vectors_are_stable() {
     check::<statement::Statement>("statement.connect_key");
     check::<rulebook::RuleBook>("rulebook.v1");
+    check::<statement::Statement>("statement.connect_key_exchange_host");
+    check::<statement::Statement>("statement.connect_key_new_tenant_exchange_host");
     check::<releaselog::LogEntry>("releaselog.off_switch");
     check::<releaselog::LogEntry>("releaselog.off_switch.signing_input");
     check::<record::BoxRecord>("record.kms_call.unsigned");
     check::<order::OrderRequest>("order.request");
+    check::<releaselog::Pcr0AllowListV2>("releaselog.pcr0_allow_list_v2.empty");
+    check::<releaselog::Pcr0AllowListV2>("releaselog.pcr0_allow_list_v2.multi");
 }
 
 #[test]
@@ -470,4 +474,75 @@ fn formats_71_140_canary_role_encoding() {
     assert!(serde_json::from_str::<CanaryRole>("\"g\"").is_err());
     assert!(!CanaryRole::expects_refused(Some(CanaryRole::G)));
     assert!(CanaryRole::expects_refused(None) && CanaryRole::expects_refused(Some(CanaryRole::N)));
+}
+
+/// The exchange server a key uses is named only in its connect statement: absent from statements that do not name one,
+/// never part of a rule book or an order, and always a bare host name.
+#[test]
+fn exchange_host_encoding_and_syntax() {
+    use pb_formats::common::is_exchange_host;
+    let load = |name: &str| -> serde_json::Value {
+        let path = format!("{}/vectors/{name}.json", env!("CARGO_MANIFEST_DIR"));
+        let v: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        v["object"].clone()
+    };
+    for old in ["statement.connect_key", "statement.connect_key_new_tenant"] {
+        let st: statement::Statement = serde_json::from_value(load(old)).unwrap();
+        let s = String::from_utf8(canonical_bytes(&st).unwrap()).unwrap();
+        assert!(
+            !s.contains("exchange_host") && !s.contains("\"tenant\""),
+            "{s}"
+        );
+    }
+    for (name, field) in [
+        ("rulebook.v1", "/defaults"),
+        ("rulebook.v1", ""),
+        ("order.request", ""),
+    ] {
+        let mut v = load(name);
+        let o = v.pointer_mut(field).unwrap().as_object_mut().unwrap();
+        o.insert("exchange_host".into(), "api.bybit.example".into());
+        let refused = match name {
+            "order.request" => serde_json::from_value::<order::OrderRequest>(v).is_err(),
+            _ => serde_json::from_value::<rulebook::RuleBook>(v).is_err(),
+        };
+        assert!(refused, "{name}{field} names a server");
+    }
+    for good in [
+        "a.b",
+        "api.bybit.example",
+        "xn--bcher-kva.example",
+        "1.2.3.a4",
+    ] {
+        assert!(is_exchange_host(good), "{good}");
+    }
+    let long = format!("{}.example", "a".repeat(64));
+    for bad in [
+        "",
+        "localhost",
+        "https://api.bybit.example",
+        "api.bybit.example:443",
+        "api.bybit.example/",
+        "api.bybit.example.",
+        ".api.bybit.example",
+        "api..example",
+        "API.bybit.example",
+        "127.0.0.1",
+        "0x7f.0x1",
+        "0xa9.example",
+        "[::1]",
+        "::1",
+        "user@api.bybit.example",
+        "api.bybit.example ",
+        "api_x.example",
+        "-a.example",
+        "a-.example",
+        "b\u{fc}cher.example",
+        "api.bybit.example\r\nx",
+        "2130706433",
+        &long,
+    ] {
+        assert!(!is_exchange_host(bad), "{bad:?}");
+    }
 }

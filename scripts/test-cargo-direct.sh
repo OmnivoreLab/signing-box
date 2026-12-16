@@ -32,7 +32,7 @@ echo "# direct mode in a GitHub Actions job"
 [ "$(run PB_CARGO_DIRECT=1 -- test -p x --locked)" = 0 ] && [ "$(tr '\n' ' ' < "$FAKE_LOG")" = "test -p x --locked " ] \
   && ok "execs cargo with the arguments unchanged" || bad "direct exec"
 [ "$(run PB_CARGO_DIRECT=1 FAKE_RC=3 -- build)" = 3 ] && ok "cargo's exit code is passed through" || bad "exit code"
-for v in PB_DOCKER_NETWORK=pb-local PB_DOCKER_ENV=X PB_STANDIN_ROOT=/workspace/x PB_RUST_IMAGE=img PB_TARGET_DIR=/t PB_HOST_ROOT=/h; do
+for v in PB_DOCKER_NETWORK=pb-testnet PB_DOCKER_ENV=X PB_STANDIN_ROOT=/work/x PB_RUST_IMAGE=img PB_TARGET_DIR=/t PB_HOST_ROOT=/h; do
   [ "$(run PB_CARGO_DIRECT=1 "$v" -- build)" = 2 ] && ! called && grep -q "${v%%=*} is a docker-mode option" "$W/out.txt" \
     && ok "${v%%=*} refused in direct mode" || bad "${v%%=*} accepted in direct mode"
 done

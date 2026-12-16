@@ -120,6 +120,12 @@ fn formats_23_3_kms_failure_after_approval_is_recorded_and_kept_under_backlog() 
         price: None,
         leverage: None,
         reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: None,
     };
     let e =
         block_on(r.order_refused_after_approval(&order, None, 1, RefusalReason::KmsUnavailable))

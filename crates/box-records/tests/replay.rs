@@ -352,7 +352,7 @@ fn formats_21_1_a_seeded_acceptance_is_never_released() {
 
 #[test]
 fn formats_13_2_pruning_never_drops_a_claim_an_accepted_clock_reading_still_needs() {
-    // qa-lead repro: prune at a later reading, then claim again from an earlier reading that is
+    // Review repro: prune at a later reading, then claim again from an earlier reading that is
     // still inside the step-back tolerance.
     let (r, _, c) = ready();
     let issued_at = T0 - FRESHNESS_MS + 1_000; // fresh until T0 + 1 s

@@ -12,19 +12,24 @@ path = "src/main.rs"
 
 [features]
 default = []
-# The enclave (EIF) build: `CAPHUB_BOX_LOG=prod|dev cargo build --release -p box-main --features nitro` (CI:
-# EIF_PACKAGE=box-main). build.rs then compiles in that log's `release/trust-root{,.dev}.sha256` and refuses to build
-# without it (FORMATS §71.39). Only this feature needs the file: plain, test and local-standin builds use a test fixture.
-# Never together with local-standin (box-attest-seal refuses to compile).
-nitro = ["box-attest-seal/nitro"]
-# TCP listeners/routes and the attestation stand-in. Cannot be combined with `nitro`.
-local-standin = ["box-transport/local-standin", "box-attest-seal/local-standin"]
+# Accepted so build commands that pass `--features nitro` keep working; it enables nothing: box-attest-seal's `nitro`
+# (the /dev/nsm attester) is always on below. One binary with the same features on x86_64 and aarch64 for every log
+# (FORMATS §71.192); the baked config differs, the code does not.
+nitro = []
+# FORMATS §71.197: the `dev-log` path. With it, a config whose release-log trust root equals the build input
+# CAPHUB_BOX_DEV_LOG_ROOT (64 lowercase hex, required at compile time; release/trust-root.capdev.sha256) supplies its
+# own AWS TLS and attestation roots. Without it (`--features nitro` alone) there is no `dev-log` code path and no `dev-log`
+# constant: the box trusts only the compiled Amazon Root CA 1-4 and AWS Nitro root. Not in `default`, not enabled by
+# `nitro`; scripts/check-no-standin.sh refuses it in the release set, ci/images/box-eif/Dockerfile enables it only for
+# LOG=capdev, scripts/check-binary-no-standin.sh refuses its marker in a `prod`/`dev` binary.
+# §71.205: the dev-log build also gives pb-releaselog the capdev log (its box-fields ceiling) via the same input.
+dev-log = ["pb-releaselog/dev-log"]
 
 [dependencies]
 pb-formats = { workspace = true }
 box-transport = { path = "../box-transport", version = "0.1.0" }
 box-records = { path = "../box-records", version = "0.1.0" }
-box-attest-seal = { path = "../box-attest-seal", version = "0.1.0", default-features = false }
+box-attest-seal = { path = "../box-attest-seal", version = "0.1.0", default-features = false, features = ["nitro"] }
 box-aws = { path = "../box-aws", version = "0.1.0" }
 box-freshness = { path = "../box-freshness", version = "0.1.0" }
 box-limits = { path = "../box-limits", version = "0.1.0" }
@@ -58,29 +63,16 @@ sha2.workspace = true
 hex.workspace = true
 
 [dev-dependencies]
+# TCP on loopback for the integration tests: test-only (box-transport feature `loopback-tests`), never in the shipped binary.
+box-transport = { path = "../box-transport", version = "0.1.0", features = ["loopback-tests"] }
+# Test-only attestation documents (src/test_docs.rs).
+ciborium = "=0.2.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
 box-records = { path = "../box-records", version = "0.1.0", features = ["test-util"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "crypto"] }
 box-rulebook = { path = "../box-rulebook", version = "0.1.0", features = ["testing"] }
 tokio-rustls = { version = "0.26", default-features = false }
 time = "0.3"
-
-# Tests that bind TCP listeners need the local stand-in build: `cargo test -p box-main --features local-standin`.
-[[test]]
-name = "http"
-required-features = ["local-standin"]
-
-[[test]]
-name = "ledger"
-required-features = ["local-standin"]
-
-[[test]]
-name = "aws_http"
-required-features = ["local-standin"]
-
-[[test]]
-name = "bootstrap"
-required-features = ["local-standin"]
 
 [lints]
 workspace = true

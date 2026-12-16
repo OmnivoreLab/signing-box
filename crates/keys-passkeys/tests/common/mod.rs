@@ -19,9 +19,9 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
-pub const HOST: &str = "keys.capcore.dev";
+pub const HOST: &str = "keys.example.org";
 pub const OTHER_HOST: &str = "keys.caphub.app";
-pub const DOCS_ORIGIN: &str = "https://docs.capcore.dev";
+pub const DOCS_ORIGIN: &str = "https://docs.example.org";
 pub const NOW: UnixMillis = 1_796_600_000_000;
 /// 26 lowercase Crockford base32 characters in groups (FORMATS 13.3).
 pub const RECOVERY_CODE: &str = "7k2m9-q4x8v-c3t6n-p1w5r-h0jzb-e";

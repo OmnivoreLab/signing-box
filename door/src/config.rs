@@ -26,6 +26,9 @@ pub enum ConfigError {
 struct BoxConfigSubset {
     listeners: Listeners,
     outbound: Vec<OutboundRoute>,
+    /// Absent in configs of versions that list their exchanges in `outbound`.
+    #[serde(default)]
+    exchange_proxy: Option<ListenAddr>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,9 +77,11 @@ pub struct BoxRoutes {
     pub listeners: BoxListeners,
     /// Sorted by vsock port.
     pub outbound: Vec<ProxyRoute>,
+    /// The vsock port on which the box names an exchange server with HTTP CONNECT. Never an `outbound` route.
+    pub exchange_proxy_vsock: Option<u32>,
 }
 
-/// Reads the box image config (JSON). Refuses TCP listeners/routes (local stand-in only, never on a door), port 0,
+/// Reads the box image config (JSON). Refuses TCP listeners/routes (never on a door: the enclave speaks vsock), port 0,
 /// a vsock port used twice, a destination listed twice, and hosts that are not plain DNS names.
 pub fn box_routes(box_config_json: &[u8]) -> Result<BoxRoutes, ConfigError> {
     let c: BoxConfigSubset =
@@ -85,7 +90,7 @@ pub fn box_routes(box_config_json: &[u8]) -> Result<BoxRoutes, ConfigError> {
         ListenAddr::Vsock { port: 0 } => Err(ConfigError::Invalid(format!("{what}: vsock port 0"))),
         ListenAddr::Vsock { port } => Ok(*port),
         ListenAddr::Tcp { .. } => Err(ConfigError::Invalid(format!(
-            "{what}: tcp is local stand-in only"
+            "{what}: tcp never runs on a door (vsock only)"
         ))),
     };
     let listeners = BoxListeners {
@@ -129,10 +134,21 @@ pub fn box_routes(box_config_json: &[u8]) -> Result<BoxRoutes, ConfigError> {
             port: r.port,
         });
     }
+    let exchange_proxy_vsock = c
+        .exchange_proxy
+        .as_ref()
+        .map(|a| vsock(a, "exchange_proxy"))
+        .transpose()?;
+    if exchange_proxy_vsock.is_some_and(|p| ports.contains(&p)) {
+        return Err(ConfigError::Invalid(
+            "exchange_proxy shares an outbound route's vsock port".into(),
+        ));
+    }
     outbound.sort();
     Ok(BoxRoutes {
         listeners,
         outbound,
+        exchange_proxy_vsock,
     })
 }
 
@@ -170,7 +186,7 @@ mod tests {
 
     fn cfg(outbound: &str) -> Vec<u8> {
         format!(
-            r#"{{"served_keys_host":"keys.capcore.dev","listeners":{{"keys_page":{{"kind":"vsock","port":8443}},
+            r#"{{"served_keys_host":"keys.example.org","listeners":{{"keys_page":{{"kind":"vsock","port":8443}},
             "orders":{{"kind":"vsock","port":9443}}}},"outbound":[{outbound}]}}"#
         )
         .into_bytes()
@@ -195,11 +211,32 @@ mod tests {
     }
 
     #[test]
+    fn exchange_port_is_vsock_and_its_own() {
+        let with = |p: &str| {
+            let mut v: serde_json::Value = serde_json::from_slice(&cfg(
+                r#"{"host":"a.example.com","port":443,"via":{"kind":"vsock","port":8002}}"#,
+            ))
+            .unwrap();
+            v["exchange_proxy"] = serde_json::from_str(p).unwrap();
+            box_routes(v.to_string().as_bytes())
+        };
+        let ok = with(r#"{"kind":"vsock","port":8001}"#).unwrap();
+        assert_eq!(ok.exchange_proxy_vsock, Some(8001));
+        for bad in [
+            r#"{"kind":"vsock","port":8002}"#,
+            r#"{"kind":"vsock","port":0}"#,
+            r#"{"kind":"tcp","addr":"x:443"}"#,
+        ] {
+            assert!(with(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn door_refuses_tcp_routes_and_listeners() {
         let e = box_routes(&cfg(
             r#"{"host":"api.bybit.com","port":443,"via":{"kind":"tcp","addr":"x:1"}}"#,
         ));
-        assert!(matches!(e, Err(ConfigError::Invalid(m)) if m.contains("local stand-in")));
+        assert!(matches!(e, Err(ConfigError::Invalid(m)) if m.contains("never runs on a door")));
         let bad = br#"{"listeners":{"keys_page":{"kind":"tcp","addr":"0.0.0.0:1"},"orders":{"kind":"vsock","port":2}},"outbound":[]}"#;
         assert!(matches!(box_routes(bad), Err(ConfigError::Invalid(_))));
     }
@@ -327,11 +364,10 @@ mod tests {
 }
 
 /// FORMATS §71.24 trust root: the hash from user-data (`expected`) must be 64 lowercase hex and equal the one baked
-/// into the build. Only a local stand-in build may run without a baked value (`allow_unbaked`).
+/// into the build. A door built without a baked root never runs.
 pub fn check_trust_root(
     baked: Option<&str>,
     expected: &str,
-    allow_unbaked: bool,
 ) -> Result<pb_formats::common::Hash32, String> {
     use pb_formats::common::Hash32;
     let expected = Hash32(expected.trim().to_string());
@@ -343,7 +379,6 @@ pub fn check_trust_root(
         Some(_) => {
             Err("DOOR_EXPECT_TRUST_ROOT differs from the trust root built into this door".into())
         }
-        None if allow_unbaked => Ok(expected),
         None => Err("this door was built without CAPHUB_DOOR_TRUST_ROOT".into()),
     }
 }
@@ -356,12 +391,14 @@ mod trust_root_tests {
     fn s71_24_trust_root_must_match_the_baked_one() {
         let a = "ab".repeat(32);
         let b = "cd".repeat(32);
-        assert!(check_trust_root(Some(&a), &format!("{a}\n"), false).is_ok());
-        assert!(check_trust_root(Some(&a), &b, false).is_err());
-        assert!(check_trust_root(None, &a, false).is_err());
-        assert!(check_trust_root(None, &a, true).is_ok());
-        assert!(check_trust_root(Some(&a), &a.to_uppercase(), false).is_err());
-        assert!(check_trust_root(Some(&a), "abc", true).is_err());
+        assert!(check_trust_root(Some(&a), &format!("{a}\n")).is_ok());
+        assert!(check_trust_root(Some(&a), &b).is_err());
+        assert!(
+            check_trust_root(None, &a).is_err(),
+            "every door needs a baked root"
+        );
+        assert!(check_trust_root(Some(&a), &a.to_uppercase()).is_err());
+        assert!(check_trust_root(Some(&a), "abc").is_err());
     }
 }
 
@@ -378,12 +415,13 @@ mod released_config_tests {
             .outbound
             .iter()
             .any(|x| x.host == IMDS_HOST && x.port == IMDS_PORT));
+        assert_eq!(r.exchange_proxy_vsock, Some(8001));
     }
 }
 
 /// PB's pinned host addresses (FORMATS: the :443 per-IP meter exempts exactly these, and they are the same list
 /// the :8443 security group is rendered from). Given to the door as `DOOR_PB_HOST_CIDRS` (comma-separated), written by
-/// caphub-aws-infra from the same `pbHostCidrs` config. IPv4 only, at most /24 wide, at least one, like infra's check.
+/// infra from the same `pbHostCidrs` config. IPv4 only, at most /24 wide, at least one, like infra's check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PbHosts(Vec<(std::net::Ipv4Addr, u8)>);
 

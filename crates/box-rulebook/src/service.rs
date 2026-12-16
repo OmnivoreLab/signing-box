@@ -22,6 +22,30 @@ use std::sync::Mutex;
 /// What the box now enforces for a tenant (also written as an `EnforcingVersion` record).
 pub type Accepted = EnforcedVersion;
 
+/// One pass of the boot carry-over walk (FORMATS §71.153): every tenant in the store refreshed, so each one
+/// whose enforcing record another box signed is re-attested under this box's key while the previous release is still
+/// in the release log.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CarryOver {
+    /// Refreshed: its enforcing record is this box's (written now, already this box's, or queued to land).
+    pub current: Vec<TenantId>,
+    /// Stopped (a recorded stop): nothing to carry over.
+    pub stopped: Vec<TenantId>,
+    /// FORMATS §71.158: signed by a box version absent from this boot's release report: no box running this report can
+    /// verify or re-sign it. Terminal for the boot: attempted once, counted, never retried.
+    /// With the signer's PCR0 (as the stranded error names it).
+    pub stranded: Vec<(TenantId, String)>,
+    /// Could not be refreshed now, with the error; retried by the next pass.
+    pub failing: Vec<(TenantId, String)>,
+}
+
+impl CarryOver {
+    /// Every tenant is current, stopped or stranded: only transient failures are retried.
+    pub fn done(&self) -> bool {
+        self.failing.is_empty()
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Active {
     head: Head,
@@ -35,6 +59,8 @@ struct Active {
 pub struct RuleBooks<S, C, V, B, L, W, X> {
     env: Env<S, C, V, B, L, W, X>,
     tenants: Mutex<BTreeMap<TenantId, Active>>,
+    /// FORMATS §71.158: tenants found stranded this boot (attempted once, never retried by the carry-over walk).
+    stranded: Mutex<BTreeMap<TenantId, String>>,
 }
 
 fn poisoned<T>(_: T) -> RuleBookError {
@@ -59,6 +85,7 @@ where
         RuleBooks {
             env,
             tenants: Mutex::new(BTreeMap::new()),
+            stranded: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -176,13 +203,29 @@ where
             // §71.14: the tenant's key, bound through the ledger (always set on new records).
             rulebook_kms_key_arn: Some(a.head.key_arn.clone()),
         };
-        match self.env.writer.write(Some(tenant), None, body).await {
-            Ok(()) => {}
-            Err(WriteError::Queued) => landed = false,
-            // Dropped: not published; written again at the next refresh.
-            Err(WriteError::Dropped(_)) => return Ok(false),
-            Err(e @ WriteError::Failed(_)) => {
-                return Err(RuleBookError::LedgerUnavailable(e.to_string()))
+        // FORMATS §71.158: the same record in the tenant's stream, then a copy in the identity stream of EVERY listed
+        // approver (signed or not), so the ledger can answer which tenants name a reader. Published only once all
+        // landed or are queued; a dropped tenant record rewrites the set at the next refresh (identical content).
+        let streams =
+            std::iter::once(None).chain(a.head.rulebook.approvers.identities.iter().map(Some));
+        for identity in streams {
+            match self
+                .env
+                .writer
+                .write(Some(tenant), identity, body.clone())
+                .await
+            {
+                Ok(()) => {}
+                Err(WriteError::Queued) => landed = false,
+                // The tenant stream's record dropped: not published; written again at the next refresh.
+                Err(WriteError::Dropped(_)) if identity.is_none() => return Ok(false),
+                // An approver's copy refused for good (e.g. a shredded identity's closed stream): that
+                // approver can't be indexed, but it never blocks publishing, or every refresh would re-sign the
+                // tenant and every other approver's copy forever.
+                Err(WriteError::Dropped(_)) => {}
+                Err(e @ WriteError::Failed(_)) => {
+                    return Err(RuleBookError::LedgerUnavailable(e.to_string()))
+                }
             }
         }
         self.mark_published(tenant, a.head.rulebook.version)?;
@@ -199,10 +242,18 @@ where
         now: TrustedNow,
     ) -> Result<RuleBook, RuleBookError> {
         let r = self.refresh_inner(tenant, now).await;
-        let r = self.env.finish(r).await;
-        // §51: replaced versions and heads near expiry, retried at every refresh.
+        // FORMATS §71.158 (retention is inside "no other tenant is ever touched"): a refresh does no retention
+        // work. A reader's My events refresh must not read or extend another tenant's objects, and the pass walks
+        // every chain noted this boot. Retention runs in the carry-over pass, on the tenant's own writes, and on
+        // the per-boot timer in the walk's task ([`Self::retention_pass`]).
+        self.env.finish(r).await
+    }
+
+    /// One retention pass over every chain object noted this boot (FORMATS §51, §67.4): replaced versions to
+    /// now + 10 years, a predecessor with < 9 years left and a head with < 1 year left extended. Failures stay
+    /// queued for the next pass. For the carry-over walk's own task only (FORMATS §71.158), never a reader's call.
+    pub async fn retention_pass(&self, now: TrustedNow) {
         self.env.maintain_retention(now_ms(now)).await;
-        r
     }
 
     async fn refresh_inner(
@@ -727,6 +778,51 @@ where
             Some(PutOutcome::Created { version_id }) => Ok(Some((version_id, key_arn))),
             _ => Ok(None),
         }
+    }
+
+    /// FORMATS §71.158: the tenants verified this boot whose enforced rule book lists `identity` among its approvers
+    /// (the in-memory heads; no I/O).
+    pub fn tenants_approved_by(&self, identity: &IdentityId) -> Vec<TenantId> {
+        self.tenants
+            .lock()
+            .map(|m| {
+                m.iter()
+                    .filter(|(_, a)| a.head.rulebook.approvers.identities.contains(identity))
+                    .map(|(t, _)| t.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// One carry-over pass (FORMATS §71.153): refresh every tenant in the store, so `publish` re-attests each
+    /// enforcing record another box signed. One tenant's failure never stops the pass; `Err` only if the store can't
+    /// be listed. `now` = the box's trusted now.
+    pub async fn carry_over(&self, now: TrustedNow) -> Result<CarryOver, RuleBookError> {
+        let mut c = CarryOver::default();
+        for t in self.tenants_in_store().await? {
+            let known = self.stranded.lock().map_err(poisoned)?.get(&t).cloned();
+            if let Some(signer) = known {
+                c.stranded.push((t, signer));
+                continue;
+            }
+            match self.refresh(&t, now).await {
+                Ok(_) => c.current.push(t),
+                Err(RuleBookError::TenantStopped { .. }) => c.stopped.push(t),
+                Err(RuleBookError::Stranded(e)) => {
+                    let signer = crate::error::stranded_signer(&e).to_string();
+                    self.stranded
+                        .lock()
+                        .map_err(poisoned)?
+                        .insert(t.clone(), signer.clone());
+                    c.stranded.push((t, signer));
+                }
+                Err(e) => c.failing.push((t, format!("{e:?}"))),
+            }
+        }
+        // §51 / §71.158: the pass's own retention, after every tenant was refreshed (so each chain's head and
+        // predecessor are noted). It runs in the walk's task, never on a reader's call.
+        self.retention_pass(now).await;
+        Ok(c)
     }
 
     /// Tenants with at least one rule book in S3 (startup: load and check every chain).

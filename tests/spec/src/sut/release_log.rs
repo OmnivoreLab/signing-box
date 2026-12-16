@@ -115,7 +115,7 @@ pub fn assert_all_read(input: &Input, expected: &Reading) {
     if rs.is_empty() {
         pending(
             "box-freshness",
-            "no release-log reader wired yet (box-freshness; cli-verify and pb-watch use the vectors)",
+            "no release-log reader wired yet (box-freshness; caphub-verify and pb-watch use the vectors)",
         );
     }
     for (name, read) in rs {

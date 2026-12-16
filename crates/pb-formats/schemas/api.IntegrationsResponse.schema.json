@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Exchange": {
+      "description": "Exchanges wired.",
+      "enum": [
+        "bybit",
+        "okx",
+        "binance",
+        "deribit",
+        "coinbase"
+      ],
+      "type": "string"
+    },
+    "IntegrationNow": {
+      "additionalProperties": false,
+      "properties": {
+        "exchange": {
+          "$ref": "#/definitions/Exchange"
+        },
+        "hosts": {
+          "description": "The `api` hosts, strictly ascending, never empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "exchange",
+        "hosts"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "GET /v1/integrations?tenant=…, PB mTLS listener only: the exchanges a fund can be served at now, from the release log read for this answer. `tenant` may be left out. Whether the fund accepts the fast lane is the box's own knowledge, from the fund's enforced rule book; without one it does not.",
+  "properties": {
+    "integrations": {
+      "description": "Strictly ascending by the exchange's name. An exchange with nothing in force for the fund is left out.",
+      "items": {
+        "$ref": "#/definitions/IntegrationNow"
+      },
+      "type": "array"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "integrations",
+    "v"
+  ],
+  "title": "IntegrationsResponse",
+  "type": "object"
+}

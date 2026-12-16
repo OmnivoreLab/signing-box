@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Provision a door AMI (FORMATS §71.24). Runs as root on a fresh Amazon Linux 2023 arm64 builder
-# instance; aws-infra then stops it and runs build-ami.sh. The door changes only by redeploying from a new AMI.
+# instance; infra then stops it and runs build-ami.sh. The door changes only by redeploying from a new AMI.
 #
 # Usage: provision.sh <artifact dir> <ami dir>
-#   <artifact dir>: the ci-repro door artifact: caphub-door, caphub-door.service, caphub-door-nftables.service,
+#   <artifact dir>: the CI door artifact: caphub-door, caphub-door.service, caphub-door-nftables.service,
 #                   caphub-door-nftables, SHA256SUMS (sha256sum format), COMMIT (40 hex)
 #   <ami dir>:      this directory (amazon-roots.pem)
 # Env: NITRO_CLI_VERSION (required, exact aws-nitro-enclaves-cli rpm version, e.g. 1.4.2-0.amzn2023)
 #      ENCLAVE_CPUS / ENCLAVE_MEMORY_MIB (defaults 1 / 2048; the door's DOOR_ENCLAVE_* defaults match)
-#      ARTIFACT_SUMS_SHA256 (required): sha256 of the artifact's SHA256SUMS, pinned by aws-infra from the CI run.
+#      ARTIFACT_SUMS_SHA256 (required): sha256 of the artifact's SHA256SUMS, pinned by infra from the CI run.
 #        SHA256SUMS ships beside the files it lists, so only this pinned digest makes it a trust anchor.
 #      PROVISION_TEST=1 (x86 test container only: skips the arch check and the nitro package; refused on arm64)
 #
-# Resulting layout (checked by aws-infra's user data):
+# Resulting layout (checked by infra's user data):
 #   /usr/local/bin/{caphub-door,caphub-door-nftables}        root:root 0755
 #   /usr/local/bin/{nitro-cli,vsock-proxy}                   root-owned links into the package
 #   /etc/systemd/system/caphub-door{,-nftables}.service      root:root 0644
@@ -109,7 +109,7 @@ if [ "$TEST" != 1 ]; then
   chmod 0644 /etc/nitro_enclaves/allocator.yaml
 fi
 
-# 5. Manifest of what this AMI holds (aws-infra copies the sha256s into the AMI tags).
+# 5. Manifest of what this AMI holds (infra copies the sha256s into the AMI tags).
 sum() { sha256sum "$1" | cut -c1-64; }
 {
   printf '{"artifact_sums_sha256":"%s",' "$ARTIFACT_SUMS_SHA256"

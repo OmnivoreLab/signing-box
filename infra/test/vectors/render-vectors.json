@@ -3176,7 +3176,7 @@
       "error": "unclosed placeholder"
     },
     {
-      "name": "refuse: unused value (TS only: it is stricter)",
+      "name": "refuse: unused value",
       "template": {
         "Version": "2012-10-17",
         "Id": "plain",
@@ -3191,8 +3191,7 @@
       "vars": {
         "extra": "x"
       },
-      "error": "not used",
-      "ts_only": true
+      "error": "not used"
     },
     {
       "name": "box-role.permissions.json#2",
@@ -4503,6 +4502,698 @@
             "Resource": [
               "arn:aws:s3:::caphub-releaselog",
               "arn:aws:s3:::caphub-releaselog/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ops-bucket.policy.json#3",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "PublicReadEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/entries/*"
+          },
+          {
+            "Sid": "PublicReadAttestations",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json"
+          },
+          {
+            "Sid": "PublicListEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}",
+            "Condition": {
+              "StringLike": {
+                "s3:prefix": "entries/*"
+              }
+            }
+          },
+          {
+            "Sid": "DoorReadsEif",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{door_role_arn}"
+            },
+            "Action": "s3:GetObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/eif/*"
+          },
+          {
+            "Sid": "PublisherCreatesEntries",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "{release_publisher_role_arns}"
+            },
+            "Action": "s3:PutObject",
+            "Resource": [
+              "arn:aws:s3:::{ops_bucket}/entries/????????????.json",
+              "arn:aws:s3:::{ops_bucket}/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json",
+              "arn:aws:s3:::{ops_bucket}/eif/*"
+            ]
+          },
+          {
+            "Sid": "OnlyThePublisherWrites",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": "{release_publisher_role_arns}"
+              }
+            }
+          },
+          {
+            "Sid": "OnlyEntryNames",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "NotResource": [
+              "arn:aws:s3:::{ops_bucket}/entries/????????????.json",
+              "arn:aws:s3:::{ops_bucket}/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json",
+              "arn:aws:s3:::{ops_bucket}/eif/*"
+            ]
+          },
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoServerSideCopy",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{ops_bucket}/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-copy-source": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectRetention",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::{ops_bucket}/*"
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::{ops_bucket}",
+              "arn:aws:s3:::{ops_bucket}/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "ops_bucket": "caphub-releaselog",
+        "door_role_arn": "arn:aws:iam::111122223333:role/caphub-door",
+        "release_publisher_role_arns": [
+          "arn:aws:iam::444455556666:role/pb-release-publisher"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "PublicReadEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/entries/*"
+          },
+          {
+            "Sid": "PublicReadAttestations",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json"
+          },
+          {
+            "Sid": "PublicListEntries",
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": [
+              "s3:ListBucket",
+              "s3:ListBucketVersions"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog",
+            "Condition": {
+              "StringLike": {
+                "s3:prefix": "entries/*"
+              }
+            }
+          },
+          {
+            "Sid": "DoorReadsEif",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-door"
+            },
+            "Action": "s3:GetObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/eif/*"
+          },
+          {
+            "Sid": "PublisherCreatesEntries",
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": [
+                "arn:aws:iam::444455556666:role/pb-release-publisher"
+              ]
+            },
+            "Action": "s3:PutObject",
+            "Resource": [
+              "arn:aws:s3:::caphub-releaselog/entries/????????????.json",
+              "arn:aws:s3:::caphub-releaselog/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json",
+              "arn:aws:s3:::caphub-releaselog/eif/*"
+            ]
+          },
+          {
+            "Sid": "OnlyThePublisherWrites",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": [
+                  "arn:aws:iam::444455556666:role/pb-release-publisher"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "OnlyEntryNames",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "NotResource": [
+              "arn:aws:s3:::caphub-releaselog/entries/????????????.json",
+              "arn:aws:s3:::caphub-releaselog/attestations/????????????????????????????????????????????????????????????????????????????????????????????????.json",
+              "arn:aws:s3:::caphub-releaselog/eif/*"
+            ]
+          },
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoServerSideCopy",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-releaselog/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-copy-source": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverChangeOrDelete",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectRetention",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::caphub-releaselog/*"
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::caphub-releaselog",
+              "arn:aws:s3:::caphub-releaselog/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "signing-bucket.policy.json#3",
+      "template": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoServerSideCopy",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::{signing_bucket}/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-copy-source": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverDeleteOrBypass",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::{signing_bucket}/*"
+          },
+          {
+            "Sid": "BoxOnlyThroughTheDoorEndpoints",
+            "Effect": "Deny",
+            "Principal": {
+              "AWS": "{box_role_arn}"
+            },
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}",
+              "arn:aws:s3:::{signing_bucket}/*"
+            ],
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpce": "{door_vpce_ids}"
+              }
+            }
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::{signing_bucket}",
+              "arn:aws:s3:::{signing_bucket}/*"
+            ],
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            }
+          }
+        ]
+      },
+      "vars": {
+        "signing_bucket": "caphub-signing",
+        "box_role_arn": "arn:aws:iam::111122223333:role/caphub-box",
+        "door_vpce_ids": [
+          "vpce-0bbbbbbbbbbbbbbbb",
+          "vpce-0aaaaaaaaaaaaaaaa"
+        ]
+      },
+      "expected": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "WritesNeedIfNoneMatch",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:if-none-match": "*"
+              },
+              "Bool": {
+                "s3:ObjectCreationOperation": "true"
+              }
+            }
+          },
+          {
+            "Sid": "NoMultipart",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "Bool": {
+                "s3:ObjectCreationOperation": "false"
+              }
+            }
+          },
+          {
+            "Sid": "StandardStorageOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-storage-class": "STANDARD"
+              },
+              "Null": {
+                "s3:x-amz-storage-class": "false"
+              }
+            }
+          },
+          {
+            "Sid": "SseS3Only",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "StringNotEquals": {
+                "s3:x-amz-server-side-encryption": "AES256"
+              },
+              "Null": {
+                "s3:x-amz-server-side-encryption": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoSseC",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NoServerSideCopy",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:PutObject",
+            "Resource": "arn:aws:s3:::caphub-signing/*",
+            "Condition": {
+              "Null": {
+                "s3:x-amz-copy-source": "false"
+              }
+            }
+          },
+          {
+            "Sid": "NeverDeleteOrBypass",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": [
+              "s3:DeleteObject",
+              "s3:DeleteObjectVersion",
+              "s3:BypassGovernanceRetention",
+              "s3:PutObjectAcl",
+              "s3:PutObjectVersionAcl",
+              "s3:PutObjectTagging",
+              "s3:PutObjectVersionTagging",
+              "s3:PutObjectLegalHold"
+            ],
+            "Resource": "arn:aws:s3:::caphub-signing/*"
+          },
+          {
+            "Sid": "BoxOnlyThroughTheDoorEndpoints",
+            "Effect": "Deny",
+            "Principal": {
+              "AWS": "arn:aws:iam::111122223333:role/caphub-box"
+            },
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::caphub-signing",
+              "arn:aws:s3:::caphub-signing/*"
+            ],
+            "Condition": {
+              "StringNotEquals": {
+                "aws:SourceVpce": [
+                  "vpce-0bbbbbbbbbbbbbbbb",
+                  "vpce-0aaaaaaaaaaaaaaaa"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "TlsOnly",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [
+              "arn:aws:s3:::caphub-signing",
+              "arn:aws:s3:::caphub-signing/*"
             ],
             "Condition": {
               "Bool": {

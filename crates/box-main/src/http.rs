@@ -27,17 +27,27 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::header::{HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
-use pb_formats::api::{ApiError, ApiErrorCode, WellKnownWebauthn};
+use pb_formats::api::{
+    ApiError, ApiErrorCode, KeysHostsResponse, PageEntry, PageEntryRequest, StatementOutcome,
+    StatementRefusal, WellKnownWebauthn,
+};
 use pb_formats::canonical::CanonicalError;
-use pb_formats::FORMAT_VERSION;
+use pb_formats::order::{AmendRequest, CancelRequest, OrderRequest};
+use pb_formats::statement::Statement;
+use pb_formats::{Hash32, IdentityId, FORMAT_VERSION};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
 use crate::config::Limits;
+use crate::entry::{self, EntryGate};
 use crate::ports::{api_error, ApiResult, BoxApi};
 use crate::ratelimit::{PerConnection, TokenBucket};
-use crate::routes::{route, Route, RouteError, Surface};
+use crate::routes::{canary_may_send, route, Route, RouteError, Surface};
+
+/// Connections the canary client may hold at once: it shares the mutual-TLS listener with PB and must never use up the
+/// slots orders need.
+const MAX_CANARY_CONNECTIONS: usize = 4;
 
 /// Shared state of the HTTP layer.
 pub struct App<A> {
@@ -47,6 +57,9 @@ pub struct App<A> {
     well_known: Bytes,
     /// `/.well-known/keys-page`: `{"v":1,"link_callbacks":[...],"door_ips":[...]}` from the image config (empty until wired).
     keys_page: std::sync::OnceLock<Bytes>,
+    /// `GET /v1/keys-hosts` (PB listener, FORMATS §5 item 5): `KeysHostsResponse` of `BoxConfig.keys_hosts` in config
+    /// order, built once at start.
+    keys_hosts: Bytes,
     limits: Limits,
     detached_keys: Arc<Semaphore>,
     detached_orders: Arc<Semaphore>,
@@ -56,6 +69,10 @@ pub struct App<A> {
     keys_cert: std::sync::OnceLock<Arc<crate::keys_cert::KeysCertApi>>,
     /// Their own global bucket: an unauthenticated loop on them never starves PB's challenges.
     keys_cert_bucket: TokenBucket,
+    /// `BoxConfig.canary_identities` (none until wired: the canary client can then do nothing).
+    canary_identities: std::sync::OnceLock<Vec<IdentityId>>,
+    /// Who may load the keys page. Consulted only here, before a route is served; no handler sees it.
+    entry: EntryGate,
 }
 
 impl<A: BoxApi> App<A> {
@@ -63,10 +80,14 @@ impl<A: BoxApi> App<A> {
         api: A,
         served_keys_host: &str,
         related_origins: &[String],
+        keys_hosts: &[String],
         limits: &Limits,
     ) -> Arc<Self> {
         let wk = WellKnownWebauthn {
             origins: related_origins.to_vec(),
+        };
+        let kh = KeysHostsResponse {
+            keys_hosts: keys_hosts.to_vec(),
         };
         Arc::new(App {
             api,
@@ -74,6 +95,7 @@ impl<A: BoxApi> App<A> {
             served_keys_host: served_keys_host.to_owned(),
             well_known: Bytes::from(serde_json::to_vec(&wk).expect("serialise well-known")),
             keys_page: std::sync::OnceLock::new(),
+            keys_hosts: Bytes::from(serde_json::to_vec(&kh).expect("serialise keys-hosts")),
             limits: limits.clone(),
             detached_keys: Arc::new(Semaphore::new(limits.max_detached_keys_page)),
             detached_orders: Arc::new(Semaphore::new(limits.max_detached_orders)),
@@ -84,7 +106,29 @@ impl<A: BoxApi> App<A> {
                 limits.challenge_rate_per_sec,
                 limits.challenge_burst,
             ),
+            canary_identities: std::sync::OnceLock::new(),
+            entry: EntryGate::default(),
         })
+    }
+
+    /// Wire the canary identities from the image config (once), before the listeners serve.
+    pub fn wire_canary_identities(&self, ids: Vec<IdentityId>) {
+        let _ = self.canary_identities.set(ids);
+    }
+
+    fn is_canary(&self, id: &IdentityId) -> bool {
+        self.canary_identities
+            .get()
+            .is_some_and(|ids| ids.contains(id))
+    }
+
+    /// Whether `st` may be sent on `surface`: the canary client speaks for a canary identity only, and only connects
+    /// and removes keys; a canary identity is served nowhere else.
+    fn statement_fits(&self, surface: Surface, st: &Statement) -> bool {
+        match surface {
+            Surface::Canary => self.is_canary(&st.identity) && canary_may_send(&st.body),
+            Surface::KeysHost | Surface::Pb => !self.is_canary(&st.identity),
+        }
     }
 
     /// Open the API (after unsealing, the AWS-settings check and the startup record). Until then every API route
@@ -106,6 +150,7 @@ impl<A: BoxApi> App<A> {
         root_key_pin: Option<&pb_formats::ledger::LedgerRootKeyPin>,
         link_bases: [Option<&str>; 2],
     ) {
+        self.entry.wire_pb(callbacks);
         let mut body = serde_json::json!({
             "v": pb_formats::FORMAT_VERSION,
             "link_callbacks": callbacks,
@@ -220,6 +265,158 @@ fn respond_shareable(
     r
 }
 
+/// An answer that shows nothing: no body, no hint why.
+fn forbidden() -> Resp {
+    respond(
+        Surface::KeysHost,
+        StatusCode::FORBIDDEN,
+        "text/plain",
+        Bytes::new(),
+    )
+}
+
+fn see_other(to: &str, cookies: &[String]) -> Resp {
+    let mut r = respond(
+        Surface::KeysHost,
+        StatusCode::SEE_OTHER,
+        "text/plain",
+        Bytes::new(),
+    );
+    let h = r.headers_mut();
+    let Ok(to) = HeaderValue::from_str(to) else {
+        return forbidden();
+    };
+    h.insert(hyper::header::LOCATION, to);
+    for c in cookies {
+        if let Ok(c) = HeaderValue::from_str(c) {
+            h.append(hyper::header::SET_COOKIE, c);
+        }
+    }
+    r
+}
+
+/// A browser without a visit: to PB, with nothing of the page. It keeps the entry cookie it has, so two tabs opened
+/// together both come back. `again`: see [`EntryGate::redirect`].
+fn to_pb(gate: &EntryGate, headers: &hyper::HeaderMap, again: bool) -> Resp {
+    let (browser, cookies) = match entry::cookie(headers, entry::BROWSER_COOKIE) {
+        Some(b) => (b, vec![]),
+        None => match crate::adapters::my_events::random_nonce() {
+            Some(b) => (
+                b,
+                vec![entry::set_cookie(
+                    entry::BROWSER_COOKIE,
+                    &b,
+                    Duration::from_secs(3600),
+                )],
+            ),
+            None => return forbidden(),
+        },
+    };
+    match gate.redirect(&browser, again) {
+        Some(to) => see_other(&to, &cookies),
+        None => forbidden(),
+    }
+}
+
+/// `GET /enter`: the browser is back from PB. Only a browser that PB was asked about gets the empty page whose script
+/// hands the ticket over. A query never counts: a ticket there has been through logs, so it is not even looked at.
+fn enter(gate: &EntryGate, headers: &hyper::HeaderMap, query: Option<&str>) -> Resp {
+    if query.is_none() && entry::cookie(headers, entry::BROWSER_COOKIE).is_some() {
+        return file(keys_ui::ENTER);
+    }
+    // The back button, a second tab: already visiting.
+    if gate.visiting(headers) {
+        return see_other("/", &[]);
+    }
+    to_pb(gate, headers, true)
+}
+
+/// `GET /leave?return_to=<a link callback>`, from PB's sign-out. The visit ends and every cookie goes, also when the
+/// address is refused: signing out never fails. Anyone's link can bring a browser here; all it does is end the visit.
+fn leave(gate: &EntryGate, headers: &hyper::HeaderMap, query: Option<&str>) -> Resp {
+    gate.leave(headers);
+    let cookies = [
+        entry::VISIT_COOKIE,
+        entry::BROWSER_COOKIE,
+        entry::THEME_COOKIE,
+    ]
+    .map(entry::clear_cookie);
+    if let Some(to) = gate.back_to(query) {
+        return see_other(to, &cookies);
+    }
+    let mut r = forbidden();
+    for c in &cookies {
+        if let Ok(c) = HeaderValue::from_str(c) {
+            r.headers_mut().append(hyper::header::SET_COOKIE, c);
+        }
+    }
+    r
+}
+
+fn file(a: keys_ui::Asset) -> Resp {
+    respond(
+        Surface::KeysHost,
+        StatusCode::OK,
+        a.content_type,
+        Bytes::from_static(a.body),
+    )
+}
+
+/// `POST /enter`, from that page: the ticket, once, from the browser it was issued for. Any other answer is the same
+/// empty 403. (Another site can't send it: the cookie is `SameSite=Lax`.)
+fn enter_ticket(gate: &EntryGate, headers: &hyper::HeaderMap, body: &[u8]) -> Resp {
+    let Ok(e) = serde_json::from_slice::<entry::Entry>(body) else {
+        return forbidden();
+    };
+    let (Some(ticket), Some(browser), Some(visit)) = (
+        e.ticket(),
+        entry::cookie(headers, entry::BROWSER_COOKIE),
+        crate::adapters::my_events::random_nonce(),
+    ) else {
+        return forbidden();
+    };
+    if gate.enter(&browser, &ticket, &visit).is_err() {
+        return forbidden();
+    }
+    let mut r = respond(
+        Surface::KeysHost,
+        StatusCode::NO_CONTENT,
+        "text/plain",
+        Bytes::new(),
+    );
+    for c in [
+        entry::set_cookie(entry::VISIT_COOKIE, &visit, entry::VISIT_TTL),
+        entry::clear_cookie(entry::BROWSER_COOKIE),
+        // None: an earlier visit's theme goes too, and the browser's own setting decides.
+        e.theme().map_or_else(
+            || entry::clear_cookie(entry::THEME_COOKIE),
+            entry::theme_cookie,
+        ),
+    ] {
+        if let Ok(c) = HeaderValue::from_str(&c) {
+            r.headers_mut().append(hyper::header::SET_COOKIE, c);
+        }
+    }
+    r
+}
+
+/// `POST /v1/page-entry` (PB mutual TLS only).
+fn page_entry<A>(app: &App<A>, body: &[u8]) -> ApiResult<PageEntry> {
+    let r: PageEntryRequest = parse(body, VAt::Top)?;
+    if r.keys_host != app.served_keys_host {
+        return Err(malformed("not the keys host this box serves"));
+    }
+    let browser =
+        entry::decode32(&r.browser.0).ok_or_else(|| malformed("browser must be 32 bytes"))?;
+    let ticket = crate::adapters::my_events::random_nonce().ok_or_else(busy)?;
+    app.entry.issue(browser, &ticket).map_err(|_| busy())?;
+    Ok(PageEntry {
+        v: FORMAT_VERSION,
+        ticket: pb_formats::B64u::encode(&ticket),
+        expires_in_s: entry::TICKET_TTL.as_secs() as u32,
+    })
+}
+
 fn json<T: Serialize>(surface: Surface, status: StatusCode, v: &T) -> Resp {
     match serde_json::to_vec(v) {
         Ok(b) => respond(surface, status, "application/json", Bytes::from(b)),
@@ -284,7 +481,148 @@ enum VAt {
     RuleBook,
 }
 
-fn parse<T: DeserializeOwned>(body: &[u8], at: VAt) -> ApiResult<T> {
+/// What names a fund, a key, an identity or an order in a request body. Checked where the body is parsed, so a name that
+/// can't exist is malformed and reaches nothing that looks it up or remembers it. Every body has an answer here.
+trait Ids {
+    /// The first field that is not what it has to be.
+    fn bad_id(&self) -> Option<&'static str>;
+}
+
+fn bad_hash(h: &Hash32, field: &'static str) -> Option<&'static str> {
+    (!h.is_valid()).then_some(field)
+}
+
+fn bad_opt(h: &Option<Hash32>, field: &'static str) -> Option<&'static str> {
+    h.as_ref().and_then(|h| bad_hash(h, field))
+}
+
+impl Ids for OrderRequest {
+    fn bad_id(&self) -> Option<&'static str> {
+        use box_records::validate::MAX_SYMBOL_LEN;
+        let symbol = self.symbol.as_bytes();
+        bad_hash(&self.tenant, "tenant")
+            .or_else(|| bad_hash(&self.key_ref, "key_ref"))
+            .or_else(|| {
+                crate::orders::uuid_v7_millis(&self.request_id)
+                    .is_none()
+                    .then_some("request_id")
+            })
+            .or_else(|| {
+                let ok = (1..=MAX_SYMBOL_LEN).contains(&symbol.len())
+                    && symbol.iter().all(u8::is_ascii_graphic);
+                (!ok).then_some("symbol")
+            })
+            .or_else(|| {
+                let id = &self.change.as_ref()?.exchange_order_id;
+                box_ex_core::check_exchange_order_id(id)
+                    .is_err()
+                    .then_some("exchange_order_id")
+            })
+    }
+}
+
+impl Ids for Statement {
+    fn bad_id(&self) -> Option<&'static str> {
+        use pb_formats::statement::StatementBody as B;
+        bad_hash(&self.identity, "identity").or_else(|| match &self.body {
+            B::ConnectKey { tenant, .. } => bad_opt(tenant, "tenant"),
+            B::ReplaceKey { key_ref, .. }
+            | B::RemoveKey { key_ref }
+            | B::SetExchangeKeyId { key_ref, .. } => bad_hash(key_ref, "key_ref"),
+            B::AttachToTenant { key_ref, tenant } | B::DetachFromTenant { key_ref, tenant } => {
+                bad_hash(key_ref, "key_ref").or_else(|| bad_hash(tenant, "tenant"))
+            }
+            B::ConnectKeyNewTenant { rulebook_hash, .. } => {
+                bad_hash(rulebook_hash, "rulebook_hash")
+            }
+            B::RuleBookVersion {
+                tenant,
+                rulebook_hash,
+                ..
+            } => bad_opt(tenant, "tenant").or_else(|| bad_hash(rulebook_hash, "rulebook_hash")),
+            B::AddPasskey { .. } | B::RemovePasskey { .. } | B::ReadMyEvents { .. } => None,
+        })
+    }
+}
+
+impl Ids for pb_formats::api::SubmitStatement {
+    fn bad_id(&self) -> Option<&'static str> {
+        self.signed.statement.bad_id()
+    }
+}
+
+impl Ids for pb_formats::api::MyEventsRequest {
+    fn bad_id(&self) -> Option<&'static str> {
+        self.signed.statement.bad_id()
+    }
+}
+
+impl Ids for pb_formats::rulebook::RuleBookFile {
+    fn bad_id(&self) -> Option<&'static str> {
+        bad_opt(&self.rulebook.tenant, "tenant")
+            .or_else(|| bad_opt(&self.rulebook.prev_hash, "prev_hash"))
+            .or_else(|| self.approvals.iter().find_map(|a| a.statement.bad_id()))
+    }
+}
+
+impl Ids for pb_formats::identity::IdentityRegistration {
+    fn bad_id(&self) -> Option<&'static str> {
+        bad_opt(&self.recovers, "recovers")
+    }
+}
+
+impl Ids for pb_formats::identity::RecoveryRequest {
+    fn bad_id(&self) -> Option<&'static str> {
+        bad_hash(&self.identity, "identity").or_else(|| self.new_registration.bad_id())
+    }
+}
+
+/// The host is compared with the served one; the browser value is a SHA-256.
+impl Ids for PageEntryRequest {
+    fn bad_id(&self) -> Option<&'static str> {
+        let ok = self.browser.0.len() == 43 && self.browser.decode().is_ok_and(|b| b.len() == 32);
+        (!ok).then_some("browser")
+    }
+}
+
+impl Ids for pb_formats::api::RecoveryChallengeRequest {
+    fn bad_id(&self) -> Option<&'static str> {
+        bad_hash(&self.identity, "identity")
+    }
+}
+
+impl Ids for pb_formats::api::LinkAssertion {
+    fn bad_id(&self) -> Option<&'static str> {
+        bad_hash(&self.identity, "identity")
+    }
+}
+
+/// Names none of them.
+impl Ids for pb_formats::api::RegistrationChallengeRequest {
+    fn bad_id(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+/// Names none of them.
+impl Ids for pb_formats::api::RegistrationChallengeStatusQuery {
+    fn bad_id(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+fn parse<T: DeserializeOwned + Ids>(body: &[u8], at: VAt) -> ApiResult<T> {
+    with_ids(parse_body(body, at)?)
+}
+
+fn with_ids<T: Ids>(x: T) -> ApiResult<T> {
+    match x.bad_id() {
+        None => Ok(x),
+        Some(field) => Err(malformed(format!("{field} is not valid"))),
+    }
+}
+
+fn parse_body<T: DeserializeOwned>(body: &[u8], at: VAt) -> ApiResult<T> {
     let v = match at {
         VAt::Top => serde_json::from_slice::<VOnly>(body).map(|x| x.v),
         VAt::RuleBook => {
@@ -325,6 +663,22 @@ fn attestation_nonce(query: Option<&str>) -> ApiResult<[u8; 32]> {
     bytes
         .try_into()
         .map_err(|_| malformed("nonce must be 32 bytes"))
+}
+
+/// `?tenant=<64 lowercase hex>`, or no query at all. Anything else is malformed.
+fn tenant_param(query: Option<&str>) -> ApiResult<Option<Hash32>> {
+    let Some(q) = query.filter(|q| !q.is_empty()) else {
+        return Ok(None);
+    };
+    // One pair only: a second one leaves `&` in the value, which is then no hash.
+    let t = q
+        .strip_prefix("tenant=")
+        .ok_or_else(|| malformed("the only query parameter is tenant"))?;
+    let t = Hash32(t.to_owned());
+    if !t.is_valid() {
+        return Err(malformed("expected one tenant, 64 lowercase hex"));
+    }
+    Ok(Some(t))
 }
 
 /// Keys host: the Host header must name the served keys host exactly (with or without `:443`).
@@ -424,8 +778,45 @@ async fn handle<A: BoxApi>(
             return Ok(resp);
         }
     };
+    // The keys page is only for browsers PB sent. Before anything is read or answered: a page file redirects, any other
+    // route answers an empty 403. No request is an exception, whoever it names.
+    if surface == Surface::KeysHost && !r.open_without_visit() && !app.entry.visiting(req.headers())
+    {
+        return Ok(match &r {
+            Route::Static(_) => to_pb(&app.entry, req.headers(), false),
+            _ => forbidden(),
+        });
+    }
     match &r {
+        Route::Enter => {
+            return Ok(enter(&app.entry, req.headers(), req.uri().query()));
+        }
+        Route::EnterScript => return Ok(file(keys_ui::ENTER_SCRIPT)),
+        Route::Leave => return Ok(leave(&app.entry, req.headers(), req.uri().query())),
+        Route::EnterTicket => {
+            let headers = req.headers().clone();
+            let body = read_body(req.into_body(), 1024, app.limits.request_timeout()).await;
+            return Ok(match body {
+                Ok(b) => enter_ticket(&app.entry, &headers, &b),
+                Err(_) => forbidden(),
+            });
+        }
+        // Served before the box is ready: it depends on nothing but this process.
+        Route::PageEntry => {
+            let max = app.limits.max_body_bytes;
+            let body = read_body(req.into_body(), max, app.limits.request_timeout()).await;
+            return Ok(outcome(
+                surface,
+                body.and_then(|b| page_entry(app.as_ref(), &b)),
+            ));
+        }
         Route::Static(path) => {
+            let page = matches!(path.as_str(), "/" | "/index.html");
+            if let Some(theme) = entry::theme_of(req.headers()).filter(|_| page) {
+                let a = keys_ui::index_in(theme);
+                let body = Bytes::from_static(a.body);
+                return Ok(respond(surface, StatusCode::OK, a.content_type, body));
+            }
             return Ok(match app.api.static_asset(path) {
                 Some(a) => respond(
                     surface,
@@ -468,6 +859,19 @@ async fn handle<A: BoxApi>(
                 StatusCode::OK,
                 "application/json",
                 body,
+            ));
+        }
+        // FORMATS §5 item 5: "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
+        // `api::KeysHostsResponse { keys_hosts: [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no
+        // other field (unknown fields are refused, as everywhere). The same path on the keys-host surface answers
+        // 404, any other method 405, and a non-PB client certificate is refused by the listener. There is no write
+        // route." The body is fixed at start from the measured config, so it is served before the box is ready.
+        Route::KeysHosts => {
+            return Ok(respond(
+                surface,
+                StatusCode::OK,
+                "application/json",
+                app.keys_hosts.clone(),
             ));
         }
         _ => {}
@@ -615,6 +1019,13 @@ async fn handle<A: BoxApi>(
             Err(e) => error(surface, &e),
         },
         Route::Statements => match parse::<pb_formats::api::SubmitStatement>(&body, VAt::Top) {
+            // Decided before any other check, and before the pasted secret goes anywhere.
+            Ok(x) if !app.statement_fits(surface, &x.signed.statement) => outcome(
+                surface,
+                Ok(StatementOutcome::Refused {
+                    refusal: StatementRefusal::NotAllowedForIdentity,
+                }),
+            ),
             // FORMATS §35.4: rule-book statements go only to /v1/rulebooks; refused here before any signature or
             // origin check, because routing is structural.
             Ok(x)
@@ -656,6 +1067,10 @@ async fn handle<A: BoxApi>(
             )
         }
         Route::MyEvents => match parse::<pb_formats::api::MyEventsRequest>(&body, VAt::Top) {
+            // The same answer as any refused read.
+            Ok(x) if app.is_canary(&x.signed.statement.identity) => {
+                error(surface, &malformed("read refused"))
+            }
             Ok(x) => {
                 let host = app.served_keys_host.clone();
                 outcome(
@@ -692,20 +1107,52 @@ async fn handle<A: BoxApi>(
         Route::Identity(id) => outcome(surface, bounded(deadline, app.api.identity(id)).await),
         Route::Key(k) => outcome(surface, bounded(deadline, app.api.key(k)).await),
         Route::Enforced(t) => outcome(surface, bounded(deadline, app.api.enforced(t)).await),
-        Route::Orders => match (peer, parse(&body, VAt::Top)) {
-            (Some(caller), Ok(x)) => outcome(
+        // Detached: the fund's rule book is re-read, which may sign a record and must then run to its end.
+        Route::Integrations => match tenant_param(query.as_deref()) {
+            Ok(t) => outcome(
                 surface,
-                detached(&app, true, |a| async move { a.api.order(caller, x).await }).await,
+                detached(&app, false, |a| async move { a.api.integrations(t).await }).await,
             ),
-            (None, _) => error(
-                surface,
-                &api_error(ApiErrorCode::Starting, "no verified caller"),
-            ),
-            (_, Err(e)) => error(surface, &e),
+            Err(e) => error(surface, &e),
         },
+        Route::Orders | Route::OrdersCancel | Route::OrdersAmend => {
+            let order = match r {
+                Route::OrdersCancel => {
+                    parse_body::<CancelRequest>(&body, VAt::Top).map(OrderRequest::from)
+                }
+                Route::OrdersAmend => {
+                    parse_body::<AmendRequest>(&body, VAt::Top).map(OrderRequest::from)
+                }
+                _ => parse_body::<OrderRequest>(&body, VAt::Top).and_then(|o| match o.change {
+                    None => Ok(o),
+                    Some(_) => Err(api_error(
+                        ApiErrorCode::Malformed,
+                        "change is not part of a new order",
+                    )),
+                }),
+            }
+            .and_then(with_ids);
+            match (peer, order) {
+                (Some(caller), Ok(x)) => outcome(
+                    surface,
+                    detached(&app, true, |a| async move { a.api.order(caller, x).await }).await,
+                ),
+                (None, _) => error(
+                    surface,
+                    &api_error(ApiErrorCode::Starting, "no verified caller"),
+                ),
+                (_, Err(e)) => error(surface, &e),
+            }
+        }
         Route::Static(_)
         | Route::WellKnownWebauthn
         | Route::KeysPageConfig
+        | Route::KeysHosts
+        | Route::PageEntry
+        | Route::Enter
+        | Route::EnterScript
+        | Route::EnterTicket
+        | Route::Leave
         | Route::LoginAuthority => {
             unreachable!("answered above")
         }
@@ -729,6 +1176,7 @@ pub async fn serve<A: BoxApi>(
 ) {
     let handshakes = Arc::new(Semaphore::new(max_handshakes));
     let slots = Arc::new(Semaphore::new(max_connections));
+    let canary_slots = Arc::new(Semaphore::new(MAX_CANARY_CONNECTIONS));
     let handshaker = handshaker.with_timeout(limits.handshake_timeout());
     loop {
         let raw = match listener.accept().await {
@@ -742,11 +1190,12 @@ pub async fn serve<A: BoxApi>(
             drop(raw);
             continue;
         };
-        let (app, hs, limits, slots) = (
+        let (app, hs, limits, slots, canary_slots) = (
             app.clone(),
             handshaker.clone(),
             limits.clone(),
             slots.clone(),
+            canary_slots.clone(),
         );
         tokio::spawn(async move {
             let accepted = hs.handshake(raw).await;
@@ -759,6 +1208,20 @@ pub async fn serve<A: BoxApi>(
             if accepted.acme_challenge {
                 return;
             }
+            // The certificate decides whose routes the whole connection gets, never anything in a request.
+            let surface = if accepted.canary {
+                Surface::Canary
+            } else {
+                surface
+            };
+            let _canary_permit = if accepted.canary {
+                let Ok(p) = canary_slots.try_acquire_owned() else {
+                    return;
+                };
+                Some(p)
+            } else {
+                None
+            };
             let Ok(_permit) = slots.try_acquire_owned() else {
                 return;
             };
@@ -781,6 +1244,46 @@ pub async fn serve<A: BoxApi>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // FORMATS §5 item 5: the body is exactly `BoxConfig.keys_hosts` in config order, and nothing else.
+    #[test]
+    fn formats_5_5_keys_hosts_body_is_the_config_list_in_order() {
+        let hosts = [
+            "keys.tenant-c.example".to_string(),
+            "keys.example.org".to_string(),
+            "keys.b.example".to_string(),
+        ];
+        let app = App::new(
+            crate::ports::NotWired,
+            "keys.example.org",
+            &[],
+            &hosts,
+            &Limits::default(),
+        );
+        assert_eq!(
+            &app.keys_hosts[..],
+            br#"{"keys_hosts":["keys.tenant-c.example","keys.example.org","keys.b.example"]}"#
+        );
+        let back: KeysHostsResponse = serde_json::from_slice(&app.keys_hosts).unwrap();
+        assert_eq!(back.keys_hosts, hosts);
+    }
+
+    // FORMATS §5 item 5: "with no other field (unknown fields are refused, as everywhere)".
+    #[test]
+    fn formats_5_5_keys_hosts_response_refuses_unknown_fields() {
+        for body in [
+            r#"{"keys_hosts":["keys.example.org"],"v":1}"#,
+            r#"{"keys_hosts":["keys.example.org"],"extra":null}"#,
+            r#"{}"#,
+            r#"{"keys_hosts":"keys.example.org"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<KeysHostsResponse>(body).is_err(),
+                "{body}"
+            );
+        }
+        assert!(serde_json::from_str::<KeysHostsResponse>(r#"{"keys_hosts":[]}"#).is_ok());
+    }
 
     // FORMATS §12 (api.rs): 400 malformed, 404 not found, 503 starting / dependency unreachable / outcome unknown /
     // busy (§70.3: still loading state the request needs; retry).

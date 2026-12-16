@@ -1,12 +1,14 @@
 // keys-ui page: the DOM around core.js. Talks only to the box that served it (same origin).
 import * as core from "./core.js";
-import * as verify from "./verify.js";
 
 const $ = (id) => document.getElementById(id);
 const KEYS_HOST = location.hostname;
 const OLD_STORE = "caphub-keys-identity"; // the old single "current identity": folded into KNOWN, then removed
 const KNOWN = "caphub-keys-known";
 const LINK_STORE = "caphub-keys-link";
+// FORMATS 71.43: across a new person's challenge hop to PB, only the link's state and the SHA-256 of the recovery code
+// (never the code; neither goes to PB). Cleared on success, failure and restart.
+const HOP_STORE = "caphub-keys-hop";
 
 const show = (id) => {
   for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== id;
@@ -43,29 +45,92 @@ async function post(path, body) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: core.canonical(body),
-    credentials: "omit",
+    credentials: "same-origin", // the box answers only a browser on a visit PB started; that cookie approves nothing
     cache: "no-store",
   });
   const json = await r.json().catch(() => null);
-  if (!r.ok) throw new Error((json && (json.detail || json.code)) || "the box answered " + r.status);
+  if (!r.ok) throw plain(core.plainApiError(json, r.status));
   return json;
 }
 
-const refusalText = (refusal) =>
-  refusal.reason + (refusal.detail ? ": " + refusal.detail : refusal.code ? ": " + refusal.code : "");
+// Every message the user sees is in plain words: refusals and box errors through core's tables, never a raw code.
+// Errors already written as a whole sentence for the user are marked plain and shown as they are.
+function plain(text) {
+  const e = new Error(text);
+  e.plain = true;
+  return e;
+}
+const refusalText = (refusal) => core.plainRefusal(refusal);
+/** What to show for an error: a plain sentence as it is, else this page's own short reason after `prefix`. */
+const why = (prefix, e) => core.plainDeviceError(e) || (e.plain ? e.message : prefix + e.message);
 
 // ---------------------------------------------------------------- registration (4, 13.3, 20.1)
 
 let pendingCode = null;
+let hopHash = null; // the saved code's SHA-256, back from the hop (the code itself was shown before it)
+
+function clearHop() {
+  sessionStorage.removeItem(HOP_STORE);
+  hopHash = null;
+}
+
+/** A new person's first link has no challenge yet: the code is saved, so fetch it from PB (same tab, top level). */
+function toChallenge() {
+  say("register-msg", "Getting a one-time code from PB…");
+  (async () => {
+    const url = core.challengeUrl(link, linkCallbacks);
+    const codeHash = await core.recoveryCodeHash(pendingCode);
+    sessionStorage.setItem(HOP_STORE, JSON.stringify({ state: link.state, code_hash: codeHash }));
+    pendingCode = null;
+    leave(url);
+  })().catch((e) => {
+    clearHop();
+    say("register-msg", why("Not registered: ", e), true);
+  });
+}
+
+/** Back from the hop: the code was saved before it, so step 2 at once; its hash is what the registration carries. */
+function codeKept(codeHash) {
+  hopHash = codeHash;
+  pendingCode = null;
+  $("code-block").hidden = true;
+  $("code-saved").checked = true;
+  $("register").disabled = false;
+  $("register").hidden = false;
+  $("register-confirm").hidden = true;
+  $("start-again-bar").hidden = true;
+  setStep(2);
+  say("register-msg", "Your recovery code is saved. Now issue your trading key.");
+}
 
 function newCode() {
+  clearHop();
+  $("code-block").hidden = false;
   pendingCode = core.recoveryCode(random(16));
   $("recovery-code").textContent = pendingCode;
   $("code-saved").checked = false;
+  setStep(1);
   $("register").disabled = true;
   pendingReg = null;
   $("register").hidden = false;
   $("register-confirm").hidden = true;
+  $("start-again-bar").hidden = true;
+}
+
+// Secret fields are text fields shown as dots, never type=password (no browser offers to save them). Where the browser
+// can't dot a text field (no -webkit-text-security), core.maskedField keeps the secret in memory only.
+const NATIVE_MASK = Boolean(window.CSS && CSS.supports && CSS.supports("-webkit-text-security", "disc"));
+// Composing (an input method) is refused in them, with this plain line where the field is.
+const secrets = {
+  oldCode: core.maskedField($("old-code"), NATIVE_MASK, (t) => say("register-msg", t, true)),
+  secret: core.maskedField($("connect-secret"), NATIVE_MASK, (t) => say("connect-msg", t, true)),
+  passphrase: core.maskedField($("connect-passphrase"), NATIVE_MASK, (t) => say("connect-msg", t, true)),
+};
+
+const STEPS = ["Save your recovery code", "Create it", "Confirm it once more"];
+/** The registration heading: which of the three steps the person is on (keys-page ruling, exact words). */
+function setStep(n) {
+  $("register-title").textContent = "Trading key: step " + n + " of 3 – " + STEPS[n - 1];
 }
 
 // Firefox (and others) only open a passkey prompt from a user gesture: each ceremony is started synchronously in its
@@ -74,7 +139,8 @@ function newCode() {
 let pendingReg = null;
 
 function register() {
-  say("register-msg", "Waiting for your passkey…");
+  if (link && link.op === "identity" && link.newUser && !link.challenge) return toChallenge();
+  say("register-msg", "Waiting for your trading key…");
   let options;
   let recovering;
   let oldCode;
@@ -84,25 +150,25 @@ function register() {
     // 71.52: or PB's recovery challenge, for the identity PB asked to recover.
     recovering = Boolean(link && link.op === "recover");
     ch = link && (link.op === "identity" || recovering) && link.challenge ? { challenge: link.challenge } : null;
-    oldCode = $("old-code").value;
+    oldCode = secrets.oldCode.value;
     if (recovering && !oldCode) throw new Error("enter your current recovery code");
     if (!ch) throw new Error("start from PB: it gives this page the one-time registration challenge");
     options = {
       publicKey: {
         challenge: core.fromB64u(ch.challenge),
-        rp: { id: KEYS_HOST, name: "CapHub keys" },
+        rp: { id: KEYS_HOST, name: "Caphub keys" },
         // A recovery's identity is known: it becomes user.id, so a synced copy of this passkey resolves to it.
         // Named so the device's picker tells passkeys apart (two accounts on one device).
         user: {
           id: core.newUserId(recovering ? link.identity : null, random(16)),
-          ...core.passkeyNames(recovering, new Date()),
+          ...core.passkeyNames(recovering, new Date(), link.account),
         },
-        // A recovery's user.id is the identity: a passkey this device already holds for it would be REPLACED at
-        // create(), before the box accepts. Excluded, so the device refuses instead of overwriting a working passkey.
-        excludeCredentials: recovering ? core.knownCredentialsOf(known(), link.identity) : [],
+        // One account, one trading key: a device that still holds the account's key refuses to make a second one (and
+        // never overwrites it before the box accepts). A new account has none yet.
+        excludeCredentials: recovering ? core.excludedInRecovery(known(), link.identity, link.passkeys) : [],
         pubKeyCredParams: core.PUB_KEY_CRED_PARAMS,
         attestation: "none",
-        // Discoverable: "Use a passkey I already have" finds it through the device's picker.
+        // Discoverable: the device's picker finds it without a list.
         authenticatorSelection: { userVerification: "required", residentKey: "required", requireResidentKey: true },
         timeout: 120000,
       },
@@ -112,7 +178,7 @@ function register() {
   }
   // Called synchronously in the click: nothing is waited on before it.
   const creating = navigator.credentials.create(options);
-  $("old-code").value = "";
+  secrets.oldCode.clear();
   // Single use: kept in this function only, never again in the tab's storage (a retry starts from PB).
   link.challenge = null;
   sessionStorage.setItem(LINK_STORE, JSON.stringify(link));
@@ -125,7 +191,7 @@ function register() {
       credential_id: core.b64u(cred.rawId),
       attestation_object: core.b64u(cred.response.attestationObject),
       client_data_json: core.b64u(cred.response.clientDataJSON),
-      recovery_code_hash: await core.recoveryCodeHash(pendingCode),
+      recovery_code_hash: hopHash || (await core.recoveryCodeHash(pendingCode)),
       recovers: recovering ? link.identity : null,
       possession: null,
     };
@@ -149,21 +215,27 @@ function register() {
     // The registration carries this code's hash: no other code from here on.
     $("new-code").disabled = true;
     $("register-confirm").hidden = false;
-    say("register-msg", "Passkey created. Confirm once more to finish setting up your passkey.");
-  })().catch((e) =>
-    say(
-      "register-msg",
-      e.name === "InvalidStateError"
-        ? "Not registered: this device already has a passkey for this identity. Use it instead (Back to PB, then \"Use a passkey I already have\")."
-        : "Not registered: " + e.message,
-      true,
-    ));
+    setStep(3);
+    // The only primary action now: the second passkey touch.
+    $("register-confirm").focus();
+    say("register-msg", "Created. Press \"Confirm once more\": your device asks for the same trading key one more time.");
+  })().catch((e) => {
+    clearHop();
+    if (e.name === "InvalidStateError") {
+      // Only a recovery excludes keys: this device still holds the account's own. Back to PB, which asks for it.
+      $("register").hidden = true;
+      $("use-existing-bar").hidden = false;
+      $("use-existing").focus();
+      return say("register-msg", core.STILL_HERE);
+    }
+    say("register-msg", why("Not registered: ", e), true);
+  });
 }
 
 function confirmRegistration() {
   const p = pendingReg;
-  if (!p) return say("register-msg", "Not registered: create the passkey first", true);
-  say("register-msg", "Confirm once more to finish setting up your passkey…");
+  if (!p) return say("register-msg", "Not registered: create the trading key first", true);
+  say("register-msg", "Confirm once more to finish setting up your trading key…");
   // Called synchronously in the click: nothing is waited on before it.
   const getting = navigator.credentials.get(p.get);
   (async () => {
@@ -178,7 +250,12 @@ function confirmRegistration() {
           new_registration: reg,
         })
       : await post("/v1/registration", reg);
-    if (out.outcome !== "accepted") throw new Error(refusalText(out.refusal));
+    if (out.outcome !== "accepted") {
+      // Refused: the box registered nothing, so the passkey the device just made is unused.
+      const e = plain(refusalText(out.refusal));
+      e.refused = { reason: out.refusal.reason, credential: reg.credential_id };
+      throw e;
+    }
     // 71.52: a recovery stores only the identity PB named.
     if (recovering && out.identity !== link.identity) throw new Error("the box recovered another identity");
     // The box accepted: from here on never "Not registered". A hint this browser can't keep (storage blocked or
@@ -187,11 +264,14 @@ function confirmRegistration() {
     try {
       saveKnown(core.addKnown(known(), reg.credential_id, out.identity));
     } catch {
-      say("register-msg", "Registered. This browser couldn't remember the passkey; your device still has it.");
+      say("register-msg", "Registered. This browser couldn't remember the trading key; your device still has it.");
     }
+    // The box replaced every earlier key of a recovered identity. Best effort: the recovery itself is done.
+    if (recovering) await forgetReplaced(out.identity, reg.credential_id).catch(() => {});
     // Created and confirmed in this visit: proved.
     proven = { identity: out.identity, credential: reg.credential_id };
     pendingCode = null;
+    clearHop();
     pendingReg = null;
     // 71.44: back to PB with the registered identity.
     if (link && (link.op === "identity" || recovering)) {
@@ -207,7 +287,55 @@ function confirmRegistration() {
       }
     }
     start();
-  })().catch((e) => say("register-msg", "Not registered: " + e.message, true));
+  })().catch((e) => {
+    clearHop();
+    say("register-msg", why("Not registered: ", e) + (e.refused ? forgetUnused(e.refused.credential) : ""), true);
+    // FORMATS 71.43: the challenge is single use and expires after 5 minutes; only PB issues a new one.
+    if (e.refused && e.refused.reason === "challenge_expired") offerStartAgain();
+  });
+}
+
+/**
+ * A passkey the device made but the box refused: tell the device it is unknown (Signal API, where the browser has
+ * it), else say where it is left. Only after a definite refusal, never when the box's answer is unknown.
+ */
+function forgetUnused(credentialId) {
+  const PKC = window.PublicKeyCredential;
+  if (PKC && typeof PKC.signalUnknownCredential === "function") {
+    PKC.signalUnknownCredential({ rpId: KEYS_HOST, credentialId }).catch(() => {});
+    return "";
+  }
+  return " " + core.UNUSED_PASSKEY;
+}
+
+/**
+ * After an accepted recovery: the identity's earlier keys are dead. Only keys this page itself can tie to the identity
+ * (core.replacedKeys), never PB's word: a wrong id here would make the device drop a working key.
+ */
+async function forgetReplaced(identity, current) {
+  const ids = await core.replacedKeys(known(), identity, link.passkeys, current);
+  saveKnown(core.dropKnown(known(), ids));
+  const PKC = window.PublicKeyCredential;
+  if (!PKC || typeof PKC.signalUnknownCredential !== "function") return;
+  const told = ids.map(async (credentialId) => PKC.signalUnknownCredential({ rpId: KEYS_HOST, credentialId }));
+  // The way back to PB never waits on the device for long.
+  await Promise.race([Promise.allSettled(told), new Promise((done) => setTimeout(done, 1000))]);
+}
+
+/** "Start again": back to PB, which starts a fresh link (a new challenge, and here a new recovery code). */
+function offerStartAgain() {
+  clearHop();
+  pendingReg = null;
+  pendingCode = null;
+  $("register").hidden = true;
+  $("register-confirm").hidden = true;
+  $("start-again-bar").hidden = false;
+  $("start-again").focus();
+}
+
+function startAgain() {
+  if (link) return leave(core.linkReturn(link, { error: "failed" }));
+  location.reload();
 }
 
 // The recovery code, copied or saved as a file (it is shown once).
@@ -221,7 +349,7 @@ function copyCode() {
 
 function downloadCode() {
   if (!pendingCode) return;
-  const blob = new Blob(["CapHub keys recovery code\n\n" + pendingCode + "\n"], { type: "text/plain" });
+  const blob = new Blob(["Caphub keys recovery code\n\n" + pendingCode + "\n"], { type: "text/plain" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "caphub-recovery-code.txt";
@@ -232,6 +360,20 @@ function downloadCode() {
 // ---------------------------------------------------------------- review, then sign (5, 28.2)
 
 let pending = null; // { statement, pasted }
+
+/** An exchange host, whole, with its end emphasised; a warning when it is an encoded international name. */
+function showHost(el, host) {
+  const [rest, end] = core.hostParts(host);
+  const b = document.createElement("b");
+  b.textContent = end;
+  el.replaceChildren(document.createTextNode(rest), b);
+  if (core.isEncodedHost(host)) {
+    const note = document.createElement("span");
+    note.className = "warn";
+    note.textContent = " (an encoded international name: it can look like another address)";
+    el.append(note);
+  }
+}
 
 function review(statement, pasted, fromLink = false) {
   pending = { statement, pasted };
@@ -245,6 +387,9 @@ function review(statement, pasted, fromLink = false) {
     row.insertCell().textContent = value;
   }
   $("review-canonical").textContent = core.canonical(statement);
+  const host = statement.body.exchange_host;
+  $("review-host-block").hidden = host === undefined;
+  if (host !== undefined) showHost($("review-host"), host);
   // 71.121: the first key also creates rule-book v1: "No limits" plus every v1 field, exactly as it is sent.
   const first = statement.body.kind === "connect_key_new_tenant";
   $("review-genesis").hidden = !first;
@@ -266,9 +411,11 @@ function review(statement, pasted, fromLink = false) {
 async function sign() {
   const me = proven;
   if (!me || !pending) return;
-  say("review-msg", "Waiting for your passkey…");
+  say("review-msg", "Waiting for your trading key…");
   try {
     const { statement, pasted } = pending;
+    // A key is only ever connected to the exchange and host PB's link named, the ones that were shown.
+    if (statement.body.kind.startsWith("connect_key")) checkNamed(statement.body.exchange, statement.body.exchange_host);
     // 71.121: the v1 goes with the statement that approves it, and only that v1.
     const first = statement.body.kind === "connect_key_new_tenant";
     if (first && (!genesis || statement.body.rulebook_hash !== genesis.hash)) throw new Error("the rule book changed; start again from PB");
@@ -283,14 +430,13 @@ async function sign() {
     if (first) submit.rulebook = genesis.rulebook;
     const out = await post("/v1/statements", submit);
     pending = null;
-    $("connect-secret").value = "";
-    $("connect-passphrase").value = "";
-    if (out.outcome !== "accepted") throw new Error(refusalText(out.refusal));
+    secrets.secret.clear();
+    secrets.passphrase.clear();
+    if (out.outcome !== "accepted") throw plain(refusalText(out.refusal));
     accepted(statement, out);
   } catch (e) {
     // Dismissing the passkey prompt is a cancel, not a failure.
-    if (e.name !== "NotAllowedError") linkFailed = linkFailed || Boolean(link);
-    say("review-msg", "Not accepted: " + e.message, true);
+    say("review-msg", why("Not accepted: ", e), true);
   }
 }
 
@@ -320,25 +466,45 @@ function accepted(statement, out) {
 
 // ---------------------------------------------------------------- connect a key (52, 65.1)
 
+/** Throws unless PB's link names exactly this exchange and host for the key being connected. */
+function checkNamed(exchange, host) {
+  if (!link || link.op !== "link") throw new Error("start from PB: it names your fund and the exchange address for this key");
+  if (!link.exchangeHost) throw new Error("PB didn't name the exchange address for this key; start again from PB");
+  if (exchange !== link.exchange || host !== link.exchangeHost) throw new Error("not the exchange address PB named");
+}
+
+/** The exchange and host of PB's link: shown whole, and not a choice on this page. */
+function showNamed() {
+  const named = Boolean(link && link.exchangeHost);
+  if (named) {
+    $("connect-exchange").value = link.exchange;
+    showHost($("connect-host"), link.exchangeHost);
+  }
+  $("connect-exchange").disabled = named;
+  $("connect-host-block").hidden = !named;
+}
+
 function connect(ev) {
   ev.preventDefault();
   const me = proven;
   try {
-    if (!me) throw new Error("use your passkey first");
+    if (!me) throw new Error("use your trading key first");
     const intake = $("connect-intake").value;
     const fields = {
       exchange: $("connect-exchange").value,
       intake,
       keySpec: $("connect-spec").value,
       exchangeKeyId: $("connect-key-id").value.trim(),
+      exchangeHost: link ? link.exchangeHost : undefined,
     };
     // 71.121: from a first-key link, this connect also creates the tenant's no-limits v1 (never without a checked one).
     if (link && link.rulebook != null && !genesis) throw new Error("this first-key link was refused; start again from PB");
+    checkNamed(fields.exchange, fields.exchangeHost);
     const body = genesis
       ? core.connectKeyNewTenantBody({ ...fields, rulebookHash: genesis.hash })
-      : core.connectKeyBody(fields);
-    const secret = $("connect-secret").value;
-    const passphrase = $("connect-passphrase").value;
+      : core.connectKeyBody({ ...fields, tenant: link.tenant });
+    const secret = secrets.secret.value;
+    const passphrase = secrets.passphrase.value;
     if (intake === "pasted" && !secret) throw new Error("paste the secret the exchange gave you");
     const pasted = intake === "pasted" || passphrase
       ? { secret: intake === "pasted" ? secret : "", passphrase: passphrase || null }
@@ -352,18 +518,12 @@ function connect(ev) {
 // ---------------------------------------------------------------- PB account link (core.parseLink)
 
 let link = null; // { op, state, returnTo, tenant, keyRef[, rulebook] }, kept for this tab until the user goes back to PB
-let linkFailed = false;
 let genesis = null; // 71.121: core.parseGenesis of a first-key link, checked before the connect form is offered
 
 function leave(url) {
   sessionStorage.removeItem(LINK_STORE);
   link = null;
   location.replace(url);
-}
-
-/** Back to PB without a change: cancelled, or failed once a statement was refused. */
-function linkBack() {
-  if (link) leave(core.linkReturn(link, { error: linkFailed ? "failed" : "cancelled" }));
 }
 
 /** The attach/detach statement this link asks for, once its key is known. */
@@ -385,8 +545,8 @@ function showLink() {
   $("link-bar").hidden = !link;
   if (!link) return;
   const asks = {
-    identity: "PB asks for this passkey's identity",
-    recover: "PB asks to recover your identity with a new passkey and your recovery code",
+    identity: link.newUser ? "PB asks you to create your trading key" : "PB asks for your trading key",
+    recover: "PB asks to replace your trading key with a new one, using your recovery code",
     link: link.rulebook != null
       ? "PB asks to connect your fund's first key, with no limits (tenant " + link.tenant + ")"
       : "PB asks to link a key to tenant " + link.tenant,
@@ -399,26 +559,13 @@ function showLink() {
 
 let pendingRuleBook = null; // core.parseRuleBook result
 
-/** A rule book PB handed over (#rulebook=<base64url of its canonical JSON>): taken and cleared before anything else, so
- * it never stays in the URL or history, whatever the page does next. */
-/**
- * PB's "My events" item opens #my-events. It names nothing: the person still
- * proves a passkey here first (the device's picker or a new one, same rule as a handed rule book), and only then is
- * a read prepared; records come only from the read the passkey signs. Taken off the URL now.
- */
-// Kept for this visit until used, so creating a passkey first still lands on My events (memory only).
-let eventsRoute = false;
-function takeMyEventsRoute() {
-  if (!core.isMyEventsRoute(location.hash)) return false;
+/** A rule book or statement PB handed over (#rulebook=… or #sign=…, with the account's keys: core.parseHandoff): taken
+ * and cleared before anything else, so it never stays in the URL or history, whatever the page does next. */
+function takeHanded(kind) {
+  const hash = location.hash;
+  if (!hash.startsWith("#" + kind + "=")) return null;
   history.replaceState(null, "", location.pathname);
-  return true;
-}
-
-function takeHandedRuleBook() {
-  if (!location.hash.startsWith("#rulebook=")) return null;
-  const value = location.hash.slice("#rulebook=".length);
-  history.replaceState(null, "", location.pathname);
-  return value;
+  return core.parseHandoff(hash, kind);
 }
 
 /** Renders the rule book from the exact bytes PB sent (never PB's own rendering). */
@@ -443,7 +590,7 @@ async function showRuleBook(b64) {
 async function approveRuleBook() {
   const me = proven;
   if (!me || !pendingRuleBook) return;
-  say("rulebook-msg", "Waiting for your passkey…");
+  say("rulebook-msg", "Waiting for your trading key…");
   try {
     const parsed = pendingRuleBook;
     // Minted at signing, so issued_at is fresh (FORMATS 5.6), with a page-minted nonce.
@@ -455,194 +602,42 @@ async function approveRuleBook() {
       approvals: [{ statement, assertion: core.assertionOf(cred) }],
       box_signature: null,
     });
-    if (out.outcome !== "accepted") throw new Error(refusalText(out.refusal));
+    if (out.outcome !== "accepted") throw plain(refusalText(out.refusal));
     pendingRuleBook = null;
     say("done-msg", "Rule book version " + parsed.rulebook.version + " is in force. You can go back to PB.");
     show("done");
   } catch (e) {
-    say("rulebook-msg", "Not approved: " + e.message, true);
+    say("rulebook-msg", why("Not approved: ", e), true);
   }
-}
-
-// ---------------------------------------------------------------- my events (FORMATS 71.146)
-
-// One read: the box's one-time challenge, a fresh non-extractable reader key, and the statement whose hash the passkey
-// signs. Prepared on "My events", signed on "Read with passkey" (a passkey prompt starts synchronously in its click).
-let eventsRead = null; // { statement, identity, privateKey, readerPub, get, newer }
-// 71.149: the pages checked so far in this view (newest first) and the cursor for the next older read.
-let eventsPages = [];
-let eventsNext = null;
-// Bumped on every new view or Close: a read still in flight from an older view is dropped when it lands.
-let eventsGen = 0;
-// Bumped on every preparation: only the latest one may become the read the passkey signs.
-let eventsPrep = 0;
-
-/**
- * Opens and checks the sealed bundle (71.146): HPKE to this read's reader key (aad = the grant nonce), then
- * verify.js (pb-ledger's own checks, vendored): leaf, chain, Merkle path, the ML-DSA-65 root signature under the pin
- * from the measured config, the anchor. Without a pin nothing is opened.
- */
-async function openAndVerify(answer, r) {
-  if (!ledgerPin) throw new Error("this box has no pinned ledger key");
-  const plaintext = await core.hpkeOpen({
-    privateKey: r.privateKey,
-    readerPub: core.fromB64u(r.readerPub),
-    enc: core.fromB64u(answer.sealed.enc),
-    ct: core.fromB64u(answer.sealed.ct),
-    info: new TextEncoder().encode(core.MY_EVENTS_HPKE_INFO),
-    aad: core.fromB64u(answer.nonce),
-  });
-  return verify.verifyMyEvents(plaintext, answer, ledgerPin, r.newer ? { newer: r.newer } : {});
-}
-
-/** "My events": the newest page. "Show older" (71.149): a NEW signed read (new challenge, key, passkey touch). */
-function eventsOpen(older) {
-  const me = proven;
-  if (!me) return;
-  const cursor = older === true ? eventsNext : null;
-  if (older === true && !cursor) return;
-  if (!cursor) {
-    eventsGen++;
-    eventsPages = [];
-    $("events-list").replaceChildren();
-  }
-  eventsNext = null;
-  eventsRead = null;
-  $("events-read").hidden = true;
-  $("events-older").hidden = true;
-  say("events-msg", "Preparing…");
-  show("events");
-  // Captured now, before any await: a preparation overtaken by Close, a new view or another preparation is dropped.
-  const gen = eventsGen;
-  const prep = ++eventsPrep;
-  const current = () => gen === eventsGen && prep === eventsPrep;
-  (async () => {
-    const { privateKey, readerPub } = await core.newReaderKey();
-    const { challenge } = await post("/v1/my-events/challenge", {});
-    if (!current()) return;
-    const body = core.readMyEventsBody(challenge, readerPub, cursor ? cursor.before : undefined);
-    const statement = core.statement(me.identity, KEYS_HOST, body, Date.now(), random(16));
-    const read = {
-      statement,
-      identity: me.identity,
-      newer: cursor ? cursor.newer : null,
-      gen,
-      privateKey,
-      readerPub,
-      // Only the passkey proved in this visit (71.146), never a discoverable pick.
-      get: core.provenGet(await core.statementChallenge(statement), KEYS_HOST, me),
-    };
-    if (!current()) return;
-    eventsRead = read;
-    $("events-read").hidden = false;
-    say("events-msg", "Sign this read with your passkey. It changes nothing and leaves no record.");
-  })().catch((e) => {
-    if (current()) say("events-msg", e.message === core.BROWSER_TOO_OLD ? e.message : "Can't read: " + e.message, true);
-  });
-}
-
-function eventsSign() {
-  const r = eventsRead;
-  if (!r) return;
-  // Single use: the box burns the challenge on the first attempt; a new read starts from "My events".
-  eventsRead = null;
-  $("events-read").hidden = true;
-  say("events-msg", "Waiting for your passkey…");
-  // Called synchronously in the click: nothing is waited on before it.
-  const getting = navigator.credentials.get(r.get);
-  (async () => {
-    const cred = await getting;
-    // {v, nonce, streams, sealed}: refused here unless exactly that shape, before anything is opened.
-    const answer = core.myEventsResponse(
-      await post("/v1/my-events", {
-        v: core.FORMAT_VERSION,
-        signed: { statement: r.statement, assertion: core.assertionOf(cred) },
-      }),
-      r.identity,
-    );
-    say("events-msg", "Checking…");
-    const page = await openAndVerify(answer, r);
-    if (r.gen !== eventsGen) return; // closed or restarted meanwhile: nothing of it is kept
-    // An older page only ever follows the page it links to.
-    if (r.newer && eventsPages.length === 0) throw new Error("an older page without the newer one");
-    eventsPages.push(page);
-    eventsNext = page.next;
-    showEvents(eventsPages);
-    $("events-older").hidden = !eventsNext;
-  })().catch((e) => {
-    if (r.gen === eventsGen) say("events-msg", "FAILED: " + e.message, true);
-  });
-}
-
-/** The checked records; every value through textContent. A failed check is shown as FAILED, never hidden. */
-function showEvents(pages) {
-  const list = $("events-list");
-  list.replaceChildren();
-  const result = core.mergePages(pages);
-  const items = result ? result.items : [];
-  for (const item of items) {
-    const table = document.createElement("table");
-    table.className = "fields";
-    for (const [field, value] of core.eventLines(item)) {
-      const row = table.insertRow();
-      row.insertCell().textContent = field;
-      row.insertCell().textContent = value;
-    }
-    // A checked record links its epoch and anchor tx (prefixes from the box config; textContent only).
-    for (const [field, href, text] of core.eventLinks(item, ledgerLinks)) {
-      const row = table.insertRow();
-      row.insertCell().textContent = field;
-      const a = document.createElement("a");
-      a.href = href;
-      a.rel = "noopener noreferrer";
-      a.target = "_blank";
-      a.textContent = text;
-      row.insertCell().append(a);
-    }
-    list.append(table);
-  }
-  const { failed, text } = core.eventsSummary(pages);
-  say("events-msg", text, failed);
 }
 
 // ---------------------------------------------------------------- start
 
 function handed() {
   // A statement PB prepared: #sign=<base64url of its canonical JSON>. Reviewed like any other.
-  const m = /^#sign=([A-Za-z0-9_-]+)$/.exec(location.hash);
-  if (!m) return null;
-  history.replaceState(null, "", location.pathname);
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(core.fromB64u(m[1])));
+  const h = takeHanded("sign");
+  if (!h) return null;
+  accountKeys = h.passkeys;
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(core.fromB64u(h.value)));
 }
 
-// PB's callback URLs for the link handoff: from the box's measured config (/.well-known/keys-page), else the page's
-// built-in list for this keys host. Entries the page wouldn't return to (core.isCallbackUrl) are dropped.
-let linkCallbacks = core.linkCallbacks(KEYS_HOST);
+// FORMATS 71.41: PB's callback URLs only from the box's measured config (/.well-known/keys-page). None (or a list the
+// page wouldn't return to in full): every link is refused. start() runs only after this is loaded.
+let linkCallbacks = [];
 async function loadLinkCallbacks() {
   try {
-    const r = await fetch("/.well-known/keys-page", { credentials: "omit", cache: "no-store" });
+    const r = await fetch("/.well-known/keys-page", { credentials: "same-origin", cache: "no-store" });
+    if (r.status === 403) return location.reload(); // the visit just ended: the box sends this browser to PB
     const j = r.ok ? await r.json() : null;
-    const list = j && Array.isArray(j.link_callbacks) ? core.configCallbacks(j.link_callbacks, KEYS_HOST) : [];
-    if (list.length) linkCallbacks = list;
+    linkCallbacks = core.configCallbacks(j && j.link_callbacks);
     // The door's egress addresses (52.7), from the same measured config, never from PB; no built-in fallback.
     doorIps = core.configDoorIps(j && j.door_ips);
-    // 71.146: the ledger's root-key pin from the same measured config (strict; never the ledger's or PB's copy).
-    try {
-      ledgerPin = j && j.ledger_root_key_pin ? verify.parsePin(core.canonical(j.ledger_root_key_pin)) : null;
-    } catch {
-      ledgerPin = null;
-    }
-    ledgerLinks = { explorer: core.linkBase(j && j.ledger_explorer_base), tx: core.linkBase(j && j.ledger_anchor_tx_base) };
   } catch {
-    // Keep the built-in list; no door line.
+    // No config: no callbacks (every link refused) and no door line.
   }
   showDoorIps();
-  // My events only with a pin: never a page of records that can't be checked.
-  $("events-open-bar").hidden = !ledgerPin;
 }
 
-let ledgerPin = null;
-let ledgerLinks = { explorer: null, tx: null }; // 71.146 link prefixes from the measured config, else text only
 
 let doorIps = [];
 /** "Lock this key to exactly this IP: …" on the connect form, with a copy button; hidden when none is configured. */
@@ -659,10 +654,20 @@ function copyDoorIps() {
   );
 }
 function start() {
-  if (takeMyEventsRoute()) eventsRoute = true;
-  const wantEvents = eventsRoute;
-  const handedRb = takeHandedRuleBook();
   let refused = "";
+  let handedRb = null;
+  try {
+    const h = takeHanded("rulebook");
+    if (h) {
+      handedRb = h.value;
+      accountKeys = h.passkeys;
+      // What PB just sent counts, never a link left in this tab.
+      sessionStorage.removeItem(LINK_STORE);
+    }
+  } catch (e) {
+    sessionStorage.removeItem(LINK_STORE);
+    refused = "This link can't be used: " + e.message;
+  }
   try {
     const fresh = core.parseLink(location.hash, linkCallbacks);
     if (fresh) {
@@ -677,8 +682,11 @@ function start() {
     say("connect-msg", "This link can't be used: " + e.message, true);
   }
   link = JSON.parse(sessionStorage.getItem(LINK_STORE) || "null");
+  if (link) accountKeys = link.passkeys || null;
   showLink();
   showPbHome();
+  showNamed();
+  refreshKeyChoices(true);
   // 71.52: a recovery from PB: a new passkey for the identity PB names, whatever this browser holds.
   $("recover-fields").hidden = !(link && link.op === "recover");
   if (link && link.op === "recover") {
@@ -687,7 +695,27 @@ function start() {
     show("register-step");
     return;
   }
-  // A statement PB handed over (#sign=), taken from the URL now and kept for after the passkey choice.
+  // A new account (FORMATS 71.44): only "create"; the device's picker is never opened for it.
+  if (link && link.op === "identity" && link.newUser) {
+    if (!link.challenge) {
+      // PB's first link (FORMATS 71.43): save the code, then the hop to PB for the challenge.
+      newCode();
+      show("register-step");
+      return;
+    }
+    // PB's second link: only in the tab that made the hop, for the same state (never another person's link).
+    const hop = core.parseHop(sessionStorage.getItem(HOP_STORE) || "null");
+    show("register-step");
+    if (!hop || hop.state !== link.state) {
+      offerStartAgain();
+      $("code-block").hidden = true;
+      say("register-msg", core.LINK_EXPIRED, true);
+      return;
+    }
+    codeKept(hop.code_hash);
+    return;
+  }
+  // A statement PB handed over (#sign=), taken from the URL now and kept for after the key is proved.
   let handedSt = null;
   let handedErr = null;
   if (!link) {
@@ -697,40 +725,32 @@ function start() {
       handedErr = e;
     }
   }
-  // A PB link or a handed statement/rule book wins over the My events route.
-  const toEvents = wantEvents && !link && handedRb === null && handedSt === null && handedErr === null;
-  resume = () => continueAs(handedRb, handedSt, handedErr, toEvents);
+  resume = () => continueAs(handedRb, handedSt, handedErr);
   if (proven) return resume();
-  // Never a stored identity: the user picks a passkey (the device's picker) or creates one, in this visit.
-  const identityLink = Boolean(link && link.op === "identity");
-  $("use-passkey").disabled = identityLink && !link.linkChallenge;
+  // Every other visit: only "use". This page never offers to create here: a known account whose key isn't on this
+  // device recovers it from PB.
   if (refused) say("choose-msg", refused, true);
   else {
     say(
       "choose-msg",
-      handedRb !== null ? "Use your passkey to open the rule book PB sent." : toEvents ? "Use your passkey to open My events." : "",
+      handedRb !== null ? "Use your trading key to open the rule book PB sent." : "",
     );
   }
   show("choose");
 }
 
+// The account's own keys, as PB named them (untrusted: they only say what to ASK the device for). null: PB named none.
+let accountKeys = null;
+// The device answered without the key's user handle (allowed when it was asked for named keys): the next press asks
+// without names, which always brings it.
+let askUnnamed = false;
+
 let resume = null; // what start() was about to do, run once a passkey is proved in this visit
 
 /** start(), continued for the identity proved in this visit. */
-function continueAs(handedRb, handedSt, handedErr, toEvents) {
+function continueAs(handedRb, handedSt, handedErr) {
   const me = proven;
   $("identity").textContent = me.identity;
-  if (toEvents) {
-    eventsRoute = false; // used once
-    // Only after a passkey proof in this visit; then the read's own passkey signature (71.146) brings the records.
-    if (!ledgerPin) {
-      say("connect-msg", "My events can't be checked on this box: it has no pinned ledger key.", true);
-      show("connect");
-      return;
-    }
-    eventsOpen(false);
-    return;
-  }
   if (handedRb !== null) {
     showRuleBook(handedRb).catch((e) => {
       say("connect-msg", "This rule book can't be signed here: " + e.message, true);
@@ -749,7 +769,6 @@ function continueAs(handedRb, handedSt, handedErr, toEvents) {
       },
       (e) => {
         genesis = null;
-        linkFailed = true;
         say("connect-msg", "This link can't be used: " + e.message, true);
         show("connect");
       },
@@ -769,14 +788,14 @@ function continueAs(handedRb, handedSt, handedErr, toEvents) {
     if (handedErr) throw handedErr;
     if (handedSt) return review(core.checkHandedStatement(handedSt, KEYS_HOST, me.identity), null, true);
   } catch (e) {
-    say("connect-msg", "Not signed: " + e.message, true);
+    say("connect-msg", why("Not signed: ", e), true);
   }
   show("connect");
 }
 
-// "Use a passkey I already have": a discoverable prompt (the device's picker chooses, nothing pre-selected). The
-// picked passkey's identity comes from this browser's registrations; it counts only once asserted here, and for a PB
-// identity link the box itself checks the assertion against that identity (FORMATS 71.45).
+// "Use your trading key": the device is asked for exactly the account's keys when PB named them, else it shows its own
+// picker. The identity comes from this browser's registrations, the key's user handle, or PB's list once the page has
+// verified the assertion; the box checks every signature against that identity itself (FORMATS 71.45, 71.148).
 function usePasskey() {
   const identityLink = Boolean(link && link.op === "identity");
   let challenge = null;
@@ -787,24 +806,29 @@ function usePasskey() {
     sessionStorage.setItem(LINK_STORE, JSON.stringify(link));
     if (!challenge) return say("choose-msg", "Start from PB: it gives this page the one-time link challenge.", true);
   }
-  say("choose-msg", "Waiting for your passkey…");
+  say("choose-msg", "Waiting for your trading key…");
   // Called synchronously in the click: nothing is waited on before it.
   const getChallenge = identityLink ? core.fromB64u(challenge) : random(32);
-  const getting = navigator.credentials.get(core.discoverableGet(getChallenge, KEYS_HOST));
+  const asked = accountKeys;
+  const named = asked !== null && !askUnnamed;
+  const getting = navigator.credentials.get(named ? core.accountGet(getChallenge, KEYS_HOST, asked) : core.discoverableGet(getChallenge, KEYS_HOST));
   $("use-passkey").disabled = identityLink;
   (async () => {
     const cred = await getting;
     const credential = core.b64u(cred.rawId);
-    // This browser's hint, or the passkey's own userHandle (a synced passkey); both are checked by the box.
-    let identity;
-    try {
-      identity = core.pickedIdentity(known(), credential, cred.response.userHandle);
-    } catch (e) {
-      // FORMATS 71.148(a): no hint and no 32-byte userHandle (a first-registration passkey on another browser). PB's
-      // candidates for the signed-in person, checked here against this assertion; PB never names the identity.
-      if (e.message !== core.NOT_MADE_HERE || !(link && link.passkeys)) throw e;
+    const pick = core.pickStep(known(), credential, cred.response.userHandle, asked, named);
+    if (pick.again) {
+      askUnnamed = true;
+      if (identityLink) link.linkChallenge = challenge; // not sent to the box yet
+      $("use-passkey").disabled = false;
+      return say("choose-msg", core.ONCE_MORE);
+    }
+    let identity = pick.identity;
+    if (!identity) {
+      // FORMATS 71.148(a): no hint and no 32-byte userHandle (a first registration's key on another browser). PB's
+      // list for the signed-in person, checked here against this assertion; PB never names the identity.
       identity = await core.identityFromCandidate(
-        link.passkeys,
+        asked,
         {
           rawId: credential,
           authenticatorData: cred.response.authenticatorData,
@@ -824,26 +848,21 @@ function usePasskey() {
     proven = { identity, credential };
     resume();
   })().catch((e) => {
-    // Not a failure: the user can still create a passkey here (exactly these words).
-    if (e.message === core.NOT_MADE_HERE) return say("choose-msg", core.NOT_MADE_HERE, true);
-    if (identityLink && e.name !== "NotAllowedError") linkFailed = true;
-    say("choose-msg", (identityLink ? "Not linked: " : "Not signed in: ") + e.message, true);
+    // The browser can't tell "cancelled" from "not on this device": both get the way on, and never "create".
+    if ([core.NOT_MADE_HERE, core.OTHER_ACCOUNT].includes(e.message)) return say("choose-msg", e.message, true);
+    const lost = e.name === "NotAllowedError" ? " " + core.LOST_KEY : "";
+    say("choose-msg", why(identityLink ? "Not linked: " : "Not signed in: ", e) + lost, true);
   });
 }
 
-// "Create a new passkey": only with PB's one-time registration challenge (FORMATS 71.43).
-function newPasskey() {
-  if (!(link && link.op === "identity" && link.challenge)) {
-    return say("choose-msg", "To create a passkey, start from PB (\"Link your passkey\"): it gives this page the one-time challenge.", true);
-  }
-  newCode();
-  show("register-step");
-}
-
-$("code-saved").addEventListener("change", (e) => ($("register").disabled = !e.target.checked));
+$("code-saved").addEventListener("change", (e) => {
+  $("register").disabled = !e.target.checked;
+  setStep(e.target.checked ? 2 : 1);
+});
 $("new-code").addEventListener("click", newCode);
 $("register").addEventListener("click", register);
 $("register-confirm").addEventListener("click", confirmRegistration);
+$("start-again").addEventListener("click", startAgain);
 $("copy-code").addEventListener("click", copyCode);
 $("download-code").addEventListener("click", downloadCode);
 $("connect-form").addEventListener("submit", connect);
@@ -852,7 +871,6 @@ $("cancel").addEventListener("click", () => {
   pending = null;
   show("connect");
 });
-$("link-back").addEventListener("click", linkBack);
 // FORMATS 71.45: an existing passkey (picked by the device) signs PB's link challenge; the box checks it, then PB
 // confirms via its status route. Never an identity without a challenge, never a pre-selected one.
 $("copy-door-ip").addEventListener("click", copyDoorIps);
@@ -861,21 +879,9 @@ $("pb-home").addEventListener("click", () => {
   sessionStorage.removeItem(LINK_STORE);
 });
 $("use-passkey").addEventListener("click", usePasskey);
-$("new-passkey").addEventListener("click", newPasskey);
+// A recovery on a device that still holds the account's key: back to PB with nothing changed.
+$("use-existing").addEventListener("click", () => leave(core.linkReturn(link, { error: "cancelled" })));
 $("again").addEventListener("click", () => show("connect"));
-$("events-open").addEventListener("click", () => eventsOpen(false));
-$("events-older").addEventListener("click", () => eventsOpen(true));
-$("events-read").addEventListener("click", eventsSign);
-$("events-close").addEventListener("click", () => {
-  // Nothing of the read is kept: the reader key and the shown records go with the view.
-  eventsRead = null;
-  eventsGen++;
-  eventsPages = [];
-  eventsNext = null;
-  $("events-older").hidden = true;
-  $("events-list").replaceChildren();
-  show("connect");
-});
 $("rb-sign").addEventListener("click", approveRuleBook);
 $("rb-cancel").addEventListener("click", () => {
   pendingRuleBook = null;

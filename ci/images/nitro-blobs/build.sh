@@ -19,12 +19,13 @@ case "$out" in *:*|*,*) echo "out-dir must not contain ':' or ','" >&2; exit 2;;
 NIX_IMAGE=nixos/nix@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470 # nix 2.36.0
 BLOBS=(Image Image.config cmdline init linuxkit nsm.ko)
 here="$(cd "$(dirname "$0")" && pwd)"
-# Docker talks to the host daemon: /workspace paths must be translated (PB_HOST_ROOT). Resolve before any
+# Docker talks to the host daemon: PB_WORK_ROOT paths must be translated (PB_HOST_ROOT). Resolve before any
 # side effect so a missing mapping stops the script.
+WORK_ROOT="${PB_WORK_ROOT:-/work}" # the workspace folder in here; PB_HOST_ROOT is the same folder on the host
 to_host() {
   case "$1" in
-    /workspace/*) [ -n "${PB_HOST_ROOT:-}" ] || { echo "set PB_HOST_ROOT for /workspace paths" >&2; return 1; }
-                  echo "$PB_HOST_ROOT${1#/workspace}" ;;
+    "$WORK_ROOT"/*) [ -n "${PB_HOST_ROOT:-}" ] || { echo "set PB_HOST_ROOT for PB_WORK_ROOT paths" >&2; return 1; }
+                  echo "$PB_HOST_ROOT${1#"$WORK_ROOT"}" ;;
     *) echo "$1" ;;
   esac
 }

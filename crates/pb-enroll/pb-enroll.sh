@@ -8,7 +8,7 @@
 #
 # Environment (no secret ever goes on a command line):
 #   PB_ENROLL_BIN            path to the pb-enroll binary
-#   PB_BAO_ADDR              https://<openbao>:8200 (http:// only with PB_ENROLL_LOCAL=1, the local stack)
+#   PB_BAO_ADDR              https://<openbao>:8200 (https only; plain http:// is refused)
 #   PB_BAO_TOKEN_FILE        file holding the reconciler's token (prod: pb-enroll policy; local: BAO_ENROLL_TOKEN)
 #   PB_BAO_CACERT            CA bundle for the listener (https)
 #   PB_BAO_CLIENT_CERT/_KEY  client certificate and key when the listener requires mTLS
@@ -31,8 +31,7 @@ done
 : "${PB_ENROLL_PKI_MOUNT:?}" "${PB_ENROLL_APPROLE_MOUNT:?}" "${PB_ENROLL_SIGN_POLICY:?}"
 case "$PB_BAO_ADDR" in
   https://*) ;;
-  http://*) [ "${PB_ENROLL_LOCAL:-}" = 1 ] || die "plain http:// only for the local stack (PB_ENROLL_LOCAL=1)" ;;
-  *) die "PB_BAO_ADDR must be https://..." ;;
+  *) die "PB_BAO_ADDR must be https://... (plain http:// is refused)" ;;
 esac
 
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
@@ -40,7 +39,7 @@ umask 077
 tok="$(cat "$PB_BAO_TOKEN_FILE")"; [ -n "$tok" ] || die "empty token file"
 printf 'X-Vault-Token: %s\n' "$tok" > "$work/hdr"; unset tok
 
-set -- -sS --path-as-is --proto '=https,http' -H "@$work/hdr"
+set -- -sS --path-as-is --proto '=https' -H "@$work/hdr"
 [ -n "${PB_BAO_CACERT:-}" ] && set -- "$@" --cacert "$PB_BAO_CACERT"
 [ -n "${PB_BAO_CLIENT_CERT:-}" ] && set -- "$@" --cert "$PB_BAO_CLIENT_CERT" --key "${PB_BAO_CLIENT_KEY:?}"
 

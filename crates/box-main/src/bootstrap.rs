@@ -56,7 +56,7 @@ impl box_aws::imds::ImdsHttp for ImdsHttp {
             .map_err(|e| not_sent(format!("connect: {e}")))?;
         let (mut sender, conn) = tokio::time::timeout_at(
             deadline,
-            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream)),
+            crate::http_client::http1().handshake(hyper_util::rt::TokioIo::new(stream)),
         )
         .await
         .map_err(|_| not_sent("http setup timed out".into()))?

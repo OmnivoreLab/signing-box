@@ -65,6 +65,15 @@ command -v jq >/dev/null || { echo "FAIL: jq is required" >&2; exit 1; }
 # KMS key ARNs, never an alias, which could be repointed).
 cfgpath="release/box-config.$log.json"
 git cat-file -e "HEAD:$cfgpath" 2>/dev/null || { echo "FAIL: $cfgpath missing at HEAD (FORMATS §71.18)" >&2; exit 1; }
+# FORMATS §71.192: every staging/prod config is AWS-only (attestation.root_pem = the AWS Nitro root, aws.roots_pem =
+# exactly Amazon Root CA 1-4, *.amazonaws.com hosts, vsock only, no standin key), checked on HEAD's committed files.
+chk="$(mktemp -d)"; trap 'rm -rf "$chk"' EXIT
+mkdir -p "$chk/release" "$chk/roots"
+git show "HEAD:$cfgpath" > "$chk/$cfgpath"
+git show HEAD:crates/box-attest-seal/roots/aws-nitro-enclaves-root-g1.der > "$chk/roots/nitro.der"
+git show HEAD:tests/fixtures/amazon-root-ca-1-4.pem > "$chk/roots/amazon.pem"
+AWS_NITRO_ROOT_DER="$chk/roots/nitro.der" AMAZON_ROOTS_PEM="$chk/roots/amazon.pem" \
+  scripts/check-release-configs.sh "$chk/release"
 cfg_sha="$(git show "HEAD:$cfgpath" | sha256sum | cut -d' ' -f1)"
 ARN_RE='^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-z0-9-]+$' # = pb_formats::is_kms_key_arn: commercial partition, lowercase id only
 arns="$(git show "HEAD:$cfgpath" | jq -ce --arg re "$ARN_RE" '.rulebook_mode_a_kms_arns
@@ -109,11 +118,13 @@ tools="$(jq -n \
     {name:"nitro-cli", version:$ncli_v, sha256:$ncli_d},
     {name:"nitro-blobs-aarch64", version:$blobs_v, sha256:$blobs_d}] | sort_by(.name)')"
 # releaselog::BuildManifest (FORMATS §46).
+# The image is named "box": a Release that carries PCRs must hold exactly one image of that name (pb-releaselog's
+# BOX_IMAGE_NAME), so any other name could never be signed into a box Release.
 jq -n --arg log "$log" --arg commit "$commit" --arg root "$(git show "HEAD:$root" | sha256sum | cut -d' ' -f1)" \
   --arg fp "$(tail -1 "$out/inputs-$log.txt" | cut -d' ' -f2)" --arg id "$image_id" \
   --arg p0 "$p0" --arg p1 "$p1" --arg p2 "$p2" --argjson tools "$tools" \
   --arg cfg "$cfg_sha" --argjson arns "$arns" \
-  '{v:1, image:"box-eif", log:$log, commit:$commit, trust_root_sha256:$root, box_config_sha256:$cfg,
+  '{v:1, image:"box", log:$log, commit:$commit, trust_root_sha256:$root, box_config_sha256:$cfg,
     rulebook_mode_a_kms_arns:$arns, input_fingerprint:$fp, docker_image_id:$id, pcrs:{pcr0:$p0, pcr1:$p1, pcr2:$p2},
     tools:$tools}' > "$out/build-$log.json"
 for f in "box-$log.eif" "measurements-$log.json" "inputs-$log.txt" "build-$log.json"; do

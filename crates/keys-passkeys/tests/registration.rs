@@ -246,7 +246,7 @@ fn formats_4_1_refuses_docs_origin_and_near_misses() {
         format!("https://{HOST}:53030"),
         format!("https://{HOST}/"),
         format!("https://{}", HOST.to_uppercase()),
-        "https://capcore.dev".into(),
+        "https://example.org".into(),
         format!("https://evil.{HOST}"),
         format!("https://{HOST}.evil.com"),
         format!("https://{OTHER_HOST}"),
@@ -294,7 +294,7 @@ fn formats_13_5_refuses_keys_host_not_served() {
         Refusal::KeysHostNotServed
     );
     assert_eq!(
-        refused(|p| p.keys_host = "docs.capcore.dev".into()),
+        refused(|p| p.keys_host = "docs.example.org".into()),
         Refusal::KeysHostNotServed
     );
 }
@@ -313,10 +313,10 @@ fn formats_1_refuses_unknown_version() {
 #[test]
 fn formats_4_2_refuses_rp_id_hash_of_other_hosts() {
     for host in [
-        "capcore.dev",
-        "docs.capcore.dev",
+        "example.org",
+        "docs.example.org",
         OTHER_HOST,
-        "KEYS.CAPCORE.DEV",
+        "KEYS.EXAMPLE.ORG",
     ] {
         assert_eq!(
             refused(|p| p.rp_host = host.into()),
@@ -1075,7 +1075,7 @@ fn formats_20_1_registration_needs_possession_by_the_new_credential() {
     let tweaks: [fn(&mut AssertParts); 4] = [
         |a| a.origin = DOCS_ORIGIN.into(),
         |a| a.typ = "webauthn.create".into(),
-        |a| a.rp_host = "docs.capcore.dev".into(),
+        |a| a.rp_host = "docs.example.org".into(),
         |a| a.flags = keys_passkeys::authdata::FLAG_UP,
     ];
     let expected = [

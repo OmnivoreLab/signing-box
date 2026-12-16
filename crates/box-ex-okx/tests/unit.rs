@@ -21,8 +21,9 @@ use zeroize::Zeroizing;
 const NOW: i64 = 1_765_000_000_123;
 const NOW_ISO: &str = "2025-12-06T05:46:40.123Z";
 const SECRET: &[u8] = b"test-secret-not-real";
-const REQ_ID: &str = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
-const CID: &str = "0190a1b2c3d47e5f8a9b0c1d2e3f4a5b";
+/// A minute before NOW: the ids start with their time.
+const REQ_ID: &str = "019af231-c81b-7e5f-8a9b-0c1d2e3f4a5b";
+const CID: &str = "019af231c81b7e5f8a9b0c1d2e3f4a5b";
 
 type Reply = Result<HttpResponse, HttpError>;
 
@@ -64,6 +65,13 @@ fn reply(status: u16, v: Value) -> Reply {
 }
 fn ok(data: Value) -> Reply {
     reply(200, json!({"code": "0", "msg": "", "data": data}))
+}
+
+fn missing() -> Reply {
+    reply(
+        200,
+        json!({"code": "51603", "msg": "Order does not exist", "data": []}),
+    )
 }
 
 #[derive(Default)]
@@ -117,13 +125,14 @@ fn order(
     t: &str,
     qty: &str,
     price: Option<&str>,
-    lev: Option<&str>,
+    leverage: Option<&str>,
     ro: bool,
 ) -> pb_formats::order::OrderRequest {
     serde_json::from_value(json!({
         "v": 1, "request_id": REQ_ID, "tenant": "a".repeat(64), "key_ref": "b".repeat(64),
         "rulebook_version_seen": 1, "exchange": "okx", "symbol": symbol, "side": side, "order_type": t,
-        "qty": qty, "price": price, "leverage": lev, "reduce_only": ro
+        "qty": qty, "price": price, "leverage": leverage, "reduce_only": ro,
+        "margin_mode": if symbol.starts_with("spot:") { "cash" } else { "cross" }
     }))
     .unwrap()
 }
@@ -157,10 +166,10 @@ fn iso_timestamps() {
     assert_eq!(iso_ms(1_798_761_599_999), "2026-12-31T23:59:59.999Z");
 }
 
-/// FORMATS §35.5, §57.5: a market buy is an IOC limit (`ordType: ioc`) in cash mode at the band edge on
-/// the tick; the signature covers timestamp + method + path + the exact body.
+/// FORMATS §35.5, §57.5: in cash mode a limit buy is `ordType: limit` at its own price and a market buy
+/// `ordType: market` with no price; the signature covers timestamp + method + path + the exact body.
 #[tokio::test]
-async fn market_buy_is_signed_ioc_in_cash_mode() {
+async fn limit_and_market_buys_are_signed_in_cash_mode() {
     let (kms, http) = (
         FakeKms::default(),
         Script::new(vec![instruments(
@@ -177,9 +186,9 @@ async fn market_buy_is_signed_ioc_in_cash_mode() {
             &order(
                 "spot:BTC-USDT",
                 "buy",
-                "market",
+                "limit",
                 "0.00123",
-                None,
+                Some("64960.3"),
                 None,
                 false,
             ),
@@ -209,12 +218,27 @@ async fn market_buy_is_signed_ioc_in_cash_mode() {
     let b: Value = serde_json::from_str(body).unwrap();
     assert_eq!(
         b,
-        json!({"instId": "BTC-USDT", "tdMode": "cash", "side": "buy", "ordType": "ioc",
+        json!({"instId": "BTC-USDT", "tdMode": "cash", "side": "buy", "ordType": "limit",
         "px": "64960.3", "sz": "0.00123", "clOrdId": CID})
     );
     // FORMATS §71.151: no band → OKX's own market order; tgtCcy keeps sz in the base currency.
-    let mut native = plan.clone();
-    native.limit_price = None;
+    let native = a
+        .plan(
+            &order(
+                "spot:BTC-USDT",
+                "buy",
+                "market",
+                "0.00123",
+                None,
+                None,
+                false,
+            ),
+            D::new(6400037, 2),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(native.limit_price, None);
     let n = a
         .prepare(&account(KeyKind::Hmac, Some("pp")), &native, &mut vec![])
         .await
@@ -250,7 +274,7 @@ async fn market_buy_is_signed_ioc_in_cash_mode() {
     assert_eq!(receipts.len(), 1);
 }
 
-/// A limit sell rests as `ordType: limit`; spot refuses leverage and reduce-only; only spot exists.
+/// A limit sell rests as `ordType: limit`; spot in cash refuses leverage and reduce-only.
 #[tokio::test]
 async fn limit_and_refusals() {
     let (kms, http) = (
@@ -292,18 +316,6 @@ async fn limit_and_refusals() {
     for (o, why) in [
         (
             order(
-                "swap:BTC-USDT-SWAP",
-                "buy",
-                "market",
-                "1",
-                None,
-                None,
-                false,
-            ),
-            "swap later",
-        ),
-        (
-            order(
                 "spot:BTC-USDT",
                 "buy",
                 "market",
@@ -333,7 +345,7 @@ async fn limit_and_refusals() {
     ] {
         assert!(
             matches!(
-                a.plan(&o, D::from(64000), Some(150)).await,
+                a.plan(&o, D::from(64000), None).await,
                 Err(AdapterError::Malformed(_))
             ),
             "{why}"
@@ -449,7 +461,7 @@ fn send_mapping() {
     }
 }
 
-/// FORMATS §23.4, §52.6: status by instId + clOrdId; only 51603 is NotFound.
+/// FORMATS §23.4, §52.6: status by instId + clOrdId, then as a waiting order; only 51603 for both is NotFound.
 #[tokio::test]
 async fn order_status_mapping() {
     let found = |state: &str| {
@@ -462,10 +474,8 @@ async fn order_status_mapping() {
             found("canceled"),
             found("live"),
             found("partially_filled"),
-            reply(
-                200,
-                json!({"code": "51603", "msg": "Order does not exist", "data": []}),
-            ),
+            missing(),
+            missing(),
             found("weird"),
             ok(json!([{"ordId": "77", "clOrdId": "other", "state": "filled"}])),
             reply(
@@ -535,7 +545,7 @@ async fn order_status_mapping() {
             "{NOW_ISO}GET/api/v5/trade/order?instId=BTC-USDT&clOrdId={CID}"
         ))
     );
-    assert_eq!(r.len(), 9);
+    assert_eq!(r.len(), 10);
 }
 
 /// FORMATS §52.7: trade-only = `trade` and nothing beyond read/trade; the bound IP list as reported.
@@ -588,10 +598,6 @@ async fn reference_and_instruments() {
             "zero tick",
         ),
         (
-            instruments("0.1", "0.00000001", "0.00001", "BTC", "live"),
-            "BTC-quoted",
-        ),
-        (
             instruments("0.1", "0.00000001", "0.00001", "USDT", "suspend"),
             "not live",
         ),
@@ -609,7 +615,7 @@ async fn reference_and_instruments() {
             .plan(
                 &order("spot:BTC-USDT", "buy", "market", "0.001", None, None, false),
                 D::from(64000),
-                Some(150),
+                None,
             )
             .await;
         assert!(res.is_err(), "{why}: {res:?}");
@@ -720,14 +726,14 @@ mod review_gaps {
             .with_trusted_clock(std::sync::Arc::new(box_ex_core::FnClock(|| NOW)))
     }
 
-    /// A market buy's plan (0.001 BTC-USDT, reference 64000, band 150), made with its own adapter.
+    /// A market buy's plan (0.001 BTC-USDT, reference 64000, no band), made with its own adapter.
     async fn buy_plan() -> OrderPlan {
         let (kms, http) = (FakeKms::default(), Script::new(vec![good_rules()]));
         adapter(&kms, &http)
             .plan(
                 &order("spot:BTC-USDT", "buy", "market", "0.001", None, None, false),
                 D::from(64000),
-                Some(150),
+                None,
             )
             .await
             .unwrap()
@@ -1089,8 +1095,10 @@ mod review_gaps {
             ),
         ];
         let n = cases.len();
-        let (checks, replies): (Vec<_>, Vec<_>) =
+        let (checks, mut replies): (Vec<_>, Vec<_>) =
             cases.into_iter().map(|(r, c, why)| ((c, why), r)).unzip();
+        // The last case: there is no waiting order of that id either.
+        replies.push(missing());
         let (kms, http) = (FakeKms::default(), Script::new(replies));
         let a = adapter(&kms, &http);
         let mut receipts = vec![];
@@ -1100,7 +1108,7 @@ mod review_gaps {
                 .await;
             assert!(check(&r), "{why}: {r:?}");
         }
-        assert_eq!((receipts.len(), http.sent().len()), (n, n));
+        assert_eq!((receipts.len(), http.sent().len()), (n + 1, n + 1));
     }
 
     /// Bad client order ids and symbols are Malformed before anything is signed or sent (the query
@@ -1128,7 +1136,7 @@ mod review_gaps {
             );
         }
         for sym in [
-            "swap:BTC-USDT-SWAP",
+            "perp:BTC-USDT-SWAP",
             "margin:BTC-USDT",
             "BTC-USDT",
             "spot:BTC/USDT",
@@ -1155,13 +1163,13 @@ mod review_gaps {
         let mut other = order("spot:BTC-USDT", "buy", "market", "0.001", None, None, false);
         other.exchange = pb_formats::Exchange::Bybit;
         assert!(matches!(
-            a.plan(&other, D::from(64000), Some(150)).await,
+            a.plan(&other, D::from(64000), None).await,
             Err(AdapterError::Malformed(_))
         ));
         let mut bad_id = order("spot:BTC-USDT", "buy", "market", "0.001", None, None, false);
         bad_id.request_id = REQ_ID.to_uppercase();
         assert!(matches!(
-            a.plan(&bad_id, D::from(64000), Some(150)).await,
+            a.plan(&bad_id, D::from(64000), None).await,
             Err(AdapterError::Malformed(_))
         ));
         assert!(r.is_empty() && kms.calls().is_empty() && http.sent().is_empty());
@@ -1540,14 +1548,6 @@ mod review_gaps {
             ));
         }
         cases.push((item(&without("state")), malformed, "no state".into()));
-        for q in ["BTC", "EUR", "USDTT", ""] {
-            cases.push((
-                item(&set("quoteCcy", json!(q))),
-                malformed,
-                format!("quote {q:?}"),
-            ));
-        }
-        cases.push((item(&without("quoteCcy")), malformed, "no quoteCcy".into()));
         for f in ["tickSz", "lotSz", "minSz"] {
             for (x, what) in [
                 (json!("0"), "zero"),
@@ -1660,7 +1660,7 @@ mod review_gaps {
         a.plan(
             &order("spot:BTC-USDT", "buy", "market", "0.001", None, None, false),
             D::from(64000),
-            Some(150),
+            None,
         )
         .await
         .unwrap();
@@ -1844,8 +1844,8 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §35.5, §57.5: a market sell is an IOC limit at the lower band edge rounded UP onto the
-    /// tick (inside the band); the quantity goes out normalised but unchanged. prepare refuses a plan
+    /// FORMATS §35.5, §57.5: a market sell is OKX's own market order, with no price and its size in the base
+    /// currency; the quantity goes out normalised but unchanged. prepare refuses a plan
     /// carrying leverage or reduce-only, or another category, before any KMS call.
     #[tokio::test]
     async fn market_sell_and_prepare_guards() {
@@ -1863,23 +1863,19 @@ mod review_gaps {
                     false,
                 ),
                 D::new(6400037, 2),
-                Some(150),
+                None,
             )
             .await
             .unwrap();
-        // 64000.37 × 0.985 = 63040.36445 → up onto the 0.1 tick.
-        assert_eq!(
-            (plan.limit_price.unwrap(), plan.set_leverage, plan.ioc),
-            (dd("63040.4"), None, true)
-        );
+        assert_eq!((plan.limit_price, plan.set_leverage), (None, None));
         let mut receipts = vec![];
         let p = a.prepare(&acct(), &plan, &mut receipts).await.unwrap();
         let r = &p.requests[0];
         let body = std::str::from_utf8(&r.body).unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(body).unwrap(),
-            json!({"instId": "BTC-USDT", "tdMode": "cash", "side": "sell", "ordType": "ioc",
-                   "px": "63040.4", "sz": "0.001", "clOrdId": CID})
+            json!({"instId": "BTC-USDT", "tdMode": "cash", "side": "sell", "ordType": "market",
+                   "tgtCcy": "base_ccy", "sz": "0.001", "clOrdId": CID})
         );
         assert!(!body.contains(char::is_whitespace), "{body}");
         assert_eq!(
@@ -1889,16 +1885,20 @@ mod review_gaps {
         assert_eq!(p.client_order_id, CID);
         assert_eq!(receipts.len(), 1);
 
-        let mut lev = plan.clone();
-        lev.set_leverage = Some(D::ONE);
+        let mut leverage = plan.clone();
+        leverage.set_leverage = Some(D::ONE);
         let mut ro = plan.clone();
         ro.reduce_only = true;
         let mut swap = plan.clone();
         swap.instrument = Instrument {
-            category: "swap".into(),
+            category: "perp".into(),
             native: "BTC-USDT-SWAP".into(),
         };
-        for (bad, why) in [(lev, "leverage"), (ro, "reduce-only"), (swap, "swap")] {
+        for (bad, why) in [
+            (leverage, "leverage"),
+            (ro, "reduce-only"),
+            (swap, "unknown category"),
+        ] {
             assert!(
                 matches!(
                     a.prepare(&acct(), &bad, &mut receipts).await,
@@ -1910,4 +1910,228 @@ mod review_gaps {
         assert_eq!(receipts.len(), 1, "no KMS call for a refused plan");
         assert_eq!(*kms.0.lock().unwrap(), 1);
     }
+}
+
+/// Rules are read again, once, when an order does not fit the kept tick, lot step or minimum.
+mod rules_reread {
+    use super::*;
+    use pb_formats::order::OrderRequest;
+
+    const SYMBOL: &str = "spot:BTC-USDT";
+
+    fn rules(tick: &str, step: &str, min: &str) -> Reply {
+        instruments(tick, step, min, "USDT", "live")
+    }
+
+    fn make(kind: &str, qty: &str, price: Option<&str>) -> OrderRequest {
+        order(SYMBOL, "buy", kind, qty, price, None, false)
+    }
+
+    fn limit(qty: &str, price: &str) -> OrderRequest {
+        make("limit", qty, Some(price))
+    }
+
+    fn refused(text: &str) -> AdapterError {
+        AdapterError::Malformed(text.into())
+    }
+
+    /// The exchange made its steps finer: one more read, and the order is planned exactly as asked. The new rules
+    /// are kept.
+    #[tokio::test]
+    async fn finer_steps_are_read_once_and_the_order_is_unchanged() {
+        for (qty, price) in [
+            ("0.01", "64000.1"),   // off the kept tick
+            ("0.0105", "64000"),   // off the kept lot step
+            ("0.002", "64000"),    // below the kept minimum
+            ("0.0025", "64000.1"), // all of them
+        ] {
+            let kms = FakeKms::default();
+            let http = Script::new(vec![
+                rules("0.5", "0.001", "0.01"),
+                rules("0.1", "0.0001", "0.0001"),
+            ]);
+            let a = adapter(&kms, &http);
+            let r = D::from(64000);
+            a.plan(&limit("0.01", "64000.5"), r, None).await.unwrap();
+            assert_eq!(http.sent().len(), 1);
+            let p = a.plan(&limit(qty, price), r, None).await.unwrap();
+            assert_eq!(
+                (p.qty, p.limit_price),
+                (qty.parse::<D>().unwrap(), Some(price.parse::<D>().unwrap()))
+            );
+            a.plan(&limit(qty, price), r, None).await.unwrap();
+            let sent = http.sent();
+            assert_eq!(sent.len(), 2, "{qty} at {price}");
+            assert_eq!(sent[0].url, sent[1].url);
+        }
+    }
+
+    /// Still off with the new rules: refused after one more read, and further bad orders read nothing.
+    #[tokio::test]
+    async fn an_order_that_still_does_not_fit_is_refused_after_one_reread() {
+        let kms = FakeKms::default();
+        let http = Script::new(vec![
+            rules("0.5", "0.001", "0.001"),
+            rules("0.1", "0.001", "0.001"),
+            rules("0.01", "0.001", "0.001"),
+        ]);
+        let a = adapter(&kms, &http);
+        let r = D::from(64000);
+        a.plan(&limit("0.01", "64000"), r, None).await.unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                a.plan(&limit("0.01", "64000.05"), r, None).await,
+                Err(refused("price 64000.05 is not on the tick 0.1"))
+            );
+            assert_eq!(http.sent().len(), 2);
+        }
+        assert_eq!(
+            a.plan(&limit("0.0105", "64000"), r, None).await,
+            Err(refused(
+                "quantity 0.0105 is not a multiple of the lot step 0.001"
+            ))
+        );
+        assert_eq!(http.sent().len(), 2, "one re-read per instrument");
+    }
+
+    /// A failed re-read: the first refusal stands, the kept rules stay, and the next bad order does not try again.
+    #[tokio::test]
+    async fn a_failed_reread_keeps_the_refusal_and_the_rules() {
+        for failed in [
+            Err(HttpError::NotSent("down".into())),
+            rules("0", "0.001", "0.001"),
+        ] {
+            let kms = FakeKms::default();
+            let http = Script::new(vec![rules("0.5", "0.001", "0.001"), failed]);
+            let a = adapter(&kms, &http);
+            let r = D::from(64000);
+            a.plan(&limit("0.01", "64000"), r, None).await.unwrap();
+            for _ in 0..2 {
+                assert_eq!(
+                    a.plan(&limit("0.01", "64000.1"), r, None).await,
+                    Err(refused("price 64000.1 is not on the tick 0.5"))
+                );
+                assert_eq!(http.sent().len(), 2);
+            }
+            a.plan(&limit("0.01", "64000.5"), r, None).await.unwrap();
+            assert_eq!(http.sent().len(), 2);
+        }
+    }
+
+    /// Refusals that newer steps cannot change read nothing.
+    #[tokio::test]
+    async fn other_refusals_do_not_reread() {
+        let kms = FakeKms::default();
+        let http = Script::new(vec![
+            rules("0.5", "0.001", "0.001"),
+            rules("0.1", "0.0001", "0.0001"),
+        ]);
+        let a = adapter(&kms, &http);
+        let r = D::from(64000);
+        a.plan(&limit("0.01", "64000"), r, None).await.unwrap();
+        for (o, band) in [
+            (make("market", "0.01", Some("64000.1")), None), // a market order with a price
+            (make("limit", "0.01", None), None),             // a limit order without one
+            (limit("0", "64000"), None),
+        ] {
+            assert!(matches!(
+                a.plan(&o, r, band).await,
+                Err(AdapterError::Malformed(_))
+            ));
+        }
+        assert_eq!(http.sent().len(), 1);
+    }
+
+    /// Rules just read for this order are not read again for it; the next order may.
+    #[tokio::test]
+    async fn the_first_read_is_not_repeated() {
+        let kms = FakeKms::default();
+        let http = Script::new(vec![
+            rules("0.5", "0.001", "0.001"),
+            rules("0.1", "0.001", "0.001"),
+        ]);
+        let a = adapter(&kms, &http);
+        let (o, r) = (limit("0.01", "64000.1"), D::from(64000));
+        assert_eq!(
+            a.plan(&o, r, None).await,
+            Err(refused("price 64000.1 is not on the tick 0.5"))
+        );
+        assert_eq!(http.sent().len(), 1);
+        a.plan(&o, r, None).await.unwrap();
+        assert_eq!(http.sent().len(), 2);
+    }
+}
+
+#[path = "unit/products.rs"]
+mod products;
+
+// What an exchange's integration makes stricter.
+
+/// Settles in 60 s, a 3 s receive window, one code off the list of definite refusals, one more refused permission.
+fn tighten() -> box_ex_core::host::Tighten {
+    box_ex_core::host::Tighten::of(
+        &serde_json::from_value(json!({
+            "exchange": "okx",
+            "hosts": [{ "api": "api.exchange.example", "private_stream": null, "tls_roots": ["MAA"] }],
+            "settle_window_ms": 60000,
+            "recv_window_ms": 3000,
+            "not_definite": ["51008"],
+            "refuse_permissions": ["read_only"]
+        }))
+        .unwrap(),
+    )
+}
+
+/// A request already signed, as `prepare` leaves it.
+fn signed(method: &str, url: &str, body: Value) -> box_ex_core::Prepared {
+    box_ex_core::Prepared {
+        client_order_id: "cid".into(),
+        requests: vec![HttpRequest {
+            method: method.into(),
+            url: url.into(),
+            headers: vec![],
+            body: body.to_string().into_bytes(),
+        }],
+    }
+}
+
+/// OKX has no receive window to send: the integration's has no effect.
+#[tokio::test]
+async fn an_integration_tightens_okx() {
+    let kms = FakeKms::default();
+    // The code taken off the list leaves the outcome unknown; another definite one stays a refusal.
+    let http = Script::new(vec![
+        place("51008", "", "1"),
+        place("51008", "", "1"),
+        place("51020", "", "1"),
+    ]);
+    let p = signed("POST", "https://okx.test/api/v5/trade/order", json!({}));
+    let kept = adapter(&kms, &http).send(&p).await;
+    assert_eq!(
+        kept,
+        Sent::Rejected {
+            code: "51008".into()
+        }
+    );
+    let a = adapter(&kms, &http).with_tighten(tighten());
+    assert_eq!(a.send(&p).await, Sent::Unknown);
+    assert_eq!(
+        a.send(&p).await,
+        Sent::Rejected {
+            code: "51020".into()
+        }
+    );
+    assert_eq!(a.settle_window(), std::time::Duration::from_secs(60));
+
+    let key = || ok(json!([{"perm": "read_only,trade", "ip": "10.0.0.1"}]));
+    let account = account(KeyKind::Hmac, Some("passphrase"));
+    // A key that passes by the code alone is refused for the permission the integration refuses.
+    let http = Script::new(vec![key(), key()]);
+    let plain = adapter(&kms, &http)
+        .check_key(&account, 1, &mut vec![])
+        .await;
+    assert!(plain.unwrap().trade_only);
+    let a = adapter(&kms, &http).with_tighten(tighten());
+    let v = a.check_key(&account, 1, &mut vec![]).await.unwrap();
+    assert!(!v.trade_only);
 }

@@ -197,7 +197,7 @@ fn client_dialling(
     host: &str,
     tweak: impl FnOnce(&mut LedgerClientConfig),
 ) -> MtlsLedger {
-    let (cert, key) = box_ca.leaf("box.pb-local", ExtendedKeyUsagePurpose::ClientAuth);
+    let (cert, key) = box_ca.leaf("box.pb-tests", ExtendedKeyUsagePurpose::ClientAuth);
     let slot = CertSlot::new();
     slot.install_unattested(TlsIdentity {
         cert_chain: vec![cert],
@@ -223,13 +223,13 @@ fn client_dialling(
     MtlsLedger::new(connector, tls, cfg)
 }
 
-// FORMATS §71.39: the box dials the ledger at its deployment's host (here `ledger-dev.capcore.dev`) but presents SNI
+// FORMATS §71.39: the box dials the ledger at its deployment's host (here `ledger-dev.example.org`) but presents SNI
 // `ledger.pb.internal` and verifies the certificate against that name. A certificate for ledger.pb.internal is
 // accepted; one for any other name (even the dialled host) is refused.
 #[tokio::test]
 async fn the_ledger_is_always_ledger_pb_internal_whatever_host_is_dialled() {
     let (openbao, box_ca) = (Ca::new("openbao"), Ca::new("box-test"));
-    let dialled = "ledger-dev.capcore.dev";
+    let dialled = "ledger-dev.example.org";
     let (addr, seen) = ledger_named(&openbao, &box_ca, vec![], LEDGER).await;
     let c = client_dialling(&openbao, &box_ca, addr, dialled, |_| {});
     let (status, _) = c.get("/v1/box-boots/latest").await.unwrap();

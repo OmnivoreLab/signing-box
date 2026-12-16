@@ -255,8 +255,22 @@
     "exchange": {
       "$ref": "#/definitions/Exchange"
     },
+    "exchange_host": {
+      "description": "The only exchange server this key is used at, from its connect statement. Carried by every later version. None: the key cannot be used. Omitted when None.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "exchange_key_id": {
       "description": "The exchange's public key identifier (not secret). None only while `AwaitingKeyId` (FORMATS §71.125); `Some(x)` encodes exactly as the former plain field.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "host_tenant": {
+      "description": "The tenant the connect statement named (for a first key, the one it creates): `exchange_host` counts only for it. Carried by every later version. Omitted when None.",
       "type": [
         "string",
         "null"

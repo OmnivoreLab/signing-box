@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "PB sends the browser to `https://<keys_host>/enter#ticket=<ticket>[&theme=light|dark][&then=<fragment>]`: in the fragment, never the query. Single use, from that browser only. `theme`: the look the user has in PB, display only; `then`: the fragment of PB's own link, encoded.",
+  "properties": {
+    "expires_in_s": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "ticket": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "expires_in_s",
+    "ticket",
+    "v"
+  ],
+  "title": "PageEntry",
+  "type": "object"
+}

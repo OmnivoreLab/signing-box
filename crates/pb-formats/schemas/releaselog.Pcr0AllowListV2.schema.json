@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Pcr0Allowed": {
+      "additionalProperties": false,
+      "properties": {
+        "activation_seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "pcr0": {
+          "description": "96 lowercase hex characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "activation_seq",
+        "pcr0"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "FORMATS §31.5: the PCR0 allow-list bound to an attestation root. §31.2's fields plus a REQUIRED `attestation_root_sha256`. `caphub verify release --pcr0-allow-out` writes it; pb-ledger enforces a list only when `v == 2` and its root equals the ledger's own configured root. v1 ([`Pcr0AllowList`]) keeps its bytes. Parse external bytes with [`parse_pcr0_allow_list_v2`], never with serde alone.",
+  "properties": {
+    "attestation_root_sha256": {
+      "description": "SHA-256 of the DER of the attestation root that the activated release's signed box config pins, or of the AWS Nitro root when it pins none. Required: a list without it is refused.",
+      "type": "string"
+    },
+    "entries": {
+      "description": "Sorted by pcr0, strictly (no duplicates).",
+      "items": {
+        "$ref": "#/definitions/Pcr0Allowed"
+      },
+      "type": "array"
+    },
+    "log_head_hash": {
+      "type": "string"
+    },
+    "log_id": {
+      "type": "string"
+    },
+    "log_seq": {
+      "description": "Last valid release-log seq this list reflects, and that entry's stored-bytes hash.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "v": {
+      "description": "Always [`PCR0_ALLOW_LIST_V2`].",
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "attestation_root_sha256",
+    "entries",
+    "log_head_hash",
+    "log_id",
+    "log_seq",
+    "v"
+  ],
+  "title": "Pcr0AllowListV2",
+  "type": "object"
+}

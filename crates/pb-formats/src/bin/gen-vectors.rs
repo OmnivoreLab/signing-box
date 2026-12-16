@@ -40,6 +40,8 @@ fn main() {
         nonce: B64u::encode(&[7u8; 16]),
         body: statement::StatementBody::ConnectKey {
             canary_role: None,
+            tenant: None,
+            exchange_host: None,
             exchange: Exchange::Bybit,
             intake: statement::KeyIntake::BringYourOwn,
             key_spec: KeySpec::Rsa2048,
@@ -116,6 +118,7 @@ fn main() {
             exchange_key_id: Some("XBAPIKEY-EXAMPLE".into()),
             label: Some("Main account".into()),
             rulebook_hash: canonical_hash(&rb1_no_limits).unwrap(),
+            exchange_host: None,
         },
     };
     write(&dir, "statement.connect_key_new_tenant", &st_genesis);
@@ -129,6 +132,8 @@ fn main() {
         nonce: B64u::encode(&[9u8; 16]),
         body: statement::StatementBody::ConnectKey {
             canary_role: None,
+            tenant: None,
+            exchange_host: None,
             exchange: Exchange::Bybit,
             intake: statement::KeyIntake::BringYourOwn,
             key_spec: KeySpec::Rsa2048,
@@ -149,6 +154,31 @@ fn main() {
         },
     };
     write(&dir, "statement.set_exchange_key_id", &st_set_id);
+
+    // Connects naming the exchange server the key uses: an existing tenant's, and a first key's.
+    let mut st_host = st.clone();
+    st_host.nonce = B64u::encode(&[11u8; 16]);
+    if let statement::StatementBody::ConnectKey {
+        tenant,
+        exchange_host,
+        ..
+    } = &mut st_host.body
+    {
+        *tenant = Some(canonical_hash(&rb1).unwrap());
+        *exchange_host = Some("api.eu.bybit.example".into());
+    }
+    write(&dir, "statement.connect_key_exchange_host", &st_host);
+    let mut st_first = st_genesis.clone();
+    st_first.nonce = B64u::encode(&[12u8; 16]);
+    if let statement::StatementBody::ConnectKeyNewTenant { exchange_host, .. } = &mut st_first.body
+    {
+        *exchange_host = Some("api.eu.bybit.example".into());
+    }
+    write(
+        &dir,
+        "statement.connect_key_new_tenant_exchange_host",
+        &st_first,
+    );
 
     let entry = releaselog::LogEntry {
         v: FORMAT_VERSION,
@@ -211,7 +241,30 @@ fn main() {
         price: Some(Decimal("64000".into())),
         leverage: None,
         reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: None,
     };
     write(&dir, "order.request", &req);
+
+    // FORMATS §31.5: Pcr0AllowList v2 (v1's vectors in crates/pb-releaselog/vectors keep their bytes).
+    let allowed = |pcr0: &str, activation_seq| releaselog::Pcr0Allowed {
+        pcr0: pcr0.repeat(48),
+        activation_seq,
+    };
+    let mut allow_v2 = releaselog::Pcr0AllowListV2 {
+        v: releaselog::PCR0_ALLOW_LIST_V2,
+        log_id: h("log-genesis-random"),
+        log_seq: 12,
+        log_head_hash: h("entry-12"),
+        attestation_root_sha256: h("attestation-root-der"),
+        entries: vec![],
+    };
+    write(&dir, "releaselog.pcr0_allow_list_v2.empty", &allow_v2);
+    allow_v2.entries = vec![allowed("5a", 4), allowed("a1", 7), allowed("c3", 12)];
+    write(&dir, "releaselog.pcr0_allow_list_v2.multi", &allow_v2);
     eprintln!("wrote vectors to {dir}");
 }

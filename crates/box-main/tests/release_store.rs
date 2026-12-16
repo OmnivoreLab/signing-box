@@ -504,3 +504,158 @@ async fn checksum_type_is_exact_and_composite_never_mismatches() {
         );
     }
 }
+
+// The boot's walk through the log.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use box_freshness::follower::{RefreshState, ReleaseLogFollower};
+use box_freshness::store::{KeyListing, Version};
+use box_main::release_store::{read_to_end, WalkLimits, BOOT_WALK};
+use pb_formats::{B64u, Hash32};
+
+/// A valid five-entry log with `junk` unreadable objects behind it.
+struct LogBucket {
+    objects: BTreeMap<String, (i64, Vec<u8>)>,
+    calls: AtomicUsize,
+    /// Every n-th call fails (0: none); asked again, it answers.
+    fail_every: usize,
+    /// Reads of this key always fail.
+    broken: Option<String>,
+    /// How long a call takes.
+    delay: Duration,
+}
+
+fn log_bucket(junk: usize) -> (ReleaseLogFollower, LogBucket) {
+    let s: serde_json::Value = serde_json::from_str(include_str!(
+        "../../pb-releaselog/tests/vectors/spec/normal_release_to_activation.json"
+    ))
+    .unwrap();
+    let mut objects = BTreeMap::new();
+    for o in s["objects"].as_array().unwrap() {
+        let bytes = B64u(o["versions_b64u"][0].as_str().unwrap().into());
+        objects.insert(
+            o["key"].as_str().unwrap().to_owned(),
+            (o["s3_stored_at"].as_i64().unwrap(), bytes.decode().unwrap()),
+        );
+    }
+    let entries = objects.len();
+    let last = objects.values().map(|o| o.0).max().unwrap();
+    for i in 1..=junk {
+        objects.insert(
+            format!("entries/{:012}.json", entries + i),
+            (last, b"junk".to_vec()),
+        );
+    }
+    let root = Hash32(s["trust_root"].as_str().unwrap().into());
+    let bucket = LogBucket {
+        objects,
+        calls: AtomicUsize::new(0),
+        fail_every: 0,
+        broken: None,
+        delay: Duration::ZERO,
+    };
+    (ReleaseLogFollower::new(root), bucket)
+}
+
+impl LogBucket {
+    async fn call(&self, key: &str) -> Result<(), StoreError> {
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
+        let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.broken.as_deref() == Some(key)
+            || (self.fail_every > 0 && n.is_multiple_of(self.fail_every))
+        {
+            return Err(StoreError::Unavailable("no answer".into()));
+        }
+        Ok(())
+    }
+}
+
+impl ObjectStore for LogBucket {
+    async fn list_key(&self, _: Bucket, key: &str) -> Result<KeyListing, StoreError> {
+        self.call(key).await?;
+        let Some((stored_at, _)) = self.objects.get(key) else {
+            return Ok(KeyListing::default());
+        };
+        let v = Version {
+            version_id: "v0".into(),
+            last_modified: *stored_at,
+        };
+        Ok(KeyListing {
+            versions: vec![v.clone()],
+            oldest: Some(v),
+            total_versions: 1,
+            ..KeyListing::default()
+        })
+    }
+    async fn get_version(
+        &self,
+        _: Bucket,
+        key: &str,
+        _: &str,
+        _: u64,
+    ) -> Result<Fetched, StoreError> {
+        self.call(key).await?;
+        let (_, bytes) = self.objects.get(key).ok_or(StoreError::NotFound)?;
+        Ok(Fetched::Body {
+            bytes: bytes.clone(),
+            full_object_checksum: true,
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_log_with_failing_reads_is_read_to_its_end() {
+    let (log, mut s3) = log_bucket(2_000);
+    s3.fail_every = 50;
+    // One refresh alone stops at the first failure.
+    assert!(matches!(log.refresh(&s3).await, RefreshState::Paused(_)));
+    let state = read_to_end(&log, &s3, BOOT_WALK, tokio::time::sleep).await;
+    assert_eq!(state, RefreshState::Fresh { head_seq: 5 });
+    assert!(log.is_fresh());
+    // 2,005 keys of two calls and the end's one. Each failure repeats at most its own key's two.
+    let calls = s3.calls.load(Ordering::SeqCst);
+    assert!(
+        (4_011..=4_011 + 2 * (calls / 50)).contains(&calls),
+        "{calls}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_that_never_answers_ends_the_walk_and_the_log_is_not_fresh() {
+    let (log, mut s3) = log_bucket(10);
+    s3.broken = Some("entries/000000000008.json".into());
+    let mut waits = vec![];
+    let state = read_to_end(&log, &s3, BOOT_WALK, |d| {
+        waits.push(d.as_millis());
+        std::future::ready(())
+    })
+    .await;
+    assert!(matches!(state, RefreshState::Paused(_)), "{state:?}");
+    assert!(!log.is_fresh());
+    assert_eq!(waits, [200, 400, 800, 1_600, 3_200]);
+    assert_eq!(log.next_key(), "entries/000000000008.json");
+    // Seven keys of two calls, then only the broken one's listing.
+    assert_eq!(s3.calls.load(Ordering::SeqCst), 14 + 6);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_walk_has_an_upper_bound_in_total_time() {
+    let (log, mut s3) = log_bucket(2_000);
+    s3.delay = Duration::from_secs(1);
+    let limits = WalkLimits {
+        total: Duration::from_secs(60),
+        ..BOOT_WALK
+    };
+    let started = tokio::time::Instant::now();
+    let state = read_to_end(&log, &s3, limits, tokio::time::sleep).await;
+    let RefreshState::Paused(why) = state else {
+        panic!("{state:?}");
+    };
+    assert_eq!(why, "not read to its end within 60 s");
+    assert!(started.elapsed() <= Duration::from_secs(61));
+    assert!(!log.is_fresh());
+}

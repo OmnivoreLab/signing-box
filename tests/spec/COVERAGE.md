@@ -37,34 +37,34 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 
 | Rule | Level | Owner | State | Missing | Tests |
 | --- | --- | --- | --- | --- | --- |
-| SPEC-AWS-1 | infra | aws-infra | UNCOVERED | infra |  |
-| SPEC-AWS-2 | infra | aws-infra | UNCOVERED | infra |  |
-| SPEC-AWS-3 | infra | aws-infra | UNCOVERED | infra |  |
-| SPEC-AWS-4 | infra | aws-infra | UNCOVERED | infra |  |
-| SPEC-AWS-5 | infra, aws | aws-infra | UNCOVERED | infra, aws |  |
-| SPEC-AWS-6 | infra, aws | aws-infra, box-attestation-seal | UNCOVERED | infra, aws |  |
-| SPEC-AWS-7 | infra, aws | aws-infra | UNCOVERED | infra, aws |  |
+| SPEC-AWS-1 | infra | infra | UNCOVERED | infra |  |
+| SPEC-AWS-2 | infra | infra | UNCOVERED | infra |  |
+| SPEC-AWS-3 | infra | infra | UNCOVERED | infra |  |
+| SPEC-AWS-4 | infra | infra | UNCOVERED | infra |  |
+| SPEC-AWS-5 | infra, aws | infra | UNCOVERED | infra, aws |  |
+| SPEC-AWS-6 | infra, aws | infra, box-attestation-seal | UNCOVERED | infra, aws |  |
+| SPEC-AWS-7 | infra, aws | infra | UNCOVERED | infra, aws |  |
 | SPEC-AWS-8 | process | maintainers | PROCESS |  |  |
-| SPEC-AWS-9 | infra, aws | aws-infra | UNCOVERED | infra, aws |  |
-| SPEC-AWS-10 | infra, aws | aws-infra | UNCOVERED | infra, aws |  |
-| SPEC-AWS-11 | infra, component, aws | aws-infra, box-awsrules | UNCOVERED | infra, component, aws |  |
-| SPEC-AWS-12 | infra, aws | aws-infra, box-rulebook | UNCOVERED | infra, aws |  |
-| SPEC-AWS-13 | infra, component, aws | aws-infra, keys-intake, box-awsrules, pb-watch | UNCOVERED | infra, component, aws |  |
-| SPEC-AWS-14 | infra, stack, aws | aws-infra | UNCOVERED | infra, stack, aws |  |
-| SPEC-AWS-15 | infra, aws | aws-infra, pb-watch | UNCOVERED | infra, aws |  |
-| SPEC-AWS-16 | infra, aws | aws-infra, box-awsrules | UNCOVERED | infra, aws |  |
-| SPEC-AWS-17 | infra, aws | aws-infra | UNCOVERED | infra, aws |  |
-| SPEC-AWS-18 | infra, ci, component, aws | aws-infra, box-awsrules, keys-intake, pb-watch | UNCOVERED | infra, ci, component, aws |  |
-| SPEC-AWS-19 | infra, aws | aws-infra, box-awsrules | UNCOVERED | infra, aws |  |
-| SPEC-AWS-20 | infra, aws | aws-infra, box-awsrules | UNCOVERED | infra, aws |  |
-| SPEC-AWS-21 | component, infra, aws | box-aws, box-main, aws-infra | UNCOVERED | component, infra, aws |  |
-| SPEC-AWS-22 | infra | aws-infra, pb-watch | UNCOVERED | infra |  |
-| SPEC-AWS-23 | process | aws-infra, box-rulebook, keys-intake | PROCESS |  |  |
-| SPEC-AWS-24 | infra, aws | aws-infra, box-awsrules | UNCOVERED | infra, aws |  |
-| SPEC-AWS-25 | infra, aws | aws-infra, box-awsrules, box-attestation-seal | UNCOVERED | infra, aws |  |
-| SPEC-AWS-26 | component, infra, aws | box-main, box-awsrules, pb-cli-release, ci-repro | UNCOVERED | component, infra, aws |  |
-| SPEC-AWS-27 | infra, aws | aws-infra, aws-door | UNCOVERED | infra, aws |  |
-| SPEC-AWS-28 | infra, aws | aws-infra | UNCOVERED | infra, aws |  |
+| SPEC-AWS-9 | infra, aws | infra | UNCOVERED | infra, aws |  |
+| SPEC-AWS-10 | infra, aws | infra | UNCOVERED | infra, aws |  |
+| SPEC-AWS-11 | infra, component, aws | infra, box-awsrules | UNCOVERED | infra, component, aws |  |
+| SPEC-AWS-12 | infra, aws | infra, box-rulebook | UNCOVERED | infra, aws |  |
+| SPEC-AWS-13 | infra, component, aws | infra, keys-intake, box-awsrules, pb-watch | UNCOVERED | infra, component, aws |  |
+| SPEC-AWS-14 | infra, stack, aws | infra | UNCOVERED | infra, stack, aws |  |
+| SPEC-AWS-15 | infra, aws | infra, pb-watch | UNCOVERED | infra, aws |  |
+| SPEC-AWS-16 | infra, aws | infra, box-awsrules | UNCOVERED | infra, aws |  |
+| SPEC-AWS-17 | infra, aws | infra | UNCOVERED | infra, aws |  |
+| SPEC-AWS-18 | infra, ci, component, aws | infra, box-awsrules, keys-intake, pb-watch | UNCOVERED | infra, ci, component, aws |  |
+| SPEC-AWS-19 | infra, aws | infra, box-awsrules | UNCOVERED | infra, aws |  |
+| SPEC-AWS-20 | infra, aws | infra, box-awsrules | UNCOVERED | infra, aws |  |
+| SPEC-AWS-21 | component, infra, aws | box-aws, box-main, infra | UNCOVERED | component, infra, aws |  |
+| SPEC-AWS-22 | infra | infra, pb-watch | UNCOVERED | infra |  |
+| SPEC-AWS-23 | process | infra, box-rulebook, keys-intake | PROCESS |  |  |
+| SPEC-AWS-24 | infra, aws | infra, box-awsrules | UNCOVERED | infra, aws |  |
+| SPEC-AWS-25 | infra, aws | infra, box-awsrules, box-attestation-seal | UNCOVERED | infra, aws |  |
+| SPEC-AWS-26 | component, infra, aws | box-main, box-awsrules, pb-cli-release, ci | UNCOVERED | component, infra, aws |  |
+| SPEC-AWS-27 | infra, aws | infra, door | UNCOVERED | infra, aws |  |
+| SPEC-AWS-28 | infra, aws | infra | UNCOVERED | infra, aws |  |
 
 ## BOX
 
@@ -83,25 +83,25 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 | SPEC-BOX-11 | component, stack | box-limits | PARTIAL | stack | `limits::turnover_is_approved_notional_minus_later_refusals_once_per_request_in_the_utc_day` (component) PASS |
 | SPEC-BOX-12 | component, stack | box-limits | PARTIAL | stack | `limits::an_exchange_order_with_the_boxs_client_id_but_no_record_stops_the_account` (component) PASS |
 | SPEC-BOX-13 | component, stack | box-records | UNCOVERED | component, stack |  |
-| SPEC-BOX-14 | component, aws | aws-door | UNCOVERED | component, aws |  |
-| SPEC-BOX-15 | component | aws-door | UNCOVERED | component |  |
-| SPEC-BOX-16 | stack, aws | aws-door, box-transport | UNCOVERED | stack, aws |  |
-| SPEC-BOX-17 | infra | aws-infra | UNCOVERED | infra |  |
+| SPEC-BOX-14 | component, aws | door | UNCOVERED | component, aws |  |
+| SPEC-BOX-15 | component | door | UNCOVERED | component |  |
+| SPEC-BOX-16 | stack, aws | door, box-transport | UNCOVERED | stack, aws |  |
+| SPEC-BOX-17 | infra | infra | UNCOVERED | infra |  |
 | SPEC-BOX-18 | component, stack | box-attestation-seal, box-main | UNCOVERED | component, stack |  |
-| SPEC-BOX-19 | component | cli-verify, pb-watch, pb-ledger | PENDING |  | `attestation::every_attestation_verifier_agrees_with_the_shared_vectors` (component) PENDING(box-attestation-seal)<br>`contract::shared_attestation_vectors_cover_accepts_and_every_refusal_class` (contract) PASS |
+| SPEC-BOX-19 | component | caphub-verify, pb-watch, pb-ledger | PENDING |  | `attestation::every_attestation_verifier_agrees_with_the_shared_vectors` (component) PENDING(box-attestation-seal)<br>`contract::shared_attestation_vectors_cover_accepts_and_every_refusal_class` (contract) PASS |
 | SPEC-BOX-20 | component, stack | box-rulebook, box-freshness, box-records | PARTIAL | stack | `records::stop_records_carry_a_log_seq_of_at_least_one` (component) PASS |
 | SPEC-BOX-21 | component, stack | box-freshness, box-rulebook, box-records | PARTIAL | stack | `records::stop_records_carry_a_log_seq_of_at_least_one` (component) PASS |
 | SPEC-BOX-22 | component, stack | box-main, pb-ledger | UNCOVERED | component, stack |  |
 | SPEC-BOX-23 | component, aws | box-attestation-seal | UNCOVERED | component, aws |  |
 | SPEC-BOX-24 | component, stack | box-attestation-seal, box-rulebook, keys-intake | UNCOVERED | component, stack |  |
 | SPEC-BOX-25 | component, aws | box-attestation-seal | UNCOVERED | component, aws |  |
-| SPEC-BOX-26 | component | box-attestation-seal, cli-verify | PENDING |  | `attestation::every_attestation_verifier_agrees_with_the_shared_vectors` (component) PENDING(box-attestation-seal)<br>`contract::shared_attestation_vectors_cover_accepts_and_every_refusal_class` (contract) PASS |
-| SPEC-BOX-27 | component | box-attestation-seal, cli-verify, pb-ledger | PENDING |  | `attestation::every_attestation_verifier_agrees_with_the_shared_vectors` (component) PENDING(box-attestation-seal) |
-| SPEC-BOX-28 | ci | box-attestation-seal, cli-verify, ci-repro | PASS |  | `ci::the_committed_aws_nitro_root_matches_the_published_fingerprint` (ci) PASS |
+| SPEC-BOX-26 | component | box-attestation-seal, caphub-verify | PENDING |  | `attestation::every_attestation_verifier_agrees_with_the_shared_vectors` (component) PENDING(box-attestation-seal)<br>`contract::shared_attestation_vectors_cover_accepts_and_every_refusal_class` (contract) PASS |
+| SPEC-BOX-27 | component | box-attestation-seal, caphub-verify, pb-ledger | PENDING |  | `attestation::every_attestation_verifier_agrees_with_the_shared_vectors` (component) PENDING(box-attestation-seal) |
+| SPEC-BOX-28 | ci | box-attestation-seal, caphub-verify, ci | PASS |  | `ci::the_committed_aws_nitro_root_matches_the_published_fingerprint` (ci) PASS |
 | SPEC-BOX-29 | component, aws | box-attestation-seal | UNCOVERED | component, aws |  |
-| SPEC-BOX-30 | component, stack | box-attestation-seal, box-awsrules, pb-watch, cli-verify | UNCOVERED | component, stack |  |
+| SPEC-BOX-30 | component, stack | box-attestation-seal, box-awsrules, pb-watch, caphub-verify | UNCOVERED | component, stack |  |
 | SPEC-BOX-31 | component | box-attestation-seal | UNCOVERED | component |  |
-| SPEC-BOX-32 | component, infra | box-awsrules, aws-infra | UNCOVERED | component, infra |  |
+| SPEC-BOX-32 | component, infra | box-awsrules, infra | UNCOVERED | component, infra |  |
 | SPEC-BOX-33 | component, aws | box-awsrules | UNCOVERED | component, aws |  |
 | SPEC-BOX-34 | component, aws | box-awsrules | UNCOVERED | component, aws |  |
 | SPEC-BOX-35 | component | box-awsrules | UNCOVERED | component |  |
@@ -124,7 +124,7 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 | SPEC-BOX-52 | stack | box-main | UNCOVERED | stack |  |
 | SPEC-BOX-53 | component | box-main, box-aws, box-ex-* | UNCOVERED | component |  |
 | SPEC-BOX-54 | component, stack | box-aws, box-main | UNCOVERED | component, stack |  |
-| SPEC-BOX-55 | component, infra, aws | aws-door, aws-infra | UNCOVERED | component, infra, aws |  |
+| SPEC-BOX-55 | component, infra, aws | door, infra | UNCOVERED | component, infra, aws |  |
 | SPEC-BOX-56 | component, aws | box-main, box-awsrules, box-attestation-seal | UNCOVERED | component, aws |  |
 | SPEC-BOX-57 | component, stack | box-main, box-records, pb-ledger | UNCOVERED | component, stack |  |
 | SPEC-BOX-58 | component, ci | box-main, pb-cli-release | UNCOVERED | component, ci |  |
@@ -155,7 +155,7 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 | SPEC-KEY-19 | component, stack | keys-intake, box-records | UNCOVERED | component, stack |  |
 | SPEC-KEY-20 | contract, stack, component | pb-formats, box-ex-*, keys-intake, box-rulebook | PENDING | component | `contract::ip_lock_acceptable_is_the_one_activation_rule` (contract) PASS<br>`exchanges::bybit_key_checks_report_the_ip_lock_as_the_exchange_reports_it` (stack) PENDING(local-stack)<br>`exchanges::okx_key_checks_report_the_ip_lock_as_the_exchange_reports_it` (stack) PENDING(local-stack)<br>`exchanges::binance_key_checks_report_the_ip_lock_as_the_exchange_reports_it` (stack) PENDING(local-stack)<br>`exchanges::deribit_key_checks_report_the_ip_lock_as_the_exchange_reports_it` (stack) PENDING(local-stack)<br>`exchanges::coinbase_key_checks_report_the_ip_lock_as_the_exchange_reports_it` (stack) PENDING(local-stack) |
 | SPEC-KEY-21 | component, stack | keys-intake | UNCOVERED | component, stack |  |
-| SPEC-KEY-22 | component, infra, aws | keys-intake, aws-infra, pb-watch | UNCOVERED | component, infra, aws |  |
+| SPEC-KEY-22 | component, infra, aws | keys-intake, infra, pb-watch | UNCOVERED | component, infra, aws |  |
 | SPEC-KEY-23 | component, stack | box-main, keys-intake, pb-ledger, pb-watch | UNCOVERED | component, stack |  |
 | SPEC-KEY-24 | component, stack | box-main, keys-intake, box-records | UNCOVERED | component, stack |  |
 | SPEC-KEY-25 | contract, stack, component | pb-formats, keys-intake, box-main | PARTIAL | stack, component | `contract::an_unreachable_exchange_is_its_own_api_error` (contract) PASS |
@@ -230,18 +230,18 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 | Rule | Level | Owner | State | Missing | Tests |
 | --- | --- | --- | --- | --- | --- |
 | SPEC-RB-1 | contract | pb-formats | PASS |  | `contract::rule_book_holds_every_limit_the_spec_names` (contract) PASS |
-| SPEC-RB-2 | infra, stack | pb-rulebook-flow, aws-infra | UNCOVERED | infra, stack |  |
+| SPEC-RB-2 | infra, stack | pb-rulebook-flow, infra | UNCOVERED | infra, stack |  |
 | SPEC-RB-3 | stack, component | box-rulebook | PENDING | component | `rulebooks::correctly_chained_version_2_is_accepted` (stack) PENDING(box-main)<br>`rulebooks::version_must_be_current_plus_one` (stack) PENDING(box-main)<br>`rulebooks::prev_hash_and_tenant_must_chain` (stack) PENDING(box-main) |
 | SPEC-RB-4 | stack, component | box-rulebook | PENDING | component | `rulebooks::approvals_must_meet_the_threshold_with_distinct_approvers` (stack) PENDING(box-main)<br>`rulebooks::only_the_current_versions_approvers_count` (stack) PENDING(box-main)<br>`rulebooks::approval_must_match_the_exact_rule_book` (stack) PENDING(box-main) |
 | SPEC-RB-5 | stack, component | box-rulebook | PENDING | component | `rulebooks::keys_host_and_kms_key_never_change` (stack) PENDING(box-main) |
 | SPEC-RB-6 | stack | box-rulebook | UNCOVERED | stack |  |
 | SPEC-RB-7 | stack, component | box-rulebook | UNCOVERED | stack, component |  |
-| SPEC-RB-8 | stack, infra | box-rulebook, aws-infra | PENDING | infra | `storage::the_locked_bucket_takes_only_new_names_and_refuses_deletes` (stack) PENDING(local-stack) |
+| SPEC-RB-8 | stack, infra | box-rulebook, infra | PENDING | infra | `storage::the_locked_bucket_takes_only_new_names_and_refuses_deletes` (stack) PENDING(local-stack) |
 | SPEC-RB-9 | stack, component | box-freshness, box-rulebook | UNCOVERED | stack, component |  |
 | SPEC-RB-10 | stack, component | box-freshness | UNCOVERED | stack, component |  |
 | SPEC-RB-11 | stack, component | box-freshness, box-rulebook | UNCOVERED | stack, component |  |
 | SPEC-RB-12 | stack | box-rulebook, box-records | PENDING |  | `rulebooks::version_1_is_accepted_and_published_as_enforced` (stack) PENDING(box-main)<br>`rulebooks::correctly_chained_version_2_is_accepted` (stack) PENDING(box-main) |
-| SPEC-RB-13 | infra, stack | aws-infra, box-rulebook | UNCOVERED | infra, stack |  |
+| SPEC-RB-13 | infra, stack | infra, box-rulebook | UNCOVERED | infra, stack |  |
 | SPEC-RB-14 | component, stack | box-limits | PARTIAL | stack | `limits::market_must_be_allowed` (component) PASS |
 | SPEC-RB-15 | component, stack | box-limits | PARTIAL | stack | `limits::order_size_limit_is_inclusive` (component) PASS<br>`limits::market_orders_are_band_protected_and_counted_at_the_band_edge` (component) PASS<br>`limits::non_positive_quantities_and_prices_are_refused` (component) PASS |
 | SPEC-RB-16 | component, stack | box-limits | PARTIAL | stack | `limits::leverage_limit` (component) PASS |
@@ -253,7 +253,7 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 | SPEC-RB-22 | component, stack | box-freshness, box-records | UNCOVERED | component, stack |  |
 | SPEC-RB-23 | component, stack | box-rulebook, keys-passkeys, box-records | UNCOVERED | component, stack |  |
 | SPEC-RB-24 | component | box-freshness, box-records | UNCOVERED | component |  |
-| SPEC-RB-25 | component, stack | box-rulebook, keys-passkeys, keys-intake, box-freshness, cli-verify | UNCOVERED | component, stack |  |
+| SPEC-RB-25 | component, stack | box-rulebook, keys-passkeys, keys-intake, box-freshness, caphub-verify | UNCOVERED | component, stack |  |
 | SPEC-RB-26 | component, stack | box-rulebook | UNCOVERED | component, stack |  |
 | SPEC-RB-27 | stack | box-main | PENDING |  | `passkeys::rule_book_statements_are_routed_only_to_rulebooks` (stack) PENDING(box-main) |
 | SPEC-RB-28 | component, aws | box-rulebook | UNCOVERED | component, aws |  |
@@ -281,20 +281,20 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 | SPEC-TLS-4 | stack, component | box-transport, pb-ledger | UNCOVERED | stack, component |  |
 | SPEC-TLS-5 | stack | pb-ledger, pb-box-client | UNCOVERED | stack |  |
 | SPEC-TLS-6 | process | maintainers | PROCESS |  |  |
-| SPEC-TLS-7 | aws | box-attestation-seal, aws-infra | UNCOVERED | aws |  |
+| SPEC-TLS-7 | aws | box-attestation-seal, infra | UNCOVERED | aws |  |
 | SPEC-TLS-8 | component | box-transport | UNCOVERED | component |  |
 | SPEC-TLS-9 | contract, component | box-records, pb-cli-release, ledger-anchor | PASS |  | `contract::box_record_ml_dsa_signature_covers_every_field_but_sig` (contract) PASS<br>`contract::signed_box_record_vector_verifies_with_an_independent_ml_dsa` (contract) PASS<br>`records::record_key_id_is_sha256_of_the_public_key_from_the_seed` (component) PASS<br>`records::records_verify_only_under_their_pinned_key_and_box_version` (component) PASS<br>`release_log::signature_algorithm_must_match_the_member` (component) PASS |
 | SPEC-TLS-10 | contract | pb-formats | PASS |  | `contract::hashes_are_sha256` (contract) PASS |
-| SPEC-TLS-11 | component, infra | box-attestation-seal, aws-infra | UNCOVERED | component, infra |  |
+| SPEC-TLS-11 | component, infra | box-attestation-seal, infra | UNCOVERED | component, infra |  |
 | SPEC-TLS-12 | component, stack | pb-ledger, pb-box-client, box-transport | UNCOVERED | component, stack |  |
 | SPEC-TLS-13 | component | pb-ledger | UNCOVERED | component |  |
-| SPEC-TLS-14 | component, infra | pb-ledger, aws-infra | UNCOVERED | component, infra |  |
-| SPEC-TLS-15 | component | cli-verify | UNCOVERED | component |  |
-| SPEC-TLS-16 | infra | aws-infra | UNCOVERED | infra |  |
+| SPEC-TLS-14 | component, infra | pb-ledger, infra | UNCOVERED | component, infra |  |
+| SPEC-TLS-15 | component | caphub-verify | UNCOVERED | component |  |
+| SPEC-TLS-16 | infra | infra | UNCOVERED | infra |  |
 | SPEC-TLS-17 | component, stack | box-transport, box-main | UNCOVERED | component, stack |  |
 | SPEC-TLS-18 | component, stack | box-transport | UNCOVERED | component, stack |  |
 | SPEC-TLS-19 | component, aws | box-attestation-seal | UNCOVERED | component, aws |  |
-| SPEC-TLS-20 | component | cli-verify | UNCOVERED | component |  |
+| SPEC-TLS-20 | component | caphub-verify | UNCOVERED | component |  |
 | SPEC-TLS-21 | component, stack | pb-openbao-pki, pb-ledger | UNCOVERED | component, stack |  |
 | SPEC-TLS-22 | component, stack | pb-ledger, pb-openbao-pki | UNCOVERED | component, stack |  |
 
@@ -302,60 +302,60 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 
 | Rule | Level | Owner | State | Missing | Tests |
 | --- | --- | --- | --- | --- | --- |
-| SPEC-REL-1 | component | aws-door, pb-cli-release | UNCOVERED | component |  |
-| SPEC-REL-2 | component, aws | aws-door | UNCOVERED | component, aws |  |
-| SPEC-REL-3 | ci | ci-repro | PENDING |  | `ci::ci_builds_the_enclave_image_reproducibly` (ci) PENDING(release-pipeline) |
-| SPEC-REL-4 | ci | ci-repro | PASS |  | `ci::ci_holds_no_secrets_and_pins_every_action_and_image` (ci) PASS<br>`ci::every_dockerfile_pins_its_base_image_by_digest` (ci) PASS |
-| SPEC-REL-5 | ci | ci-repro | PENDING |  | `ci::ci_holds_no_secrets_and_pins_every_action_and_image` (ci) PASS<br>`ci::ci_runs_tests_advisories_and_the_standin_guard` (ci) PASS<br>`ci::ci_writes_a_sigstore_slsa_build_record` (ci) PENDING(ci-repro) |
-| SPEC-REL-6 | component | cli-verify | UNCOVERED | component |  |
-| SPEC-REL-7 | infra | aws-infra | UNCOVERED | infra |  |
-| SPEC-REL-8 | component | pb-cli-release, box-freshness, cli-verify, pb-watch, aws-door | PASS |  | `contract::log_entry_signing_bytes_exclude_signatures_and_hash_includes_them` (contract) PASS<br>`release_log::normal_release_to_activation_applies` (component) PASS<br>`release_log::validly_signed_entry_with_wrong_prev_hash_is_a_noop` (component) PASS<br>`release_log::an_already_used_seq_with_different_content_is_a_noop` (component) PASS<br>`release_log::a_replayed_old_entry_is_a_noop` (component) PASS<br>`release_log::under_signed_entry_is_a_noop_and_seq_counts_valid_entries_only` (component) PASS<br>`release_log::equivocation_is_judged_under_the_key_set_in_force_at_that_seq` (component) PASS<br>`release_log::an_under_signed_fork_raises_no_equivocation_alarm` (component) PASS |
-| SPEC-REL-9 | component, stack | box-freshness, cli-verify, pb-watch | PARTIAL | stack | `release_log::the_listing_ends_at_the_first_missing_key` (component) PASS<br>`release_log::with_several_versions_the_oldest_is_the_object` (component) PASS<br>`release_log::delete_markers_are_ignored` (component) PASS<br>`release_log::an_unreadable_object_pauses_the_reader_until_it_reads` (component) PASS<br>`release_log::junk_at_every_next_key_never_stops_the_log` (component) PASS<br>`release_log::a_key_with_only_a_delete_marker_ends_the_log` (component) PASS |
-| SPEC-REL-10 | component | pb-cli-release, box-freshness, cli-verify, pb-watch | PASS |  | `contract::log_entry_signing_bytes_exclude_signatures_and_hash_includes_them` (contract) PASS<br>`release_log::under_signed_entry_is_a_noop_and_seq_counts_valid_entries_only` (component) PASS<br>`release_log::any_invalid_or_unknown_signature_makes_the_entry_a_noop` (component) PASS<br>`release_log::thresholds_count_distinct_keys_in_the_right_role` (component) PASS |
-| SPEC-REL-11 | component | pb-cli-release, box-freshness, cli-verify | PASS |  | `release_log::signature_algorithm_must_match_the_member` (component) PASS |
-| SPEC-REL-12 | component | pb-cli-release, cli-verify, box-freshness | PASS |  | `release_log::engineer_only_key_change_and_the_new_set_in_force` (component) PASS<br>`release_log::other_key_set_changes_need_two_managers_and_the_next_version` (component) PASS<br>`release_log::engineers_cannot_change_the_staging_runner_or_watcher_off_keys` (component) PASS<br>`release_log::engineers_cannot_add_remove_or_promote_non_engineer_members` (component) PASS |
-| SPEC-REL-13 | component | pb-cli-release, cli-verify, aws-door | PASS |  | `release_log::normal_release_to_activation_applies` (component) PASS<br>`release_log::under_signed_entry_is_a_noop_and_seq_counts_valid_entries_only` (component) PASS<br>`release_log::thresholds_count_distinct_keys_in_the_right_role` (component) PASS<br>`release_log::engineer_entries_need_two_engineers` (component) PASS |
-| SPEC-REL-14 | component | pb-cli-release, cli-verify | PASS |  | `release_log::normal_release_to_activation_applies` (component) PASS<br>`release_log::staging_passed_needs_the_staging_runner` (component) PASS |
-| SPEC-REL-15 | component | cli-verify, box-freshness, pb-watch | PASS |  | `release_log::normal_release_to_activation_applies` (component) PASS<br>`release_log::activation_counts_fourteen_days_from_s3_time_and_needs_staging` (component) PASS<br>`release_log::an_activation_must_name_its_releases_pcr0` (component) PASS<br>`release_log::a_releases_fourteen_days_start_when_every_earlier_key_exists` (component) PASS<br>`release_log::a_normal_activation_needs_a_staging_passed_for_that_release_before_it` (component) PASS |
-| SPEC-REL-16 | component, stack | cli-verify, box-freshness, pb-watch | PARTIAL | stack | `release_log::fast_lane_needs_engineers_and_managers_staging_and_a_reason` (component) PASS<br>`release_log::a_fast_lane_needs_two_engineers_and_two_managers_exactly` (component) PASS |
-| SPEC-REL-17 | component | cli-verify, pb-watch | PASS |  | `release_log::watcher_version_needs_two_managers` (component) PASS |
-| SPEC-REL-18 | component | cli-verify, box-freshness, pb-watch | PASS |  | `release_log::off_switch_takes_one_signer_and_watcher_off_signs_nothing_else` (component) PASS |
-| SPEC-REL-19 | component | cli-verify, box-freshness | PASS |  | `release_log::on_switch_needs_two_engineers_and_revoke_one` (component) PASS<br>`release_log::an_activated_box_version_is_switched_off` (component) PASS |
-| SPEC-REL-20 | component | cli-verify, pb-openbao-pki | PASS |  | `release_log::on_switch_needs_two_engineers_and_revoke_one` (component) PASS |
+| SPEC-REL-1 | component | door, pb-cli-release | UNCOVERED | component |  |
+| SPEC-REL-2 | component, aws | door | UNCOVERED | component, aws |  |
+| SPEC-REL-3 | ci | ci | PENDING |  | `ci::ci_builds_the_enclave_image_reproducibly` (ci) PENDING(release-pipeline) |
+| SPEC-REL-4 | ci | ci | PASS |  | `ci::ci_holds_no_secrets_and_pins_every_action_and_image` (ci) PASS<br>`ci::every_dockerfile_pins_its_base_image_by_digest` (ci) PASS |
+| SPEC-REL-5 | ci | ci | PENDING |  | `ci::ci_holds_no_secrets_and_pins_every_action_and_image` (ci) PASS<br>`ci::ci_runs_tests_advisories_and_the_standin_guard` (ci) PASS<br>`ci::ci_writes_a_sigstore_slsa_build_record` (ci) PENDING(ci) |
+| SPEC-REL-6 | component | caphub-verify | UNCOVERED | component |  |
+| SPEC-REL-7 | infra | infra | UNCOVERED | infra |  |
+| SPEC-REL-8 | component | pb-cli-release, box-freshness, caphub-verify, pb-watch, door | PASS |  | `contract::log_entry_signing_bytes_exclude_signatures_and_hash_includes_them` (contract) PASS<br>`release_log::normal_release_to_activation_applies` (component) PASS<br>`release_log::validly_signed_entry_with_wrong_prev_hash_is_a_noop` (component) PASS<br>`release_log::an_already_used_seq_with_different_content_is_a_noop` (component) PASS<br>`release_log::a_replayed_old_entry_is_a_noop` (component) PASS<br>`release_log::under_signed_entry_is_a_noop_and_seq_counts_valid_entries_only` (component) PASS<br>`release_log::equivocation_is_judged_under_the_key_set_in_force_at_that_seq` (component) PASS<br>`release_log::an_under_signed_fork_raises_no_equivocation_alarm` (component) PASS |
+| SPEC-REL-9 | component, stack | box-freshness, caphub-verify, pb-watch | PARTIAL | stack | `release_log::the_listing_ends_at_the_first_missing_key` (component) PASS<br>`release_log::with_several_versions_the_oldest_is_the_object` (component) PASS<br>`release_log::delete_markers_are_ignored` (component) PASS<br>`release_log::an_unreadable_object_pauses_the_reader_until_it_reads` (component) PASS<br>`release_log::junk_at_every_next_key_never_stops_the_log` (component) PASS<br>`release_log::a_key_with_only_a_delete_marker_ends_the_log` (component) PASS |
+| SPEC-REL-10 | component | pb-cli-release, box-freshness, caphub-verify, pb-watch | PASS |  | `contract::log_entry_signing_bytes_exclude_signatures_and_hash_includes_them` (contract) PASS<br>`release_log::under_signed_entry_is_a_noop_and_seq_counts_valid_entries_only` (component) PASS<br>`release_log::any_invalid_or_unknown_signature_makes_the_entry_a_noop` (component) PASS<br>`release_log::thresholds_count_distinct_keys_in_the_right_role` (component) PASS |
+| SPEC-REL-11 | component | pb-cli-release, box-freshness, caphub-verify | PASS |  | `release_log::signature_algorithm_must_match_the_member` (component) PASS |
+| SPEC-REL-12 | component | pb-cli-release, caphub-verify, box-freshness | PASS |  | `release_log::engineer_only_key_change_and_the_new_set_in_force` (component) PASS<br>`release_log::other_key_set_changes_need_two_managers_and_the_next_version` (component) PASS<br>`release_log::engineers_cannot_change_the_staging_runner_or_watcher_off_keys` (component) PASS<br>`release_log::engineers_cannot_add_remove_or_promote_non_engineer_members` (component) PASS |
+| SPEC-REL-13 | component | pb-cli-release, caphub-verify, door | PASS |  | `release_log::normal_release_to_activation_applies` (component) PASS<br>`release_log::under_signed_entry_is_a_noop_and_seq_counts_valid_entries_only` (component) PASS<br>`release_log::thresholds_count_distinct_keys_in_the_right_role` (component) PASS<br>`release_log::engineer_entries_need_two_engineers` (component) PASS |
+| SPEC-REL-14 | component | pb-cli-release, caphub-verify | PASS |  | `release_log::normal_release_to_activation_applies` (component) PASS<br>`release_log::staging_passed_needs_the_staging_runner` (component) PASS |
+| SPEC-REL-15 | component | caphub-verify, box-freshness, pb-watch | PASS |  | `release_log::normal_release_to_activation_applies` (component) PASS<br>`release_log::activation_counts_fourteen_days_from_s3_time_and_needs_staging` (component) PASS<br>`release_log::an_activation_must_name_its_releases_pcr0` (component) PASS<br>`release_log::a_releases_fourteen_days_start_when_every_earlier_key_exists` (component) PASS<br>`release_log::a_normal_activation_needs_a_staging_passed_for_that_release_before_it` (component) PASS |
+| SPEC-REL-16 | component, stack | caphub-verify, box-freshness, pb-watch | PARTIAL | stack | `release_log::fast_lane_needs_engineers_and_managers_staging_and_a_reason` (component) PASS<br>`release_log::a_fast_lane_needs_two_engineers_and_two_managers_exactly` (component) PASS |
+| SPEC-REL-17 | component | caphub-verify, pb-watch | PASS |  | `release_log::watcher_version_needs_two_managers` (component) PASS |
+| SPEC-REL-18 | component | caphub-verify, box-freshness, pb-watch | PASS |  | `release_log::off_switch_takes_one_signer_and_watcher_off_signs_nothing_else` (component) PASS |
+| SPEC-REL-19 | component | caphub-verify, box-freshness | PASS |  | `release_log::on_switch_needs_two_engineers_and_revoke_one` (component) PASS<br>`release_log::an_activated_box_version_is_switched_off` (component) PASS |
+| SPEC-REL-20 | component | caphub-verify, pb-openbao-pki | PASS |  | `release_log::on_switch_needs_two_engineers_and_revoke_one` (component) PASS |
 | SPEC-REL-21 | stack, component | box-freshness | UNCOVERED | stack, component |  |
-| SPEC-REL-22 | component, aws | box-awsrules, pb-watch, aws-door | UNCOVERED | component, aws |  |
-| SPEC-REL-23 | stack, ci | box-main, ci-repro | PARTIAL | stack | `ci::ci_runs_tests_advisories_and_the_standin_guard` (ci) PASS |
-| SPEC-REL-24 | component | pb-ledger, aws-door | UNCOVERED | component |  |
-| SPEC-REL-25 | component | box-freshness, cli-verify, pb-watch, aws-door | PASS |  | `release_log::normal_release_to_activation_applies` (component) PASS<br>`release_log::entry_one_is_the_first_object_matching_the_trust_root` (component) PASS<br>`release_log::a_pinned_entry_one_that_is_not_a_valid_key_set_applies_nothing` (component) PASS |
-| SPEC-REL-26 | component | box-freshness, cli-verify, pb-watch | PASS |  | `release_log::junk_non_canonical_and_oversized_objects_are_noops` (component) PASS<br>`release_log::junk_at_every_next_key_never_stops_the_log` (component) PASS<br>`release_log::the_one_mebibyte_limit_is_inclusive` (component) PASS |
+| SPEC-REL-22 | component, aws | box-awsrules, pb-watch, door | UNCOVERED | component, aws |  |
+| SPEC-REL-23 | stack, ci | box-main, ci | PARTIAL | stack | `ci::ci_runs_tests_advisories_and_the_standin_guard` (ci) PASS |
+| SPEC-REL-24 | component | pb-ledger, door | UNCOVERED | component |  |
+| SPEC-REL-25 | component | box-freshness, caphub-verify, pb-watch, door | PASS |  | `release_log::normal_release_to_activation_applies` (component) PASS<br>`release_log::entry_one_is_the_first_object_matching_the_trust_root` (component) PASS<br>`release_log::a_pinned_entry_one_that_is_not_a_valid_key_set_applies_nothing` (component) PASS |
+| SPEC-REL-26 | component | box-freshness, caphub-verify, pb-watch | PASS |  | `release_log::junk_non_canonical_and_oversized_objects_are_noops` (component) PASS<br>`release_log::junk_at_every_next_key_never_stops_the_log` (component) PASS<br>`release_log::the_one_mebibyte_limit_is_inclusive` (component) PASS |
 | SPEC-REL-27 | component, stack | pb-cli-release | UNCOVERED | component, stack |  |
-| SPEC-REL-28 | ci, contract | pb-cli-release, ci-repro | PENDING | contract | `ci::trust_root_files_are_one_lowercase_sha256_line` (ci) PENDING(pb-cli-release) |
-| SPEC-REL-29 | component | pb-cli-release, box-freshness, cli-verify, pb-watch | PASS |  | `release_log::key_set_composition_rules` (component) PASS<br>`release_log::more_key_set_composition_rules` (component) PASS |
-| SPEC-REL-30 | component | box-freshness, cli-verify, pb-watch | PASS |  | `release_log::malformed_switch_scopes_are_noops` (component) PASS |
-| SPEC-REL-31 | infra, component | aws-infra, box-freshness, cli-verify | PARTIAL | infra | `release_log::junk_non_canonical_and_oversized_objects_are_noops` (component) PASS<br>`release_log::the_one_mebibyte_limit_is_inclusive` (component) PASS |
+| SPEC-REL-28 | ci, contract | pb-cli-release, ci | PENDING | contract | `ci::trust_root_files_are_one_lowercase_sha256_line` (ci) PENDING(pb-cli-release) |
+| SPEC-REL-29 | component | pb-cli-release, box-freshness, caphub-verify, pb-watch | PASS |  | `release_log::key_set_composition_rules` (component) PASS<br>`release_log::more_key_set_composition_rules` (component) PASS |
+| SPEC-REL-30 | component | box-freshness, caphub-verify, pb-watch | PASS |  | `release_log::malformed_switch_scopes_are_noops` (component) PASS |
+| SPEC-REL-31 | infra, component | infra, box-freshness, caphub-verify | PARTIAL | infra | `release_log::junk_non_canonical_and_oversized_objects_are_noops` (component) PASS<br>`release_log::the_one_mebibyte_limit_is_inclusive` (component) PASS |
 | SPEC-REL-32 | process | pb-formats, pb-cli-release | PROCESS |  |  |
-| SPEC-REL-33 | component | pb-cli-release, box-freshness, cli-verify, pb-watch | PASS |  | `release_log::entries_from_another_log_never_apply` (component) PASS |
-| SPEC-REL-34 | component, stack | box-freshness, cli-verify, pb-watch | PARTIAL | stack | `release_log::an_unreadable_object_pauses_the_reader_until_it_reads` (component) PASS<br>`release_log::a_wrong_checksum_pauses_and_a_missing_one_is_a_noop` (component) PASS |
-| SPEC-REL-35 | infra | aws-infra | UNCOVERED | infra |  |
-| SPEC-REL-36 | component | box-freshness, cli-verify, pb-watch | PASS |  | `release_log::release_seq_must_name_an_earlier_valid_release` (component) PASS |
-| SPEC-REL-37 | component | pb-releaselog, box-freshness, cli-verify | UNCOVERED | component |  |
-| SPEC-REL-38 | component | cli-verify | UNCOVERED | component |  |
-| SPEC-REL-39 | ci, component | ci-repro | UNCOVERED | ci, component |  |
-| SPEC-REL-40 | contract, component | pb-formats, cli-verify, ci-repro | PARTIAL | contract, component | `ci::the_committed_build_manifest_fixture_is_a_build_manifest` (ci) PASS |
-| SPEC-REL-41 | contract, component | ci-repro, cli-verify | PARTIAL | contract, component | `ci::the_committed_build_manifest_fixture_is_a_build_manifest` (ci) PASS |
-| SPEC-REL-42 | component | pb-releaselog, box-freshness, cli-verify | UNCOVERED | component |  |
-| SPEC-REL-43 | component | pb-releaselog, box-freshness, cli-verify | UNCOVERED | component |  |
-| SPEC-REL-44 | infra, component | aws-infra, box-awsrules | UNCOVERED | infra, component |  |
-| SPEC-REL-45 | component | cli-verify, pb-ledger | UNCOVERED | component |  |
+| SPEC-REL-33 | component | pb-cli-release, box-freshness, caphub-verify, pb-watch | PASS |  | `release_log::entries_from_another_log_never_apply` (component) PASS |
+| SPEC-REL-34 | component, stack | box-freshness, caphub-verify, pb-watch | PARTIAL | stack | `release_log::an_unreadable_object_pauses_the_reader_until_it_reads` (component) PASS<br>`release_log::a_wrong_checksum_pauses_and_a_missing_one_is_a_noop` (component) PASS |
+| SPEC-REL-35 | infra | infra | UNCOVERED | infra |  |
+| SPEC-REL-36 | component | box-freshness, caphub-verify, pb-watch | PASS |  | `release_log::release_seq_must_name_an_earlier_valid_release` (component) PASS |
+| SPEC-REL-37 | component | pb-releaselog, box-freshness, caphub-verify | UNCOVERED | component |  |
+| SPEC-REL-38 | component | caphub-verify | UNCOVERED | component |  |
+| SPEC-REL-39 | ci, component | ci | UNCOVERED | ci, component |  |
+| SPEC-REL-40 | contract, component | pb-formats, caphub-verify, ci | PARTIAL | contract, component | `ci::the_committed_build_manifest_fixture_is_a_build_manifest` (ci) PASS |
+| SPEC-REL-41 | contract, component | ci, caphub-verify | PARTIAL | contract, component | `ci::the_committed_build_manifest_fixture_is_a_build_manifest` (ci) PASS |
+| SPEC-REL-42 | component | pb-releaselog, box-freshness, caphub-verify | UNCOVERED | component |  |
+| SPEC-REL-43 | component | pb-releaselog, box-freshness, caphub-verify | UNCOVERED | component |  |
+| SPEC-REL-44 | infra, component | infra, box-awsrules | UNCOVERED | infra, component |  |
+| SPEC-REL-45 | component | caphub-verify, pb-ledger | UNCOVERED | component |  |
 | SPEC-REL-46 | component | pb-cli-release | UNCOVERED | component |  |
-| SPEC-REL-47 | component | cli-verify, box-freshness, pb-releaselog, pb-watch | UNCOVERED | component |  |
-| SPEC-REL-48 | component | cli-verify, pb-releaselog, box-freshness | PASS |  | `release_log::an_activated_box_version_is_switched_off` (component) PASS |
+| SPEC-REL-47 | component | caphub-verify, box-freshness, pb-releaselog, pb-watch | UNCOVERED | component |  |
+| SPEC-REL-48 | component | caphub-verify, pb-releaselog, box-freshness | PASS |  | `release_log::an_activated_box_version_is_switched_off` (component) PASS |
 | SPEC-REL-49 | process | pb-cli-release | PROCESS |  |  |
-| SPEC-REL-50 | component | cli-verify | UNCOVERED | component |  |
+| SPEC-REL-50 | component | caphub-verify | UNCOVERED | component |  |
 | SPEC-REL-51 | component | pb-ledger | UNCOVERED | component |  |
 | SPEC-REL-52 | component | pb-ledger | UNCOVERED | component |  |
-| SPEC-REL-53 | contract, component | pb-formats, pb-cli-release, cli-verify | UNCOVERED | contract, component |  |
-| SPEC-REL-54 | ci, component | pb-cli-release, ci-repro, box-main | UNCOVERED | ci, component |  |
+| SPEC-REL-53 | contract, component | pb-formats, pb-cli-release, caphub-verify | UNCOVERED | contract, component |  |
+| SPEC-REL-54 | ci, component | pb-cli-release, ci, box-main | UNCOVERED | ci, component |  |
 
 ## LED
 
@@ -367,41 +367,41 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 | SPEC-LED-4 | component, stack | pb-ledger | UNCOVERED | component, stack |  |
 | SPEC-LED-5 | component, stack | ledger-anchor | UNCOVERED | component, stack |  |
 | SPEC-LED-6 | stack, component | box-records, pb-ledger | PARTIAL | stack | `contract::box_record_ml_dsa_signature_covers_every_field_but_sig` (contract) PASS<br>`contract::signed_box_record_vector_verifies_with_an_independent_ml_dsa` (contract) PASS<br>`limits::box_limits_counts_only_what_its_page_verifier_accepts` (component) PASS<br>`records::records_verify_only_under_their_pinned_key_and_box_version` (component) PASS |
-| SPEC-LED-7 | stack, component | cli-verify, pb-ledger | UNCOVERED | stack, component |  |
+| SPEC-LED-7 | stack, component | caphub-verify, pb-ledger | UNCOVERED | stack, component |  |
 | SPEC-LED-8 | stack | box-records, box-main | UNCOVERED | stack |  |
 | SPEC-LED-9 | process | maintainers | PROCESS |  |  |
 | SPEC-LED-10 | stack, component | box-records, box-main | PARTIAL | stack | `records::per_boot_sequence_gaps_repeats_and_the_previous_boot_show_up` (component) PASS<br>`records::startup_records_what_the_ledger_reported_and_whether_it_verified` (component) PASS |
-| SPEC-LED-11 | component | pb-ledger, cli-verify, pb-watch | PASS |  | `limits::the_ledger_verifier_accepts_attested_signers_and_refuses_the_rest` (component) PASS<br>`records::records_verify_only_under_their_pinned_key_and_box_version` (component) PASS |
+| SPEC-LED-11 | component | pb-ledger, caphub-verify, pb-watch | PASS |  | `limits::the_ledger_verifier_accepts_attested_signers_and_refuses_the_rest` (component) PASS<br>`records::records_verify_only_under_their_pinned_key_and_box_version` (component) PASS |
 | SPEC-LED-12 | component, stack | pb-ledger, box-main | UNCOVERED | component, stack |  |
-| SPEC-LED-13 | component, stack | cli-verify, pb-ledger, pb-watch | UNCOVERED | component, stack |  |
+| SPEC-LED-13 | component, stack | caphub-verify, pb-ledger, pb-watch | UNCOVERED | component, stack |  |
 | SPEC-LED-14 | component, stack | pb-ledger | UNCOVERED | component, stack |  |
 | SPEC-LED-15 | contract, component | pb-formats, box-records | PARTIAL | component | `contract::no_box_record_field_name_trips_the_ledgers_secret_filter` (contract) PASS |
 | SPEC-LED-16 | component, stack | pb-ledger, box-main | UNCOVERED | component, stack |  |
 | SPEC-LED-17 | component | pb-ledger, pb-watch | UNCOVERED | component |  |
 | SPEC-LED-18 | component, stack | pb-ledger | UNCOVERED | component, stack |  |
-| SPEC-LED-19 | component | cli-verify, pb-ledger | UNCOVERED | component |  |
-| SPEC-LED-20 | contract, component | pb-formats, pb-ledger, cli-verify | PARTIAL | component | `contract::ledger_domains_and_probe_depth_are_the_specs` (contract) PASS |
-| SPEC-LED-21 | contract, component | cli-verify | PARTIAL | component | `contract::ledger_domains_and_probe_depth_are_the_specs` (contract) PASS |
-| SPEC-LED-22 | component | pb-ledger, cli-verify | UNCOVERED | component |  |
-| SPEC-LED-23 | contract, component | ledger-anchor, cli-verify | PARTIAL | component | `contract::ledger_domains_and_probe_depth_are_the_specs` (contract) PASS |
-| SPEC-LED-24 | component, stack | ledger-anchor, cli-verify | UNCOVERED | component, stack |  |
-| SPEC-LED-25 | contract, component | ledger-anchor, cli-verify, pb-ledger | UNCOVERED | contract, component |  |
-| SPEC-LED-26 | contract, component | pb-formats, cli-verify, pb-ledger | PARTIAL | component | `contract::the_ledger_vectors_landed_in_pb_formats` (contract) PASS |
-| SPEC-LED-27 | component | cli-verify | UNCOVERED | component |  |
+| SPEC-LED-19 | component | caphub-verify, pb-ledger | UNCOVERED | component |  |
+| SPEC-LED-20 | contract, component | pb-formats, pb-ledger, caphub-verify | PARTIAL | component | `contract::ledger_domains_and_probe_depth_are_the_specs` (contract) PASS |
+| SPEC-LED-21 | contract, component | caphub-verify | PARTIAL | component | `contract::ledger_domains_and_probe_depth_are_the_specs` (contract) PASS |
+| SPEC-LED-22 | component | pb-ledger, caphub-verify | UNCOVERED | component |  |
+| SPEC-LED-23 | contract, component | ledger-anchor, caphub-verify | PARTIAL | component | `contract::ledger_domains_and_probe_depth_are_the_specs` (contract) PASS |
+| SPEC-LED-24 | component, stack | ledger-anchor, caphub-verify | UNCOVERED | component, stack |  |
+| SPEC-LED-25 | contract, component | ledger-anchor, caphub-verify, pb-ledger | UNCOVERED | contract, component |  |
+| SPEC-LED-26 | contract, component | pb-formats, caphub-verify, pb-ledger | PARTIAL | component | `contract::the_ledger_vectors_landed_in_pb_formats` (contract) PASS |
+| SPEC-LED-27 | component | caphub-verify | UNCOVERED | component |  |
 | SPEC-LED-28 | component, stack | box-records, box-limits, box-main | PARTIAL | stack | `limits::the_ledger_verifier_accepts_attested_signers_and_refuses_the_rest` (component) PASS |
-| SPEC-LED-29 | component | pb-ledger, cli-verify | UNCOVERED | component |  |
+| SPEC-LED-29 | component | pb-ledger, caphub-verify | UNCOVERED | component |  |
 | SPEC-LED-30 | contract, component | pb-formats, pb-ledger | UNCOVERED | contract, component |  |
 | SPEC-LED-31 | component, aws | pb-ledger, ledger-anchor | UNCOVERED | component, aws |  |
-| SPEC-LED-32 | component | pb-ledger, cli-verify | UNCOVERED | component |  |
+| SPEC-LED-32 | component | pb-ledger, caphub-verify | UNCOVERED | component |  |
 | SPEC-LED-33 | process | pb-ledger | PROCESS |  |  |
 | SPEC-LED-34 | process | pb-ledger | PROCESS |  |  |
 | SPEC-LED-35 | component | box-records, box-main | UNCOVERED | component |  |
-| SPEC-LED-36 | component, stack | pb-ledger, box-records, cli-verify | UNCOVERED | component, stack |  |
+| SPEC-LED-36 | component, stack | pb-ledger, box-records, caphub-verify | UNCOVERED | component, stack |  |
 | SPEC-LED-37 | process | pb-ledger, pb-formats | PROCESS |  |  |
 | SPEC-LED-38 | component | box-records | UNCOVERED | component |  |
-| SPEC-LED-39 | contract, component | pb-formats, ledger-anchor, cli-verify, pb-cli-release | UNCOVERED | contract, component |  |
-| SPEC-LED-40 | contract, component | pb-formats, pb-ledger, cli-verify, pb-cli-release | UNCOVERED | contract, component |  |
-| SPEC-LED-41 | component | pb-ledger, cli-verify | UNCOVERED | component |  |
+| SPEC-LED-39 | contract, component | pb-formats, ledger-anchor, caphub-verify, pb-cli-release | UNCOVERED | contract, component |  |
+| SPEC-LED-40 | contract, component | pb-formats, pb-ledger, caphub-verify, pb-cli-release | UNCOVERED | contract, component |  |
+| SPEC-LED-41 | component | pb-ledger, caphub-verify | UNCOVERED | component |  |
 
 ## ORD
 
@@ -481,11 +481,11 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 | SPEC-HTZ-1 | stack, component | pb-openbao-pki | UNCOVERED | stack, component |  |
 | SPEC-HTZ-2 | component | pb-openbao-pki | UNCOVERED | component |  |
 | SPEC-HTZ-3 | component | pb-openbao-pki | UNCOVERED | component |  |
-| SPEC-HTZ-4 | infra, component | pb-openbao-pki, aws-infra | UNCOVERED | infra, component |  |
+| SPEC-HTZ-4 | infra, component | pb-openbao-pki, infra | UNCOVERED | infra, component |  |
 | SPEC-HTZ-5 | infra, component | pb-openbao-pki | UNCOVERED | infra, component |  |
 | SPEC-HTZ-6 | process | maintainers | PROCESS |  |  |
 | SPEC-HTZ-7 | process | maintainers | PROCESS |  |  |
-| SPEC-HTZ-8 | ci, stack | box-main, keys-ui, ci-repro | UNCOVERED | ci, stack |  |
+| SPEC-HTZ-8 | ci, stack | box-main, keys-ui, ci | UNCOVERED | ci, stack |  |
 
 ## TST
 
@@ -493,22 +493,22 @@ Rule states: PASS = every level the rule lists has tests and all pass; PARTIAL =
 | --- | --- | --- | --- | --- | --- |
 | SPEC-TST-1 | contract | spec-tests | PENDING |  | `suite::rules_file_is_well_formed` (contract) PASS<br>`suite::every_test_names_known_rules` (contract) PASS<br>`suite::every_automatable_rule_has_a_test` (contract) PENDING(spec-tests) |
 | SPEC-TST-2 | stack | local-stack | PENDING |  | `storage::the_locked_bucket_takes_only_new_names_and_refuses_deletes` (stack) PENDING(local-stack) |
-| SPEC-TST-3 | component, ci | box-attestation-seal, cli-verify, ci-repro | PARTIAL | component | `ci::ci_runs_tests_advisories_and_the_standin_guard` (ci) PASS<br>`ci::no_private_key_is_ever_committed` (ci) PASS |
+| SPEC-TST-3 | component, ci | box-attestation-seal, caphub-verify, ci | PARTIAL | component | `ci::ci_runs_tests_advisories_and_the_standin_guard` (ci) PASS<br>`ci::no_private_key_is_ever_committed` (ci) PASS |
 | SPEC-TST-4 | aws | e2e, spec-tests | UNCOVERED | aws |  |
 | SPEC-TST-5 | component | box-main | UNCOVERED | component |  |
 | SPEC-TST-6 | process | maintainers | PROCESS |  |  |
 | SPEC-TST-7 | ci | pb-formats, box-records, pb-ledger | PASS |  | `ci::committed_vectors_hold_public_values_only` (ci) PASS |
-| SPEC-TST-8 | ci | ci-repro, box-main | UNCOVERED | ci |  |
-| SPEC-TST-9 | ci | ci-repro, spec-tests | UNCOVERED | ci |  |
+| SPEC-TST-8 | ci | ci, box-main | UNCOVERED | ci |  |
+| SPEC-TST-9 | ci | ci, spec-tests | UNCOVERED | ci |  |
 
 ## LP
 
 | Rule | Level | Owner | State | Missing | Tests |
 | --- | --- | --- | --- | --- | --- |
-| SPEC-LP-1 | component | pb-cli-release, cli-verify, box-freshness | PASS |  | `release_log::limited_production_founders_need_each_other` (component) PASS |
+| SPEC-LP-1 | component | pb-cli-release, caphub-verify, box-freshness | PASS |  | `release_log::limited_production_founders_need_each_other` (component) PASS |
 | SPEC-LP-2 | process | maintainers | PROCESS |  |  |
 | SPEC-LP-3 | process | maintainers | PROCESS |  |  |
-| SPEC-LP-4 | process | maintainers, aws-infra | PROCESS |  |  |
+| SPEC-LP-4 | process | maintainers, infra | PROCESS |  |  |
 | SPEC-LP-5 | process | box-ex-*, maintainers | PROCESS |  |  |
 | SPEC-LP-6 | process | box-main, pb-openbao-pki | PROCESS |  |  |
 | SPEC-LP-7 | process | box-attestation-seal, e2e | PROCESS |  |  |

@@ -222,7 +222,7 @@ fn formats_5_3_refuses_statement_changed_after_signing() {
 
 #[test]
 fn spec_docs_sign_in_can_never_authorise_a_key_action() {
-    // SPEC "Passkeys and identity" / FORMATS 5.3: a Related Origin Request from `docs.capcore.dev` uses
+    // SPEC "Passkeys and identity" / FORMATS 5.3: a Related Origin Request from `docs.example.org` uses
     // the keys host as RP ID, so rpIdHash matches and the signature is genuine, but the origin is the
     // docs site. The box refuses it.
     let r = refused_assertion(|p| p.origin = DOCS_ORIGIN.into());
@@ -236,7 +236,7 @@ fn formats_5_3_refuses_near_miss_origins() {
         format!("http://{HOST}"),
         format!("https://{HOST}:53030"),
         format!("https://{HOST}/"),
-        "https://capcore.dev".into(),
+        "https://example.org".into(),
         format!("https://a.{HOST}"),
     ] {
         assert_eq!(
@@ -272,11 +272,11 @@ fn formats_5_3_refuses_duplicate_type_member() {
 #[test]
 fn formats_5_4_refuses_rp_id_hash_of_docs_or_parent() {
     assert_eq!(
-        refused_assertion(|p| p.rp_host = "docs.capcore.dev".into()),
+        refused_assertion(|p| p.rp_host = "docs.example.org".into()),
         Refusal::RpIdHashMismatch
     );
     assert_eq!(
-        refused_assertion(|p| p.rp_host = "capcore.dev".into()),
+        refused_assertion(|p| p.rp_host = "example.org".into()),
         Refusal::RpIdHashMismatch
     );
 }

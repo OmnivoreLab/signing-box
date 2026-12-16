@@ -96,5 +96,11 @@ pub fn order(
         price: Some(d(price)),
         leverage: leverage.map(d),
         reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: None,
     }
 }

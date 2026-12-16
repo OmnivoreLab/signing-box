@@ -172,6 +172,12 @@ fn formats_41_no_box_record_field_name_trips_the_ledger_secret_filter() {
         price: Some(Decimal("1".into())),
         leverage: Some(Decimal("1".into())),
         reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: None,
     };
     let kv = KeyVerification {
         source_ip_refused: false,

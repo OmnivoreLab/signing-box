@@ -1,0 +1,89 @@
+# Reproducible box EIF (SPEC-REL-3): build the enclave image twice from the checked-out commit, natively on
+# arm64, and fail unless both builds give the same caphub-box binary, container image id and PCR0-2. Prints the
+# caphub-box sha256 and PCR0-2, which anyone can compare with a released build record.
+# The `dev` release log uses the AWS-published Nitro blobs pinned in ci/images/box-eif/inputs.list (FORMATS
+# §71.69, §71.92); build.sh checks every blob against its pin. The .eif itself is not uploaded (its metadata holds
+# a build time, so the file hash is not reproducible; PCR0-2 are what is compared). No secrets are used.
+name: eif-repro
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  group: eif-repro-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    env:
+      LOG: dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: true
+      - name: Build nitro-cli from its pinned source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nitro-cli" "$RUNNER_TEMP/nitro-logs"
+          ci/images/box-eif/nitro-cli.sh "$RUNNER_TEMP/nitro-cli" >> "$GITHUB_ENV"
+          # nitro-cli writes its log under NITRO_CLI_LOGS_PATH (default /var/log/nitro_enclaves): no root needed.
+          echo "NITRO_CLI_LOGS_PATH=$RUNNER_TEMP/nitro-logs" >> "$GITHUB_ENV"
+      - name: AWS-published Nitro blobs at the pinned commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$(awk '$1=="pin" && $2=="dev-blobs-source" {print $3}' ci/images/box-eif/inputs.list)"
+          commit="$(sed -n 's#^https://github.com/aws/aws-nitro-enclaves-cli/tree/\([0-9a-f]\{40\}\)/blobs/aarch64$#\1#p' <<<"$src")"
+          [ -n "$commit" ] || { echo "FAIL: dev-blobs-source is not an aws-nitro-enclaves-cli tree URL at a full commit: $src" >&2; exit 1; }
+          d="$RUNNER_TEMP/aws-blobs/aarch64"; mkdir -p "$d"
+          for f in Image Image.config cmdline init linuxkit nsm.ko; do
+            curl -fsSL --retry 3 -o "$d/$f" "https://raw.githubusercontent.com/aws/aws-nitro-enclaves-cli/$commit/blobs/aarch64/$f"
+          done
+          # linuxkit is the tool nitro-cli runs and init is the enclave init; modes do not change the pinned sha256s.
+          chmod 0755 "$d/linuxkit" "$d/init"
+          echo "NITRO_CLI_BLOBS=$d" >> "$GITHUB_ENV"
+          echo "blobs: AWS-published, aws-nitro-enclaves-cli@$commit (pinned sha256s in ci/images/box-eif/inputs.list)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build twice without cache and compare
+        shell: bash
+        env:
+          BUILD_NO_CACHE: "1"
+        run: |
+          set -euo pipefail
+          img="caphub-box:$(git rev-parse HEAD)-$LOG"
+          boxmain() { local c; c="$(docker create "$img")"; docker cp "$c:/usr/local/bin/caphub-box" "$1"; docker rm "$c" >/dev/null; }
+          NITRO_CLI_ARTIFACTS="$RUNNER_TEMP/artifacts.1" ci/images/box-eif/build.sh "$LOG" "$RUNNER_TEMP/out"
+          boxmain "$RUNNER_TEMP/caphub-box.1"
+          docker image rm -f "$img" >/dev/null
+          # Free the runner's disk (about 8 GB per build): this job's own images and build cache, nothing else runs here.
+          rm -rf "$RUNNER_TEMP/out/box-$LOG.eif" "$RUNNER_TEMP/artifacts.1"
+          docker builder prune -af >/dev/null; docker image prune -af >/dev/null; df -h /
+          NITRO_CLI_ARTIFACTS="$RUNNER_TEMP/artifacts.2" ci/images/box-eif/build.sh "$LOG" "$RUNNER_TEMP/rebuild"
+          boxmain "$RUNNER_TEMP/caphub-box.2"
+          a="$(sha256sum < "$RUNNER_TEMP/caphub-box.1" | cut -d' ' -f1)"; b="$(sha256sum < "$RUNNER_TEMP/caphub-box.2" | cut -d' ' -f1)"
+          [ "$a" = "$b" ] || { echo "FAIL: caphub-box differs between two clean builds: $a vs $b" >&2; exit 1; }
+          # FORMATS §46.5, §71.18: the fields a rebuild must match (tools is informational).
+          for k in .image .log .commit .trust_root_sha256 .box_config_sha256 .rulebook_mode_a_kms_arns .input_fingerprint .docker_image_id .pcrs.pcr0 .pcrs.pcr1 .pcrs.pcr2; do
+            x="$(jq -cer "$k" "$RUNNER_TEMP/out/build-$LOG.json")"; y="$(jq -cer "$k" "$RUNNER_TEMP/rebuild/build-$LOG.json")"
+            [ "$x" = "$y" ] || { echo "FAIL: $k differs between two clean builds: $x vs $y" >&2; exit 1; }
+          done
+          {
+            echo "commit $(git rev-parse HEAD)"
+            echo "caphub-box sha256 $a"
+            jq -r '"PCR0 \(.pcrs.pcr0)\nPCR1 \(.pcrs.pcr1)\nPCR2 \(.pcrs.pcr2)\nimage \(.docker_image_id)"' "$RUNNER_TEMP/out/build-$LOG.json"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "reproducible: caphub-box, image id and PCR0-2 identical across two clean builds"
+      - name: nitro-cli diagnostics (on failure)
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          echo "nitro-cli: ${NITRO_CLI:-unset}"; "${NITRO_CLI:-false}" --version 2>&1
+          ls -l "${NITRO_CLI_BLOBS:-/nonexistent}" 2>&1; (cd "${NITRO_CLI_BLOBS:-/nonexistent}" 2>/dev/null && sha256sum ./*)
+          for f in "${NITRO_CLI_LOGS_PATH:-/nonexistent}"/*; do echo "===== $f"; cat "$f"; done
+          df -h /

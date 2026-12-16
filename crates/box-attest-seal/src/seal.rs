@@ -384,38 +384,12 @@ mod tests {
                     (0..3).map(|i| (i, vec![0; 48])).collect(),
                 ))
             }
-            fn is_local_standin(&self) -> bool {
-                cfg!(feature = "local-standin")
-            }
         }
         let rk = RecipientKey::generate().unwrap();
         assert_eq!(
             rk.attestation_document(&Zero),
             Err(SealError::Attest(AttestError::ZeroPcr(0)))
         );
-    }
-
-    #[cfg(feature = "local-standin")]
-    #[test]
-    fn recipient_document_binds_one_time_key() {
-        let kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
-        let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
-        p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
-        let cert = p.self_signed(&kp).unwrap().pem();
-        let a = crate::standin::StandinAttester::new(
-            &cert,
-            &kp.serialize_pem(),
-            [[5; 48], [6; 48], [7; 48]],
-        )
-        .unwrap();
-        let rk = RecipientKey::generate().unwrap();
-        let doc = rk.attestation_document(&a).unwrap();
-        let payload = crate::standin::tests::verify_at(&doc, a.root_cert_der(), None).unwrap();
-        let pk = crate::standin::tests::get(&payload, "public_key")
-            .as_bytes()
-            .unwrap()
-            .clone();
-        assert_eq!(pk, rk.spki_der());
     }
 }
 
@@ -440,9 +414,6 @@ mod recipient_document_tests {
         }
         fn pcrs(&self) -> Result<PcrSet, AttestError> {
             Ok(PcrSet((0..3).map(|i| (i, vec![7; 48])).collect()))
-        }
-        fn is_local_standin(&self) -> bool {
-            cfg!(feature = "local-standin")
         }
     }
 

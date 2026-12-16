@@ -1,6 +1,6 @@
-//! A minimal S3 client (path-style, SigV4, plain HTTP inside the `pb-local` network) for stack tests
+//! A minimal S3 client (path-style, SigV4, plain HTTP inside the local test network) for stack tests
 //! that stage or inspect objects in this session's own buckets. Credentials come from the
-//! environment set by `local/stack.sh env caphub-spec-tests`; nothing is logged.
+//! environment set by `local/stack.sh env spec-tests`; nothing is logged.
 
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};

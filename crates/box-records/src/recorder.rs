@@ -996,6 +996,7 @@ fn order_body(
         order_hash: canonical_hash(order).map_err(RecordError::Encoding)?,
         decision,
         symbol: order.symbol.clone(),
+        change: order.change.clone(),
     })
 }
 

@@ -6,7 +6,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use box_attest_seal::verify::TrustAnchor;
 use box_transport::identity::CertSlot;
 use box_transport::tls::require_pq_tls13;
 use bytes::Bytes;
@@ -15,7 +14,6 @@ use hyper::Request;
 use hyper_util::rt::TokioIo;
 use pb_formats::attestation::AttestationResponse;
 use pb_formats::canonical::from_slice_checked;
-use pb_formats::order::OrderRequest;
 use pb_formats::B64u;
 use rustls::pki_types::ServerName;
 use rustls::ClientConfig;
@@ -23,11 +21,12 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
 use crate::allow::AllowFile;
-use crate::order::{classify, AnswerError, BoxAnswer, MAX_ANSWER_BYTES};
+use crate::attempts::Attempts;
+use crate::order::{classify, AnswerError, BoxAnswer, CheckedRequest, MAX_ANSWER_BYTES};
 use crate::pin::{verify_response, PinError, PinStore};
+use crate::root::AttestationRoot;
 use crate::tls::{attestation_config, keys_pinned_config, order_config};
 
-pub const ORDERS_PATH: &str = "/v1/orders";
 pub const ATTESTATION_PATH: &str = "/.well-known/attestation";
 /// An AttestationResponse carries a ~5 KiB document plus a 1952-byte record key, base64url.
 pub const MAX_ATTESTATION_BYTES: usize = 32 * 1024;
@@ -103,7 +102,9 @@ pub async fn exchange(
         })?;
     require_pq_tls13(tls.get_ref().1).map_err(|e| not_sent(format!("TLS profile: {e}")))?;
 
-    let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+    let (mut sender, conn) = hyper::client::conn::http1::Builder::new()
+        .max_headers(box_transport::MAX_RESPONSE_HEADERS)
+        .handshake(TokioIo::new(tls))
         .await
         .map_err(|e| not_sent(format!("HTTP handshake: {e}")))?;
     let driver = tokio::spawn(async move {
@@ -150,7 +151,8 @@ pub enum OrderResult {
     /// The box answered within the contract.
     Answered(BoxAnswer),
     /// No usable answer. The box may or may not have acted: PB retries the SAME bytes (FORMATS §23.4).
-    /// `sent` is false only when certainly nothing left this sidecar.
+    /// `sent` is false only when certainly nothing left this sidecar in this attempt. It says nothing about earlier
+    /// ones.
     NoAnswer { detail: String, sent: bool },
 }
 
@@ -168,16 +170,19 @@ pub enum PinFetchError {
 pub struct BoxClient {
     pub pins: Arc<PinStore>,
     pub allow: Arc<AllowFile>,
-    pub anchor: TrustAnchor,
+    /// The attestation root every box document must chain to (generic pinning, [`crate::root`]).
+    pub root: AttestationRoot,
     pub client_cert: Arc<CertSlot>,
     /// The order listener (mutual TLS).
     pub orders: Endpoint,
     /// The keys host, for `/.well-known/attestation`.
     pub keys: Endpoint,
     pub timeouts: Timeouts,
+    /// The requests handed over so far.
+    pub attempts: Attempts,
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -211,7 +216,7 @@ impl BoxClient {
             from_slice_checked(&body).map_err(|e| PinFetchError::Parse(format!("{e:?}")))?;
         let spki = rec.seen().ok_or(PinFetchError::NoSpki)?;
         self.allow.refresh_or_alarm();
-        let pin = verify_response(&resp, &nonce, &spki, &self.anchor, &self.allow, now_ms())
+        let pin = verify_response(&resp, &nonce, &spki, &self.root, &self.allow, now_ms())
             .map_err(PinFetchError::Pin)?;
         self.pins.insert(pin).map_err(PinFetchError::Pin)
     }
@@ -305,12 +310,15 @@ impl BoxClient {
         first
     }
 
-    /// Send one already-checked order (`bytes` are exactly PB's canonical bytes for `req`).
+    /// Send one checked order, cancel or amend: PB's exact bytes, on the route they were checked for.
     /// If the box presents a key with no live pin (a new box version, or the old one switched off), one fresh
     /// attestation is fetched and the send tried once more; nothing had been sent in that case.
-    pub async fn send_order(&self, req: &OrderRequest, bytes: Bytes) -> OrderResult {
-        match self.post_pb(ORDERS_PATH, &bytes, MAX_ANSWER_BYTES).await {
-            Ok((status, body)) => match classify(req, status, &body) {
+    pub async fn send_order(&self, req: &CheckedRequest) -> OrderResult {
+        match self
+            .post_pb(req.route().path(), req.bytes(), MAX_ANSWER_BYTES)
+            .await
+        {
+            Ok((status, body)) => match classify(req.request_id(), status, &body) {
                 Ok(a) => OrderResult::Answered(a),
                 Err(AnswerError(d)) => OrderResult::NoAnswer {
                     detail: d,

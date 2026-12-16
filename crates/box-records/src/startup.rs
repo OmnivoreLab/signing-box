@@ -23,9 +23,9 @@ use pb_formats::{B64u, Hash32, FORMAT_VERSION};
 /// `user_data = SHA-256(TLS SPKI) || SHA-256(record public key)`.
 ///
 /// The implementation must, in this order, and return `None` (never panic) on any failure:
-/// 1. verify the COSE_Sign1 signature and chain to the AWS Nitro root at the document's own time
-///    (expired certificates are fine for old boots; the stand-in root only in a `local-standin`
-///    build);
+/// 1. verify the COSE_Sign1 signature and chain to the attestation root the box's measured config
+///    pins (`attestation.root_pem`, FORMATS §71.192) at the document's own time (expired certificates
+///    are fine for old boots);
 /// 2. only then read the signed payload: require `user_data` present and exactly 64 bytes;
 /// 3. take `pcr0` from the document's signed PCR map, and require it to be named by an activation
 ///    in **this deployment's** release log;

@@ -1,0 +1,1 @@
+crate cargo-deny 0.21.0 1f157ad008ab03dc465a9c255fa4caff59f3d7f86f005cb34f401142d1b269b5

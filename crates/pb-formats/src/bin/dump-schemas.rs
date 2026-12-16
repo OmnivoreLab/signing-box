@@ -42,12 +42,24 @@ fn main() {
             serde_json::to_value(schema_for!(releaselog::LogEntry)).unwrap(),
         ),
         (
+            "integration.Integration",
+            serde_json::to_value(schema_for!(integration::Integration)).unwrap(),
+        ),
+        (
             "record.BoxRecord",
             serde_json::to_value(schema_for!(record::BoxRecord)).unwrap(),
         ),
         (
             "order.OrderRequest",
             serde_json::to_value(schema_for!(order::OrderRequest)).unwrap(),
+        ),
+        (
+            "order.CancelRequest",
+            serde_json::to_value(schema_for!(order::CancelRequest)).unwrap(),
+        ),
+        (
+            "order.AmendRequest",
+            serde_json::to_value(schema_for!(order::AmendRequest)).unwrap(),
         ),
         (
             "order.OrderResponse",
@@ -86,6 +98,14 @@ fn main() {
             serde_json::to_value(schema_for!(api::WellKnownWebauthn)).unwrap(),
         ),
         (
+            "api.KeysHostsResponse",
+            serde_json::to_value(schema_for!(api::KeysHostsResponse)).unwrap(),
+        ),
+        (
+            "api.IntegrationsResponse",
+            serde_json::to_value(schema_for!(api::IntegrationsResponse)).unwrap(),
+        ),
+        (
             "api.ApiError",
             serde_json::to_value(schema_for!(api::ApiError)).unwrap(),
         ),
@@ -112,6 +132,10 @@ fn main() {
         (
             "releaselog.Pcr0AllowList",
             serde_json::to_value(schema_for!(releaselog::Pcr0AllowList)).unwrap(),
+        ),
+        (
+            "releaselog.Pcr0AllowListV2",
+            serde_json::to_value(schema_for!(releaselog::Pcr0AllowListV2)).unwrap(),
         ),
         (
             "attestation.LoginAuthorityAttestation",
@@ -148,6 +172,14 @@ fn main() {
         (
             "api.RecoveryChallengeRequest",
             serde_json::to_value(schema_for!(api::RecoveryChallengeRequest)).unwrap(),
+        ),
+        (
+            "api.PageEntryRequest",
+            serde_json::to_value(schema_for!(api::PageEntryRequest)).unwrap(),
+        ),
+        (
+            "api.PageEntry",
+            serde_json::to_value(schema_for!(api::PageEntry)).unwrap(),
         ),
         (
             "api.LinkAccepted",

@@ -214,7 +214,7 @@ mod tests {
         let now = SystemTime::now();
         let cert = self_issued_cert(
             &pkcs8,
-            "box.pb-local",
+            "box.pb-tests",
             now,
             now + std::time::Duration::from_secs(60),
         )
@@ -303,11 +303,11 @@ mod tests {
                 .to_vec()
         };
         let (x, y) = (
-            self_issued_cert(&pkcs8, "box.pb-local", now, later).unwrap(),
-            self_issued_cert(&pkcs8, "box.pb-local", now, later).unwrap(),
+            self_issued_cert(&pkcs8, "box.pb-tests", now, later).unwrap(),
+            self_issued_cert(&pkcs8, "box.pb-tests", now, later).unwrap(),
         );
         assert_ne!(serial(&x), serial(&y));
-        assert!(self_issued_cert(&pkcs8, "*.pb-local", now, later).is_err());
-        assert!(self_issued_cert(&pkcs8, "box.pb-local", later, now).is_err());
+        assert!(self_issued_cert(&pkcs8, "*.pb-tests", now, later).is_err());
+        assert!(self_issued_cert(&pkcs8, "box.pb-tests", later, now).is_err());
     }
 }

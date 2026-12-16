@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import * as core from "../../assets/core.js";
 
 const subtle = globalThis.crypto.subtle;
-const HOST = "keys.capcore.dev";
+const HOST = "keys.example.org";
 const utf8 = new TextEncoder();
 const cat = (...parts) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -156,12 +156,12 @@ test("formats_71_148_a_a_re_encoded_or_non_box_cose_key_fails_closed", async () 
   assert.throws(() => core.parseCoseKey(map([[1, 3], [3, -257], [-1, rsa.n], [-2, Uint8Array.of(3)]])));
 });
 
-test("formats_71_148_a_the_passkey_list_is_strict_and_only_on_an_identity_link", () => {
+test("formats_71_148_a_the_passkey_list_is_strict_on_every_link", () => {
   const enc = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const good = [{ credential_id: CRED, cose_public_key: "p".repeat(100) }];
   assert.deepEqual(core.parsePasskeyCandidates(enc(good)), [{ credentialId: CRED, cose: "p".repeat(100) }]);
-  assert.equal(core.parsePasskeyCandidates(enc([])), null);
   for (const bad of [
+    [],
     Array(5).fill(good[0]),
     [good[0], good[0]],
     [{ ...good[0], identity: "a".repeat(64) }],
@@ -175,41 +175,56 @@ test("formats_71_148_a_the_passkey_list_is_strict_and_only_on_an_identity_link",
   assert.throws(() => core.parsePasskeyCandidates("x".repeat(6001)));
   assert.throws(() => core.parsePasskeyCandidates("!!"));
 
-  const cb = core.linkCallbacks(HOST);
+  const cb = core.configCallbacks(["https://pb.example.org/box-link/callback"]);
   const base = `state=${"s".repeat(43)}&return_to=${encodeURIComponent(cb[0])}`;
   const p = enc(good);
-  const id = core.parseLink(`#link?op=identity&${base}&challenge=${"c".repeat(43)}&passkeys=${p}`, cb);
+  const id = core.parseLink(`#link?op=identity&${base}&link_challenge=${"c".repeat(43)}&passkeys=${p}`, cb);
   assert.deepEqual(id.passkeys, [{ credentialId: CRED, cose: "p".repeat(100) }]);
   // Without the parameter the link is exactly as before (no passkeys member).
   assert.equal("passkeys" in core.parseLink(`#link?op=identity&${base}&challenge=${"c".repeat(43)}`, cb), false);
-  // An empty list from PB is the same as none: the link parses exactly as without it.
-  assert.deepEqual(
-    core.parseLink(`#link?op=identity&${base}&challenge=${"c".repeat(43)}&passkeys=${enc([])}`, cb),
-    core.parseLink(`#link?op=identity&${base}&challenge=${"c".repeat(43)}`, cb),
-  );
-  assert.throws(() => core.parseLink(`#link?op=recover&${base}&identity=${"a".repeat(64)}&challenge=${"c".repeat(43)}&passkeys=${p}`, cb), /only an identity link/);
-  // Least privilege: never on a key link (attach or detach) either, not even an empty list.
+  // An empty list says nothing about the account (new or known): refused on every link, never read as "new".
   const t = "a".repeat(64);
-  for (const q of [`op=link&tenant=${t}`, `op=unlink&tenant=${t}&key_ref=${t}`, `tenant=${t}`]) {
-    assert.ok(core.parseLink(`#link?${q}&${base}`, cb));
-    for (const v of [p, enc([])]) {
-      assert.throws(() => core.parseLink(`#link?${q}&${base}&passkeys=${v}`, cb), /only an identity link/, q);
-    }
+  const rec = `op=recover&identity=${t}&challenge=${"c".repeat(43)}`;
+  for (const q of ["op=identity", `op=link&tenant=${t}`, `tenant=${t}`, `op=unlink&tenant=${t}&key_ref=${t}`, rec]) {
+    assert.throws(() => core.parseLink(`#link?${q}&${base}&passkeys=${enc([])}`, cb), /bad passkey list/, q);
+  }
+  // Connecting, removing and recovering a key carry the account's list too.
+  for (const q of [`op=link&tenant=${t}`, `tenant=${t}`, `op=unlink&tenant=${t}&key_ref=${t}`, rec]) {
+    assert.deepEqual(core.parseLink(`#link?${q}&${base}&passkeys=${p}`, cb).passkeys, id.passkeys, q);
+    assert.equal("passkeys" in core.parseLink(`#link?${q}&${base}`, cb), false);
   }
   assert.throws(() => core.parseLink(`#link?op=identity&${base}&passkeys=${p}&passkeys=${p}`, cb), /repeated/);
+  // A rule book and a statement carry it behind them; nothing else is accepted there.
+  for (const kind of ["rulebook", "sign"]) {
+    assert.deepEqual(core.parseHandoff(`#${kind}=abc`, kind), { value: "abc", passkeys: null });
+    assert.deepEqual(core.parseHandoff(`#${kind}=abc&passkeys=${p}`, kind), { value: "abc", passkeys: id.passkeys });
+    for (const bad of ["", "a.b", `abc&passkeys=${enc([])}`, "abc&passkeys=", "abc&x=1", `abc&passkeys=${p}&x=1`, `abc&passkeys=${p}&passkeys=${p}`, "abc&"]) {
+      assert.throws(() => core.parseHandoff(`#${kind}=${bad}`, kind), undefined, bad);
+    }
+  }
 });
 
 test("formats_71_148_a_candidates_are_tried_only_when_hint_and_userHandle_both_fail", () => {
   // The 32-byte userHandle (recovery) path is unchanged: pickedIdentity answers before any candidate.
   const id = "b".repeat(64);
   assert.equal(core.pickedIdentity(core.parseKnown(""), CRED, Buffer.from(id, "hex")), id);
-  // In the page, identityFromCandidate is reached only from pickedIdentity's NOT_MADE_HERE, with PB's list.
+  const keys = [{ credentialId: CRED, cose: "p".repeat(100) }];
+  const none = core.parseKnown("");
+  const h16 = new Uint8Array(16).buffer;
+  assert.deepEqual(core.pickStep(none, CRED, Buffer.from(id, "hex"), keys, true), { identity: id });
+  assert.deepEqual(core.pickStep(core.addKnown(none, CRED, id), CRED, null, keys, true), { identity: id });
+  assert.deepEqual(core.pickStep(none, CRED, h16, keys, true), { verify: true });
+  // No user handle after asking for named keys: it could be a recovered key, so nothing is concluded; asked again.
+  for (const uh of [null, undefined, new ArrayBuffer(0)]) {
+    assert.deepEqual(core.pickStep(none, CRED, uh, keys, true), { again: true });
+    assert.deepEqual(core.pickStep(none, CRED, uh, keys, false), { verify: true });
+    assert.throws(() => core.pickStep(none, CRED, uh, null, false), { message: core.NOT_MADE_HERE });
+  }
+  // A key PB didn't name for this account is refused, even one this browser knows.
+  assert.throws(() => core.pickStep(core.addKnown(none, "x".repeat(22), id), "x".repeat(22), null, keys, false), { message: core.OTHER_ACCOUNT });
   const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
   assert.equal(app.split("core.identityFromCandidate(").length, 2, "one call site");
-  const call = app.indexOf("core.identityFromCandidate(");
-  const guard = app.lastIndexOf('if (e.message !== core.NOT_MADE_HERE || !(link && link.passkeys)) throw e;', call);
-  const picked = app.lastIndexOf("identity = core.pickedIdentity(known(), credential, cred.response.userHandle);", call);
-  assert.ok(picked > 0 && guard > picked && call - guard < 400, "candidates only after pickedIdentity refuses");
+  assert.ok(app.indexOf("core.pickStep(") > 0 && app.indexOf("core.pickStep(") < app.indexOf("core.identityFromCandidate("));
 });
 
 test("formats_71_148_a_ecdsa_der_is_strict", () => {

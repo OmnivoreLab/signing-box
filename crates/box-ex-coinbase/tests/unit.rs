@@ -132,7 +132,8 @@ fn order(
     serde_json::from_value(json!({
         "v": 1, "request_id": REQ_ID, "tenant": "a".repeat(64), "key_ref": "b".repeat(64),
         "rulebook_version_seen": 1, "exchange": "coinbase", "symbol": symbol, "side": side, "order_type": t,
-        "qty": qty, "price": price, "leverage": null, "reduce_only": ro
+        "qty": qty, "price": price, "leverage": null, "reduce_only": ro,
+        "time_in_force": (t == "limit").then_some("gtc")
     }))
     .unwrap()
 }
@@ -180,10 +181,10 @@ fn check_jwt(r: &HttpRequest, method: &str, path: &str, verify: impl Fn(&[u8], &
     );
 }
 
-/// FORMATS §35.5, §57.5: a market buy is `sor_limit_ioc` at the band edge on the tick, the client id the
-/// canonical request UUID, signed with an ES256 JWT (raw r‖s) that verifies.
+/// FORMATS §35.5, §57.5: a limit buy is `limit_limit_gtc` at its own price, a market buy `market_market_ioc` with no
+/// price; the client id the canonical request UUID, signed with an ES256 JWT (raw r‖s) that verifies.
 #[tokio::test]
-async fn market_buy_es256() {
+async fn limit_and_market_buys_es256() {
     let http = Script::new(vec![product(
         "0.01",
         "0.00000001",
@@ -194,7 +195,14 @@ async fn market_buy_es256() {
     let a = adapter(&http);
     let plan = a
         .plan(
-            &order("spot:BTC-USD", "buy", "market", "0.00123", None, false),
+            &order(
+                "spot:BTC-USD",
+                "buy",
+                "limit",
+                "0.00123",
+                Some("64960.37"),
+                false,
+            ),
             D::new(6400037, 2),
             Some(150),
         )
@@ -220,16 +228,24 @@ async fn market_buy_es256() {
     assert_eq!(
         b,
         json!({"client_order_id": REQ_ID, "product_id": "BTC-USD", "side": "BUY",
-        "order_configuration": {"sor_limit_ioc": {"base_size": "0.00123", "limit_price": "64960.37"}}})
+        "order_configuration": {"limit_limit_gtc": {"base_size": "0.00123", "limit_price": "64960.37", "post_only": false}}})
     );
     // FORMATS §71.151: no band → Coinbase's own market order, sized in the base asset.
-    let mut native = plan.clone();
-    native.limit_price = None;
+    let native = a
+        .plan(
+            &order("spot:BTC-USD", "buy", "market", "0.00123", None, false),
+            D::new(6400037, 2),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(native.limit_price, None);
     let n = a.prepare(&acct, &native, &mut vec![]).await.unwrap();
     let nb: Value = serde_json::from_slice(&n.requests[0].body).unwrap();
     assert_eq!(
-        nb["order_configuration"],
-        json!({"market_market_ioc": {"base_size": "0.00123"}})
+        nb,
+        json!({"client_order_id": REQ_ID, "product_id": "BTC-USD", "side": "BUY",
+        "order_configuration": {"market_market_ioc": {"base_size": "0.00123"}}})
     );
     check_jwt(r, "POST", "/api/v3/brokerage/orders", |msg, sig| {
         sig.len() == 64
@@ -295,7 +311,7 @@ async fn limit_sell_eddsa_and_refusals() {
     ] {
         assert!(
             matches!(
-                a.plan(&o, D::from(64000), Some(150)).await,
+                a.plan(&o, D::from(64000), None).await,
                 Err(AdapterError::Malformed(_))
             ),
             "{why}"
@@ -580,10 +596,6 @@ async fn reference_and_rules() {
             "zero tick",
         ),
         (
-            product("0.01", "0.00000001", "0.00000001", "EUR", "online"),
-            "EUR quote",
-        ),
-        (
             product("0.01", "0.00000001", "0.00000001", "USD", "delisted"),
             "not online",
         ),
@@ -600,14 +612,14 @@ async fn reference_and_rules() {
             .plan(
                 &order("spot:BTC-USD", "buy", "market", "0.001", None, false),
                 D::from(64000),
-                Some(150),
+                None,
             )
             .await;
         assert!(res.is_err(), "{why}: {res:?}");
     }
 }
 
-/// Test-engineer pass on ab5b2ae (and the FORMATS §47 clock): the JWT, DER, send / status /
+/// Test review pass on ab5b2ae (and the FORMATS §47 clock): the JWT, DER, send / status /
 /// key-check / product / prepare edges the first tests leave out, to box-ex-binance's depth.
 mod review_gaps {
     use super::*;
@@ -695,11 +707,11 @@ mod review_gaps {
         order_with(|_| {})
     }
 
-    /// A plan for 0.001 BTC-USD at the band edge (one scripted product answer).
+    /// A market plan for 0.001 BTC-USD (one scripted product answer).
     async fn a_plan() -> OrderPlan {
         let http = Script::new(vec![good_product()]);
         adapter(&http)
-            .plan(&market_buy(), D::from(64000), Some(150))
+            .plan(&market_buy(), D::from(64000), None)
             .await
             .unwrap()
     }
@@ -711,7 +723,7 @@ mod review_gaps {
         o: &OrderRequest,
     ) -> (Result<OrderPlan, AdapterError>, usize) {
         let http = Script::new(vec![product]);
-        let res = adapter(&http).plan(o, D::from(64000), Some(150)).await;
+        let res = adapter(&http).plan(o, D::from(64000), None).await;
         (res, http.sent().len())
     }
 
@@ -1157,9 +1169,7 @@ mod review_gaps {
                 a.reference_price("spot:BTC-USD").await.unwrap(),
                 D::new(6400012, 2)
             );
-            a.plan(&market_buy(), D::from(64000), Some(150))
-                .await
-                .unwrap();
+            a.plan(&market_buy(), D::from(64000), None).await.unwrap();
             assert_eq!(http.sent().len(), 2);
         }
         assert!(kms.calls().is_empty());
@@ -2536,9 +2546,9 @@ mod review_gaps {
                 good_product(),
             ]);
             let a = adapter(&http);
-            let res = a.plan(&market_buy(), D::from(64000), Some(150)).await;
+            let res = a.plan(&market_buy(), D::from(64000), None).await;
             assert!(err_is(&res, Want::Malformed), "{why}: {res:?}");
-            a.plan(&market_buy(), D::from(64000), Some(150))
+            a.plan(&market_buy(), D::from(64000), None)
                 .await
                 .unwrap_or_else(|e| panic!("{why}: not cached: {e}"));
             assert_eq!(http.sent().len(), 2, "{why}");
@@ -2551,8 +2561,9 @@ mod review_gaps {
     }
 
     /// FORMATS §57.5: price_increment is the tick (not quote_increment), base_increment the lot step
-    /// and base_min_size the minimum. Increments that are zero or negative refuse (Malformed); ones
-    /// that are not plain decimal strings are unreadable (Protocol); trailing zeros are fine.
+    /// and base_min_size the minimum: a limit price must be on the tick, and a market order is counted
+    /// at the reference. Increments that are zero or negative refuse (Malformed);
+    /// ones that are not plain decimal strings are unreadable (Protocol); trailing zeros are fine.
     #[tokio::test]
     async fn product_increments() {
         let odd = || {
@@ -2564,21 +2575,37 @@ mod review_gaps {
             })
         };
         let (buy, _) = plan_against(odd(), &order_with(|o| o["qty"] = json!("0.00003"))).await;
+        let buy = buy.unwrap();
         assert_eq!(
-            buy.unwrap().limit_price.unwrap(),
-            "64959.99".parse::<D>().unwrap(),
-            "buy edge 64960 down onto 0.03"
+            (buy.limit_price, buy.notional_usd),
+            (None, "1.92".parse::<D>().unwrap()),
+            "counted at 64000"
         );
         let sell = order_with(|o| {
             o["side"] = json!("sell");
             o["qty"] = json!("0.00004");
         });
         let (sell, _) = plan_against(odd(), &sell).await;
+        let sell = sell.unwrap();
         assert_eq!(
-            sell.unwrap().limit_price.unwrap(),
-            "63040.02".parse::<D>().unwrap(),
-            "sell edge 63040 up onto 0.03"
+            (sell.limit_price, sell.notional_usd),
+            (None, "2.56".parse::<D>().unwrap()),
+            "counted at 64000"
         );
+        for (price, ok) in [("64000.02", true), ("64000.01", false)] {
+            let limit = order_with(|o| {
+                o["order_type"] = json!("limit");
+                o["time_in_force"] = json!("gtc");
+                o["qty"] = json!("0.00003");
+                o["price"] = json!(price);
+            });
+            let (res, _) = plan_against(odd(), &limit).await;
+            if ok {
+                assert_eq!(res.unwrap().limit_price, Some(price.parse().unwrap()));
+            } else {
+                assert!(err_is(&res, Want::Malformed), "price {price}: {res:?}");
+            }
+        }
         for (qty, ok) in [
             ("0.00003", true),
             ("0.00011", true),
@@ -2596,11 +2623,7 @@ mod review_gaps {
             &market_buy(),
         )
         .await;
-        assert_eq!(
-            res.unwrap().limit_price.unwrap(),
-            D::from(64960),
-            "trailing zeros"
-        );
+        assert_eq!(res.unwrap().notional_usd, D::from(64), "trailing zeros");
         for field in ["price_increment", "base_increment", "base_min_size"] {
             let cases: Vec<(Option<Value>, Want)> = vec![
                 (Some(json!("0")), Want::Malformed),
@@ -2629,34 +2652,13 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §52.8: the notional is counted only in USD or a USD stablecoin; any other (or a
-    /// missing) quote currency refuses.
+    /// Every quote currency is read as USD: it refuses nothing and the value is the plain product.
     #[tokio::test]
     async fn product_quote_currency() {
-        for (q, ok) in [
-            (Some(json!("USD")), true),
-            (Some(json!("USDC")), true),
-            (Some(json!("USDT")), true),
-            (Some(json!("EUR")), false),
-            (Some(json!("usd")), false),
-            (Some(json!("BTC")), false),
-            (Some(json!("")), false),
-            (Some(Value::Null), false),
-            (Some(json!(840)), false),
-            (None, false),
-        ] {
-            let r = product_with(|p| match q.clone() {
-                Some(v) => p["quote_currency_id"] = v,
-                None => {
-                    p.as_object_mut().unwrap().remove("quote_currency_id");
-                }
-            });
+        for q in ["USD", "USDC", "USDT", "EUR", "BTC"] {
+            let r = product_with(|p| p["quote_currency_id"] = json!(q));
             let (res, _) = plan_against(r, &market_buy()).await;
-            if ok {
-                assert!(res.is_ok(), "{q:?}: {res:?}");
-            } else {
-                assert!(err_is(&res, Want::Malformed), "{q:?}: {res:?}");
-            }
+            assert_eq!(res.unwrap().notional_usd, D::from(64), "{q}");
         }
     }
 
@@ -2739,7 +2741,7 @@ mod review_gaps {
         ]);
         let a = adapter(&http);
         let o = market_buy();
-        let plan = || a.plan(&o, D::from(64000), Some(150));
+        let plan = || a.plan(&o, D::from(64000), None);
         assert!(err_is(&plan().await, Want::Unavailable));
         assert!(err_is(&plan().await, Want::Malformed));
         for _ in 0..3 {
@@ -2749,7 +2751,7 @@ mod review_gaps {
         a.plan(
             &order_with(|o| o["symbol"] = json!("spot:ETH-USD")),
             D::from(3000),
-            Some(150),
+            None,
         )
         .await
         .unwrap();
@@ -2770,9 +2772,7 @@ mod review_gaps {
             product_with(|p| p["price"] = json!("65000.50")),
         ]);
         let a = adapter(&http);
-        a.plan(&market_buy(), D::from(64000), Some(150))
-            .await
-            .unwrap();
+        a.plan(&market_buy(), D::from(64000), None).await.unwrap();
         assert_eq!(
             a.reference_price("spot:BTC-USD").await.unwrap(),
             D::new(6400012, 2)
@@ -2893,9 +2893,9 @@ mod review_gaps {
         assert!(receipts.is_empty() && kms.calls().is_empty() && http.sent().is_empty());
     }
 
-    /// FORMATS §35.5, §57.5: the exact body for each side and type: market → sor_limit_ioc at the
-    /// band edge on the tick (buy down, sell up), limit → limit_limit_gtc with post_only false;
-    /// quantities and prices as plain decimals (no exponent, no trailing zeros).
+    /// FORMATS §35.5, §57.5: the exact body for each side and type: market → market_market_ioc with no
+    /// price, limit → limit_limit_gtc at its own price with post_only false; quantities and prices as
+    /// plain decimals (no exponent, no trailing zeros).
     #[tokio::test]
     async fn prepare_builds_the_exact_body() {
         let (acct, _) = ec_account();
@@ -2907,11 +2907,12 @@ mod review_gaps {
                 }),
                 D::new(6400037, 2),
                 "SELL",
-                json!({"sor_limit_ioc": {"base_size": "0.001", "limit_price": "63040.37"}}),
+                json!({"market_market_ioc": {"base_size": "0.001"}}),
             ),
             (
                 order_with(|o| {
                     o["order_type"] = json!("limit");
+                    o["time_in_force"] = json!("gtc");
                     o["qty"] = json!("0.00000001");
                     o["price"] = json!("64000.10");
                 }),
@@ -2923,13 +2924,14 @@ mod review_gaps {
                 order_with(|o| o["qty"] = json!("1")),
                 D::from(64000),
                 "BUY",
-                json!({"sor_limit_ioc": {"base_size": "1", "limit_price": "64960"}}),
+                json!({"market_market_ioc": {"base_size": "1"}}),
             ),
         ];
         for (o, reference, side, config) in cases {
             let http = Script::new(vec![good_product()]);
             let a = adapter(&http);
-            let plan = a.plan(&o, reference, Some(150)).await.unwrap();
+            let band = o.price.as_ref().map(|_| 150);
+            let plan = a.plan(&o, reference, band).await.unwrap();
             let p = a.prepare(&acct, &plan, &mut vec![]).await.unwrap();
             assert_eq!(p.client_order_id, REQ_ID);
             let b: Value = serde_json::from_slice(&p.requests[0].body).unwrap();
@@ -2956,10 +2958,7 @@ mod review_gaps {
             order_with(|o| o["symbol"] = json!("spot:BTC/USD")),
         ] {
             assert!(
-                err_is(
-                    &a.plan(&o, D::from(64000), Some(150)).await,
-                    Want::Malformed
-                ),
+                err_is(&a.plan(&o, D::from(64000), None).await, Want::Malformed),
                 "{} {} {:?}",
                 o.symbol,
                 o.request_id,
@@ -3005,4 +3004,1438 @@ mod review_gaps {
             assert!(err_is(&a.client_order_id(&bad), Want::Malformed), "{bad}");
         }
     }
+}
+
+/// Rules are read again, once, when an order does not fit the kept tick, lot step or minimum.
+mod rules_reread {
+    use super::*;
+    use pb_formats::order::OrderRequest;
+
+    const SYMBOL: &str = "spot:BTC-USD";
+
+    fn rules(tick: &str, step: &str, min: &str) -> Reply {
+        product(tick, step, min, "USD", "online")
+    }
+
+    fn make(kind: &str, qty: &str, price: Option<&str>) -> OrderRequest {
+        order(SYMBOL, "buy", kind, qty, price, false)
+    }
+
+    fn limit(qty: &str, price: &str) -> OrderRequest {
+        make("limit", qty, Some(price))
+    }
+
+    fn refused(text: &str) -> AdapterError {
+        AdapterError::Malformed(text.into())
+    }
+
+    /// The exchange made its steps finer: one more read, and the order is planned exactly as asked. The new rules
+    /// are kept.
+    #[tokio::test]
+    async fn finer_steps_are_read_once_and_the_order_is_unchanged() {
+        for (qty, price) in [
+            ("0.01", "64000.1"),   // off the kept tick
+            ("0.0105", "64000"),   // off the kept lot step
+            ("0.002", "64000"),    // below the kept minimum
+            ("0.0025", "64000.1"), // all of them
+        ] {
+            let http = Script::new(vec![
+                rules("0.5", "0.001", "0.01"),
+                rules("0.1", "0.0001", "0.0001"),
+            ]);
+            let a = adapter(&http);
+            let r = D::from(64000);
+            a.plan(&limit("0.01", "64000.5"), r, None).await.unwrap();
+            assert_eq!(http.sent().len(), 1);
+            let p = a.plan(&limit(qty, price), r, None).await.unwrap();
+            assert_eq!(
+                (p.qty, p.limit_price),
+                (qty.parse::<D>().unwrap(), Some(price.parse::<D>().unwrap()))
+            );
+            a.plan(&limit(qty, price), r, None).await.unwrap();
+            let sent = http.sent();
+            assert_eq!(sent.len(), 2, "{qty} at {price}");
+            assert_eq!(sent[0].url, sent[1].url);
+        }
+    }
+
+    /// Still off with the new rules: refused after one more read, and further bad orders read nothing.
+    #[tokio::test]
+    async fn an_order_that_still_does_not_fit_is_refused_after_one_reread() {
+        let http = Script::new(vec![
+            rules("0.5", "0.001", "0.001"),
+            rules("0.1", "0.001", "0.001"),
+            rules("0.01", "0.001", "0.001"),
+        ]);
+        let a = adapter(&http);
+        let r = D::from(64000);
+        a.plan(&limit("0.01", "64000"), r, None).await.unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                a.plan(&limit("0.01", "64000.05"), r, None).await,
+                Err(refused("price 64000.05 is not on the tick 0.1"))
+            );
+            assert_eq!(http.sent().len(), 2);
+        }
+        assert_eq!(
+            a.plan(&limit("0.0105", "64000"), r, None).await,
+            Err(refused(
+                "quantity 0.0105 is not a multiple of the lot step 0.001"
+            ))
+        );
+        assert_eq!(http.sent().len(), 2, "one re-read per instrument");
+    }
+}
+
+/// Every order PB can describe, cancel and amend, whether they are in force, and fills.
+mod orders_and_changes {
+    use super::*;
+    use box_ex_coinbase::{
+        cancel_sent_of, edit_sent_of, rfc3339, rfc3339_ms, CANCEL_NO_ORDER, CANCEL_OTHER,
+        CANCEL_UNREAD, DEFINITE_CANCEL_FAILURES, DEFINITE_EDIT_FAILURES, ENDPOINTS, PUBLIC_PRODUCT,
+    };
+    use box_ex_core::adapter::{plan_cancel, Fill, OrderPlan};
+    use box_ex_core::{Instrument, Prepared};
+    use pb_formats::order::OrderRequest;
+
+    const BASE: &str = "https://api.coinbase.test:443";
+    const ORDERS: &str = "/api/v3/brokerage/orders";
+    const LIST: &str = "/api/v3/brokerage/orders/historical/batch";
+    const FILLS: &str = "/api/v3/brokerage/orders/historical/fills";
+    const OID: &str = "a8f1c1c2-3b6d-4f0e-9a51-2d6f0c0b9e77";
+    const SINCE: i64 = 1_764_999_600_500; // 2025-12-06T05:40:00.500Z
+    const FIRST_FILLS: &str =
+        "product_types=SPOT&start_sequence_timestamp=2025-12-06T05:39:59Z&limit=100";
+
+    fn good_product() -> Reply {
+        product("0.01", "0.00000001", "0.00000001", "USD", "online")
+    }
+
+    /// A spot BTC-USD order of 0.5 with these fields on top.
+    fn request(fields: Value) -> OrderRequest {
+        let mut v = json!({
+            "v": 1, "request_id": REQ_ID, "tenant": "a".repeat(64), "key_ref": "b".repeat(64),
+            "rulebook_version_seen": 1, "exchange": "coinbase", "symbol": "spot:BTC-USD",
+            "side": "buy", "order_type": "limit", "qty": "0.5", "price": "64000.1",
+            "leverage": null, "reduce_only": false
+        });
+        for (k, x) in fields.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn amend_request(kind: &str) -> OrderRequest {
+        request(json!({"change": {"action": "amend", "exchange_order_id": OID, "kind": kind}}))
+    }
+
+    fn cancel_plan(id: &str, kind: &str) -> Result<OrderPlan, AdapterError> {
+        let o = request(json!({
+            "order_type": "market", "qty": "0", "price": null,
+            "change": {"action": "cancel", "exchange_order_id": id, "kind": kind}
+        }));
+        plan_cancel(
+            &o,
+            Instrument::parse("spot:BTC-USD", &["spot"]).unwrap(),
+            REQ_ID.into(),
+        )
+    }
+
+    async fn plan_of(o: &OrderRequest) -> Result<OrderPlan, AdapterError> {
+        let http = Script::new(vec![good_product()]);
+        adapter(&http).plan(o, D::from(64000), None).await
+    }
+
+    async fn prepared(plan: &OrderPlan) -> Result<Prepared, AdapterError> {
+        let http = Script::new(vec![]);
+        let (acct, _) = ec_account();
+        adapter(&http).prepare(&acct, plan, &mut vec![]).await
+    }
+
+    fn body(p: &Prepared) -> Value {
+        assert_eq!(p.requests.len(), 1);
+        assert_eq!(p.requests[0].method, "POST");
+        serde_json::from_slice(&p.requests[0].body).unwrap()
+    }
+
+    /// The whole body for every order Coinbase has an exact match for, for both sides.
+    #[tokio::test]
+    async fn every_order_kind_has_its_exact_body() {
+        let lim = |post_only: bool| {
+            json!({"limit_limit_gtc":
+                {"base_size": "0.5", "limit_price": "64000.1", "post_only": post_only}})
+        };
+        let stop = |direction: &str| {
+            json!({"stop_limit_stop_limit_gtc": {"base_size": "0.5", "limit_price": "64000.1",
+                "stop_price": "63999.5", "stop_direction": direction}})
+        };
+        let cases = [
+            (json!({"time_in_force": "gtc"}), lim(false)),
+            (
+                json!({"time_in_force": "gtc", "margin_mode": "cash"}),
+                lim(false),
+            ),
+            (json!({"time_in_force": "gtc", "leverage": "1"}), lim(false)),
+            (json!({"time_in_force": "post_only"}), lim(true)),
+            (
+                json!({"time_in_force": "ioc"}),
+                json!({"sor_limit_ioc": {"base_size": "0.5", "limit_price": "64000.1"}}),
+            ),
+            (
+                json!({"time_in_force": "fok"}),
+                json!({"limit_limit_fok": {"base_size": "0.5", "limit_price": "64000.1"}}),
+            ),
+            (
+                json!({"order_type": "market", "price": null}),
+                json!({"market_market_ioc": {"base_size": "0.5"}}),
+            ),
+            (
+                json!({"order_type": "market", "price": null, "time_in_force": "ioc"}),
+                json!({"market_market_ioc": {"base_size": "0.5"}}),
+            ),
+            (
+                json!({"time_in_force": "gtc", "trigger": {"price": "63999.50", "direction": "up"}}),
+                stop("STOP_DIRECTION_STOP_UP"),
+            ),
+            (
+                json!({"time_in_force": "gtc", "trigger": {"price": "63999.50", "direction": "down"}}),
+                stop("STOP_DIRECTION_STOP_DOWN"),
+            ),
+        ];
+        for (fields, config) in cases {
+            for (side, sent_side) in [("buy", "BUY"), ("sell", "SELL")] {
+                let mut fields = fields.clone();
+                fields["side"] = json!(side);
+                let plan = plan_of(&request(fields.clone())).await.unwrap();
+                let p = prepared(&plan).await.unwrap();
+                assert_eq!(p.requests[0].url, format!("{BASE}{ORDERS}"), "{fields}");
+                assert_eq!(
+                    body(&p),
+                    json!({"client_order_id": REQ_ID, "product_id": "BTC-USD", "side": sent_side,
+                           "order_configuration": config}),
+                    "{fields}"
+                );
+            }
+        }
+    }
+
+    /// Every order without an exact match is refused with its reason, when planned and when signed: nothing is
+    /// filled in, dropped or turned into another order.
+    #[tokio::test]
+    async fn orders_without_an_exact_match_are_refused() {
+        let up = json!({"price": "63999.5", "direction": "up"});
+        let no_tif = "time_in_force: a Coinbase limit order needs one: gtc, ioc, fok or post_only";
+        let ioc_only = "time_in_force: a Coinbase spot market order is ioc only";
+        let gtc_only = "time_in_force: a Coinbase stop-limit order is gtc only";
+        let no_direction = "trigger.direction: a Coinbase stop-limit order needs one";
+        let stop_market = "trigger: Coinbase has no stop order without a limit price";
+        let tp = "take_profit: Coinbase has no take-profit that closes at the market";
+        let sl = "stop_loss: Coinbase has no stop-loss that closes at the market";
+        let cash = "margin_mode: Coinbase spot orders are cash only";
+        let market = |more: Value| {
+            let mut v = json!({"order_type": "market", "price": null});
+            for (k, x) in more.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            v
+        };
+        let cases = [
+            (json!({}), no_tif),
+            (json!({"trigger": up}), no_tif),
+            (market(json!({"time_in_force": "gtc"})), ioc_only),
+            (market(json!({"time_in_force": "fok"})), ioc_only),
+            (market(json!({"time_in_force": "post_only"})), ioc_only),
+            (market(json!({"trigger": up})), stop_market),
+            (
+                market(json!({"trigger": up, "time_in_force": "ioc"})),
+                stop_market,
+            ),
+            (
+                market(json!({"trigger": up, "time_in_force": "gtc"})),
+                stop_market,
+            ),
+            (json!({"trigger": up, "time_in_force": "ioc"}), gtc_only),
+            (json!({"trigger": up, "time_in_force": "fok"}), gtc_only),
+            (
+                json!({"trigger": up, "time_in_force": "post_only"}),
+                gtc_only,
+            ),
+            (
+                json!({"trigger": {"price": "63999.5", "direction": null}, "time_in_force": "gtc"}),
+                no_direction,
+            ),
+            (json!({"time_in_force": "gtc", "take_profit": "70000"}), tp),
+            (json!({"time_in_force": "gtc", "stop_loss": "60000"}), sl),
+            (
+                json!({"time_in_force": "gtc", "take_profit": "70000", "stop_loss": "60000"}),
+                tp,
+            ),
+            (market(json!({"take_profit": "70000"})), tp),
+            (market(json!({"stop_loss": "60000"})), sl),
+            (
+                json!({"time_in_force": "gtc", "margin_mode": "cross"}),
+                cash,
+            ),
+            (
+                json!({"time_in_force": "gtc", "margin_mode": "isolated"}),
+                cash,
+            ),
+            (market(json!({"margin_mode": "cross"})), cash),
+        ];
+        let good = plan_of(&request(json!({"time_in_force": "gtc"})))
+            .await
+            .unwrap();
+        for (fields, why) in cases {
+            let o = request(fields.clone());
+            let want = AdapterError::Malformed(why.into());
+            assert_eq!(plan_of(&o).await, Err(want.clone()), "{fields}");
+            // The same plan made elsewhere is refused before it is signed.
+            let mut plan = good.clone();
+            if o.price.is_none() {
+                plan.limit_price = None;
+            }
+            plan.terms.time_in_force = o.time_in_force;
+            plan.terms.margin_mode = o.margin_mode;
+            plan.terms.trigger = o
+                .trigger
+                .as_ref()
+                .map(|t| (t.price.0.parse().unwrap(), t.direction));
+            plan.terms.take_profit = o.take_profit.as_ref().map(|p| p.0.parse().unwrap());
+            plan.terms.stop_loss = o.stop_loss.as_ref().map(|p| p.0.parse().unwrap());
+            assert_eq!(prepared(&plan).await, Err(want), "{fields}");
+        }
+    }
+
+    /// The read before a cancel of [`OID`] on BTC-USD.
+    fn cancel_look() -> String {
+        format!("{BASE}{LIST}?product_ids=BTC-USD&order_ids={OID}&limit=50")
+    }
+
+    /// A cancel names exactly one order, whatever its kind, after a read of it; an amend carries the whole new size and price.
+    #[tokio::test]
+    async fn cancel_and_amend_bodies() {
+        for kind in ["order", "trigger"] {
+            let p = prepared(&cancel_plan(OID, kind).unwrap()).await.unwrap();
+            assert_eq!(p.client_order_id, REQ_ID);
+            let [look, cancel] = &p.requests[..] else {
+                panic!("{p:?}");
+            };
+            assert_eq!(
+                (look.method.as_str(), look.url.as_str(), &look.body[..]),
+                ("GET", cancel_look().as_str(), &b""[..])
+            );
+            assert_eq!(
+                (cancel.method.as_str(), cancel.url.clone()),
+                ("POST", format!("{BASE}{ORDERS}/batch_cancel"))
+            );
+            let body: Value = serde_json::from_slice(&cancel.body).unwrap();
+            assert_eq!(body, json!({"order_ids": [OID]}), "{kind}");
+        }
+        let plan = plan_of(&amend_request("order")).await.unwrap();
+        let p = prepared(&plan).await.unwrap();
+        assert_eq!(p.client_order_id, REQ_ID);
+        assert_eq!(p.requests[0].url, format!("{BASE}{ORDERS}/edit"));
+        assert_eq!(
+            body(&p),
+            json!({"order_id": OID, "size": "0.5", "price": "64000.1"})
+        );
+    }
+
+    /// An amend is planned like a new limit order of its size and price: on the tick and lot step, valued the same,
+    /// without a time in force. A cancel is never planned here.
+    #[tokio::test]
+    async fn an_amend_is_planned_like_a_new_order() {
+        let new = plan_of(&request(json!({"time_in_force": "gtc"})))
+            .await
+            .unwrap();
+        let mut amend = plan_of(&amend_request("order")).await.unwrap();
+        // 0.5 at its own price of 64000.1.
+        assert_eq!(amend.notional_usd, D::new(3_200_005, 2));
+        assert_eq!(
+            amend.change.take().map(|c| c.exchange_order_id),
+            Some(OID.to_string())
+        );
+        amend.terms.time_in_force = new.terms.time_in_force;
+        assert_eq!(amend, new);
+        for (field, v, why) in [
+            (
+                "price",
+                "64000.001",
+                "price 64000.001 is not on the tick 0.01",
+            ),
+            (
+                "qty",
+                "0.500000001",
+                "quantity 0.500000001 is not a multiple of the lot step 0.00000001",
+            ),
+        ] {
+            let mut o = serde_json::to_value(amend_request("order")).unwrap();
+            o[field] = json!(v);
+            let o: OrderRequest = serde_json::from_value(o).unwrap();
+            assert_eq!(plan_of(&o).await, Err(AdapterError::Malformed(why.into())));
+        }
+        let http = Script::new(vec![]);
+        let cancel = request(json!({
+            "order_type": "market", "qty": "0", "price": null,
+            "change": {"action": "cancel", "exchange_order_id": OID, "kind": "order"}
+        }));
+        assert!(matches!(
+            adapter(&http).plan(&cancel, D::from(64000), None).await,
+            Err(AdapterError::Malformed(_))
+        ));
+        assert!(http.sent().is_empty());
+    }
+
+    async fn size(plan: &OrderPlan, r: Reply) -> Result<D, AdapterError> {
+        let http = Script::new(vec![r]);
+        let (acct, _) = ec_account();
+        let s = adapter(&http).order_size(&acct, plan, &mut vec![]).await;
+        let sent = http.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            (sent[0].method.as_str(), sent[0].url.clone()),
+            ("GET", format!("{BASE}{LIST}?order_ids={OID}&limit=50"))
+        );
+        s
+    }
+
+    /// The whole size the order has now, filled part included: its latest edit's, else its own.
+    #[tokio::test]
+    async fn the_size_of_an_open_order() {
+        let plan = plan_of(&amend_request("order")).await.unwrap();
+        let edits = json!([
+            {"replace_accept_timestamp": "2025-12-06T05:41:00Z", "size": "0.7", "price": "1"},
+            {"replace_accept_timestamp": "2025-12-06T05:40:00Z", "size": "2", "price": "1"}
+        ]);
+        for (fields, want) in [
+            (json!({}), "1"),
+            (json!({"filled_size": "0.4"}), "1"),
+            (
+                json!({"size_in_quote": false, "current_pending_replace": null}),
+                "1",
+            ),
+            (json!({"edit_history": edits}), "0.7"),
+        ] {
+            assert_eq!(
+                size(&plan, listed(fields.clone())).await,
+                Ok(want.parse::<D>().unwrap()),
+                "{fields}"
+            );
+        }
+    }
+
+    /// Without a certain size there is no amend: the order is missing, finished, changing, of another product or kind
+    /// (a stop-limit order named as a plain one), or the answer is unclear.
+    #[tokio::test]
+    async fn an_uncertain_size_is_an_error() {
+        let plan = plan_of(&amend_request("order")).await.unwrap();
+        let mut replies = vec![
+            reply(200, json!({"orders": [], "has_next": false})),
+            reply(
+                200,
+                json!({"orders": [], "has_next": false, "proof_token_required": true}),
+            ),
+            reply(200, json!({"orders": []})),
+            reply(503, json!({})),
+        ];
+        for st in [
+            "PENDING",
+            "QUEUED",
+            "FILLED",
+            "CANCELLED",
+            "EXPIRED",
+            "FAILED",
+            "CANCEL_QUEUED",
+            "EDIT_QUEUED",
+            "UNKNOWN_ORDER_STATUS",
+            "",
+        ] {
+            replies.push(listed(json!({"status": st})));
+        }
+        for fields in [
+            json!({"order_id": "other"}),
+            json!({"product_id": "ETH-USD"}),
+            json!({"pending_cancel": true}),
+            json!({"size_in_quote": true}),
+            json!({"current_pending_replace": {"size": "0.5", "price": "64000.1"}}),
+            json!({"edit_history": [{"size": "0.5", "price": "64000.1"}]}),
+            json!({"order_configuration": {}}),
+            json!({"order_configuration": {"limit_limit_gtc": {"base_size": "0", "limit_price": "1"}}}),
+            json!({"order_configuration": {"limit_limit_gtc": {"quote_size": "5", "limit_price": "1"}}}),
+            json!({"order_configuration": {"limit_limit_gtd": {"base_size": "1", "limit_price": "1"}}}),
+        ] {
+            replies.push(listed(fields));
+        }
+        for r in replies {
+            let why = format!("{r:?}");
+            let s = size(&plan, r).await;
+            assert!(s.is_err(), "{why}: {s:?}");
+        }
+        // Edited or not, and whatever the request calls it.
+        let stop = json!({"stop_limit_stop_limit_gtc": {"base_size": "1", "limit_price": "63000",
+            "stop_price": "62999", "stop_direction": "STOP_DIRECTION_STOP_UP"}});
+        let edit = json!([
+            {"replace_accept_timestamp": "2025-12-06T05:41:00Z", "size": "0.7", "price": "1"}
+        ]);
+        for fields in [
+            json!({"order_configuration": stop}),
+            json!({"order_configuration": stop, "edit_history": edit}),
+        ] {
+            assert_eq!(
+                size(&plan, listed(fields)).await,
+                Err(AdapterError::Malformed(
+                    "kind: Coinbase amends gtc limit orders, not waiting stop-limit orders".into()
+                ))
+            );
+        }
+        // Only an amend has a size to ask for.
+        let http = Script::new(vec![]);
+        let (acct, _) = ec_account();
+        let new = plan_of(&request(json!({"time_in_force": "gtc"})))
+            .await
+            .unwrap();
+        for p in [new, cancel_plan(OID, "order").unwrap()] {
+            assert!(adapter(&http)
+                .order_size(&acct, &p, &mut vec![])
+                .await
+                .is_err());
+        }
+        assert!(http.sent().is_empty());
+    }
+
+    /// A change that is not whole, names anything but one plain order id, or carries a new order's terms is refused.
+    #[tokio::test]
+    async fn changes_that_cannot_be_sent_are_refused() {
+        assert_eq!(
+            plan_of(&amend_request("trigger")).await,
+            Err(AdapterError::Malformed(
+                "kind: Coinbase amends gtc limit orders, not waiting stop-limit orders".into()
+            ))
+        );
+        for (field, v) in [
+            ("leverage", json!("1")),
+            ("reduce_only", json!(true)),
+            ("time_in_force", json!("gtc")),
+            ("margin_mode", json!("cash")),
+            ("trigger", json!({"price": "1", "direction": "up"})),
+            ("take_profit", json!("1")),
+            ("stop_loss", json!("1")),
+        ] {
+            let mut o = serde_json::to_value(amend_request("order")).unwrap();
+            o[field] = v;
+            let o: OrderRequest = serde_json::from_value(o).unwrap();
+            assert_eq!(
+                plan_of(&o).await,
+                Err(AdapterError::Malformed(
+                    "a cancel or an amend carries only the order's id, size and price".into()
+                )),
+                "{field}"
+            );
+        }
+        let mut no_price = amend_request("order");
+        no_price.price = None;
+        let mut no_size = amend_request("order");
+        no_size.qty = pb_formats::Decimal("0".into());
+        for o in [no_price, no_size] {
+            assert!(matches!(plan_of(&o).await, Err(AdapterError::Malformed(_))));
+        }
+        let cancel = cancel_plan(OID, "order").unwrap();
+        let amend = plan_of(&amend_request("order")).await.unwrap();
+        type Edit = fn(&mut OrderPlan);
+        let edits: Vec<(&OrderPlan, Edit, &str)> = vec![
+            (&cancel, |p| p.qty = D::ONE, "cancel with a size"),
+            (
+                &cancel,
+                |p| p.limit_price = Some(D::ONE),
+                "cancel with a price",
+            ),
+            (&cancel, |p| p.reduce_only = true, "cancel, reduce-only"),
+            (
+                &cancel,
+                |p| p.set_leverage = Some(D::ONE),
+                "cancel with leverage",
+            ),
+            (&amend, |p| p.limit_price = None, "amend without a price"),
+            (&amend, |p| p.qty = D::ZERO, "amend without a size"),
+            (
+                &amend,
+                |p| p.terms.take_profit = Some(D::ONE),
+                "amend with a take-profit",
+            ),
+            (
+                &amend,
+                |p| p.terms.trigger = Some((D::ONE, None)),
+                "amend with a trigger",
+            ),
+        ];
+        for (plan, edit, why) in edits {
+            let mut p = plan.clone();
+            edit(&mut p);
+            assert!(
+                matches!(prepared(&p).await, Err(AdapterError::Malformed(_))),
+                "{why}"
+            );
+        }
+        for id in ["", "a b", "a,b", "a\",\"b", "a&order_ids=b", "../edit"] {
+            assert!(cancel_plan(id, "order").is_err(), "{id:?}");
+            for plan in [&cancel, &amend] {
+                let mut p = plan.clone();
+                p.change.as_mut().unwrap().exchange_order_id = id.into();
+                assert!(
+                    matches!(prepared(&p).await, Err(AdapterError::Malformed(_))),
+                    "{id:?}"
+                );
+            }
+        }
+    }
+
+    fn rejected(code: &str) -> Sent {
+        Sent::Rejected { code: code.into() }
+    }
+
+    fn taken() -> Sent {
+        Sent::Accepted {
+            exchange_order_id: OID.into(),
+        }
+    }
+
+    /// A cancel counts as taken on only by the one result for the one order it named.
+    #[test]
+    fn cancel_answers() {
+        let one = |ok: Value, why: Value, id: &str| json!({"results": [{"success": ok, "failure_reason": why, "order_id": id}]});
+        let nil = json!("UNKNOWN_CANCEL_FAILURE_REASON");
+        let good = one(json!(true), nil.clone(), OID);
+        let row = good["results"][0].clone();
+        let mut cases = vec![
+            (good, taken()),
+            (one(json!(true), Value::Null, OID), taken()),
+            (one(json!(true), nil.clone(), "other"), Sent::Unknown),
+            (
+                one(json!(true), json!("ORDER_IS_FULLY_FILLED"), OID),
+                Sent::Unknown,
+            ),
+            (one(json!("true"), nil.clone(), OID), Sent::Unknown),
+            (
+                one(json!(false), json!("NOT_ALLOWED_TO_CANCEL"), "other"),
+                Sent::Unknown,
+            ),
+            (one(json!(false), Value::Null, OID), Sent::Unknown),
+            (json!({"results": []}), Sent::Unknown),
+            (json!({"results": [row, row]}), Sent::Unknown),
+            (json!({"success": true}), Sent::Unknown),
+            (json!([]), Sent::Unknown),
+        ];
+        for code in DEFINITE_CANCEL_FAILURES {
+            cases.push((one(json!(false), json!(code), OID), rejected(code)));
+        }
+        for code in [
+            "UNKNOWN_CANCEL_FAILURE_REASON",
+            "INVALID_CANCEL_REQUEST",
+            "UNKNOWN_CANCEL_ORDER",
+            "COMMANDER_REJECTED_CANCEL_ORDER",
+            "DUPLICATE_CANCEL_REQUEST",
+            "ORDER_IS_FULLY_FILLED",
+            "ORDER_IS_BEING_REPLACED",
+            "SOMETHING_NEW",
+        ] {
+            cases.push((one(json!(false), json!(code), OID), Sent::Unknown));
+        }
+        for (v, want) in cases {
+            assert_eq!(cancel_sent_of(reply(200, v.clone()), OID), want, "{v}");
+        }
+    }
+
+    /// An edit is refused only if every reason given is a definite one.
+    #[test]
+    fn edit_answers() {
+        let errors = |codes: &[&str]| -> Value {
+            codes
+                .iter()
+                .map(|c| json!({"edit_failure_reason": c}))
+                .collect()
+        };
+        let mut cases = vec![
+            (json!({"success": true}), taken()),
+            (json!({"success": true, "errors": []}), taken()),
+            (
+                json!({"success": true, "errors": errors(&["ORDER_NOT_FOUND"])}),
+                Sent::Unknown,
+            ),
+            (json!({"success": false}), Sent::Unknown),
+            (json!({"success": false, "errors": []}), Sent::Unknown),
+            (json!({"success": false, "errors": {}}), Sent::Unknown),
+            (
+                json!({"success": false, "errors": [{"preview_failure_reason": "PREVIEW_INVALID_SIZE"}]}),
+                Sent::Unknown,
+            ),
+            (
+                json!({"success": false, "errors": errors(&["ORDER_NOT_FOUND", "SOMETHING_NEW"])}),
+                Sent::Unknown,
+            ),
+            (
+                json!({"success": false, "errors": errors(&["INVALID_EDITED_SIZE", "INVALID_EDITED_PRICE"])}),
+                rejected("INVALID_EDITED_SIZE"),
+            ),
+            (
+                json!({"errors": errors(&["ORDER_NOT_FOUND"])}),
+                Sent::Unknown,
+            ),
+        ];
+        for code in DEFINITE_EDIT_FAILURES {
+            cases.push((
+                json!({"success": false, "errors": errors(&[*code])}),
+                rejected(code),
+            ));
+        }
+        for code in [
+            "UNKNOWN_EDIT_ORDER_FAILURE_REASON",
+            "COMMANDER_REJECTED_EDIT_ORDER",
+            "ORDER_IS_ALREADY_BEING_REPLACED",
+            "EDIT_REQUEST_EQUAL_TO_ORIGINAL_REQUEST",
+        ] {
+            cases.push((
+                json!({"success": false, "errors": errors(&[code])}),
+                Sent::Unknown,
+            ));
+        }
+        for (v, want) in cases {
+            assert_eq!(edit_sent_of(reply(200, v.clone()), OID), want, "{v}");
+        }
+    }
+
+    /// Outside 200 both changes follow the order's mapping.
+    #[test]
+    fn change_answers_outside_200() {
+        for f in [cancel_sent_of, edit_sent_of] {
+            let invalid = json!({"error": "INVALID_ARGUMENT"});
+            assert_eq!(
+                f(reply(400, invalid.clone()), OID),
+                rejected("INVALID_ARGUMENT")
+            );
+            assert_eq!(f(reply(401, json!({})), OID), rejected("UNAUTHENTICATED"));
+            for status in [201, 404, 429, 500, 503] {
+                assert_eq!(
+                    f(reply(status, invalid.clone()), OID),
+                    Sent::Unknown,
+                    "{status}"
+                );
+            }
+            assert_eq!(f(Err(HttpError::MaybeSent("t".into())), OID), Sent::Unknown);
+            assert_eq!(
+                f(Err(HttpError::NotSent("down".into())), OID),
+                Sent::NotSent {
+                    reason: "down".into()
+                }
+            );
+        }
+    }
+
+    /// `send` reads each answer by the request it sent, and sends nothing but orders, cancels and edits.
+    #[tokio::test]
+    async fn send_reads_the_answer_to_its_own_request() {
+        let cancel = prepared(&cancel_plan(OID, "order").unwrap()).await.unwrap();
+        let amend = plan_of(&amend_request("order")).await.unwrap();
+        let amend = prepared(&amend).await.unwrap();
+        let http = Script::new(vec![
+            listed(json!({})),
+            reply(
+                200,
+                json!({"results": [{"success": true, "failure_reason": "UNKNOWN_CANCEL_FAILURE_REASON",
+                                    "order_id": OID}]}),
+            ),
+            reply(200, json!({"success": true, "errors": []})),
+        ]);
+        let a = adapter(&http);
+        assert_eq!(a.send(&cancel).await, taken());
+        assert_eq!(a.send(&amend).await, taken());
+        let all = [&cancel.requests[..], &amend.requests[..]].concat();
+        assert_eq!(http.sent(), all);
+        for (method, url, b) in [
+            ("GET", format!("{BASE}{ORDERS}"), "{}"),
+            (
+                "POST",
+                format!("{BASE}/api/v3/brokerage/portfolios/move_funds"),
+                "{}",
+            ),
+            ("POST", format!("https://other.test{ORDERS}"), "{}"),
+            ("POST", format!("{BASE}{ORDERS}/batch_cancel"), "{}"),
+            (
+                "POST",
+                format!("{BASE}{ORDERS}/batch_cancel"),
+                r#"{"order_ids": ["a-cancel-without-its-read"]}"#,
+            ),
+            ("POST", format!("{BASE}{ORDERS}/edit"), "{}"),
+        ] {
+            let mut p = amend.clone();
+            p.requests[0].method = method.into();
+            p.requests[0].url = url.clone();
+            p.requests[0].body = b.as_bytes().to_vec();
+            assert_eq!(
+                a.send(&p).await,
+                rejected("unexpected_request"),
+                "{method} {url}"
+            );
+        }
+        // A read that is not the one of this cancel's order.
+        for url in [
+            format!("{BASE}{LIST}?product_ids=BTC-USD&order_ids=other&limit=50"),
+            format!("{BASE}{LIST}?order_ids={OID}&limit=50"),
+            format!("{BASE}{ORDERS}"),
+        ] {
+            let mut p = cancel.clone();
+            p.requests[0].url = url.clone();
+            assert_eq!(a.send(&p).await, rejected("unexpected_request"), "{url}");
+        }
+        assert_eq!(http.sent().len(), 3, "nothing else was sent");
+    }
+
+    /// No cancel leaves unless its order was read and is on the product the plan names.
+    #[tokio::test]
+    async fn a_cancel_stops_at_the_read() {
+        let p = prepared(&cancel_plan(OID, "order").unwrap()).await.unwrap();
+        let empty = json!({"orders": [], "has_next": false});
+        for (r, code) in [
+            (listed(json!({"product_id": "ETH-USD"})), CANCEL_OTHER),
+            (reply(200, empty), CANCEL_NO_ORDER),
+            (listed(json!({"product_id": null})), CANCEL_UNREAD),
+            (listed(json!({"order_id": "other"})), CANCEL_UNREAD),
+            (
+                reply(200, json!({"orders": [], "has_next": true, "cursor": "1"})),
+                CANCEL_UNREAD,
+            ),
+            (
+                reply(
+                    200,
+                    json!({"orders": [], "has_next": false, "proof_token_required": true}),
+                ),
+                CANCEL_UNREAD,
+            ),
+            (reply(200, json!({})), CANCEL_UNREAD),
+            (reply(401, json!({})), CANCEL_UNREAD),
+            (reply(503, json!({})), CANCEL_UNREAD),
+            (Err(HttpError::NotSent("down".into())), CANCEL_UNREAD),
+            (Err(HttpError::MaybeSent("reset".into())), CANCEL_UNREAD),
+        ] {
+            let why = format!("{r:?}");
+            let http = Script::new(vec![r]);
+            assert_eq!(adapter(&http).send(&p).await, rejected(code), "{why}");
+            assert_eq!(http.sent(), p.requests[..1], "{why}: no cancel was sent");
+        }
+    }
+
+    /// The one order in a List Orders answer, with these fields on top.
+    fn listed(fields: Value) -> Reply {
+        let mut o = json!({
+            "order_id": OID, "product_id": "BTC-USD", "client_order_id": REQ_ID, "status": "OPEN",
+            "pending_cancel": false, "edit_history": [],
+            "order_configuration": {"limit_limit_gtc":
+                {"base_size": "1", "limit_price": "63000", "post_only": false}}
+        });
+        for (k, x) in fields.as_object().unwrap() {
+            o[k] = x.clone();
+        }
+        reply(200, json!({"orders": [o], "has_next": false, "cursor": ""}))
+    }
+
+    async fn status(plan: &OrderPlan, r: Reply) -> Result<OrderStatus, AdapterError> {
+        let http = Script::new(vec![r]);
+        let (acct, _) = ec_account();
+        let s = adapter(&http).change_status(&acct, plan, &mut vec![]).await;
+        let sent = http.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            (sent[0].method.as_str(), sent[0].url.clone()),
+            ("GET", format!("{BASE}{LIST}?order_ids={OID}&limit=50"))
+        );
+        s
+    }
+
+    fn found(state: OrderState) -> Result<OrderStatus, AdapterError> {
+        Ok(OrderStatus::Found {
+            exchange_order_id: OID.into(),
+            state,
+        })
+    }
+
+    /// A cancel is in force once the order is finished, however it ended; while Coinbase works on it, it is neither
+    /// done nor refused.
+    #[tokio::test]
+    async fn whether_a_cancel_is_in_force() {
+        let plan = cancel_plan(OID, "order").unwrap();
+        for (st, want) in [
+            ("CANCELLED", found(OrderState::Closed)),
+            ("EXPIRED", found(OrderState::Closed)),
+            ("FAILED", found(OrderState::Closed)),
+            ("FILLED", found(OrderState::Filled)),
+            ("OPEN", Ok(OrderStatus::NotFound)),
+            ("PENDING", Ok(OrderStatus::NotFound)),
+            ("QUEUED", Ok(OrderStatus::NotFound)),
+            ("EDIT_QUEUED", Ok(OrderStatus::NotFound)),
+        ] {
+            assert_eq!(
+                status(&plan, listed(json!({"status": st}))).await,
+                want,
+                "{st}"
+            );
+        }
+        for fields in [
+            json!({"status": "CANCEL_QUEUED"}),
+            json!({"pending_cancel": true}),
+        ] {
+            assert!(matches!(
+                status(&plan, listed(fields)).await,
+                Err(AdapterError::ExchangeUnavailable(_))
+            ));
+        }
+        let none = reply(200, json!({"orders": [], "has_next": false}));
+        assert_eq!(status(&plan, none).await, Ok(OrderStatus::NotFound));
+    }
+
+    /// An amend is in force only with exactly its size and price, from the latest accepted edit if there is one.
+    #[tokio::test]
+    async fn whether_an_amend_is_in_force() {
+        let plan = plan_of(&amend_request("order")).await.unwrap();
+        let edit = |at: &str, size: &str, price: &str| json!({"replace_accept_timestamp": at, "size": size, "price": price});
+        let (early, late) = ("2025-12-06T05:40:00Z", "2025-12-06T05:40:00.250Z");
+        let config = |size: &str, price: &str| json!({"limit_limit_gtc": {"base_size": size, "limit_price": price}});
+        for (fields, want, why) in [
+            (json!({}), false, "unchanged"),
+            (
+                json!({"order_configuration": config("0.50", "64000.10")}),
+                true,
+                "both, no edit",
+            ),
+            (
+                json!({"order_configuration": config("0.5", "63000")}),
+                false,
+                "size only",
+            ),
+            (
+                json!({"order_configuration": config("1", "64000.1")}),
+                false,
+                "price only",
+            ),
+            (
+                json!({"edit_history": [edit(early, "0.5", "64000.1")]}),
+                true,
+                "edited to it",
+            ),
+            (
+                json!({"edit_history": [edit(late, "0.5", "64000.1"), edit(early, "2", "1")]}),
+                true,
+                "latest first",
+            ),
+            (
+                json!({"edit_history": [edit(early, "0.5", "64000.1"), edit(late, "2", "1")],
+                       "order_configuration": config("0.5", "64000.1")}),
+                false,
+                "edited away again",
+            ),
+            (
+                json!({"order_configuration": {"sor_limit_ioc": {}}}),
+                false,
+                "another kind",
+            ),
+        ] {
+            let want = if want {
+                found(OrderState::Open)
+            } else {
+                Ok(OrderStatus::NotFound)
+            };
+            assert_eq!(status(&plan, listed(fields)).await, want, "{why}");
+        }
+        let mut done = json!({"edit_history": [edit(early, "0.5", "64000.1")], "status": "FILLED"});
+        assert_eq!(
+            status(&plan, listed(done.clone())).await,
+            found(OrderState::Filled)
+        );
+        done["edit_history"] = json!([edit(early, "0.4", "64000.1")]);
+        assert_eq!(status(&plan, listed(done)).await, Ok(OrderStatus::NotFound));
+        for fields in [
+            json!({"status": "EDIT_QUEUED"}),
+            json!({"current_pending_replace": {"size": "0.5", "price": "64000.1"}}),
+        ] {
+            assert!(matches!(
+                status(&plan, listed(fields)).await,
+                Err(AdapterError::ExchangeUnavailable(_))
+            ));
+        }
+        for fields in [
+            json!({"edit_history": {}}),
+            json!({"edit_history": [{"size": "0.5", "price": "64000.1"}]}),
+            json!({"edit_history": [edit(early, "", "64000.1")]}),
+            json!({"order_configuration": {"limit_limit_gtc": {}}}),
+        ] {
+            assert!(
+                matches!(
+                    status(&plan, listed(fields.clone())).await,
+                    Err(AdapterError::Protocol(_))
+                ),
+                "{fields}"
+            );
+        }
+    }
+
+    /// An answer that is unreadable, withheld, cut off or about another order says nothing about a change.
+    #[tokio::test]
+    async fn unclear_answers_decide_no_change() {
+        let cancel = cancel_plan(OID, "order").unwrap();
+        let amend = plan_of(&amend_request("order")).await.unwrap();
+        for plan in [&cancel, &amend] {
+            for r in [
+                listed(json!({"order_id": "other"})),
+                listed(json!({"product_id": "ETH-USD"})),
+                listed(json!({"status": "WEIRD"})),
+                reply(200, json!({"orders": [], "has_next": true, "cursor": "1"})),
+                reply(200, json!({"orders": []})),
+                reply(200, json!({"has_next": false})),
+                reply(
+                    200,
+                    json!({"orders": [], "has_next": false, "proof_token_required": true}),
+                ),
+                reply(404, json!({"error": "NOT_FOUND"})),
+                reply(503, json!({})),
+            ] {
+                let s = status(plan, r).await;
+                assert!(s.is_err(), "{s:?}");
+            }
+        }
+        // A plain order is no change: nothing is asked.
+        let http = Script::new(vec![]);
+        let (acct, _) = ec_account();
+        let plain = plan_of(&request(json!({"time_in_force": "gtc"})))
+            .await
+            .unwrap();
+        assert!(matches!(
+            adapter(&http)
+                .change_status(&acct, &plain, &mut vec![])
+                .await,
+            Err(AdapterError::Malformed(_))
+        ));
+        assert!(http.sent().is_empty());
+    }
+
+    /// A withheld order list never proves that an order does not exist.
+    #[tokio::test]
+    async fn a_withheld_list_is_not_not_found() {
+        let http = Script::new(vec![reply(
+            200,
+            json!({"orders": [], "has_next": false, "proof_token_required": true}),
+        )]);
+        let (acct, _) = ec_account();
+        assert!(matches!(
+            adapter(&http)
+                .order_status(&acct, "spot:BTC-USD", REQ_ID, &mut vec![])
+                .await,
+            Err(AdapterError::Protocol(_))
+        ));
+    }
+
+    fn fill(order_id: &str, at: &str) -> Value {
+        json!({"order_id": order_id, "trade_time": at, "trade_type": "FILL", "product_id": "BTC-USD"})
+    }
+
+    fn fills(list: Vec<Value>, cursor: &str) -> Reply {
+        reply(200, json!({"fills": list, "cursor": cursor}))
+    }
+
+    fn orders(list: &[(&str, &str)]) -> Reply {
+        let list: Vec<Value> = list
+            .iter()
+            .map(|(id, cid)| json!({"order_id": id, "client_order_id": cid}))
+            .collect();
+        reply(200, json!({"orders": list, "has_next": false}))
+    }
+
+    async fn fills_of(replies: Vec<Reply>) -> (Result<Vec<Fill>, AdapterError>, Vec<String>) {
+        let http = Script::new(replies);
+        let (acct, _) = ec_account();
+        let r = adapter(&http).fills_since(&acct, SINCE, &mut vec![]).await;
+        let urls = http
+            .sent()
+            .iter()
+            .map(|r| {
+                assert_eq!(r.method, "GET");
+                r.url.strip_prefix(BASE).unwrap().to_string()
+            })
+            .collect();
+        (r, urls)
+    }
+
+    /// All pages are read; each order is looked up once however many fills it has; fills before `since` are dropped;
+    /// an order without a client id gives an empty one.
+    #[tokio::test]
+    async fn fills_of_every_page_with_their_client_order_ids() {
+        let (r, urls) = fills_of(vec![
+            fills(
+                vec![
+                    fill("o2", "2025-12-06T05:41:00Z"),
+                    fill("o1", "2025-12-06T05:40:00.500Z"),
+                ],
+                "100",
+            ),
+            fills(
+                vec![
+                    fill("o1", "2025-12-06T05:40:01.123456Z"),
+                    fill("o3", "2025-12-06T05:40:00.499Z"),
+                ],
+                "",
+            ),
+            orders(&[("o2", ""), ("o1", REQ_ID)]),
+        ])
+        .await;
+        let f = |cid: &str, at: i64| Fill {
+            client_order_id: cid.into(),
+            at,
+        };
+        assert_eq!(
+            r.unwrap(),
+            vec![
+                f("", SINCE + 59_500),
+                f(REQ_ID, SINCE),
+                f(REQ_ID, SINCE + 623),
+            ]
+        );
+        assert_eq!(
+            urls,
+            vec![
+                format!("{FILLS}?{FIRST_FILLS}"),
+                format!("{FILLS}?{FIRST_FILLS}&cursor=100"),
+                format!("{LIST}?order_ids=o1&order_ids=o2&limit=50"),
+            ]
+        );
+        // A page with nothing on it ends the list too; without fills no order is looked up.
+        let (r, urls) = fills_of(vec![fills(vec![], "100")]).await;
+        assert_eq!((r, urls.len()), (Ok(vec![]), 1));
+    }
+
+    /// The orders are looked up 50 at a time.
+    #[tokio::test]
+    async fn filled_orders_are_looked_up_in_batches() {
+        let ids: Vec<String> = (0..60).map(|n| format!("o{n:03}")).collect();
+        let list = ids
+            .iter()
+            .map(|id| fill(id, "2025-12-06T05:41:00Z"))
+            .collect();
+        let rows: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), id.as_str())).collect();
+        let (r, urls) = fills_of(vec![
+            fills(list, ""),
+            orders(&rows[..50]),
+            orders(&rows[50..]),
+        ])
+        .await;
+        let got: Vec<String> = r.unwrap().into_iter().map(|f| f.client_order_id).collect();
+        assert_eq!(got, ids);
+        assert_eq!(urls.len(), 3);
+        assert_eq!(urls[1].matches("order_ids=").count(), 50);
+        assert_eq!(urls[2].matches("order_ids=").count(), 10);
+    }
+
+    /// Whatever leaves the list incomplete is an error, never a shorter list.
+    #[tokio::test]
+    async fn an_incomplete_list_of_fills_is_an_error() {
+        let at = "2025-12-06T05:41:00Z";
+        let one = || fills(vec![fill("o1", at)], "");
+        for (replies, why) in [
+            (vec![reply(503, json!({}))], "unreachable"),
+            (
+                vec![fills(vec![fill("o1", at)], "100")],
+                "second page unreachable",
+            ),
+            (vec![reply(200, json!({"cursor": ""}))], "no fills"),
+            (vec![reply(200, json!({"fills": []}))], "no cursor"),
+            (vec![fills(vec![fill("o1", at)], "a&b=c")], "unsafe cursor"),
+            (
+                vec![
+                    fills(vec![fill("o1", at)], "100"),
+                    fills(vec![fill("o1", at)], "100"),
+                ],
+                "the same cursor again",
+            ),
+            (
+                vec![reply(
+                    200,
+                    json!({"fills": [], "cursor": "", "proof_token_required": true}),
+                )],
+                "withheld",
+            ),
+            (vec![fills(vec![fill("", at)], "")], "no order id"),
+            (vec![fills(vec![fill("a&b", at)], "")], "unsafe order id"),
+            (vec![fills(vec![fill("o1", "yesterday")], "")], "no time"),
+            (vec![one(), orders(&[])], "order not listed"),
+            (vec![one(), orders(&[("o2", REQ_ID)])], "another order"),
+            (
+                vec![one(), orders(&[("o1", REQ_ID), ("o1", REQ_ID)])],
+                "the order twice",
+            ),
+            (
+                vec![
+                    one(),
+                    reply(
+                        200,
+                        json!({"orders": [{"order_id": "o1"}], "has_next": false}),
+                    ),
+                ],
+                "no client order id field",
+            ),
+            (vec![one(), reply(503, json!({}))], "orders unreachable"),
+        ] {
+            let (r, _) = fills_of(replies).await;
+            assert!(r.is_err(), "{why}: {r:?}");
+        }
+    }
+
+    /// The number of requests is bounded: 50 pages of fills, then 1000 orders.
+    #[tokio::test]
+    async fn fill_requests_are_bounded() {
+        let at = "2025-12-06T05:41:00Z";
+        let pages = (1..=60)
+            .map(|n| fills(vec![fill("o1", at)], &n.to_string()))
+            .collect();
+        let (r, urls) = fills_of(pages).await;
+        assert!(matches!(r, Err(AdapterError::Protocol(_))));
+        assert_eq!(urls.len(), 50);
+        let many = (0..1001).map(|n| fill(&format!("o{n}"), at)).collect();
+        let (r, urls) = fills_of(vec![fills(many, "")]).await;
+        assert!(matches!(r, Err(AdapterError::Protocol(_))));
+        assert_eq!(urls.len(), 1, "no order is looked up");
+    }
+
+    /// Times as Coinbase writes them, both ways; anything else is not a time.
+    #[test]
+    fn times() {
+        for (s, secs) in [
+            ("1970-01-01T00:00:00Z", 0),
+            ("2000-02-29T23:59:59Z", 951_868_799),
+            ("2021-05-31T09:59:59Z", 1_622_455_199),
+            ("2024-12-31T00:00:00Z", 1_735_603_200),
+            ("2025-12-06T05:46:40Z", NOW / 1000),
+        ] {
+            assert_eq!(rfc3339(secs), s);
+            assert_eq!(rfc3339_ms(s), Some(secs * 1000), "{s}");
+        }
+        assert_eq!(rfc3339_ms("1970-01-01T00:00:00.5Z"), Some(500));
+        assert_eq!(rfc3339_ms("1970-01-01T00:00:00.123999Z"), Some(123));
+        for bad in [
+            "",
+            "2021-05-31",
+            "2021-05-31T09:59:59",
+            "2021-05-31 09:59:59Z",
+            "2021-05-31T09:59:59+00:00",
+            "2021-02-29T00:00:00Z",
+            "2021-13-01T00:00:00Z",
+            "2021-00-01T00:00:00Z",
+            "2021-01-01T24:00:00Z",
+            "2021-01-01T00:60:00Z",
+            "2021-01-01T00:00:60Z",
+            "2021-01-01T00:00:00.Z",
+            "2021-01-01T00:00:00.xZ",
+            "2021-01-01T00:00:00xxZ",
+            "+021-01-01T00:00:00Z",
+        ] {
+            assert_eq!(rfc3339_ms(bad), None, "{bad}");
+        }
+    }
+
+    /// The adapter's whole reach: these signed requests and the public product, and nothing that moves money,
+    /// borrows, converts or changes an account. Every request any call builds is one of them.
+    #[tokio::test]
+    async fn every_request_is_on_the_list() {
+        assert_eq!(
+            ENDPOINTS.to_vec(),
+            vec![
+                ("POST", "/api/v3/brokerage/orders"),
+                ("POST", "/api/v3/brokerage/orders/batch_cancel"),
+                ("POST", "/api/v3/brokerage/orders/edit"),
+                ("GET", "/api/v3/brokerage/orders/historical/batch"),
+                ("GET", "/api/v3/brokerage/orders/historical/fills"),
+                ("GET", "/api/v3/brokerage/key_permissions"),
+            ]
+        );
+        assert_eq!(PUBLIC_PRODUCT, "/api/v3/brokerage/market/products/");
+
+        let http = Script::new(vec![
+            good_product(),
+            good_product(),
+            fills(vec![fill("o1", "2025-12-06T05:41:00Z")], ""),
+            orders(&[("o1", REQ_ID)]),
+            listed(json!({})),
+            listed(json!({})),
+            listed(json!({})),
+            reply(
+                200,
+                json!({"can_view": true, "can_trade": true, "can_transfer": false}),
+            ),
+        ]);
+        let a = adapter(&http);
+        let (acct, _) = ec_account();
+        let mut built = vec![];
+        a.reference_price("spot:BTC-USD").await.unwrap();
+        for o in [
+            request(json!({"time_in_force": "gtc"})),
+            request(json!({"order_type": "market", "price": null})),
+            request(json!({"time_in_force": "gtc",
+                           "trigger": {"price": "63999.5", "direction": "up"}})),
+            amend_request("order"),
+        ] {
+            let plan = a.plan(&o, D::from(64000), None).await.unwrap();
+            built.extend(a.prepare(&acct, &plan, &mut vec![]).await.unwrap().requests);
+        }
+        let cancel = cancel_plan(OID, "trigger").unwrap();
+        built.extend(
+            a.prepare(&acct, &cancel, &mut vec![])
+                .await
+                .unwrap()
+                .requests,
+        );
+        a.fills_since(&acct, SINCE, &mut vec![]).await.unwrap();
+        a.change_status(&acct, &cancel, &mut vec![]).await.unwrap();
+        let amend = plan_of(&amend_request("order")).await.unwrap();
+        a.order_size(&acct, &amend, &mut vec![]).await.unwrap();
+        a.order_status(&acct, "spot:BTC-USD", REQ_ID, &mut vec![])
+            .await
+            .unwrap();
+        a.check_key(&acct, NOW, &mut vec![]).await.unwrap();
+        built.extend(http.sent());
+        assert_eq!(built.len(), 14);
+        for r in &built {
+            let target = r.url.strip_prefix(BASE).unwrap();
+            let path = target.split('?').next().unwrap();
+            let product = path.strip_prefix(PUBLIC_PRODUCT) == Some("BTC-USD");
+            if product {
+                assert!(r.method == "GET" && r.headers.is_empty() && r.body.is_empty());
+            } else {
+                assert!(
+                    ENDPOINTS.contains(&(r.method.as_str(), path)),
+                    "{} {path}",
+                    r.method
+                );
+            }
+        }
+    }
+}
+
+// What an exchange's integration makes stricter.
+
+/// Settles in 60 s, a 3 s receive window, one code off the list of definite refusals, one more refused permission.
+fn tighten() -> box_ex_core::host::Tighten {
+    box_ex_core::host::Tighten::of(
+        &serde_json::from_value(json!({
+            "exchange": "coinbase",
+            "hosts": [{ "api": "api.exchange.example", "private_stream": null, "tls_roots": ["MAA"] }],
+            "settle_window_ms": 60000,
+            "recv_window_ms": 3000,
+            "not_definite": ["INSUFFICIENT_FUND", "INVALID_EDITED_PRICE"],
+            "refuse_permissions": ["can_view"]
+        }))
+        .unwrap(),
+    )
+}
+
+/// A request already signed, as `prepare` leaves it.
+fn signed(method: &str, url: &str, body: Value) -> box_ex_core::Prepared {
+    box_ex_core::Prepared {
+        client_order_id: "cid".into(),
+        requests: vec![HttpRequest {
+            method: method.into(),
+            url: url.into(),
+            headers: vec![],
+            body: body.to_string().into_bytes(),
+        }],
+    }
+}
+
+#[tokio::test]
+async fn an_integration_tightens_coinbase() {
+    let failed = |e: &str| {
+        reply(
+            200,
+            json!({"success": false, "error_response": {"error": e}}),
+        )
+    };
+    // The code taken off the list leaves the outcome unknown; another definite one stays a refusal.
+    let http = Script::new(vec![
+        failed("INSUFFICIENT_FUND"),
+        failed("INSUFFICIENT_FUND"),
+        failed("INVALID_PRODUCT_ID"),
+    ]);
+    let p = signed(
+        "POST",
+        "https://api.coinbase.test:443/api/v3/brokerage/orders",
+        json!({}),
+    );
+    let kept = adapter(&http).send(&p).await;
+    assert_eq!(
+        kept,
+        Sent::Rejected {
+            code: "INSUFFICIENT_FUND".into()
+        }
+    );
+    let a = adapter(&http).with_tighten(tighten());
+    assert_eq!(a.send(&p).await, Sent::Unknown);
+    assert_eq!(
+        a.send(&p).await,
+        Sent::Rejected {
+            code: "INVALID_PRODUCT_ID".into()
+        }
+    );
+    // Coinbase's own 100 s is the longer one.
+    assert_eq!(a.settle_window(), std::time::Duration::from_secs(100));
+
+    // An edit is refused only if every error it names is definite, also the second one.
+    let edit = || {
+        reply(
+            200,
+            json!({"success": false, "errors": [
+                {"edit_failure_reason": "INVALID_EDITED_SIZE"},
+                {"edit_failure_reason": "INVALID_EDITED_PRICE"}
+            ]}),
+        )
+    };
+    let http = Script::new(vec![edit(), edit()]);
+    let url = "https://api.coinbase.test:443/api/v3/brokerage/orders/edit";
+    let p = signed("POST", url, json!({"order_id": "o-1"}));
+    let kept = adapter(&http).send(&p).await;
+    assert_eq!(
+        kept,
+        Sent::Rejected {
+            code: "INVALID_EDITED_SIZE".into()
+        }
+    );
+    let sent = adapter(&http).with_tighten(tighten()).send(&p).await;
+    assert_eq!(sent, Sent::Unknown);
+
+    let key = || {
+        reply(
+            200,
+            json!({"can_view": true, "can_trade": true, "can_transfer": false}),
+        )
+    };
+    let (account, _) = ec_account();
+    // A key that passes by the code alone is refused for the permission the integration refuses.
+    let http = Script::new(vec![key(), key()]);
+    let plain = adapter(&http).check_key(&account, 1, &mut vec![]).await;
+    assert!(plain.unwrap().trade_only);
+    let a = adapter(&http).with_tighten(tighten());
+    let v = a.check_key(&account, 1, &mut vec![]).await.unwrap();
+    assert!(!v.trade_only);
+
+    // Coinbase takes a request until its token ends: 3 s, not 30.
+    let lifetimes: Vec<i64> = http
+        .sent()
+        .iter()
+        .map(|r| {
+            let (_, auth) = r
+                .headers
+                .iter()
+                .find(|(k, _)| k == "Authorization")
+                .unwrap();
+            let claims = URL_SAFE_NO_PAD
+                .decode(auth.split('.').nth(1).unwrap())
+                .unwrap();
+            let claims: Value = serde_json::from_slice(&claims).unwrap();
+            claims["exp"].as_i64().unwrap() - claims["nbf"].as_i64().unwrap()
+        })
+        .collect();
+    assert_eq!(lifetimes, [30, 3]);
 }

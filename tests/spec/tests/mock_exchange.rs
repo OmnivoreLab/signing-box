@@ -22,7 +22,7 @@ fn mock() -> MockExchange {
     MockExchange::from_env().unwrap_or_else(|| {
         pending(
             "local-stack",
-            "PB_DNS_SUFFIX / MOCK_ADMIN_TOKEN not set (stack.sh mock-up + env caphub-spec-tests)",
+            "PB_DNS_SUFFIX / MOCK_ADMIN_TOKEN not set (stack.sh mock-up + env spec-tests)",
         )
     })
 }

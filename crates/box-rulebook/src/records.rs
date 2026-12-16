@@ -20,7 +20,7 @@ use pb_formats::keys::{KeyProof, KeyRecord, KeyRecordFile, KeyStatus};
 use pb_formats::record::{BoxFileSignature, RecordBody, RecordHead, StopReason};
 use pb_formats::statement::{KeyIntake, StatementBody};
 use pb_formats::time::TrustedNow;
-use pb_formats::{Hash32, IdentityId, KeyRef, UnixMillis, FORMAT_VERSION};
+use pb_formats::{Hash32, IdentityId, KeyRef, TenantId, UnixMillis, FORMAT_VERSION};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -155,12 +155,12 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
             match (&st.body, prev) {
                 (
                     StatementBody::ConnectKey {
-                        canary_role: _,
                         exchange,
                         intake,
                         key_spec,
                         exchange_key_id,
                         label: _,
+                        ..
                     }
                     | StatementBody::ConnectKeyNewTenant {
                         exchange,
@@ -168,7 +168,7 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                         key_spec,
                         exchange_key_id,
                         label: _,
-                        rulebook_hash: _,
+                        ..
                     },
                     None,
                 ) => {
@@ -176,6 +176,8 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                         || r.intake != *intake
                         || r.key_spec != *key_spec
                         || r.exchange_key_id != *exchange_key_id
+                        || (r.host_tenant.as_ref(), r.exchange_host.as_ref())
+                            != named_server_of(&st.body)
                     {
                         return Err(bad("record differs from the connect statement"));
                     }
@@ -559,7 +561,7 @@ where
                 .box_keys
                 .verify_file(&payload_of(&f)?, &sig, s.last_modified)
                 .await
-                .map_err(RuleBookError::LedgerUnavailable)?;
+                .map_err(crate::error::dependency_error)?;
             if !valid {
                 return Err(detected(
                     subject,
@@ -608,8 +610,11 @@ where
             .seen_heads
             .lock()
             .map_err(|_| RuleBookError::Internal("lock".into()))?;
-        let e = m.entry(k).or_insert(0);
-        *e = (*e).max(s3_len);
+        // No entry for a subject S3 has nothing of: anybody can name one.
+        if s3_len > 0 {
+            let e = m.entry(k).or_insert(0);
+            *e = (*e).max(s3_len);
+        }
         Ok(())
     }
 
@@ -1187,6 +1192,27 @@ where
                 Err(s3(e))
             }
         }
+    }
+}
+
+/// The (tenant, exchange server) a connect statement names: for a first key, the tenant its rule book creates.
+fn named_server_of(body: &StatementBody) -> (Option<&TenantId>, Option<&String>) {
+    match body {
+        StatementBody::ConnectKey {
+            tenant,
+            exchange_host,
+            ..
+        } => (tenant.as_ref(), exchange_host.as_ref()),
+        // The tenant counts only with a server: a first key connected before servers were named carries neither.
+        StatementBody::ConnectKeyNewTenant {
+            rulebook_hash,
+            exchange_host,
+            ..
+        } => (
+            exchange_host.as_ref().map(|_| rulebook_hash),
+            exchange_host.as_ref(),
+        ),
+        _ => (None, None),
     }
 }
 

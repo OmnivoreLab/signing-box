@@ -18,8 +18,8 @@ pub mod order;
 pub mod store;
 
 pub use follower::{
-    latest_activation, DrainedAlarms, FollowerAlarm, RefreshState, ReleaseLogFollower,
-    MAX_PENDING_ALARMS, MAX_PENDING_HIGH_ALARMS,
+    latest_activation, DrainedAlarms, FollowerAlarm, FundIntegration, RefreshState,
+    ReleaseLogFollower, MAX_PENDING_ALARMS, MAX_PENDING_HIGH_ALARMS,
 };
 pub use order::{covers, OrderScope, Refusal};
 pub use store::{Bucket, Fetched, KeyListing, ObjectStore, StoreError, Version};

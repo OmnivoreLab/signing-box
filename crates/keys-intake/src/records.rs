@@ -86,32 +86,47 @@ pub fn connect_record(
 ) -> Result<(KeyRecordFile, RecordBody), IntakeError> {
     let st = &signed.statement;
     // §71.121: a first-key statement connects the key already attached to its new tenant T = rulebook_hash.
-    let (exchange, intake, key_spec, exchange_key_id, label, tenant) = match &st.body {
-        StatementBody::ConnectKey {
-            canary_role: _,
-            exchange,
-            intake,
-            key_spec,
-            exchange_key_id,
-            label,
-        } => (exchange, intake, key_spec, exchange_key_id, label, None),
-        StatementBody::ConnectKeyNewTenant {
-            exchange,
-            intake,
-            key_spec,
-            exchange_key_id,
-            label,
-            rulebook_hash,
-        } => (
-            exchange,
-            intake,
-            key_spec,
-            exchange_key_id,
-            label,
-            Some(rulebook_hash.clone()),
-        ),
-        _ => return Err(IntakeError::not_allowed()),
-    };
+    let (exchange, intake, key_spec, exchange_key_id, label, tenant, host_tenant, exchange_host) =
+        match &st.body {
+            StatementBody::ConnectKey {
+                canary_role: _,
+                exchange,
+                intake,
+                key_spec,
+                exchange_key_id,
+                label,
+                tenant,
+                exchange_host,
+            } => (
+                exchange,
+                intake,
+                key_spec,
+                exchange_key_id,
+                label,
+                None,
+                tenant.clone(),
+                exchange_host,
+            ),
+            StatementBody::ConnectKeyNewTenant {
+                exchange,
+                intake,
+                key_spec,
+                exchange_key_id,
+                label,
+                rulebook_hash,
+                exchange_host,
+            } => (
+                exchange,
+                intake,
+                key_spec,
+                exchange_key_id,
+                label,
+                Some(rulebook_hash.clone()),
+                exchange_host.as_ref().map(|_| rulebook_hash.clone()),
+                exchange_host,
+            ),
+            _ => return Err(IntakeError::not_allowed()),
+        };
     check_no_label(label)?;
     check_intake_key_id(*intake, exchange_key_id)?;
     // §71.125: a bring-your-own key records the public key the user registers; a pasted one has none.
@@ -140,6 +155,8 @@ pub fn connect_record(
         verification: None,
         cause: hash(st)?,
         at,
+        host_tenant,
+        exchange_host: exchange_host.clone(),
         passphrase,
         // FORMATS 71.140: the role the connect statement names (a first-key statement names none).
         canary_role: match &st.body {

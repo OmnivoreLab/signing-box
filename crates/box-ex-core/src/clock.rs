@@ -52,12 +52,12 @@ impl Clock for NoClock {
     }
 }
 
-/// Both clocks read the same function. For tests (a fixed instant) and local stand-ins only: with
-/// the system clock it trusts the enclave clock, which the box must never do.
-#[cfg(feature = "local-standin")]
+/// Both clocks read the same function. For tests (a fixed instant). Always compiled: it gives nothing
+/// box-main's own `TrustedNowClock::from_fn` does not. Never hand it the system clock in the box: that
+/// trusts the enclave clock (FORMATS §47). The mock-exchange tests' host clock
+/// is test-only code (`tests/support/mock_http.rs`), outside the library.
 pub struct FnClock(pub fn() -> i64);
 
-#[cfg(feature = "local-standin")]
 impl Clock for FnClock {
     fn trusted_now_ms(&self) -> Option<i64> {
         Some((self.0)())
@@ -101,5 +101,14 @@ mod tests {
         );
         assert_eq!(request_time_ms(&NoClock), Err(AdapterError::NoTrustedTime));
         assert_eq!(request_time_ms(&Arc::new(Split(Some(7), 7))).unwrap(), 7);
+    }
+
+    /// FnClock (always compiled now) reads one function for both clocks.
+    #[test]
+    fn fn_clock_reads_its_function() {
+        let c = FnClock(|| 1_765_000_000_000);
+        assert_eq!(c.trusted_now_ms(), Some(1_765_000_000_000));
+        assert_eq!(c.local_now_ms(), 1_765_000_000_000);
+        assert_eq!(request_time_ms(&c).unwrap(), 1_765_000_000_000);
     }
 }

@@ -17,14 +17,27 @@ optional .cargo
 optional crates/keys-ui
 # Door software ships only inside box releases (SPEC Release flow "Other rules")
 optional door
-# Release-log trust roots (FORMATS §16), baked in so PCR0 covers them; written only by the release CLI
+# Release-log trust roots (FORMATS §16), laid out beside the config; written only by the release CLI
 optional release/trust-root.sha256
 optional release/trust-root.dev.sha256
 optional release/box-config.prod.json
 optional release/box-config.dev.json
+# LOG=capdev (an x86_64 linux/amd64 build only) bakes this; no aarch64/CI build does
+optional release/trust-root.capdev.sha256
 # Build definition and the scripts it runs
 path ci/images/box-eif
 path scripts/check-no-standin.sh
+path scripts/check-release-configs.sh
+path scripts/check-binary-no-standin.sh
+path scripts/check-rootfs-libs.sh
+path scripts/check-eif-so-manifest.sh
+path scripts/list-so.sh
+# The per-arch base shared-object manifests the EIF build compares its rootfs against (FORMATS §71.192)
+path ci/images/box-eif/base-so.amd64.manifest
+path ci/images/box-eif/base-so.arm64.manifest
+# The references build.sh checks the staging/prod configs against (FORMATS §71.192)
+path crates/box-attest-seal/roots/aws-nitro-enclaves-root-g1.der
+path tests/fixtures/amazon-root-ca-1-4.pem
 path scripts/image-inputs.sh
 
 pin rust-image rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55

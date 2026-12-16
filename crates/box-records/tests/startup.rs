@@ -634,7 +634,7 @@ fn formats_14_2_an_unseal_call_with_a_signing_op_is_retryable_not_fatal() {
 
 #[test]
 fn formats_16_queued_start_then_a_closed_box_stream_halts() {
-    // qa-lead: after Queued, box-main flushes; if a start record's stream turns out closed, the
+    // Review: after Queued, box-main flushes; if a start record's stream turns out closed, the
     // recorder halts, so "never serve if halted" covers it.
     let (r, ledger) = recorder();
     ledger.set_failing(true);

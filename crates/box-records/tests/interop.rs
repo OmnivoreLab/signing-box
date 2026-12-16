@@ -1,5 +1,5 @@
 //! FORMATS 7/8: our ML-DSA-65 (aws-lc-rs) must match FIPS 204 as other implementations read it
-//! (pb-ledger uses Go circl; cli-verify may use another crate). Cross-checked with RustCrypto ml-dsa.
+//! (pb-ledger uses Go circl; caphub-verify may use another crate). Cross-checked with RustCrypto ml-dsa.
 use box_records::RecordKey;
 use ml_dsa::signature::{Keypair, Verifier};
 use ml_dsa::{EncodedSignature, MlDsa65, Signature, SigningKey, B32};
