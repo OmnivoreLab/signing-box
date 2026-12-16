@@ -7,7 +7,8 @@
 //!    `order_status` with the RECORDED order and version, never sent again (§14.6, §23.5).
 //! 3. Freshness listing, then `rulebook_version_seen` must equal the box's version, else `RuleBookStale` (§9, §23.1).
 //! 4. Checks → `refused` record, or `approved` record **before** anything is signed (§14.1). The checks and the
-//!    approved write run under a per-tenant lock, so concurrent orders cannot all pass the same turnover. No record →
+//!    approved write run under the tenant's turn (order_queue.rs: one order at a time per tenant, first in, first
+//!    out), so concurrent orders cannot all pass the same turnover. No record →
 //!    HTTP 503 `LedgerUnavailable` and nothing else happens (§23.2).
 //! 5. KMS → `KmsCall` record (with AWS's request id) before sending; that write failing → refuse `LedgerUnavailable`
 //!    with the approved hash (§14.2, §23.2). KMS failing → `refused{KmsUnavailable}` (§23.3).
@@ -26,8 +27,10 @@ use pb_formats::api::{ApiError, ApiErrorCode};
 use pb_formats::canonical::canonical_hash;
 use pb_formats::order::{OrderOutcome, OrderRequest, OrderResponse, RefusalReason};
 use pb_formats::{Decimal, Hash32, KeyRef, TenantId, FORMAT_VERSION};
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::watch;
+use tokio::time::Instant;
 
+use crate::order_queue::{FairQueue, Turn};
 use crate::ports::api_error;
 use crate::trusted_time::TrustedClock;
 
@@ -60,6 +63,8 @@ pub struct LedgerDown;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prior {
     None,
+    /// The fund has no such key, and nothing is kept for the name. Answered without a record.
+    NoSuchKey,
     /// A final decision (`sent` or `refused`) exists for the order whose canonical hash is `order_hash`.
     Decided {
         response: OrderResponse,
@@ -153,9 +158,11 @@ pub struct Refreshed {
 /// - `refresh` sends at least one new AWS request after it is called (never a cached or coalesced earlier listing)
 ///   and reports that response's `Date` (§47 "fresh after arrival": the request_id window and the settle window use
 ///   it).
+/// - `prior` comes first and keeps nothing for a (tenant, key_ref) that is not a key of that fund. It is also where an
+///   order is turned away, with an error, when no more requests can be remembered.
 /// - `prior` must include this boot's records that are signed but not yet landed in the ledger, so a retry never
 ///   misses an approval still queued in memory.
-/// - `check` runs under a per-tenant lock that is held until `record_approved` returns: it sees every earlier
+/// - `check` runs under the tenant's turn, which is held until `record_approved` returns: it sees every earlier
 ///   approval of the tenant.
 /// - Writes are idempotent per (key, decision): calling `record_sent` or `record_refused` again for the same key and
 ///   decision returns the same record (signed once) and retries its delivery; it never signs a second record.
@@ -212,18 +219,40 @@ pub trait OrderPorts: Send + Sync + 'static {
 
 #[derive(Clone, Debug)]
 pub struct OrderConfig {
-    /// How long a PB request waits for an answer before 503 `OutcomeUnknown` (§23.4).
+    /// How long a PB request waits for an answer before 503 `OutcomeUnknown` (§23.4). An order still waiting for its
+    /// tenant's turn by then never starts: 503 `Starting`, nothing was done.
     pub answer_deadline: Duration,
     /// Backoff for `order_status` polling and for retried ledger writes.
     pub backoff_start: Duration,
     pub backoff_max: Duration,
-    /// Orders in flight at once; beyond it PB gets 503 and retries with the same request_id.
-    pub max_in_flight: usize,
-    /// How long an order waits for its tenant's lock (checks + approved write) before 503 "retry".
-    pub tenant_lock_wait: Duration,
+    /// Memory ceiling: orders held at once, waiting or running, over all tenants. Not a trading limit. When it is
+    /// reached, the tenant holding the most orders gets the 503 (order_queue.rs). See [`max_held_orders`].
+    pub max_held_orders: usize,
     /// At most this many keys may be uncertain (a first write failed and may still be queued); beyond it no new order
     /// starts (503 `LedgerUnavailable`) until the ledger catches up.
     pub max_uncertain: usize,
+}
+
+/// Memory that held orders may use in the worst case.
+const ORDER_MEMORY: usize = 832 * 1024 * 1024;
+/// Allowance per held order for everything but its strings: the waiting task, the answer channel, the map entries.
+const ORDER_OVERHEAD: usize = 16 * 1024;
+/// No more than this, however small the body limit; `Limits::max_detached_orders` must stay above it.
+const MOST_HELD_ORDERS: usize = 4096;
+
+/// How many orders may be held at once, from the request body limit.
+///
+/// A waiting order holds the parsed request, whose strings are at most one body; the key in the in-flight map (shared
+/// with its task), whose strings come from that body; and its tenant id as the key of the tenant's line: at most 3
+/// bodies. With the default 64 KiB limit: 3 x 64 KiB + 16 KiB = 208 KiB, and 832 MiB / 208 KiB = 4096 orders. The
+/// HTTP layer may hold 1024 more requests (duplicates waiting for the same answer) of at most 2 bodies + 16 KiB each,
+/// 144 MiB. Together 976 MiB, under half of a 2 GiB enclave.
+///
+/// A real order's body is under 1 KiB, so 4096 of them take some MiB. An order waits at most `answer_deadline`
+/// (20 s), so reaching 4096 takes over 200 orders a second more than the box finishes, for the whole 20 s: an attack
+/// or a fault.
+pub fn max_held_orders(max_body_bytes: usize) -> usize {
+    (ORDER_MEMORY / (3 * max_body_bytes + ORDER_OVERHEAD)).clamp(1, MOST_HELD_ORDERS)
 }
 
 impl Default for OrderConfig {
@@ -232,8 +261,7 @@ impl Default for OrderConfig {
             answer_deadline: Duration::from_secs(20),
             backoff_start: Duration::from_millis(200),
             backoff_max: Duration::from_secs(10),
-            max_in_flight: 256,
-            tenant_lock_wait: Duration::from_secs(5),
+            max_held_orders: max_held_orders(crate::config::Limits::default().max_body_bytes),
             max_uncertain: 4096,
         }
     }
@@ -241,17 +269,14 @@ impl Default for OrderConfig {
 
 impl OrderConfig {
     pub fn validate(&self) -> Result<(), String> {
-        if self.answer_deadline.is_zero()
-            || self.backoff_start.is_zero()
-            || self.tenant_lock_wait.is_zero()
-        {
+        if self.answer_deadline.is_zero() || self.backoff_start.is_zero() {
             return Err("order deadlines and backoff must be positive".into());
         }
         if self.backoff_max < self.backoff_start {
             return Err("order backoff_max must be at least backoff_start".into());
         }
-        if self.max_in_flight == 0 || self.max_uncertain == 0 {
-            return Err("order max_in_flight and max_uncertain must be positive".into());
+        if self.max_held_orders == 0 || self.max_uncertain == 0 {
+            return Err("order max_held_orders and max_uncertain must be positive".into());
         }
         Ok(())
     }
@@ -261,7 +286,7 @@ impl OrderConfig {
 const MIN_NOT_FOUND: u32 = 2;
 
 /// Bounds on an adapter's settle window. The real ones are 15–100 s and pass unchanged; zero
-/// would refuse (un-count) an order that may exist after two polls, and a huge one would hold its in-flight slot forever.
+/// would refuse (un-count) an order that may exist after two polls, and a huge one would hold its place forever.
 pub const MIN_SETTLE_WINDOW: Duration = Duration::from_secs(5);
 pub const MAX_SETTLE_WINDOW: Duration = Duration::from_secs(600);
 
@@ -331,6 +356,23 @@ fn ledger_unavailable() -> Answer {
     ))
 }
 
+/// Marks a 503 as certain: nothing of this request id was ever signed or sent. Only once `prior` found no record of it
+/// (nothing is signed before its approval is recorded) AND its time is inside the window those records cover, and only
+/// for a request that ends here unsigned.
+fn never_sent(a: Answer) -> Answer {
+    a.map_err(|e| ApiError {
+        never_sent: true,
+        ..e
+    })
+}
+
+fn no_such_key() -> Answer {
+    Err(api_error(
+        ApiErrorCode::Malformed,
+        "the fund has no such key; nothing was done",
+    ))
+}
+
 fn reused_request_id() -> Answer {
     // FORMATS §40.1: HTTP 409, nothing is done; PB retries must resend the identical body.
     Err(api_error(
@@ -339,11 +381,24 @@ fn reused_request_id() -> Answer {
     ))
 }
 
-/// In-flight orders: the order's canonical hash (a joiner must carry the same order) and the answer channel.
-type Inflight = Arc<Mutex<HashMap<OrderKey, (Hash32, watch::Receiver<Option<Answer>>)>>>;
+/// The order has not started and never will under this request: nothing was checked, recorded or sent.
+fn not_started() -> Answer {
+    Err(api_error(
+        ApiErrorCode::Starting,
+        "tenant busy; retry with the same request_id",
+    ))
+}
 
-/// One lock per tenant, an entry only while an order of that tenant uses it.
-type TenantLocks = Mutex<HashMap<TenantId, Arc<tokio::sync::Mutex<()>>>>;
+/// An order between its arrival and the end of its task.
+struct Running {
+    /// The order's canonical hash: a joiner must carry the same order.
+    hash: Hash32,
+    /// Its place in the queue.
+    place: u64,
+    answer: watch::Receiver<Option<Answer>>,
+}
+
+type Inflight = Arc<Mutex<HashMap<Arc<OrderKey>, Running>>>;
 
 /// Shared state of the order path.
 struct Shared {
@@ -351,41 +406,11 @@ struct Shared {
     /// Keys whose first record may exist without `prior` seeing it yet (marked before the write, cleared when it
     /// lands): answer 503 until `prior` sees it, or until every write has landed and it did not.
     uncertain: Mutex<HashSet<OrderKey>>,
-    /// One lock per tenant, held from the checks through the approved write; an entry lives only while used (QA A3).
-    tenant_locks: TenantLocks,
-}
-
-/// A tenant's lock. Dropping the last handle removes the map entry, so the map holds only tenants with orders in
-/// flight, whatever tenant ids requests name (QA A3).
-struct TenantLock<'a> {
-    map: &'a TenantLocks,
-    tenant: TenantId,
-    mutex: Arc<tokio::sync::Mutex<()>>,
-}
-
-impl Drop for TenantLock<'_> {
-    fn drop(&mut self) {
-        let mut m = self.map.lock().unwrap_or_else(|p| p.into_inner());
-        // Handles are only cloned under the map lock: a count of 2 (map + this one) means nobody holds or waits.
-        if Arc::strong_count(&self.mutex) == 2
-            && m.get(&self.tenant)
-                .is_some_and(|e| Arc::ptr_eq(e, &self.mutex))
-        {
-            m.remove(&self.tenant);
-        }
-    }
+    /// Each tenant's line and turn. Its lock may be taken under the in-flight lock, never the other way round.
+    queue: Arc<FairQueue>,
 }
 
 impl Shared {
-    fn tenant_lock(&self, t: &TenantId) -> TenantLock<'_> {
-        let mut m = self.tenant_locks.lock().unwrap_or_else(|p| p.into_inner());
-        let mutex = m.entry(t.clone()).or_default().clone();
-        TenantLock {
-            map: &self.tenant_locks,
-            tenant: t.clone(),
-            mutex,
-        }
-    }
     /// Asks `settled` (every write landed) under the in-flight lock; if so, releases the uncertain keys whose
     /// task has ended. Such a task finished all its writes before leaving the in-flight map, so its record has landed
     /// (and `prior` sees it) or never existed. Returns the answer.
@@ -430,7 +455,7 @@ impl Shared {
 /// goes through `prior`, which resolves an approved order via `order_status` and never re-sends).
 struct InflightGuard {
     map: Inflight,
-    key: OrderKey,
+    key: Arc<OrderKey>,
 }
 
 impl Drop for InflightGuard {
@@ -447,7 +472,6 @@ pub struct Orders<P: OrderPorts> {
     ports: Arc<P>,
     cfg: OrderConfig,
     shared: Arc<Shared>,
-    slots: Arc<Semaphore>,
     /// The box's trusted time (FORMATS §47): AWS `Date` headers only, never the enclave clock.
     clock: Arc<TrustedClock>,
 }
@@ -458,7 +482,6 @@ impl<P: OrderPorts> Clone for Orders<P> {
             ports: self.ports.clone(),
             cfg: self.cfg.clone(),
             shared: self.shared.clone(),
-            slots: self.slots.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -469,17 +492,15 @@ impl<P: OrderPorts> Orders<P> {
     /// the `refresh` port's S3 listing must feed it (every AWS response's `Date`).
     pub fn new(ports: Arc<P>, cfg: OrderConfig, clock: Arc<TrustedClock>) -> Result<Self, String> {
         cfg.validate()?;
-        let slots = Arc::new(Semaphore::new(cfg.max_in_flight));
         let shared = Arc::new(Shared {
             inflight: Arc::new(Mutex::new(HashMap::new())),
             uncertain: Mutex::new(HashSet::new()),
-            tenant_locks: Mutex::new(HashMap::new()),
+            queue: FairQueue::new(cfg.max_held_orders),
         });
         Ok(Orders {
             ports,
             cfg,
             shared,
-            slots,
             clock,
         })
     }
@@ -489,13 +510,9 @@ impl<P: OrderPorts> Orders<P> {
         self.shared.uncertain_len()
     }
 
-    /// Tenants with a lock entry (only while one of their orders uses it; QA A3).
+    /// Tenants with a line in the queue (only while one of their orders waits or runs; QA A3).
     pub fn tenant_locks(&self) -> usize {
-        self.shared
-            .tenant_locks
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .len()
+        self.shared.queue.tenants()
     }
 
     /// Number of order keys currently in flight (for health and tests).
@@ -523,37 +540,43 @@ impl<P: OrderPorts> Orders<P> {
                 "order is not canonical JSON",
             ));
         };
-        let key = OrderKey::of(&req);
+        let key = Arc::new(OrderKey::of(&req));
+        let deadline = Instant::now() + self.cfg.answer_deadline;
         // Decide under the map lock; spawn only after releasing it (the task's guard takes the same lock; QA A1).
-        let (mut rx, start) = {
+        let (mut rx, place_id, start) = {
             let mut map = self
                 .shared
                 .inflight
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            if let Some((running, rx)) = map.get(&key) {
-                if running != &hash {
+            if let Some(running) = map.get(&key) {
+                if running.hash != hash {
                     // A joiner must carry the same order (QA A2).
                     return reused_request_id();
                 }
-                (rx.clone(), None)
+                (running.answer.clone(), running.place, None)
             } else {
-                let Ok(permit) = self.slots.clone().try_acquire_owned() else {
-                    return Err(api_error(
-                        ApiErrorCode::Starting,
-                        "too many orders in flight; retry with the same request_id",
-                    ));
+                let Some((place, started)) = self.shared.queue.join(&key, deadline) else {
+                    return not_started();
                 };
                 let (tx, rx) = watch::channel(None);
-                map.insert(key.clone(), (hash, rx.clone()));
+                let place_id = place.id();
+                map.insert(
+                    key.clone(),
+                    Running {
+                        hash,
+                        place: place_id,
+                        answer: rx.clone(),
+                    },
+                );
                 let guard = InflightGuard {
                     map: self.shared.inflight.clone(),
-                    key,
+                    key: key.clone(),
                 };
-                (rx, Some((tx, permit, guard)))
+                (rx, place_id, Some((tx, place, started, guard)))
             }
         };
-        if let Some((tx, permit, guard)) = start {
+        if let Some((tx, place, started, guard)) = start {
             let (ports, cfg, shared, clock) = (
                 self.ports.clone(),
                 self.cfg.clone(),
@@ -561,23 +584,25 @@ impl<P: OrderPorts> Orders<P> {
                 self.clock.clone(),
             );
             tokio::spawn(async move {
-                let _permit = permit;
+                // Dropped in reverse order: the place in the queue first, then the key.
                 let _guard = guard;
-                run(&*ports, &cfg, &shared, &clock, caller, &req, &tx).await;
+                let place = place;
+                let Some(turn) = place.turn(started).await else {
+                    return publish(&tx, not_started());
+                };
+                // Boxed, so a waiting order does not yet hold the pipeline's state.
+                Box::pin(run(&*ports, &cfg, &shared, &clock, caller, &req, turn, &tx)).await;
             });
         }
-        let answer = match tokio::time::timeout(
-            self.cfg.answer_deadline,
-            rx.wait_for(|a| a.is_some()),
-        )
-        .await
-        {
+        let answer = match tokio::time::timeout_at(deadline, rx.wait_for(|a| a.is_some())).await {
             Ok(Ok(answer)) => answer.clone().expect("checked is_some"),
             // The pipeline task ended without publishing (it panicked): nothing is known about the order.
             Ok(Err(_)) => Err(api_error(
                 ApiErrorCode::OutcomeUnknown,
                 "retry with the same request_id",
             )),
+            // Still waiting for its turn: taken out of the line, so it never starts.
+            Err(_) if self.shared.queue.withdraw(&key.tenant, place_id) => not_started(),
             Err(_) => Err(api_error(
                 ApiErrorCode::OutcomeUnknown,
                 "outcome not known yet; retry with the same request_id",
@@ -624,7 +649,9 @@ where
     }
 }
 
-/// The whole path for one key. Publishes the answer as soon as it is known, then finishes any writes it owes.
+/// The whole path for one key. Publishes the answer as soon as it is known, then finishes any writes it owes. `held` is
+/// the tenant's turn, given up once the approval is recorded or it is clear that there will be none.
+#[allow(clippy::too_many_arguments)]
 async fn run<P: OrderPorts>(
     p: &P,
     cfg: &OrderConfig,
@@ -632,6 +659,7 @@ async fn run<P: OrderPorts>(
     clock: &TrustedClock,
     caller: CallerCert,
     req: &OrderRequest,
+    held: Turn<'_>,
     tx: &watch::Sender<Option<Answer>>,
 ) {
     let key = OrderKey::of(req);
@@ -648,6 +676,7 @@ async fn run<P: OrderPorts>(
     let settled = s.settle_uncertain(|| p.writes_settled());
     match p.prior(&key).await {
         Err(LedgerDown) => return publish(tx, ledger_unavailable()),
+        Ok(Prior::NoSuchKey) => return publish(tx, no_such_key()),
         Ok(Prior::Decided {
             response,
             order_hash,
@@ -671,6 +700,8 @@ async fn run<P: OrderPorts>(
             if order_hash != hash {
                 return publish(tx, reused_request_id());
             }
+            // Resolving may take minutes and decides nothing new: the tenant's next order need not wait for it.
+            drop(held);
             // The retry's body hashes to the approved order, so it IS the approved order.
             return resolve(p, cfg, clock, req, version, approved_hash, tx).await;
         }
@@ -690,19 +721,6 @@ async fn run<P: OrderPorts>(
         return publish(tx, ledger_unavailable());
     }
 
-    // Bounded wait for the tenant's lock, so one tenant's burst cannot hold every in-flight slot. Nothing has
-    // happened yet, so PB may simply retry with the same request_id.
-    let tenant_lock = s.tenant_lock(&req.tenant);
-    let Ok(held) = tokio::time::timeout(cfg.tenant_lock_wait, tenant_lock.mutex.lock()).await
-    else {
-        return publish(
-            tx,
-            Err(api_error(
-                ApiErrorCode::Starting,
-                "tenant busy; retry with the same request_id",
-            )),
-        );
-    };
     let read = p.refresh(req).await;
     // §40.2 with §47, before anything is decided: the request_id window uses the AWS time of
     // this order's own listing, which was sent after the request arrived. No time from it → 503, nothing recorded;
@@ -734,10 +752,10 @@ async fn run<P: OrderPorts>(
             drop(held);
             return publish(
                 tx,
-                Err(api_error(
+                never_sent(Err(api_error(
                     ApiErrorCode::Starting,
                     "caller certificate not valid at trusted now; reconnect and retry with the same request_id",
-                )),
+                ))),
             );
         }
         Some(_) => {}
@@ -771,9 +789,8 @@ async fn run<P: OrderPorts>(
     s.mark_uncertain(&key);
     let approved = p.record_approved(req, version, &notional).await;
     drop(held);
-    drop(tenant_lock);
     let Ok(approved) = approved else {
-        return publish(tx, ledger_unavailable());
+        return publish(tx, never_sent(ledger_unavailable()));
     };
     s.clear_uncertain(&key);
 
@@ -859,7 +876,7 @@ async fn refuse_at_checks<P: OrderPorts>(
                 s.clear_uncertain(key);
                 refused(req, reason, h)
             }
-            Err(LedgerDown) => ledger_unavailable(),
+            Err(LedgerDown) => never_sent(ledger_unavailable()),
         },
     );
 }
@@ -941,10 +958,13 @@ async fn resolve<P: OrderPorts>(
     approved: Hash32,
     tx: &watch::Sender<Option<Answer>>,
 ) {
-    let window = p
-        .settle_window(order)
-        .clamp(MIN_SETTLE_WINDOW, MAX_SETTLE_WINDOW);
-    let settle_ms = i64::try_from(window.as_millis()).unwrap_or(i64::MAX);
+    // Asked at each "not found": it can have become longer since the order was sent.
+    let settle_ms = || {
+        let window = p
+            .settle_window(order)
+            .clamp(MIN_SETTLE_WINDOW, MAX_SETTLE_WINDOW);
+        i64::try_from(window.as_millis()).unwrap_or(i64::MAX)
+    };
     let mut b = Backoff::new(cfg);
     let mut not_found: Option<Settling> = None;
     loop {
@@ -955,7 +975,11 @@ async fn resolve<P: OrderPorts>(
             Status::Rejected { code } => {
                 return finish_rejected(p, cfg, order, version, code, tx).await
             }
-            Status::NotFound if not_found.as_ref().is_some_and(|s| s.elapsed) => {
+            Status::NotFound
+                if not_found
+                    .as_ref()
+                    .is_some_and(|s| s.seen >= MIN_NOT_FOUND && s.waited_ms >= settle_ms()) =>
+            {
                 // Polled after a read showed the window over (QA Q1): the order is refused.
                 return finish_rejected(p, cfg, order, version, "not_found".into(), tx).await;
             }
@@ -967,10 +991,10 @@ async fn resolve<P: OrderPorts>(
                     let s = not_found.get_or_insert(Settling {
                         t0: now,
                         seen: 0,
-                        elapsed: false,
+                        waited_ms: 0,
                     });
                     s.seen += 1;
-                    s.elapsed = s.seen >= MIN_NOT_FOUND && now >= s.t0.saturating_add(settle_ms);
+                    s.waited_ms = now.saturating_sub(s.t0);
                 }
             }
             Status::Unreachable => not_found = None,
@@ -985,6 +1009,7 @@ struct Settling {
     t0: i64,
     /// Consecutive "not found" polls whose following read brought AWS time.
     seen: u32,
-    /// A read has shown the window over: the next "not found" (polled after that read) decides.
-    elapsed: bool,
+    /// How long after `t0` the last read was: once that is the settle window, the next "not found" (polled after that
+    /// read) decides.
+    waited_ms: i64,
 }

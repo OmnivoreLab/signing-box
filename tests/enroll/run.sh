@@ -11,21 +11,27 @@ SESSION=caphub-enroll
 STACK="${PB_LOCAL_STACK:-$REPO/local/stack.sh}"
 # Same pinned tools image family as the repo's CI (curl, openssl). Runs the built binaries; never builds.
 TOOLS_IMAGE="${PB_ENROLL_TEST_IMAGE:-pb-rust-tools:1.94.1}"
-HOST_ROOT="${PB_HOST_ROOT:-$(docker inspect "$(hostname)" --format '{{range .Mounts}}{{if eq .Destination "/workspace"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)}"
-[ -n "$HOST_ROOT" ] || { echo "set PB_HOST_ROOT to the host path of /workspace" >&2; exit 2; }
-to_host() { case "$1" in /workspace/*) echo "$HOST_ROOT${1#/workspace}" ;; *) echo "$1" ;; esac; }
-KEY="$(echo "${REPO#/workspace/}" | tr '/' '_')"
-export PB_TARGET_DIR="${PB_TARGET_DIR:-/workspace/pb-target/signing-box/$KEY}"
+HOST_ROOT="${PB_HOST_ROOT:-}"
+NET="${PB_TEST_NETWORK:-pb-testnet}"   # the local stack's Docker network, also its DNS suffix
+WORK_ROOT="${PB_WORK_ROOT:-/work}" # the workspace folder in here; PB_HOST_ROOT is the same folder on the host
+# The OpenBao listener's CA (TLS only; the CA the local stack publishes). Required: nothing here talks plain http.
+BAO_CA="${PB_LOCAL_BAO_CA:-}"
+[ -s "$BAO_CA" ] || { echo "set PB_LOCAL_BAO_CA to the OpenBao listener CA file the local stack publishes" >&2; exit 2; }
+[ -n "$HOST_ROOT" ] || { echo "set PB_HOST_ROOT to the host path of PB_WORK_ROOT" >&2; exit 2; }
+to_host() { case "$1" in "$WORK_ROOT"/*) echo "$HOST_ROOT${1#"$WORK_ROOT"}" ;; *) echo "$1" ;; esac; }
+KEY="$(echo "${REPO#"$WORK_ROOT"/}" | tr '/' '_')"
+export PB_TARGET_DIR="${PB_TARGET_DIR:-$WORK_ROOT/pb-target/signing-box/$KEY}"
 OUT="$HERE/out"; mkdir -p "$OUT"; rm -f "$OUT"/*.txt
-RUN="/workspace/pb-target/enroll/$KEY"; mkdir -p "$RUN"; chmod 700 "$RUN"
+RUN="$WORK_ROOT/pb-target/enroll/$KEY"; mkdir -p "$RUN"; chmod 700 "$RUN"
 
 "$STACK" status >/dev/null 2>&1 || { echo "FAIL: the local stack is not up; sessions never run up" >&2; exit 1; }
 "$STACK" session-init "$SESSION" --enroll >"$OUT/session-init.txt" 2>&1 || { tail -5 "$OUT/session-init.txt" >&2; exit 1; }
 
 # The enrol mount's CA, read without a token: sha256 fingerprint of issuer/<ref>/pem, or ca/pem (= the default issuer).
 fp() {
-  docker run --rm --label pb.session="$SESSION" --network pb-local --entrypoint sh "$TOOLS_IMAGE" -c \
-    'curl -fsS "http://openbao:8200/v1/$1" | openssl x509 -noout -fingerprint -sha256' _ "pki-enroll-$SESSION/$1" || true
+  docker run --rm --label pb.session="$SESSION" --network "$NET" -v "$(to_host "$BAO_CA"):/bao-ca.pem:ro" \
+    --entrypoint sh "$TOOLS_IMAGE" -c \
+    'curl -fsS --proto =https --cacert /bao-ca.pem "https://openbao.$2:8200/v1/$1" | openssl x509 -noout -fingerprint -sha256' _ "pki-enroll-$SESSION/$1" "$NET" || true
 }
 root1="$(fp issuer/root/pem)"; int1="$(fp issuer/int/pem)"
 "$STACK" session-init "$SESSION" --enroll >"$OUT/session-init2.txt" 2>&1 \
@@ -40,7 +46,7 @@ echo "ok   a second session-init keeps root and int; int stays the default issue
 # on every run, so nothing may pin that session's intermediate.
 if [ "${PB_ENROLL_TEST_MIGRATION:-0}" = 1 ]; then
   [ "$SESSION" = caphub-enroll ] || { echo "FAIL: migration test only on caphub-enroll" >&2; exit 1; }
-  ROOT_ENV="${PB_LOCAL_STATE:-/workspace/pb-target/local-stack}/.bao-root.env"
+  ROOT_ENV="${PB_LOCAL_STATE:-$WORK_ROOT/pb-target/local-stack}/.bao-root.env"
   bao() { docker exec -i --env-file "$ROOT_ENV" caphub-local-stack-openbao-1 bao "$@"; }
   M="pki-enroll-$SESSION"
   bao write "$M/config/issuers" default=root >/dev/null; bao delete "$M/issuer/int" >/dev/null
@@ -80,12 +86,18 @@ docker run --rm --label pb.session="$SESSION" --network none \
   --entrypoint sh "$TOOLS_IMAGE" /src/tests/enroll/renew-chain.sh > "$OUT/renew-chain.txt" 2>&1 \
   || { cat "$OUT/renew-chain.txt"; echo "FAIL: tests/enroll/renew-chain.sh" >&2; exit 1; }
 tail -1 "$OUT/renew-chain.txt"
+docker run --rm --label pb.session="$SESSION" --network none \
+  -v "$(to_host "$REPO/tests/enroll"):/src/tests/enroll:ro" -v "$(to_host "$REPO/crates/pb-enroll"):/src/crates/pb-enroll:ro" \
+  --entrypoint sh "$TOOLS_IMAGE" /src/tests/enroll/tls.sh > "$OUT/tls.txt" 2>&1 \
+  || { cat "$OUT/tls.txt"; echo "FAIL: tests/enroll/tls.sh" >&2; exit 1; }
+tail -1 "$OUT/tls.txt"
 
-echo "== run on pb-local"
+echo "== run on $NET"
 set +e
-docker run --rm --label pb.session="$SESSION" --network pb-local --env-file "$RUN/env" \
+docker run --rm --label pb.session="$SESSION" --network "$NET" -e PB_TEST_NETWORK="$NET" --env-file "$RUN/env" \
   -e PB_OTHER_SESSION=caphub-e2e \
   -v "$(to_host "$PB_TARGET_DIR/debug"):/bin-pb:ro" -v "$(to_host "$HERE"):/t:ro" \
+  -v "$(to_host "$BAO_CA"):/bao-ca.pem:ro" \
   -v "$(to_host "$REPO/crates/pb-enroll/pb-enroll.sh"):/pb-enroll.sh:ro" \
   -v "$(to_host "$REPO/crates/pb-enroll/pb-enroll-renew.sh"):/pb-enroll-renew.sh:ro" \
   --entrypoint sh "$TOOLS_IMAGE" /t/inner.sh > "$OUT/results.txt" 2>&1

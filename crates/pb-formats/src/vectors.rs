@@ -44,10 +44,22 @@ pub const RELEASELOG_OFF_SWITCH: &str = include_str!("../vectors/releaselog.off_
 /// `vectors/releaselog.off_switch.signing_input.json`
 pub const RELEASELOG_OFF_SWITCH_SIGNING_INPUT: &str =
     include_str!("../vectors/releaselog.off_switch.signing_input.json");
+/// `vectors/releaselog.pcr0_allow_list_v2.empty.json`
+pub const RELEASELOG_PCR0_ALLOW_LIST_V2_EMPTY: &str =
+    include_str!("../vectors/releaselog.pcr0_allow_list_v2.empty.json");
+/// `vectors/releaselog.pcr0_allow_list_v2.multi.json`
+pub const RELEASELOG_PCR0_ALLOW_LIST_V2_MULTI: &str =
+    include_str!("../vectors/releaselog.pcr0_allow_list_v2.multi.json");
 /// `vectors/rulebook.v1.json`
 pub const RULEBOOK_V1: &str = include_str!("../vectors/rulebook.v1.json");
 /// `vectors/rulebook.v1_no_limits.json` (FORMATS §71.121)
 pub const RULEBOOK_V1_NO_LIMITS: &str = include_str!("../vectors/rulebook.v1_no_limits.json");
+/// `vectors/statement.connect_key_exchange_host.json`
+pub const STATEMENT_CONNECT_KEY_EXCHANGE_HOST: &str =
+    include_str!("../vectors/statement.connect_key_exchange_host.json");
+/// `vectors/statement.connect_key_new_tenant_exchange_host.json`
+pub const STATEMENT_CONNECT_KEY_NEW_TENANT_EXCHANGE_HOST: &str =
+    include_str!("../vectors/statement.connect_key_new_tenant_exchange_host.json");
 /// `vectors/statement.connect_key.json`
 pub const STATEMENT_CONNECT_KEY: &str = include_str!("../vectors/statement.connect_key.json");
 /// `vectors/statement.connect_key_byo.json` (FORMATS §71.125)
@@ -98,8 +110,24 @@ pub const ALL: &[(&str, &str)] = &[
         "releaselog.off_switch.signing_input.json",
         RELEASELOG_OFF_SWITCH_SIGNING_INPUT,
     ),
+    (
+        "releaselog.pcr0_allow_list_v2.empty.json",
+        RELEASELOG_PCR0_ALLOW_LIST_V2_EMPTY,
+    ),
+    (
+        "releaselog.pcr0_allow_list_v2.multi.json",
+        RELEASELOG_PCR0_ALLOW_LIST_V2_MULTI,
+    ),
     ("rulebook.v1.json", RULEBOOK_V1),
     ("rulebook.v1_no_limits.json", RULEBOOK_V1_NO_LIMITS),
+    (
+        "statement.connect_key_exchange_host.json",
+        STATEMENT_CONNECT_KEY_EXCHANGE_HOST,
+    ),
+    (
+        "statement.connect_key_new_tenant_exchange_host.json",
+        STATEMENT_CONNECT_KEY_NEW_TENANT_EXCHANGE_HOST,
+    ),
     ("statement.connect_key.json", STATEMENT_CONNECT_KEY),
     ("statement.connect_key_byo.json", STATEMENT_CONNECT_KEY_BYO),
     (

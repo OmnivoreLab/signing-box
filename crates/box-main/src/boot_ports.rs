@@ -17,7 +17,7 @@ use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use crate::adapters::kms_s3::{Endpoints, KmsS3};
 use crate::adapters::{AlarmSink, BoxRecorder};
-use crate::aws_http::BoxAwsHttp;
+use crate::aws_http::{BoxAwsHttp, KeptConnection};
 use crate::boot::{BootAlarm, BootPorts};
 use crate::bootstrap::{door_session, ImdsHttp, StepClock};
 use crate::config::BoxConfig;
@@ -154,7 +154,16 @@ impl RealBoot {
             attester: self.attester.clone(),
             tls_spki_der: s.tls_spki_der.clone(),
             record_public_key: s.record_public_key.clone(),
+            attestation_root_sha256: self.attestation_root_sha256(),
         })
+    }
+
+    /// SHA-256 of the attestation root the box pins (FORMATS §71.192, §71.197). The config validated it at load.
+    fn attestation_root_sha256(&self) -> pb_formats::Hash32 {
+        self.cfg
+            .attestation_trust_anchor()
+            .map(|a| a.root_sha256())
+            .unwrap_or_else(|_| pb_formats::Hash32(String::new()))
     }
 
     /// The adapters' handles, once the recorder has started.
@@ -322,6 +331,7 @@ impl BootPorts for RealBoot {
             &nonce.0,
             &tls_spki,
             record_key.public_key(),
+            &self.attestation_root_sha256(),
         )
         .map_err(|e| format!("attestation: {e:?}"))?;
         let _ = self.keys_cert.set(Arc::new(crate::keys_cert::KeysCert::new(
@@ -417,17 +427,33 @@ impl BootPorts for RealBoot {
         Ok(r.mode == "COMPLIANCE" && r.retain_until_ms >= written_ms.saturating_add(TEN_YEARS_MS))
     }
 
+    async fn own_activation(&self) -> Result<(), String> {
+        // FORMATS §71.207: the same anonymous, trust-root-verified read as step 7, before anything is sealed.
+        self.release_log_fresh().await?;
+        match self.release_log.activation_of(&self.pcr0) {
+            Some(_) => Ok(()),
+            None => Err("this box version is not activated in the release log".into()),
+        }
+    }
+
     async fn release_log_fresh(&self) -> Result<(), String> {
         let b = self.cfg.aws.release_log_bucket();
+        let http = KeptConnection::new(&self.aws);
         let store = crate::release_store::ReleaseLogStore {
             s3: box_aws::s3::PublicS3 {
-                http: &*self.aws,
+                http: &http,
                 endpoint: &b.endpoint,
                 path_style_bucket: b.path_style_bucket.as_deref(),
                 expected_bucket_owner: &self.cfg.aws.operations_account_id,
             },
         };
-        let state = self.release_log.refresh(&store).await;
+        let state = crate::release_store::read_to_end(
+            &self.release_log,
+            &store,
+            crate::release_store::BOOT_WALK,
+            tokio::time::sleep,
+        )
+        .await;
         release_log_alarms(&*self.alarms, self.release_log.drain_alarms());
         match state {
             RefreshState::Fresh { .. } => Ok(()),

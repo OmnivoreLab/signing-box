@@ -20,14 +20,14 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub enum BindAddr {
     /// vsock port inside the enclave (any CID); the door relays its public TCP port here.
     Vsock { port: u32 },
-    /// Local stand-in build only.
-    #[cfg(feature = "local-standin")]
+    /// TCP on loopback, for tests only (feature `loopback-tests`, never in a shipped build; FORMATS §71.192).
+    #[cfg(any(test, feature = "loopback-tests"))]
     Tcp(std::net::SocketAddr),
 }
 
 enum Inner {
     Vsock(VsockListener),
-    #[cfg(feature = "local-standin")]
+    #[cfg(any(test, feature = "loopback-tests"))]
     Tcp(tokio::net::TcpListener),
 }
 
@@ -43,7 +43,7 @@ impl Listener {
             BindAddr::Vsock { port } => {
                 Inner::Vsock(VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, *port))?)
             }
-            #[cfg(feature = "local-standin")]
+            #[cfg(any(test, feature = "loopback-tests"))]
             BindAddr::Tcp(sa) => Inner::Tcp(tokio::net::TcpListener::bind(sa).await?),
         };
         Ok(Listener { inner })
@@ -55,7 +55,7 @@ impl Listener {
             Inner::Vsock(l) => Ok(BindAddr::Vsock {
                 port: l.local_addr()?.port(),
             }),
-            #[cfg(feature = "local-standin")]
+            #[cfg(any(test, feature = "loopback-tests"))]
             Inner::Tcp(l) => Ok(BindAddr::Tcp(l.local_addr()?)),
         }
     }
@@ -63,7 +63,7 @@ impl Listener {
     pub async fn accept(&self) -> Result<BoxStream, Error> {
         match &self.inner {
             Inner::Vsock(l) => Ok(BoxStream::Vsock(l.accept().await?.0)),
-            #[cfg(feature = "local-standin")]
+            #[cfg(any(test, feature = "loopback-tests"))]
             Inner::Tcp(l) => {
                 let (s, _) = l.accept().await?;
                 s.set_nodelay(true)?;
@@ -78,6 +78,8 @@ pub struct Accepted {
     pub stream: TlsStream<BoxStream>,
     /// The verified caller on a mutual-TLS listener; `None` on the browser listener.
     pub peer: Option<PeerIdentity>,
+    /// The caller is the canary client ([`crate::peer::CallerPolicy::canary_name`]), not one of the allowed callers.
+    pub canary: bool,
     /// SPEC-TLS-11: an ACME tls-alpn-01 validation (ALPN exactly `acme-tls/1`). It got only the challenge certificate;
     /// the caller closes it at once, with no application data.
     pub acme_challenge: bool,
@@ -87,6 +89,7 @@ impl std::fmt::Debug for Accepted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Accepted")
             .field("peer", &self.peer)
+            .field("canary", &self.canary)
             .field("acme_challenge", &self.acme_challenge)
             .finish_non_exhaustive()
     }
@@ -102,6 +105,8 @@ pub struct Handshaker {
     timeout: Duration,
     /// `Some(allow-list)` on a mutual-TLS listener.
     callers: Option<Arc<[String]>>,
+    /// The canary client's name on a mutual-TLS listener that admits one.
+    canary: Option<Arc<str>>,
 }
 
 impl Handshaker {
@@ -112,6 +117,7 @@ impl Handshaker {
             acme: None,
             timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             callers: Some(server.allowed.clone()),
+            canary: server.canary.clone(),
         }
     }
 
@@ -122,6 +128,7 @@ impl Handshaker {
             acme: None,
             timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             callers: None,
+            canary: None,
         }
     }
 
@@ -135,6 +142,7 @@ impl Handshaker {
             acme: Some((normal, acme)),
             timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             callers: None,
+            canary: None,
         }
     }
 
@@ -152,6 +160,7 @@ impl Handshaker {
             return Ok(Accepted {
                 stream,
                 peer: None,
+                canary: false,
                 acme_challenge,
             });
         }
@@ -163,9 +172,15 @@ impl Handshaker {
             (Some(_), None) => return Err(Error::MissingPeerCertificate),
             (None, _) => None,
         };
+        // Any certificate carrying the canary's name is the canary, whichever name admitted it.
+        let canary = match (&self.canary, &peer) {
+            (Some(c), Some(p)) => p.dns_names.iter().any(|n| n.as_str() == &**c),
+            _ => false,
+        };
         Ok(Accepted {
             stream,
             peer,
+            canary,
             acme_challenge: false,
         })
     }
@@ -195,7 +210,7 @@ fn is_acme_hello(hello: &rustls::server::ClientHello<'_>) -> bool {
     offered == [tls::ACME_TLS_ALPN]
 }
 
-#[cfg(all(test, feature = "local-standin"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::identity::{CertSlot, TlsIdentity};
@@ -260,6 +275,7 @@ mod tests {
         let server = MtlsServer {
             config: tls::browser_server_config(slot).unwrap(),
             allowed: vec!["pb.test".to_string()].into(),
+            canary: None,
         };
         let listener = Listener::bind(&BindAddr::Tcp("127.0.0.1:0".parse().unwrap()))
             .await

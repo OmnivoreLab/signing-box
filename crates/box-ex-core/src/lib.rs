@@ -18,22 +18,21 @@ pub mod client_id;
 pub mod clock;
 pub mod decimal;
 pub mod error;
+pub mod host;
 pub mod ports;
+pub mod rules_cache;
 pub mod symbol;
 
-#[cfg(feature = "local-standin")]
-pub mod standin;
-
 pub use adapter::{
-    counted_notional, ContractKind, ExchangeAdapter, InstrumentRules, LeverageMode, OrderPlan,
-    OrderState, OrderStatus, Prepared, Sent, USD_QUOTES,
+    check_exchange_order_id, counted_notional, plan_cancel, ContractKind, ExchangeAdapter, Fill,
+    InstrumentRules, LeverageMode, OrderPlan, OrderState, OrderStatus, OrderTerms, Prepared, Sent,
 };
-#[cfg(feature = "local-standin")]
-pub use clock::FnClock;
-pub use clock::{request_time_ms, Clock, NoClock, TRUSTED_SLACK_MS};
+pub use clock::{request_time_ms, Clock, FnClock, NoClock, TRUSTED_SLACK_MS};
 pub use error::AdapterError;
 pub use ports::{
     new_client_nonce, Account, ExchangeHttp, HttpError, HttpRequest, HttpResponse, KeyKind,
     KmsError, KmsReceipt, KmsSigner, MacAlg, PlainKey, SignAlg, SigningKey,
 };
+pub use rules_cache::RulesCache;
+pub use rust_decimal::Decimal as Amount;
 pub use symbol::Instrument;

@@ -26,7 +26,7 @@ fn case() -> Case {
 }
 
 /// Decision for a limit order of `qty` at `price`, reference `px`, turnover so far `turnover`. The
-/// adapter's notional is counted at the upper band edge, px × (1 + 150 bps), for both sides (F§61.5).
+/// adapter values the order at its own limit price.
 fn decide(
     c: &Case,
     symbol: &str,
@@ -41,15 +41,10 @@ fn decide(
         rulebook: &c.rb,
         order: &o,
         reference_price: &Decimal(px.into()),
-        notional_usd: &linear_notional(qty, &upper_edge(px)),
+        notional_usd: &linear_notional(qty, price),
         turnover_today_usd: &Decimal(turnover.into()),
         now: pb_spec_tests::fixtures::now_ms(),
     })
-}
-
-/// The default rule book's upper band edge, `px` × 1.015, exactly.
-fn upper_edge(px: &str) -> String {
-    linear_notional(px, "1.015").0
 }
 
 /// What a linear-instrument adapter computes (F§52.8): qty × price, exactly (decimal strings).
@@ -99,8 +94,7 @@ fn market_must_be_allowed() {
 #[ignore = "spec gate"]
 fn order_size_limit_is_inclusive() {
     let c = case();
-    // The limit applies to the counted notional (qty × the upper edge 64 960, F§61.5); 50 000 is
-    // max_order_notional_usd exactly.
+    // 50 000 is max_order_notional_usd exactly.
     let o = order(
         &c.tenant,
         &c.key,
@@ -119,10 +113,14 @@ fn order_size_limit_is_inclusive() {
         check_order(&c, &o, "64000", &d("50000.0001"), "0"),
         Err(RefusalReason::OrderTooLarge)
     );
-    // 0.77 × 64 960 = 50 019.2: over, though 0.77 × 64 000 = 49 280 would not be.
+    // 0.79 × 64 000 = 50 560: over. 0.78 × 64 000 = 49 920 is not.
     assert_eq!(
-        decide(&c, "linear:BTCUSDT", "0.77", "64000", None, "64000", "0"),
+        decide(&c, "linear:BTCUSDT", "0.79", "64000", None, "64000", "0"),
         Err(RefusalReason::OrderTooLarge)
+    );
+    assert_eq!(
+        decide(&c, "linear:BTCUSDT", "0.78", "64000", None, "64000", "0"),
+        Ok(())
     );
 }
 
@@ -184,7 +182,7 @@ fn price_must_be_inside_the_band_around_the_exchange_price() {
 #[ignore = "spec gate"]
 fn daily_turnover_limit() {
     let c = case();
-    // daily_turnover_usd = 500 000; order notional 0.1 × 64 960 = 6 496 (upper edge, F§61.5).
+    // daily_turnover_usd = 500 000; order value 0.1 × 64 000 = 6 400.
     assert_eq!(
         decide(
             &c,
@@ -193,7 +191,7 @@ fn daily_turnover_limit() {
             "64000",
             None,
             "64000",
-            "493504"
+            "493600"
         ),
         Ok(()),
         "reaching the limit exactly"
@@ -206,7 +204,7 @@ fn daily_turnover_limit() {
             "64000",
             None,
             "64000",
-            "493505"
+            "493601"
         ),
         Err(RefusalReason::DailyTurnoverExceeded)
     );
@@ -258,10 +256,9 @@ fn per_account_rules_replace_the_defaults() {
 // covers: SPEC-ORD-12, SPEC-ORD-16, SPEC-RB-15, SPEC-RB-17
 #[test]
 #[ignore = "spec gate"]
-fn market_orders_are_band_protected_and_counted_at_the_band_edge() {
-    let c = case();
-    // A market buy is sent as IOC limit at ref × (1 + 150 bps) = 64 960; notional = qty × 64 960.
-    let market = |qty: &str| {
+fn market_orders_count_at_the_reference_with_and_without_a_band() {
+    let mut c = case();
+    let market = |c: &Case, side: pb_formats::order::Side, qty: &str| {
         let mut o = order(
             &c.tenant,
             &c.key,
@@ -271,33 +268,30 @@ fn market_orders_are_band_protected_and_counted_at_the_band_edge() {
             "0",
             None,
         );
+        o.side = side;
         o.order_type = pb_formats::order::OrderType::Market;
         o.price = None;
-        check(&Input {
-            rulebook: &c.rb,
-            order: &o,
-            reference_price: &Decimal("64000".into()),
-            notional_usd: &linear_notional(qty, "64960"),
-            turnover_today_usd: &Decimal("0".into()),
-            now: pb_spec_tests::fixtures::now_ms(),
-        })
+        check_order(c, &o, "64000", &linear_notional(qty, "64000"), "0")
     };
-    // 0.77 × 64 960 = 50 019.2 > 50 000 (at the reference price it would be 49 280, inside the limit).
-    assert_eq!(
-        market("0.77"),
-        Err(RefusalReason::OrderTooLarge),
-        "notional counts at the band edge, not the reference"
-    );
-    // 0.76 × 64 960 = 49 369.6.
-    assert_eq!(market("0.76"), Ok(()));
+    use pb_formats::order::Side::{Buy, Sell};
+    for band in [c.rb.defaults.price_band_bps, None] {
+        c.rb.defaults.price_band_bps = band;
+        for side in [Buy, Sell] {
+            // 0.79 × 64 000 = 50 560 > 50 000; 0.78 × 64 000 = 49 920.
+            assert_eq!(
+                market(&c, side, "0.79"),
+                Err(RefusalReason::OrderTooLarge),
+                "{side:?} {band:?}"
+            );
+            assert_eq!(market(&c, side, "0.78"), Ok(()), "{side:?} {band:?}");
+        }
+    }
 }
 
 // covers: SPEC-RB-17, SPEC-ORD-12, SPEC-ORD-16
 #[test]
 #[ignore = "spec gate"]
-fn the_band_applies_to_sells_and_every_order_counts_at_the_upper_edge() {
-    // A sell's IOC limit sits at the lower edge but may fill above it, so the counted notional is
-    // qty × the upper edge for every order, either side (F§61.5): 0.1 × 64 960 = 6 496.
+fn the_band_applies_to_sells() {
     let c = case();
     let sell = |order_type: pb_formats::order::OrderType, price: Option<&str>| {
         let mut o = order(
@@ -316,7 +310,7 @@ fn the_band_applies_to_sells_and_every_order_counts_at_the_upper_edge() {
             rulebook: &c.rb,
             order: &o,
             reference_price: &Decimal("64000".into()),
-            notional_usd: &linear_notional("0.1", "64960"),
+            notional_usd: &linear_notional("0.1", price.unwrap_or("64000")),
             turnover_today_usd: &Decimal("0".into()),
             now: pb_spec_tests::fixtures::now_ms(),
         })
@@ -340,7 +334,7 @@ fn the_band_applies_to_sells_and_every_order_counts_at_the_upper_edge() {
     assert_eq!(
         sell(Market, None),
         Ok(()),
-        "a market sell goes out as IOC limit at the lower edge, counted at the upper"
+        "a market sell has no price to hold against the band"
     );
 }
 
@@ -349,9 +343,10 @@ fn the_band_applies_to_sells_and_every_order_counts_at_the_upper_edge() {
 #[ignore = "spec gate"]
 fn box_limits_uses_the_adapters_notional_never_its_own() {
     // An inverse perpetual: qty is the contract's USD amount, so the adapter reports 10 USD (F§52.8).
-    // A box-limits that recomputed qty × band edge (10 × 64 960 = 649 600) would refuse it.
+    // A box-limits that recomputed qty × reference (10 × 64 000 = 640 000) would refuse it.
     let mut c = case();
     c.rb.defaults.markets = Some(vec!["future:BTC-PERPETUAL".into()]);
+    c.rb.defaults.price_band_bps = None; // a market order
     let mut o = order(
         &c.tenant,
         &c.key,
@@ -505,55 +500,54 @@ fn leverage_none_is_not_checked() {
 // covers: SPEC-RB-33
 #[test]
 #[ignore = "spec gate"]
-fn reduce_only_is_exempt_from_the_turnover_cap_only() {
+fn reduce_only_orders_meet_the_band_only() {
     let c = case();
-    let order_of = |symbol: &str, qty: &str, price: &str, reduce_only: bool| {
+    let decide = |symbol: &str, qty: &str, price: &str, px: &str, used: &str, reduce_only| {
         let mut o = order(&c.tenant, &c.key, c.rb.version, symbol, qty, price, None);
         o.reduce_only = reduce_only;
-        o
+        check_order(&c, &o, px, &linear_notional(qty, price), used)
     };
-    // 499 999 of 500 000 used; 0.1 × 64 960 = 6 496 more (counted at the upper edge, F§61.5).
-    let at_cap = "499999";
-    let plain = order_of("linear:BTCUSDT", "0.1", "64000", false);
-    assert_eq!(
-        check_order(
-            &c,
-            &plain,
+    for (symbol, qty, price, used, refusal, why) in [
+        (
+            "linear:BTCUSDT",
+            "0.1",
             "64000",
-            &linear_notional("0.1", "64960"),
-            at_cap
+            "499999",
+            RefusalReason::DailyTurnoverExceeded,
+            "the daily cap",
         ),
-        Err(RefusalReason::DailyTurnoverExceeded)
-    );
-    let closing = order_of("linear:BTCUSDT", "0.1", "64000", true);
-    assert_eq!(
-        check_order(
-            &c,
-            &closing,
+        (
+            "linear:BTCUSDT",
+            "0.79",
             "64000",
-            &linear_notional("0.1", "64960"),
-            at_cap
+            "0",
+            RefusalReason::OrderTooLarge,
+            "the order size limit",
         ),
-        Ok(()),
-        "a tenant at its cap can always reduce a position (F§56.4)"
-    );
-    let big = order_of("linear:BTCUSDT", "0.79", "64000", true);
+        (
+            "linear:SOLUSDT",
+            "1",
+            "150",
+            "0",
+            RefusalReason::MarketNotAllowed,
+            "the market list",
+        ),
+    ] {
+        assert_eq!(
+            decide(symbol, qty, price, price, used, false),
+            Err(refusal),
+            "{why}"
+        );
+        assert_eq!(
+            decide(symbol, qty, price, price, used, true),
+            Ok(()),
+            "{why} does not apply where the exchange enforces reduce-only"
+        );
+    }
     assert_eq!(
-        check_order(&c, &big, "64000", &linear_notional("0.79", "64960"), "0"),
-        Err(RefusalReason::OrderTooLarge),
-        "max order notional still applies to reduce-only"
-    );
-    let dumping = order_of("linear:BTCUSDT", "0.1", "63000", true);
-    assert_eq!(
-        check_order(&c, &dumping, "64000", &linear_notional("0.1", "64960"), "0"),
+        decide("linear:BTCUSDT", "0.1", "63000", "64000", "0", true),
         Err(RefusalReason::PriceOutsideBand),
         "the band still applies: it is what stops dumping at bad prices"
-    );
-    let elsewhere = order_of("linear:SOLUSDT", "1", "150", true);
-    assert_eq!(
-        check_order(&c, &elsewhere, "150", &linear_notional("1", "152.25"), "0"),
-        Err(RefusalReason::MarketNotAllowed),
-        "and so does the market list"
     );
 }
 
@@ -674,6 +668,7 @@ mod index_fixtures {
                     symbol: order.symbol.clone(),
                     order_hash: canonical_hash(order).unwrap(),
                     decision,
+                    change: None,
                 },
                 sig: B64u(String::new()),
             };
@@ -1332,9 +1327,8 @@ fn switched_off_records_mixed_with_active_ones_only_restrict() {
 // covers: SPEC-ORD-16, SPEC-ORD-12, SPEC-ORD-22
 #[test]
 #[ignore = "spec gate"]
-fn every_order_is_counted_at_the_upper_edge_rounded_away_from_the_reference() {
-    use pb_formats::order::Side;
-    use pb_spec_tests::sut::limits::{band, counted_price, market_limit_price};
+fn the_band_edges_are_exact() {
+    use pb_spec_tests::sut::limits::band;
     let same = |a: &Decimal, b: &str| {
         let t = |s: &str| {
             if s.contains('.') {
@@ -1345,41 +1339,12 @@ fn every_order_is_counted_at_the_upper_edge_rounded_away_from_the_reference() {
         };
         t(&a.0) == t(b)
     };
-    // An off-tick reference: 64 000.37 ± 150 bps = [63 040.36445, 64 960.37555], tick 0.01.
+    // An off-tick reference: 64 000.37 ± 150 bps = [63 040.36445, 64 960.37555].
     let b = band(&d("64000.37"), 150).expect("band");
     assert!(
         same(&b.lower, "63040.36445") && same(&b.upper, "64960.37555"),
         "exact: {b:?}"
     );
-    let tick = d("0.01");
-    // The orders go out at their own edge, rounded inside the band (F§57.5)...
-    let buy = market_limit_price(&b, Side::Buy, &tick).unwrap();
-    let sell = market_limit_price(&b, Side::Sell, &tick).unwrap();
-    assert!(
-        same(&buy, "64960.37"),
-        "buy: the upper edge rounded down, got {buy:?}"
-    );
-    assert!(
-        same(&sell, "63040.37"),
-        "sell: the lower edge rounded up, got {sell:?}"
-    );
-    // ...but both are counted at the upper edge rounded up (F§61.5): a sell may fill above its limit.
-    let counted = counted_price(&b, &tick).unwrap();
-    assert!(
-        same(&counted, "64960.38"),
-        "counted: the upper edge rounded away from the reference, for either side, got {counted:?}"
-    );
-    // A band narrower than one tick has no market limit inside it.
-    let narrow = band(&d("1.005"), 1).expect("band");
-    for side in [Side::Buy, Side::Sell] {
-        assert!(
-            matches!(
-                market_limit_price(&narrow, side, &tick),
-                Err(RefusalReason::Malformed { .. })
-            ),
-            "{side:?}: no tick inside [1.0048995, 1.0051005]"
-        );
-    }
     assert!(
         matches!(band(&d("0"), 150), Err(RefusalReason::Malformed { .. })),
         "a non-positive reference"
@@ -1399,11 +1364,10 @@ fn categories_outside_the_supported_list_are_malformed_in_box_limits() {
         check_order(&c, &o, "64000", &d("10"), "0")
     };
     for (exchange, symbol) in [
-        (Exchange::Bybit, "option:BTC-27DEC26-60000-C"),
+        (Exchange::Bybit, "future:BTC-27DEC26"),
         (Exchange::Deribit, "linear:BTCUSDT"),
-        (Exchange::Deribit, "option:BTC-27DEC26-60000-C"),
-        (Exchange::Okx, "swap:BTC-USDT-SWAP"),
-        (Exchange::Binance, "usdm:BTCUSDT"),
+        (Exchange::Okx, "linear:BTC-USDT-SWAP"),
+        (Exchange::Binance, "option:BTC-261227-60000-C"),
         (Exchange::Coinbase, "linear:BTC-USD"),
     ] {
         let r = check_symbol(exchange, symbol);
@@ -1414,9 +1378,15 @@ fn categories_outside_the_supported_list_are_malformed_in_box_limits() {
     }
     for (exchange, symbol) in [
         (Exchange::Bybit, "inverse:BTCUSD"),
+        (Exchange::Bybit, "option:BTC-27DEC26-60000-C"),
         (Exchange::Deribit, "future:BTC-PERPETUAL"),
+        (Exchange::Deribit, "option:BTC-27DEC26-60000-C"),
         (Exchange::Okx, "spot:BTC-USDT"),
+        (Exchange::Okx, "swap:BTC-USDT-SWAP"),
+        (Exchange::Okx, "future:BTC-USDT-261225"),
+        (Exchange::Okx, "option:BTC-USD-261225-60000-C"),
         (Exchange::Binance, "spot:BTCUSDT"),
+        (Exchange::Binance, "usdm:BTCUSDT"),
         (Exchange::Coinbase, "spot:BTC-USD"),
     ] {
         assert_eq!(

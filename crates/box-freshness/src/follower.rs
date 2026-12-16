@@ -5,9 +5,10 @@
 
 use crate::store::{Bucket, Fetched, ObjectStore};
 use pb_formats::releaselog::{Pcr0AllowList, SwitchScope};
-use pb_formats::{Hash32, UnixMillis};
+use pb_formats::{Exchange, Hash32, UnixMillis};
 use pb_releaselog::{
-    Activation, Alarm, AlarmKind, LogVerifier, Outcome, Pause, StoredEntry, MAX_OBJECT_BYTES,
+    Activation, Alarm, AlarmKind, IntegrationInForce, LogVerifier, Outcome, Pause, StoredEntry,
+    MAX_OBJECT_BYTES,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -105,6 +106,16 @@ pub struct ReleaseLogFollower {
     /// The newest S3 server time (`Date` header) the follower's own listings carried: AWS time
     /// read after the order arrived (FORMATS 47). `i64::MIN` = none yet.
     newest_server_time: AtomicI64,
+}
+
+/// One exchange's integration as it counts for one fund, from one read of the log.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FundIntegration {
+    /// What is in force for the fund. None: nothing may be sent to the exchange for it.
+    pub in_force: Option<IntegrationInForce>,
+    /// The newest activation, which a fund that does not accept the fast lane may have to wait for. None: this log
+    /// never activated an integration of the exchange.
+    pub newest: Option<IntegrationInForce>,
 }
 
 /// Clears `last_ok` unless the refresh walk completed (a dropped refresh future, e.g. a timeout).
@@ -206,6 +217,11 @@ impl ReleaseLogFollower {
         }
     }
 
+    /// The key the next refresh starts at. A pause leaves it where it was, so nothing read before is read again.
+    pub fn next_key(&self) -> String {
+        self.v().next_key()
+    }
+
     /// Read the log from the next unread key to its end (or to a pause). The walk starts after
     /// this call (FORMATS 45.3), so a `Fresh` answer is fresh for the caller.
     pub async fn refresh(&self, store: &impl ObjectStore) -> RefreshState {
@@ -243,8 +259,19 @@ impl ReleaseLogFollower {
                         self.alarm(FollowerAlarm::Log(a));
                     }
                     if p.outcome == Outcome::EndOfLog {
-                        return match self.v().head() {
-                            Some((seq, _)) => RefreshState::Fresh { head_seq: seq },
+                        // One locked read: the head and whether the view is settled.
+                        let (head, unsettled) = {
+                            let v = self.v();
+                            (v.head().map(|(seq, _)| seq), v.unsettled())
+                        };
+                        if let Some(seq) = unsettled {
+                            return RefreshState::Paused(format!(
+                                "the entry for seq {seq} is signed by too few keys to act on and cannot be read here: not fresh until an \
+                                 entry signed by 2 keys applies"
+                            ));
+                        }
+                        return match head {
+                            Some(head_seq) => RefreshState::Fresh { head_seq },
                             None => RefreshState::Paused("entry 1 not found".into()),
                         };
                     }
@@ -420,16 +447,64 @@ impl ReleaseLogFollower {
         latest_activation(&v.report()?.activations, pcr0)
     }
 
-    /// Off switches in force and the activation of `pcr0`, from ONE locked read of the verifier, so
-    /// a concurrent refresh cannot pair answers from two different states. None while not fresh.
-    pub fn order_view(&self, pcr0: &str) -> Option<(Vec<SwitchScope>, Option<Activation>)> {
+    /// Off switches in force, the activation of `pcr0` and the exchange's integration for a fund with this
+    /// `accept_fast_lane`, from ONE locked read of the verifier, so a concurrent refresh cannot pair answers from
+    /// different states. None while not fresh.
+    pub fn order_view(
+        &self,
+        pcr0: &str,
+        exchange: Exchange,
+        accept_fast_lane: bool,
+    ) -> Option<(Vec<SwitchScope>, Option<Activation>, FundIntegration)> {
         let v = self.v();
         if !self.fresh(&v) {
             return None;
         }
         let off = v.switched_off()?.to_vec();
         let activation = latest_activation(&v.report()?.activations, pcr0);
-        Some((off, activation))
+        let integration = self.fund_integration(&v, exchange, accept_fast_lane);
+        Some((off, activation, integration))
+    }
+
+    fn fund_integration(
+        &self,
+        v: &LogVerifier,
+        exchange: Exchange,
+        accept_fast_lane: bool,
+    ) -> FundIntegration {
+        // AWS time, as for the version's own fast-lane rule; never a clock the host controls.
+        let now = self.newest_server_time();
+        FundIntegration {
+            in_force: v.integration(exchange, accept_fast_lane, now),
+            newest: v.integration(exchange, true, now),
+        }
+    }
+
+    /// The exchange's integration for a fund with this `accept_fast_lane`, at the last refresh. None while not fresh.
+    pub fn integration(
+        &self,
+        exchange: Exchange,
+        accept_fast_lane: bool,
+    ) -> Option<FundIntegration> {
+        let v = self.v();
+        self.fresh(&v)
+            .then(|| self.fund_integration(&v, exchange, accept_fast_lane))
+    }
+
+    /// [`Self::integration`] of every exchange the log ever activated one for, from ONE locked read. None while not
+    /// fresh.
+    pub fn integrations(&self, accept_fast_lane: bool) -> Option<Vec<FundIntegration>> {
+        let v = self.v();
+        if !self.fresh(&v) {
+            return None;
+        }
+        Some(
+            v.report()?
+                .integrations
+                .keys()
+                .map(|e| self.fund_integration(&v, *e, accept_fast_lane))
+                .collect(),
+        )
     }
 
     /// Alarms raised since the last drain, and how many were raised in total (some may have been

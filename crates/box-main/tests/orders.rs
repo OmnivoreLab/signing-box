@@ -1057,7 +1057,7 @@ fn order_config_is_validated() {
             ..OrderConfig::default()
         },
         OrderConfig {
-            max_in_flight: 0,
+            max_held_orders: 0,
             ..OrderConfig::default()
         },
         OrderConfig {
@@ -1072,29 +1072,6 @@ fn order_config_is_validated() {
     for c in bad {
         assert!(c.validate().is_err(), "{c:?}");
     }
-}
-
-// DOS: at most max_in_flight orders run at once; beyond it PB gets 503 and retries with the same request_id.
-#[tokio::test(start_paused = true)]
-async fn in_flight_cap() {
-    let cfg = OrderConfig {
-        max_in_flight: 1,
-        ..OrderConfig::default()
-    };
-    let (o, f) = orders_with(
-        Fake {
-            send_delay: Duration::from_secs(2),
-            ..Fake::default()
-        },
-        cfg,
-    );
-    let (a, b) = tokio::join!(o.handle(caller(), order()), async {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        o.handle(caller(), order_n(2)).await
-    });
-    assert!(a.is_ok());
-    assert_eq!(api_code(&b), ApiErrorCode::Starting);
-    assert_eq!(f.count("send:"), 1);
 }
 
 // QA A2: a request that joins an in-flight order must carry the same order; otherwise 409 RequestIdConflict (§40.1), and the running order is
@@ -1116,29 +1093,6 @@ async fn joiner_with_other_body_is_a_conflict() {
     assert!(a.is_ok());
     assert_eq!(api_code(&b), ApiErrorCode::RequestIdConflict);
     assert_eq!(f.count("send:"), 1);
-}
-
-// An order that cannot get its tenant's lock in time answers 503 (retry with the same request_id) and has
-// done nothing; the order holding the lock completes.
-#[tokio::test(start_paused = true)]
-async fn tenant_lock_wait_is_bounded() {
-    let f = Fake {
-        approved_delay: Duration::from_secs(3),
-        ..Fake::default()
-    };
-    let cfg = OrderConfig {
-        tenant_lock_wait: Duration::from_secs(1),
-        ..OrderConfig::default()
-    };
-    let (o, f) = orders_with(f, cfg);
-    let (a, b) = tokio::join!(o.handle(caller(), order_n(1)), async {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        o.handle(caller(), order_n(2)).await
-    });
-    assert!(a.is_ok(), "{a:?}");
-    assert_eq!(api_code(&b), ApiErrorCode::Starting);
-    assert_eq!(f.count("approved"), 1);
-    assert_eq!(f.count("check"), 1);
 }
 
 // QA A4: Orders refuses an invalid config at construction.
@@ -1725,4 +1679,383 @@ async fn not_sent_orders_are_refused_and_uncounted() {
     let a = o.handle(caller(), order()).await;
     assert_eq!(refusal(&a), RefusalReason::ExchangeUnavailable);
     assert_eq!(f.count("refused:ExchangeUnavailable"), 1);
+}
+
+// ---- the fair queue ----
+
+fn order_for(tenant: &str, n: u32) -> OrderRequest {
+    OrderRequest {
+        tenant: Hash32::of(tenant.as_bytes()),
+        ..order_n(n)
+    }
+}
+
+/// Sends orders `ns` of one tenant at once, in that order.
+fn burst(
+    o: &Orders<Fake>,
+    tenant: &str,
+    ns: std::ops::RangeInclusive<u32>,
+) -> Vec<tokio::task::JoinHandle<Answer>> {
+    ns.map(|n| {
+        let (o, req) = (o.clone(), order_for(tenant, n));
+        tokio::spawn(async move { o.handle(caller(), req).await })
+    })
+    .collect()
+}
+
+async fn answers(tasks: Vec<tokio::task::JoinHandle<Answer>>) -> Vec<Answer> {
+    let mut out = Vec::new();
+    for t in tasks {
+        out.push(t.await.unwrap());
+    }
+    out
+}
+
+/// Every task has ended and nothing is left in the maps.
+async fn nothing_left(o: &Orders<Fake>) {
+    settled(o).await;
+    assert_eq!(o.in_flight(), 0);
+    assert_eq!(o.tenant_locks(), 0);
+}
+
+// The ceiling follows the body limit, and the HTTP layer's own cap stays above it.
+#[test]
+fn the_memory_ceiling_follows_the_body_limit() {
+    let limits = box_main::config::Limits::default();
+    assert_eq!(max_held_orders(limits.max_body_bytes), 4096);
+    assert_eq!(OrderConfig::default().max_held_orders, 4096);
+    assert_eq!(max_held_orders(1), 4096);
+    assert_eq!(max_held_orders(1024 * 1024), 275);
+    assert!(limits.max_detached_orders > max_held_orders(1));
+}
+
+// There is no box-wide limit on orders at work: 1000 at once, from four tenants, all complete.
+#[tokio::test(start_paused = true)]
+async fn a_thousand_orders_at_once_all_complete() {
+    let (o, f) = orders(Fake {
+        approved_delay: Duration::from_millis(1),
+        send_delay: Duration::from_secs(5),
+        ..Fake::default()
+    });
+    let mut tasks = Vec::new();
+    for t in ["a", "b", "c", "d"] {
+        tasks.extend(burst(&o, t, 1..=250));
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(f.count("send:"), 1000, "all sends are out at the same time");
+    for a in answers(tasks).await {
+        assert!(matches!(outcome(&a), OrderOutcome::Sent { .. }), "{a:?}");
+    }
+    nothing_left(&o).await;
+}
+
+// A long line of one tenant does not delay another tenant's order.
+#[tokio::test(start_paused = true)]
+async fn one_tenants_burst_does_not_delay_another() {
+    let (o, _f) = orders(Fake {
+        approved_delay: Duration::from_millis(1),
+        ..Fake::default()
+    });
+    let a = burst(&o, "a", 1..=3000);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(o.in_flight() > 2900, "a's orders are waiting");
+    let t0 = tokio::time::Instant::now();
+    let b = o.handle(caller(), order_for("b", 1)).await;
+    assert!(matches!(outcome(&b), OrderOutcome::Sent { .. }), "{b:?}");
+    assert!(t0.elapsed() < Duration::from_millis(20));
+    assert!(o.in_flight() > 2900, "a's orders still wait");
+    assert!(answers(a).await.iter().all(|x| x.is_ok()));
+    nothing_left(&o).await;
+}
+
+// Within one tenant: first in, first out.
+#[tokio::test(start_paused = true)]
+async fn a_tenants_orders_start_in_arrival_order() {
+    let (o, f) = orders(Fake {
+        approved_delay: Duration::from_millis(10),
+        ..Fake::default()
+    });
+    // Arrival order, not request_id order.
+    let mut tasks = burst(&o, "a", 51..=100);
+    tasks.extend(burst(&o, "a", 1..=50));
+    assert!(answers(tasks).await.iter().all(|x| x.is_ok()));
+    let sends: Vec<String> = f
+        .events()
+        .into_iter()
+        .filter(|e| e.starts_with("send:"))
+        .collect();
+    let want: Vec<String> = (51..=100)
+        .chain(1..=50)
+        .map(|n| format!("send:signed {}", order_n(n).request_id))
+        .collect();
+    assert_eq!(sends, want);
+    nothing_left(&o).await;
+}
+
+// At the memory ceiling the tenant with the most orders gets the 503; tenants with few still get in, at the cost of the
+// longest line's newest order.
+#[tokio::test(start_paused = true)]
+async fn the_ceiling_refuses_the_biggest_tenant() {
+    let cfg = OrderConfig {
+        max_held_orders: 8,
+        ..OrderConfig::default()
+    };
+    let (o, f) = orders_with(
+        Fake {
+            approved_delay: Duration::from_secs(1),
+            ..Fake::default()
+        },
+        cfg,
+    );
+    // 7 of 8 places; the last one is kept for other tenants.
+    let a = burst(&o, "a", 1..=12);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(o.in_flight(), 7);
+    // b's first order takes the last place, its second one the place of a's newest waiting order (7).
+    let b = burst(&o, "b", 1..=2);
+    let b = answers(b).await;
+    assert!(b.iter().all(|x| x.is_ok()), "{b:?}");
+    for (i, x) in answers(a).await.iter().enumerate() {
+        if i < 6 {
+            assert!(x.is_ok(), "order {}: {x:?}", i + 1);
+        } else {
+            assert_eq!(api_code(x), ApiErrorCode::Starting, "order {}", i + 1);
+        }
+    }
+    assert_eq!(f.count("prior"), 8, "a refused order did nothing");
+    assert_eq!(f.count("send:"), 8);
+    nothing_left(&o).await;
+}
+
+// Orders with an unknown outcome stay held, do not keep their tenant's turn, and cannot fill the box for others.
+#[tokio::test(start_paused = true)]
+async fn unresolved_orders_leave_room_for_other_tenants() {
+    let cfg = OrderConfig {
+        max_held_orders: 8,
+        answer_deadline: Duration::from_secs(5),
+        ..OrderConfig::default()
+    };
+    let (o, f) = orders_with(
+        Fake {
+            send: Sent::Unknown,
+            ..Fake::default()
+        },
+        cfg,
+    );
+    for x in answers(burst(&o, "a", 1..=7)).await {
+        assert_eq!(api_code(&x), ApiErrorCode::OutcomeUnknown);
+    }
+    assert_eq!(f.count("send:"), 7);
+    let x = o.handle(caller(), order_for("a", 8)).await;
+    assert_eq!(api_code(&x), ApiErrorCode::Starting);
+    let x = o.handle(caller(), order_for("b", 1)).await;
+    assert_eq!(api_code(&x), ApiErrorCode::OutcomeUnknown, "b's was sent");
+    assert_eq!(f.count("send:"), 8);
+}
+
+// A retry that resolves an earlier approval gives the turn up: the tenant's next order does not wait for it.
+#[tokio::test(start_paused = true)]
+async fn resolving_does_not_hold_the_turn() {
+    let (o, _f) = orders(restart_with_unresolved(Fake::default(), &order_n(1), 14));
+    let resolving = o.clone();
+    let first = tokio::spawn(async move { resolving.handle(caller(), order_n(1)).await });
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let t0 = tokio::time::Instant::now();
+    let b = o.handle(caller(), order_n(2)).await;
+    assert!(matches!(outcome(&b), OrderOutcome::Sent { .. }), "{b:?}");
+    assert!(t0.elapsed() < Duration::from_secs(1));
+    assert_eq!(
+        api_code(&first.await.unwrap()),
+        ApiErrorCode::OutcomeUnknown
+    );
+}
+
+// An order still waiting at its deadline is answered "retry", never starts and leaves no record.
+#[tokio::test(start_paused = true)]
+async fn an_order_past_its_deadline_never_starts() {
+    let cfg = OrderConfig {
+        answer_deadline: Duration::from_secs(2),
+        ..OrderConfig::default()
+    };
+    let (o, f) = orders_with(
+        Fake {
+            approved_delay: Duration::from_secs(3),
+            ..Fake::default()
+        },
+        cfg,
+    );
+    let t0 = tokio::time::Instant::now();
+    let x = answers(burst(&o, "a", 1..=3)).await;
+    assert!(t0.elapsed() < Duration::from_millis(2100));
+    assert_eq!(api_code(&x[0]), ApiErrorCode::OutcomeUnknown, "it runs");
+    assert_eq!(api_code(&x[1]), ApiErrorCode::Starting);
+    assert_eq!(api_code(&x[2]), ApiErrorCode::Starting);
+    nothing_left(&o).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(f.count("prior"), 1);
+    assert_eq!(f.count("approved"), 1);
+    assert_eq!(f.count("send:"), 1);
+    assert_eq!(o.uncertain(), 0);
+    let records = f.decided.lock().unwrap();
+    assert!(records.contains_key(&Fake::key(&order_for("a", 1))));
+    assert_eq!(records.len(), 1);
+}
+
+// The turn comes free around the waiting order's deadline: whoever wins, an order answered "not started" did nothing,
+// and one that started is not answered so.
+#[tokio::test(start_paused = true)]
+async fn a_turn_at_the_deadline_is_unambiguous() {
+    for ms in 1990..=2010 {
+        let cfg = OrderConfig {
+            answer_deadline: Duration::from_millis(2000),
+            ..OrderConfig::default()
+        };
+        let (o, f) = orders_with(
+            Fake {
+                approved_delay: Duration::from_millis(ms),
+                ..Fake::default()
+            },
+            cfg,
+        );
+        let x = answers(burst(&o, "a", 1..=2)).await;
+        nothing_left(&o).await;
+        let started = api_code(&x[1]) != ApiErrorCode::Starting;
+        assert_eq!(f.count("approved"), 1 + usize::from(started), "{ms} ms");
+        assert_eq!(f.count("send:"), 1 + usize::from(started), "{ms} ms");
+    }
+}
+
+// A duplicate of a waiting order joins it; another body under the same key is a conflict and leaves it alone.
+#[tokio::test(start_paused = true)]
+async fn a_duplicate_joins_a_waiting_order() {
+    let (o, f) = orders(Fake {
+        approved_delay: Duration::from_secs(1),
+        ..Fake::default()
+    });
+    let mut tasks = burst(&o, "a", 1..=2);
+    tasks.extend(burst(&o, "a", 2..=2));
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(o.in_flight(), 2);
+    let other = OrderRequest {
+        symbol: "linear:ETHUSDT".into(),
+        ..order_for("a", 2)
+    };
+    let x = o.handle(caller(), other).await;
+    assert_eq!(api_code(&x), ApiErrorCode::RequestIdConflict);
+    let x = answers(tasks).await;
+    assert!(x.iter().all(|a| a.is_ok()), "{x:?}");
+    assert_eq!(x[1], x[2]);
+    assert_eq!(f.count("prior"), 2);
+    assert_eq!(f.count("send:"), 2);
+    nothing_left(&o).await;
+}
+
+// A panic in one order's pipeline frees its turn and its place: the orders behind it run.
+#[tokio::test(start_paused = true)]
+async fn a_panic_frees_the_turn() {
+    let (o, f) = orders(Fake {
+        approved_delay: Duration::from_secs(1),
+        approved_panics_once: AtomicBool::new(true),
+        ..Fake::default()
+    });
+    let x = answers(burst(&o, "a", 1..=3)).await;
+    assert_eq!(api_code(&x[0]), ApiErrorCode::OutcomeUnknown);
+    assert!(x[1].is_ok() && x[2].is_ok(), "{x:?}");
+    assert_eq!(f.count("send:"), 2);
+    nothing_left(&o).await;
+}
+
+// ---------------------------------------------------------------- what a 503 says about the order
+
+fn never_sent(a: &Answer) -> bool {
+    a.as_ref().unwrap_err().never_sent
+}
+
+// The first attempt ends before anything was signed: the 503 says so. The retry finds the key uncertain: it does not.
+#[tokio::test(start_paused = true)]
+async fn only_an_attempt_that_ends_unsigned_with_no_record_says_never_sent() {
+    let (o, f) = orders(Fake {
+        approved_fails: true,
+        unsettled: AtomicBool::new(true),
+        ..Fake::default()
+    });
+    let a = o.handle(caller(), order()).await;
+    assert_eq!(api_code(&a), ApiErrorCode::LedgerUnavailable);
+    assert!(never_sent(&a));
+    settled(&o).await;
+    let a = o.handle(caller(), order()).await;
+    assert_eq!(api_code(&a), ApiErrorCode::LedgerUnavailable);
+    assert!(!never_sent(&a));
+    assert_eq!(f.count("sign"), 0);
+
+    let (o, f) = orders(Fake {
+        check: Err(RefusalReason::OrderTooLarge),
+        refused_fails: AtomicUsize::new(1),
+        ..Fake::default()
+    });
+    let a = o.handle(caller(), order()).await;
+    assert_eq!(api_code(&a), ApiErrorCode::LedgerUnavailable);
+    assert!(never_sent(&a));
+    assert_eq!(f.count("sign"), 0);
+
+    let (o, _) = orders(Fake::default());
+    let expired = CallerCert {
+        not_before: 0,
+        not_after: 1,
+    };
+    let a = o.handle(expired, order()).await;
+    assert_eq!(api_code(&a), ApiErrorCode::Starting);
+    assert!(never_sent(&a));
+}
+
+// An order that may be live (the exchange can't be asked), its first answer lost. Whatever keeps the box from resolving the retry, its 503 never says
+// that nothing was sent.
+#[tokio::test(start_paused = true)]
+async fn a_retry_of_an_order_that_may_be_live_never_says_never_sent() {
+    let (o, f) = orders(Fake {
+        send: Sent::Unknown,
+        ..Fake::default()
+    });
+    for _ in 0..2 {
+        let a = o.handle(caller(), order()).await;
+        assert_eq!(api_code(&a), ApiErrorCode::OutcomeUnknown);
+        assert!(!never_sent(&a));
+    }
+    assert_eq!(f.count("send"), 1);
+
+    // The box restarts: its records can't be read; then they can, but the order is not resolved in time.
+    let (o, f) = orders(Fake {
+        prior_down: true,
+        ..Fake::default()
+    });
+    let a = o.handle(caller(), order()).await;
+    assert_eq!(api_code(&a), ApiErrorCode::LedgerUnavailable);
+    assert!(!never_sent(&a));
+    assert_eq!(f.count("sign"), 0);
+    let (o, f) = orders(restart_with_unresolved(Fake::default(), &order(), 14));
+    let a = o.handle(caller(), order()).await;
+    assert_eq!(api_code(&a), ApiErrorCode::OutcomeUnknown);
+    assert!(!never_sent(&a));
+    assert_eq!(f.count("sign"), 0);
+}
+
+// Without this request's own AWS time the id may be older than the records the box still has; an id that is older has
+// none to find.
+#[tokio::test(start_paused = true)]
+async fn an_id_the_records_may_not_cover_never_says_never_sent() {
+    let (o, _) = orders(Fake {
+        aws_time: None,
+        ..Fake::default()
+    });
+    let a = o.handle(caller(), order()).await;
+    assert_eq!(api_code(&a), ApiErrorCode::Starting);
+    assert!(!never_sent(&a));
+    let (o, _) = orders(Fake::default());
+    let old = OrderRequest {
+        request_id: rid_at(NOW_MS - 3 * 86_400_000),
+        ..order()
+    };
+    let a = o.handle(caller(), old).await;
+    assert_eq!(api_code(&a), ApiErrorCode::Malformed);
+    assert!(!never_sent(&a));
 }

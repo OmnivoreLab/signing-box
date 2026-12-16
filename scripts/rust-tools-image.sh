@@ -16,6 +16,6 @@ TAG="pb-rust-tools:1.94.1-$(sha256sum < "$REPO/ci/rust-tools/Dockerfile" | cut -
 # cannot resolve. The tag is read right after the build; because the build is reproducible, a concurrent
 # rebuild by another session yields the same ID, so the race is harmless.
 docker buildx build --builder default -q --provenance=false --sbom=false \
-  --build-arg SOURCE_DATE_EPOCH=0 --label pb.purpose=rust-tools --label pb.session=caphub-ci-repro \
+  --build-arg SOURCE_DATE_EPOCH=0 --label pb.purpose=rust-tools --label pb.session=ci \
   --output "type=image,name=$TAG,rewrite-timestamp=true" - < "$REPO/ci/rust-tools/Dockerfile" >/dev/null
 docker image inspect --format '{{.Id}}' "$TAG"

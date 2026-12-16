@@ -48,6 +48,12 @@ fn order() -> OrderRequest {
         price: Some(Decimal("50000".into())),
         leverage: None,
         reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: None,
     }
 }
 

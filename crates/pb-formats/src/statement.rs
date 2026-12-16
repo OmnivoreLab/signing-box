@@ -44,6 +44,14 @@ pub enum StatementBody {
         /// Omitted when None, so existing statements and hashes are unchanged.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         canary_role: Option<crate::keys::CanaryRole>,
+        /// The tenant this key is for; the signer must be one of its approvers. Omitted when None (existing statements
+        /// and hashes are unchanged); a connect without it is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tenant: Option<TenantId>,
+        /// The only exchange server this key is ever used at: a bare host name, dialled on 443. Omitted when None; then
+        /// refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exchange_host: Option<String>,
     },
     /// `exchange_key_id`: as for ConnectKey (FORMATS §71.125).
     ReplaceKey {
@@ -74,6 +82,9 @@ pub enum StatementBody {
         exchange_key_id: Option<String>,
         label: Option<String>,
         rulebook_hash: Hash32,
+        /// The only exchange server this key is ever used at, as for ConnectKey. Omitted when None; then refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exchange_host: Option<String>,
     },
     /// FORMATS §71.125: set the exchange key id of a bring-your-own key that is `AwaitingKeyId`, after the user
     /// registered its shown public key at the exchange. Signed by the key's owner; refused in any other state.

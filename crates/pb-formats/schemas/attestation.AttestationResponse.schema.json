@@ -2,13 +2,13 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "properties": {
+    "attestation_root_sha256": {
+      "description": "SHA-256 (lowercase hex) of the DER of the attestation root the box's measured config pins (`attestation.root_pem`). Verifiers check the document against their own pinned root, never this value.",
+      "type": "string"
+    },
     "document": {
       "description": "COSE_Sign1 attestation document exactly as returned by the Nitro Secure Module.",
       "type": "string"
-    },
-    "local_standin": {
-      "description": "True only in the local build's stand-in. A release build never sets it; verifiers refuse true.",
-      "type": "boolean"
     },
     "nonce": {
       "description": "Echo of the caller's nonce (also inside the signed document).",
@@ -33,8 +33,8 @@
     }
   },
   "required": [
+    "attestation_root_sha256",
     "document",
-    "local_standin",
     "nonce",
     "record_key_id",
     "record_public_key",

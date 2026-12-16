@@ -65,19 +65,23 @@ pub trait ExchangeAdapter {
     /// Key check at connect (F: S:Exchange keys): what the exchange reports about the key.
     fn check_key(&self) -> Result<KeyVerification, String>;
     /// Builds, signs and sends the order (the harness signs with plaintext test keys; the box signs
-    /// through KMS). A market request goes out as an IOC limit at the band
-    /// edge around `reference_price` (F§35.5).
+    /// through KMS). `band_bps` None: no band. A market request goes out as the exchange's own market
+    /// order, with no price, and is refused while a band is set; a limit request goes out at its own price.
     /// A transport failure before bytes leave (host unreachable, instrument rules unreadable) is
     /// `NotSent` (F§57.3); a refusal of the order itself (off-lot quantity, unknown category, ...) is
     /// `Rejected(Malformed)`, never `NotSent` (which the caller answers 503 `ExchangeUnavailable`).
-    fn place(&self, order: &OrderRequest, reference_price: &Decimal, band_bps: u32) -> Placed;
+    fn place(
+        &self,
+        order: &OrderRequest,
+        reference_price: &Decimal,
+        band_bps: Option<u32>,
+    ) -> Placed;
     /// `order_status` (F§23.4): the order's `<category>:<native symbol>` (F§57.4) plus the client order
     /// id, mapped to the exchange's own lookup (F§52.6). Err = could not ask (transient), never NotFound.
     fn order_status(&self, symbol: &str, client_order_id: &str) -> Result<OrderState, String>;
-    /// The order's USD notional at `price`, the counted price box-limits computed (the upper band edge
-    /// for every order; F§52.8, §56.5, §61.5): linear instruments qty × that price (rounded onto the
-    /// tick away from the reference, F§61.5), inverse instruments the contract's USD amount.
-    /// Err = it can't be computed (e.g. instrument data unreadable, a non-USD quote).
+    /// The order's value at `price`: linear instruments qty × that price, the quote currency read as USD; inverse
+    /// instruments the contract's USD amount.
+    /// Err = it can't be computed (e.g. instrument data unreadable).
     fn notional_usd(&self, order: &OrderRequest, price: &Decimal) -> Result<Decimal, String>;
     /// The band reference for `symbol` (F§56.6): the exchange's mark price where it has one
     /// (derivatives), otherwise its last trade price (spot). Never bid or ask.
@@ -428,12 +432,17 @@ impl<A: bx::ExchangeAdapter + Rules> ExchangeAdapter for Wired<A> {
         )
         .map_err(|e| format!("{e:?}"))
     }
-    fn place(&self, order: &OrderRequest, reference_price: &Decimal, band_bps: u32) -> Placed {
+    fn place(
+        &self,
+        order: &OrderRequest,
+        reference_price: &Decimal,
+        band_bps: Option<u32>,
+    ) -> Placed {
         let reference = match bx::decimal::parse(reference_price) {
             Ok(r) => r,
             Err(e) => return refusal_of(e),
         };
-        let plan = match block_on(self.a.plan(order, reference, Some(band_bps))) {
+        let plan = match block_on(self.a.plan(order, reference, band_bps)) {
             Ok(p) => p,
             Err(e) => return refusal_of(e),
         };

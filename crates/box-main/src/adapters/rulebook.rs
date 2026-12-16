@@ -322,6 +322,9 @@ impl<H: AwsHttp, S: Session> ObjectStore for SigningStore<H, S> {
 // ---------------------------------------------------------------------------------------------------------------------
 // Record-key pins (§16, §19.5, §71.36).
 
+/// Is `pcr0` among the release report's activations (switched-off ones included)? `None` while the log isn't fresh.
+pub type ActivatedFn = Box<dyn Fn(&str) -> Option<bool> + Send + Sync>;
+
 /// Pins of record keys, verified by the box itself and kept for the boot. A pin enters only after
 /// [`PinVerifier`] derived the same pin from its attestation document (§25: chain to the AWS root, PCR0–2 activated),
 /// exactly as box-records admits a page's signers. Unknown keys are asked of pb-ledger's `box-pins` query (§71.36); a
@@ -330,6 +333,8 @@ pub struct PinStore<L, P> {
     ledger: Arc<L>,
     verifier: P,
     pins: Mutex<HashMap<Hash32, PinnedRecordKey>>,
+    /// FORMATS §71.158: tells a stranded signer (its PCR0 absent from this boot's report) from a transient failure.
+    activated: Option<ActivatedFn>,
 }
 
 impl<L: LedgerClient, P: PinVerifier> PinStore<L, P> {
@@ -338,7 +343,22 @@ impl<L: LedgerClient, P: PinVerifier> PinStore<L, P> {
             ledger,
             verifier,
             pins: Mutex::new(HashMap::new()),
+            activated: None,
         }
+    }
+
+    /// With the release report's activations, so a signer that can never verify this boot is reported stranded.
+    pub fn with_activations(mut self, activated: ActivatedFn) -> Self {
+        self.activated = Some(activated);
+        self
+    }
+
+    /// FORMATS §71.158: a refused signer whose claimed PCR0 is definitely absent from this boot's fresh report: the
+    /// error carrying [`box_rulebook::STRANDED_SIGNER`]. `None` when it may be transient (or the log isn't fresh).
+    pub fn stranded(&self, claimed: &PinnedRecordKey) -> Option<String> {
+        let activated = self.activated.as_ref()?;
+        (activated(&claimed.pcr0) == Some(false))
+            .then(|| format!("{}{}", box_rulebook::STRANDED_SIGNER, claimed.pcr0))
     }
 
     fn cached(&self, id: &Hash32) -> Option<PinnedRecordKey> {
@@ -400,9 +420,14 @@ impl<L: LedgerClient, P: PinVerifier> PinStore<L, P> {
         };
         let [answer] = <[Option<RecordSigner>; 1]>::try_from(resp.signers)
             .map_err(|_| "box-pins answered another number of signers".to_string())?;
-        Ok(answer
-            .filter(|s| s.pinned.record_key_id == *id)
-            .and_then(|s| self.admit(&s.pinned, &s.attestation_document)))
+        let Some(s) = answer.filter(|s| s.pinned.record_key_id == *id) else {
+            return Ok(None);
+        };
+        match self.admit(&s.pinned, &s.attestation_document) {
+            Some(pin) => Ok(Some(pin)),
+            // §71.158: a signer this boot can never verify is reported stranded, not retried as unknown.
+            None => self.stranded(&s.pinned).map_or(Ok(None), Err),
+        }
     }
 }
 
@@ -540,10 +565,13 @@ impl<L: LedgerClient, P: PinVerifier> LedgerHeads<L, P> {
     }
 
     fn checked<'a>(&self, e: &'a SignedEntry, owner: &HeadOwner) -> Result<&'a BoxRecord, String> {
-        let pin = self
-            .pins
-            .admit(&e.pinned, &e.attestation_document)
-            .ok_or("a head record's signer does not verify")?;
+        let Some(pin) = self.pins.admit(&e.pinned, &e.attestation_document) else {
+            // §71.158: signed by a box version absent from this boot's report: stranded, not transient.
+            return Err(self
+                .pins
+                .stranded(&e.pinned)
+                .unwrap_or_else(|| "a head record's signer does not verify".into()));
+        };
         verify_record(&e.record, &pin)
             .map_err(|e| format!("a head record does not verify: {e}"))?;
         let in_stream = match owner {
@@ -770,17 +798,22 @@ impl LiveLog<crate::aws_http::BoxAwsHttp> {
     }
 }
 
-impl<H: AwsHttp> FreshLog for LiveLog<H> {
-    async fn refresh_now(&self) -> Option<u64> {
-        let store = crate::release_store::ReleaseLogStore {
+impl<H: AwsHttp> LiveLog<H> {
+    pub fn store(&self) -> crate::release_store::ReleaseLogStore<'_, H> {
+        crate::release_store::ReleaseLogStore {
             s3: box_aws::s3::PublicS3 {
                 http: &*self.http,
                 endpoint: &self.endpoint,
                 path_style_bucket: self.path_style_bucket.as_deref(),
                 expected_bucket_owner: &self.expected_bucket_owner,
             },
-        };
-        self.follower.refresh_now(&store).await
+        }
+    }
+}
+
+impl<H: AwsHttp> FreshLog for LiveLog<H> {
+    async fn refresh_now(&self) -> Option<u64> {
+        self.follower.refresh_now(&self.store()).await
     }
     fn on_switch_after(&self, scope: &SwitchScope, after_seq: u64) -> bool {
         self.follower.on_switch_after(scope, after_seq)
@@ -1366,6 +1399,18 @@ where
         let chain = env.key_chain(key_ref, &owner).await.map_err(store_error)?;
         Ok(chain.last().map(|s| s.record.clone()))
     }
+
+    async fn last_statement_at(
+        &self,
+        key_ref: &pb_formats::KeyRef,
+    ) -> Result<Option<UnixMillis>, super::intake::StoreError> {
+        let env = self.0.env();
+        let Some(owner) = env.stored_key_owner(key_ref).await.map_err(store_error)? else {
+            return Ok(None);
+        };
+        let chain = env.key_chain(key_ref, &owner).await.map_err(store_error)?;
+        Ok(super::old_keys::last_statement_at(&chain))
+    }
 }
 
 #[cfg(test)]
@@ -1461,6 +1506,45 @@ mod tests {
             1_796_671_172_000,
         );
         box_rulebook::ports::box_file_payload(&f).unwrap()
+    }
+
+    // covers: FORMATS-71.158
+    // A signer that can't be pinned is stranded only when its claimed PCR0 is definitely absent from this boot's
+    // fresh report; an activated one, or a stale log, stays an ordinary (retried) refusal.
+    #[tokio::test]
+    async fn formats_71_158_an_unpinnable_signer_absent_from_the_report_is_stranded() {
+        let k2 = key(2);
+        let gone = "e2".repeat(48);
+        let ledger = Script::with(vec![
+            pins_reply(vec![Some(test_signer(&k2, &gone))]),
+            pins_reply(vec![Some(test_signer(&k2, PCR0))]),
+            pins_reply(vec![Some(test_signer(&k2, &gone))]),
+        ]);
+        let fresh =
+            |stale: bool| -> ActivatedFn { Box::new(move |p: &str| (!stale).then_some(p == PCR0)) };
+        // Nothing is attested: every answer is refused by the verifier.
+        let store =
+            PinStore::new(ledger.clone(), AttestedPins::default()).with_activations(fresh(false));
+        let e = store.pin(k2.record_key_id()).await.unwrap_err();
+        assert!(
+            e.contains(box_rulebook::STRANDED_SIGNER) && e.contains(&gone),
+            "{e}"
+        );
+        assert!(matches!(
+            box_rulebook::dependency_error(e),
+            box_rulebook::RuleBookError::Stranded(_)
+        ));
+        assert_eq!(
+            store.pin(k2.record_key_id()).await.unwrap(),
+            None,
+            "activated: not stranded"
+        );
+        let store = PinStore::new(ledger, AttestedPins::default()).with_activations(fresh(true));
+        assert_eq!(
+            store.pin(k2.record_key_id()).await.unwrap(),
+            None,
+            "stale log: not stranded"
+        );
     }
 
     #[tokio::test]
@@ -1768,7 +1852,7 @@ mod tests {
         assert!(!flagged(None).await, "own key unknown");
     }
 
-    /// A release log served from a caphub-spec-tests scenario (pb-releaselog/tests/vectors/spec), as box-freshness'
+    /// A release log served from a spec-tests scenario (pb-releaselog/tests/vectors/spec), as box-freshness'
     /// own tests serve it, so FileKeys runs over the real follower and pb-releaselog's real rules.
     struct ScenarioLog(BTreeMap<String, (Vec<u8>, bool, String, i64)>);
     impl ScenarioLog {
@@ -1943,6 +2027,71 @@ mod tests {
         );
     }
 
+    // FORMATS §71.153 release-gate regression: over the REAL release-log follower, a record key attested by
+    // release N still pins after N+1 is activated and N is switched off (so a tenant made at N refreshes, and is
+    // carried over, under N+1 after N's off switch); a record key attested by a PCR0 the log never activated never
+    // pins (that tenant fails, and the carry-over gate blocks). The file side (a file stored in N's live period still
+    // counts after N's off switch) is formats_34_3_box_files_need_a_pinned_activated_signer_over_the_real_log.
+    #[tokio::test]
+    async fn formats_71_153_release_n_still_pins_after_its_off_switch_and_an_absent_pcr0_never_does(
+    ) {
+        use crate::test_docs::DocSigner;
+        use box_attest_seal::attest::{attestation_user_data, AttestRequest};
+        use box_attest_seal::Attester;
+        use box_records::PinVerifier;
+        let (store, root) = ScenarioLog::load("box_version_switched_off.json");
+        let log = Arc::new(box_freshness::follower::ReleaseLogFollower::new(root));
+        log.refresh(&store).await;
+        let report = log.report().expect("the scenario verifies");
+        let off_pcr0 = report
+            .box_versions_off
+            .keys()
+            .next()
+            .cloned()
+            .expect("the scenario switches a box version off");
+        let n = report
+            .activations
+            .iter()
+            .find(|a| a.pcr0 == off_pcr0)
+            .cloned()
+            .expect("the switched-off version was activated");
+        let bytes = |h: &str| -> [u8; 48] { hex::decode(h).unwrap().try_into().unwrap() };
+        // A pin for `pcrs` through the box's production verifier (LivePins over the follower).
+        let pin = |pcrs: [[u8; 48]; 3]| {
+            let attester = DocSigner::new(pcrs);
+            let record_key: Vec<u8> = (0..crate::pin::RECORD_PUBLIC_KEY_LEN)
+                .map(|i| (i as u8).wrapping_mul(31).wrapping_add(7))
+                .collect();
+            let doc = pb_formats::B64u::encode(
+                &attester
+                    .attest(&AttestRequest {
+                        user_data: &attestation_user_data(b"tls-spki", &record_key),
+                        nonce: [9; 32],
+                        public_key: None,
+                    })
+                    .unwrap(),
+            );
+            let live = crate::adapters::order_ports::LivePins {
+                source: crate::pin::AttestPinVerifierSource {
+                    anchor: attester.anchor(),
+                },
+                log: log.clone(),
+            };
+            live.pin_from_attestation(&doc, &pb_formats::B64u::encode(&record_key))
+        };
+        let pinned = pin([
+            bytes(&n.pcrs.pcr0),
+            bytes(&n.pcrs.pcr1),
+            bytes(&n.pcrs.pcr2),
+        ])
+        .expect("release N's record key still pins after N's off switch");
+        assert_eq!(pinned.pcr0, off_pcr0);
+        assert!(
+            pin([[0xc3; 48], [0xc4; 48], [0xc5; 48]]).is_none(),
+            "a PCR0 the log never activated never pins"
+        );
+    }
+
     // Audit rank 2 (§17.3, §19.4–19.5, §29.4, §39.2–39.3): a record whose signature doesn't verify fails the read
     // (never an empty view, so a stop can't vanish); a stop without a head is returned; an entry for another chain
     // or another id is refused.
@@ -2042,9 +2191,6 @@ mod tests {
             Ok(box_attest_seal::attest::PcrSet(
                 (0..3).map(|i| (i, vec![7u8; 48])).collect(),
             ))
-        }
-        fn is_local_standin(&self) -> bool {
-            false
         }
     }
 

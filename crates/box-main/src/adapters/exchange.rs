@@ -4,8 +4,9 @@
 //!
 //! - [`BoxExchangeHttp`]: box-ex-core's `ExchangeHttp` over box-transport's public streams. One request per call, one
 //!   connection per request; no redirect is followed (a 3xx goes back to the adapter as an answer, which maps it to
-//!   `Unknown`); nothing is retried; only the configured exchange hosts are dialled, each with its own root list from
-//!   the config (§71.29). Error text is fixed wording: never the URL, query string, header values or an inner error's
+//!   `Unknown`); nothing is retried; only the server the key's signed connect statement names, while the integration
+//!   entry in force lists it ([`KeyServer`]), is dialled, through the door's exchange port, with that entry's roots. On the
+//!   development log, until its first entry for the exchange is activated, the roots are the config's. Error text is fixed wording: never the URL, query string, header values or an inner error's
 //!   text. Exchange responses never feed the trusted clock (only AWS does, §47).
 //! - [`TrustedNowClock`]: the adapters' `.with_trusted_clock`, read only through [`BoxDeps::trusted_now`]. Request
 //!   time is the trusted now itself, never the enclave clock: it can only lag real time, so an exchange's acceptance
@@ -34,6 +35,7 @@ use std::time::Duration;
 use box_ex_binance::Binance;
 use box_ex_bybit::Bybit;
 use box_ex_coinbase::Coinbase;
+use box_ex_core::host::KeyServer;
 use box_ex_core::{
     Account, AdapterError, Clock, ExchangeAdapter, ExchangeHttp, HttpError, HttpRequest,
     HttpResponse, KmsError, KmsReceipt, KmsSigner, MacAlg, OrderPlan, OrderState, OrderStatus,
@@ -49,7 +51,7 @@ use hyper::Request;
 use pb_formats::order::OrderRequest;
 use pb_formats::time::TrustedNow;
 use pb_formats::{Exchange, IdentityId, KeyRef, TenantId};
-use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::pki_types::CertificateDer;
 use rustls::{ClientConfig, RootCertStore};
 use tokio::time::{timeout_at, Instant};
 
@@ -57,9 +59,6 @@ use super::{BoxDeps, BoxRecorder};
 use crate::aws_http::Driver;
 use crate::orders::{Sent, Sign, Status, MAX_SETTLE_WINDOW, MIN_SETTLE_WINDOW};
 use crate::trusted_time::PublicTlsTime;
-
-/// Exchanges are reached over HTTPS on 443 only.
-pub const EXCHANGE_PORT: u16 = 443;
 
 /// The largest exchange answer read (Coinbase's order list pages are the biggest; a few KiB each).
 pub const MAX_EXCHANGE_RESPONSE_BYTES: usize = 4 << 20;
@@ -100,12 +99,37 @@ impl Clock for TrustedNowClock {
 // HTTP
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// One exchange's endpoint from the image config (§71.29): its base URL (`https://<host>`, no port, no path) and the
-/// roots its certificate must chain to.
+/// Whether `der` is a certificate a TLS connection can be anchored in: one whole X.509 certificate, marked as a CA, that
+/// may sign certificates. Its validity dates are not judged: an anchor's dates are not used in a TLS check either.
+pub fn usable_root(der: &[u8]) -> Result<(), String> {
+    let (rest, cert) = x509_parser::parse_x509_certificate(der)
+        .map_err(|_| "not an X.509 certificate".to_string())?;
+    if !rest.is_empty() {
+        return Err("bytes after the certificate".into());
+    }
+    let ca = cert
+        .basic_constraints()
+        .map_err(|_| "unreadable basic constraints".to_string())?
+        .is_some_and(|b| b.value.ca);
+    if !ca {
+        return Err("not a CA certificate".into());
+    }
+    let signs = cert
+        .key_usage()
+        .map_err(|_| "unreadable key usage".to_string())?
+        .is_none_or(|k| k.value.key_cert_sign());
+    if !signs {
+        return Err("a CA certificate that may not sign certificates".into());
+    }
+    RootCertStore::empty()
+        .add(CertificateDer::from(der.to_vec()))
+        .map_err(|_| "not usable as a TLS root".to_string())
+}
+
+/// One exchange from the image config: the roots its servers' certificates must chain to. It names no server.
 #[derive(Clone, Debug)]
 pub struct ExchangeEndpoint {
     pub exchange: Exchange,
-    pub base_url: String,
     pub roots: Vec<CertificateDer<'static>>,
 }
 
@@ -118,47 +142,36 @@ impl ExchangeEndpoint {
             .map(|e| {
                 Ok(ExchangeEndpoint {
                     exchange: e.exchange,
-                    base_url: e.base_url.clone(),
                     roots: e.roots().map_err(|e| e.to_string())?,
                 })
             })
             .collect()
     }
-
-    /// The host of `base_url`, lowercase, or why the URL is refused.
-    pub fn host(&self) -> Result<String, String> {
-        let host = self
-            .base_url
-            .strip_prefix("https://")
-            .ok_or_else(|| format!("{:?} base_url is not https://<host>", self.exchange))?;
-        let host = host.strip_suffix('/').unwrap_or(host);
-        if host.is_empty()
-            || host != host.to_ascii_lowercase()
-            || host.contains(['/', '?', '#', '@', ':', '\\', '%'])
-            || !matches!(
-                ServerName::try_from(host.to_string()),
-                Ok(ServerName::DnsName(_))
-            )
-        {
-            return Err(format!(
-                "{:?} base_url must be https://<lowercase host> with no port or path",
-                self.exchange
-            ));
-        }
-        Ok(host.to_string())
-    }
 }
 
-/// box-ex-core's `ExchangeHttp` over box-transport (FORMATS §57.3).
+/// One HTTPS request to an approved exchange server. Every request of an adapter goes through it.
+pub trait ApprovedHttp: Send + Sync + 'static {
+    fn send_to(
+        &self,
+        to: &KeyServer,
+        req: &HttpRequest,
+    ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send;
+}
+
+/// [`ApprovedHttp`] over box-transport.
 pub struct BoxExchangeHttp {
     connector: Arc<Connector>,
-    hosts: std::collections::HashMap<String, Arc<ClientConfig>>,
+    clock: Arc<crate::trusted_time::TrustedClock>,
+    /// The image config's roots, for a [`KeyServer`] without its own. Empty except on the development log.
+    tls: std::collections::HashMap<Exchange, Arc<ClientConfig>>,
+    /// One client per (exchange, host) of an entry, trusting only that entry's roots.
+    listed: Mutex<std::collections::HashMap<KeyServer, Arc<ClientConfig>>>,
     call_timeout: Duration,
 }
 
 impl BoxExchangeHttp {
-    /// One TLS client per exchange host, trusting only that exchange's roots. Certificate validity is judged on
-    /// trusted time ([`PublicTlsTime`]).
+    /// One TLS client per exchange from the config's roots, trusting only that exchange's. Certificate validity is
+    /// judged on trusted time ([`PublicTlsTime`]).
     pub fn new(
         connector: Arc<Connector>,
         deps_clock: Arc<crate::trusted_time::TrustedClock>,
@@ -168,13 +181,8 @@ impl BoxExchangeHttp {
         if endpoints.is_empty() || call_timeout.is_zero() {
             return Err("exchange client needs endpoints and a positive call timeout".into());
         }
-        let mut hosts = std::collections::HashMap::new();
-        let mut seen = HashSet::new();
+        let mut clients = std::collections::HashMap::new();
         for ep in endpoints {
-            if !seen.insert(ep.exchange) {
-                return Err(format!("{:?} is listed twice", ep.exchange));
-            }
-            let host = ep.host()?;
             let mut roots = RootCertStore::empty();
             let (added, ignored) = roots.add_parsable_certificates(ep.roots.iter().cloned());
             if added == 0 || ignored != 0 {
@@ -185,35 +193,65 @@ impl BoxExchangeHttp {
             }
             let cfg = tls::public_client_config(roots, Arc::new(PublicTlsTime(deps_clock.clone())))
                 .map_err(|e| format!("{:?} TLS config: {e}", ep.exchange))?;
-            if hosts.insert(host, cfg).is_some() {
-                return Err(format!(
-                    "{:?} shares its host with another exchange",
-                    ep.exchange
-                ));
+            if clients.insert(ep.exchange, cfg).is_some() {
+                return Err(format!("{:?} is listed twice", ep.exchange));
             }
         }
         Ok(BoxExchangeHttp {
             connector,
-            hosts,
+            clock: deps_clock,
+            tls: clients,
+            listed: Mutex::default(),
             call_timeout,
         })
     }
 
-    /// From the box's handles: the connector and trusted clock in `deps`.
+    /// The TLS client for `to`: its entry's roots and no others. Without an entry, the config's, where they are kept.
+    fn client(&self, to: &KeyServer) -> Option<Arc<ClientConfig>> {
+        let Some(ders) = to.roots() else {
+            return self.tls.get(&to.exchange()).cloned();
+        };
+        let mut listed = self.listed.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(c) = listed.get(to) {
+            return Some(c.clone());
+        }
+        let mut roots = RootCertStore::empty();
+        for der in ders {
+            roots.add(CertificateDer::from(der.clone())).ok()?;
+        }
+        let time = Arc::new(PublicTlsTime(self.clock.clone()));
+        let cfg = tls::public_client_config(roots, time).ok()?;
+        if listed.len() >= MAX_KEPT_SERVERS {
+            listed.clear();
+        }
+        listed.insert(to.clone(), cfg.clone());
+        Some(cfg)
+    }
+
+    /// From the box's handles: the connector and trusted clock in `deps`. The config's roots are checked on every log
+    /// and kept only on the development log: elsewhere a server without an entry's roots is never dialled.
     pub fn from_deps(
         deps: &BoxDeps,
         endpoints: &[ExchangeEndpoint],
         call_timeout: Duration,
     ) -> Result<Self, String> {
-        Self::new(
+        let mut http = Self::new(
             deps.connector.clone(),
             deps.clock.clone(),
             endpoints,
             call_timeout,
-        )
+        )?;
+        if !crate::roots::is_dev_log(&deps.config) {
+            http.tls.clear();
+        }
+        Ok(http)
     }
 
-    async fn send_once(&self, req: &HttpRequest) -> Result<HttpResponse, HttpError> {
+    async fn send_once(
+        &self,
+        to: &KeyServer,
+        req: &HttpRequest,
+    ) -> Result<HttpResponse, HttpError> {
         let not_sent = |m: &str| HttpError::NotSent(m.to_string());
         let maybe_sent = |m: &str| HttpError::MaybeSent(m.to_string());
 
@@ -224,8 +262,11 @@ impl BoxExchangeHttp {
             .ok_or_else(|| not_sent("the request URL is not https"))?;
         let split = rest.find(['/', '?']).unwrap_or(rest.len());
         let (host, target) = rest.split_at(split);
-        let Some(cfg) = self.hosts.get(host) else {
-            return Err(not_sent("the request host is not a configured exchange"));
+        if host != to.host() {
+            return Err(not_sent("the request host is not the approved one"));
+        }
+        let Some(cfg) = self.client(to) else {
+            return Err(not_sent("the exchange is not configured"));
         };
         let target = match target {
             "" => "/".to_string(),
@@ -252,17 +293,16 @@ impl BoxExchangeHttp {
             .map_err(|_| not_sent("the request could not be built"))?;
 
         let deadline = Instant::now() + self.call_timeout;
-        let stream = timeout_at(
-            deadline,
-            self.connector
-                .connect_public(host, EXCHANGE_PORT, cfg.clone()),
-        )
-        .await
-        .map_err(|_| not_sent("connect timed out"))?
-        .map_err(|_| not_sent("connect or TLS failed"))?;
+        let stream = timeout_at(deadline, self.connector.connect_exchange(host, cfg))
+            .await
+            .unwrap_or(Err(box_transport::Error::ConnectTimeout))
+            .map_err(|e| {
+                eprintln!("caphub-box: exchange {host}: {}", connect_failure(&e));
+                not_sent("connect or TLS failed")
+            })?;
         let (mut sender, conn) = timeout_at(
             deadline,
-            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream)),
+            crate::http_client::http1().handshake(hyper_util::rt::TokioIo::new(stream)),
         )
         .await
         .map_err(|_| not_sent("HTTP setup timed out"))?
@@ -310,24 +350,36 @@ impl BoxExchangeHttp {
     }
 }
 
-impl ExchangeHttp for BoxExchangeHttp {
-    async fn send(&self, req: &HttpRequest) -> Result<HttpResponse, HttpError> {
-        self.send_once(req).await
+/// Why an exchange server was not reached, for the box's log: fixed words, so a refusal by the door and an untrusted
+/// certificate can be told apart (callers see the same answer for both).
+fn connect_failure(e: &box_transport::Error) -> String {
+    use box_transport::Error as E;
+    match e {
+        E::DoorRefused(status) => format!("door_refused {status}"),
+        E::Tls(rustls::Error::InvalidCertificate(_)) => "tls_untrusted".into(),
+        E::Tls(_) | E::HandshakeTimeout | E::NotTls13 => "tls_failed".into(),
+        _ => "unreachable".into(),
     }
 }
 
-/// Shares one `ExchangeHttp` among the adapters.
-pub struct SharedHttp<H>(pub Arc<H>);
-
-impl<H> Clone for SharedHttp<H> {
-    fn clone(&self) -> Self {
-        SharedHttp(self.0.clone())
+impl ApprovedHttp for BoxExchangeHttp {
+    async fn send_to(&self, to: &KeyServer, req: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        self.send_once(to, req).await
     }
 }
 
-impl<H: ExchangeHttp> ExchangeHttp for SharedHttp<H> {
+/// One adapter's HTTP: the shared client, bound to the server its key's connect statement names. Unbound, it sends nothing.
+pub struct BoundHttp<H> {
+    http: Arc<H>,
+    to: Option<KeyServer>,
+}
+
+impl<H: ApprovedHttp> ExchangeHttp for BoundHttp<H> {
     async fn send(&self, req: &HttpRequest) -> Result<HttpResponse, HttpError> {
-        self.0.send(req).await
+        match &self.to {
+            Some(to) => self.http.send_to(to, req).await,
+            None => Err(HttpError::NotSent("no approved exchange server".into())),
+        }
     }
 }
 
@@ -356,9 +408,9 @@ impl OrderCtx {
 /// Whose stream a KMS call's `KmsCall` record goes to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordTarget {
-    /// An order's status query: the tenant's stream, with the order's request id.
+    /// A query an order needs (its status, the account's fills): the tenant's stream, with the order's request id.
     Order(OrderCtx),
-    /// A key check (keys-intake `check_key`): the key owner's identity stream (FORMATS 8, 52).
+    /// A key check (keys-intake `check_key`) or a regular read of the key's fills: the key owner's identity stream (FORMATS 8, 52).
     Key { owner: IdentityId, key_ref: KeyRef },
 }
 
@@ -446,6 +498,23 @@ enum KmsScope {
 
 tokio::task_local! {
     static KMS_SCOPE: KmsScope;
+    static KEY_CHECK_HOST: KeyServer;
+}
+
+/// Runs a key check (or a connect, which checks a pasted secret) against the server `to`. Outside this scope a key
+/// check dials nothing.
+pub async fn with_key_check_host<F: Future>(to: KeyServer, check: F) -> F::Output {
+    KEY_CHECK_HOST.scope(to, check).await
+}
+
+fn key_check_host(exchange: Exchange) -> Result<KeyServer, keys_intake::ports::ExchangeError> {
+    KEY_CHECK_HOST
+        .try_with(|h| h.clone())
+        .ok()
+        .filter(|h| h.exchange() == exchange)
+        .ok_or_else(|| {
+            keys_intake::ports::ExchangeError::Rejected("exchange_host_not_approved".into())
+        })
 }
 
 /// The KMS port the adapters hold. Outside an [`ExchangeOrders`] call there is no scope, and no KMS call is made.
@@ -551,15 +620,23 @@ macro_rules! each {
     };
 }
 
+/// A cancel changes no size or price: it needs no reference price, no plan on the instrument's rules and no limits.
+pub fn is_cancel(order: &OrderRequest) -> bool {
+    order
+        .change
+        .as_ref()
+        .is_some_and(|c| c.action == pb_formats::order::ChangeAction::Cancel)
+}
+
 /// A signed order, ready for exactly one [`ExchangeOrders::send`]. Not `Clone`: sending consumes it.
 pub struct ExchangePrepared {
-    exchange: Exchange,
+    to: KeyServer,
     prepared: Prepared,
 }
 
 impl ExchangePrepared {
     pub fn exchange(&self) -> Exchange {
-        self.exchange
+        self.to.exchange()
     }
     pub fn client_order_id(&self) -> &str {
         &self.prepared.client_order_id
@@ -571,72 +648,127 @@ impl std::fmt::Debug for ExchangePrepared {
         write!(
             f,
             "ExchangePrepared({:?}, {}, {} requests)",
-            self.exchange,
+            self.to.exchange(),
             self.prepared.client_order_id,
             self.prepared.requests.len()
         )
     }
 }
 
-/// box-ex's order steps for box-main's `OrderPorts`, one adapter per configured exchange. Build exactly one per boot
-/// and share it: the never-resend guard lives in it.
+/// The adapter type held per approved server.
+type Bound<K, H, S> = Adapter<RecordingKms<K, S>, BoundHttp<H>>;
+
+type Servers<K, H, S> = std::collections::HashMap<KeyServer, Arc<Bound<K, H, S>>>;
+
+/// Most approved servers with a kept adapter (instrument rules are cached per server); past it the cache starts over.
+const MAX_KEPT_SERVERS: usize = 256;
+
+/// box-ex's order steps for box-main's `OrderPorts`, one adapter per approved exchange server. Build exactly one per
+/// boot and share it: the never-resend guard lives in it.
 pub struct ExchangeOrders<K, H, S> {
-    adapters: Vec<Adapter<RecordingKms<K, S>, SharedHttp<H>>>,
+    kms: Arc<K>,
+    http: Arc<H>,
+    sink: Arc<S>,
+    /// The configured exchanges' adapters with no server: what needs no request (ids).
+    unbound: Vec<Bound<K, H, S>>,
+    servers: Mutex<Servers<K, H, S>>,
+    /// Every client order id sent in this boot. One goes only days after its request can no longer come again
+    /// ([`Self::forget_old_ids`]); one whose age can't be told stays.
     sent: Mutex<HashSet<(Exchange, String)>>,
+    /// Ids from before this time are gone from `sent`.
+    sent_since: std::sync::atomic::AtomicI64,
     /// The adapters' clock: key checks are dated by it (`checked_at`).
     clock: Arc<dyn Clock>,
 }
 
-impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
-    /// `endpoints`: (exchange, base URL) as in the config; at most one per exchange.
+impl<K: KmsSigner, H: ApprovedHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
+    /// `exchanges`: the configured ones, each once.
     pub fn new(
         kms: Arc<K>,
         http: Arc<H>,
         sink: Arc<S>,
         clock: Arc<dyn Clock>,
-        endpoints: &[(Exchange, String)],
+        exchanges: &[Exchange],
     ) -> Result<Self, String> {
-        let mut adapters = Vec::new();
         let mut seen = HashSet::new();
-        for (exchange, base_url) in endpoints {
-            if !seen.insert(*exchange) {
-                return Err(format!("{exchange:?} is listed twice"));
-            }
-            let k = RecordingKms {
-                inner: kms.clone(),
-                sink: sink.clone(),
-            };
-            let h = SharedHttp(http.clone());
-            let c = clock.clone();
-            adapters.push(match exchange {
-                Exchange::Bybit => Adapter::Bybit(Bybit::new(k, h, base_url).with_trusted_clock(c)),
-                Exchange::Binance => {
-                    Adapter::Binance(Binance::new(k, h, base_url).with_trusted_clock(c))
-                }
-                Exchange::Okx => Adapter::Okx(Okx::new(k, h, base_url).with_trusted_clock(c)),
-                Exchange::Deribit => {
-                    Adapter::Deribit(Deribit::new(k, h, base_url).with_trusted_clock(c))
-                }
-                Exchange::Coinbase => {
-                    Adapter::Coinbase(Coinbase::new(k, h, base_url).with_trusted_clock(c))
-                }
-            });
+        if let Some(e) = exchanges.iter().find(|e| !seen.insert(**e)) {
+            return Err(format!("{e:?} is listed twice"));
         }
-        Ok(ExchangeOrders {
-            adapters,
+        let mut orders = ExchangeOrders {
+            kms,
+            http,
+            sink,
+            unbound: Vec::new(),
+            servers: Mutex::default(),
             sent: Mutex::new(HashSet::new()),
+            sent_since: std::sync::atomic::AtomicI64::new(0),
             clock,
-        })
+        };
+        orders.unbound = exchanges.iter().map(|e| orders.build(*e, None)).collect();
+        Ok(orders)
     }
 
-    fn adapter(
-        &self,
-        exchange: Exchange,
-    ) -> Result<&Adapter<RecordingKms<K, S>, SharedHttp<H>>, AdapterError> {
-        self.adapters
+    fn build(&self, exchange: Exchange, to: Option<KeyServer>) -> Bound<K, H, S> {
+        let url = match &to {
+            Some(h) => format!("https://{}", h.host()),
+            None => "https://exchange.invalid".to_string(),
+        };
+        let t = to.as_ref().map(KeyServer::tighten).unwrap_or_default();
+        let k = RecordingKms {
+            inner: self.kms.clone(),
+            sink: self.sink.clone(),
+        };
+        let h = BoundHttp {
+            http: self.http.clone(),
+            to,
+        };
+        let c = self.clock.clone();
+        match exchange {
+            Exchange::Bybit => {
+                Adapter::Bybit(Bybit::new(k, h, &url).with_trusted_clock(c).with_tighten(t))
+            }
+            Exchange::Binance => Adapter::Binance(
+                Binance::new(k, h, &url)
+                    .with_trusted_clock(c)
+                    .with_tighten(t),
+            ),
+            Exchange::Okx => {
+                Adapter::Okx(Okx::new(k, h, &url).with_trusted_clock(c).with_tighten(t))
+            }
+            Exchange::Deribit => Adapter::Deribit(
+                Deribit::new(k, h, &url)
+                    .with_trusted_clock(c)
+                    .with_tighten(t),
+            ),
+            Exchange::Coinbase => Adapter::Coinbase(
+                Coinbase::new(k, h, &url)
+                    .with_trusted_clock(c)
+                    .with_tighten(t),
+            ),
+        }
+    }
+
+    /// The configured exchange's adapter with no server: it can send nothing.
+    fn unbound(&self, exchange: Exchange) -> Result<&Bound<K, H, S>, AdapterError> {
+        self.unbound
             .iter()
             .find(|a| each!(a, x => x.exchange()) == exchange)
             .ok_or_else(|| AdapterError::Malformed(format!("{exchange:?} is not configured")))
+    }
+
+    /// The adapter that talks to `to`, and only to it.
+    fn adapter(&self, to: &KeyServer) -> Result<Arc<Bound<K, H, S>>, AdapterError> {
+        self.unbound(to.exchange())?;
+        let mut servers = self.servers.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(a) = servers.get(to) {
+            return Ok(a.clone());
+        }
+        if servers.len() >= MAX_KEPT_SERVERS {
+            servers.clear();
+        }
+        let a = Arc::new(self.build(to.exchange(), Some(to.clone())));
+        servers.insert(to.clone(), a.clone());
+        Ok(a)
     }
 
     /// The band reference (WIRING "band reference", §56.6): the mark price where the instrument has one, else the last
@@ -644,11 +776,11 @@ impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
     /// (one reference per order). `Err` → `ExchangeUnavailable` (`Malformed` for an unknown symbol).
     pub async fn reference_price(
         &self,
-        exchange: Exchange,
+        to: &KeyServer,
         symbol: &str,
     ) -> Result<pb_formats::Decimal, AdapterError> {
-        let a = self.adapter(exchange)?;
-        let reference = each!(a, x => x.reference_price(symbol).await)?;
+        let a = self.adapter(to)?;
+        let reference = each!(&*a, x => x.reference_price(symbol).await)?;
         Ok(box_ex_core::decimal::to_pb(reference))
     }
 
@@ -657,54 +789,112 @@ impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
     /// `Malformed` → refused `Malformed`, `Exchange{code}` → refused `ExchangeRejected`.
     pub async fn plan_at(
         &self,
+        to: &KeyServer,
         order: &OrderRequest,
         reference: &pb_formats::Decimal,
         band_bps: Option<u32>,
     ) -> Result<OrderPlan, AdapterError> {
         let reference = box_ex_core::decimal::positive(reference, "reference price")?;
-        let a = self.adapter(order.exchange)?;
-        each!(a, x => x.plan(order, reference, band_bps).await)
+        if order.exchange != to.exchange() {
+            return Err(AdapterError::Malformed(
+                "the approved server is another exchange's".into(),
+            ));
+        }
+        let a = self.adapter(to)?;
+        each!(&*a, x => x.plan(order, reference, band_bps).await)
     }
 
     /// Both in one, for a band that does not depend on the reference: `(reference, plan)`, the plan priced on that
     /// reference.
     pub async fn plan_order(
         &self,
+        to: &KeyServer,
         order: &OrderRequest,
         band_bps: Option<u32>,
     ) -> Result<(pb_formats::Decimal, OrderPlan), AdapterError> {
-        let reference = self.reference_price(order.exchange, &order.symbol).await?;
-        let plan = self.plan_at(order, &reference, band_bps).await?;
+        if is_cancel(order) {
+            return Ok((
+                pb_formats::Decimal("0".into()),
+                self.plan_cancel(to, order)?,
+            ));
+        }
+        let reference = self.reference_price(to, &order.symbol).await?;
+        let plan = self.plan_at(to, order, &reference, band_bps).await?;
         Ok((reference, plan))
+    }
+
+    /// The plan of a cancel: nothing is asked for it.
+    fn plan_cancel(&self, to: &KeyServer, order: &OrderRequest) -> Result<OrderPlan, AdapterError> {
+        if order.exchange != to.exchange() {
+            return Err(AdapterError::Malformed(
+                "the approved server is another exchange's".into(),
+            ));
+        }
+        let a = self.unbound(order.exchange)?;
+        let instrument =
+            each!(a, x => box_ex_core::Instrument::parse(&order.symbol, x.categories()))?;
+        let cid = each!(a, x => x.client_order_id(&order.request_id))?;
+        box_ex_core::plan_cancel(order, instrument, cid)
     }
 
     /// Signs the plan. Every KMS call's receipt comes back, whatever the outcome, for `record_kms_call` before
     /// [`Self::send`] (§23 step 2, §61.1; rank 13). A signed order with no receipt is never possible with a KMS key.
     pub async fn sign(
         &self,
-        exchange: Exchange,
+        to: &KeyServer,
         account: &Account,
         plan: &OrderPlan,
     ) -> Sign<ExchangePrepared, KmsReceipt> {
         let mut receipts = Vec::new();
-        let Ok(a) = self.adapter(exchange) else {
+        let Ok(a) = self.adapter(to) else {
             return Sign::Failed(receipts);
         };
         let r = KMS_SCOPE
             .scope(KmsScope::Collect, async {
-                each!(a, x => x.prepare(account, plan, &mut receipts).await)
+                each!(&*a, x => x.prepare(account, plan, &mut receipts).await)
             })
             .await;
         match r {
-            Ok(prepared) => Sign::Signed(ExchangePrepared { exchange, prepared }, receipts),
+            Ok(prepared) => Sign::Signed(
+                ExchangePrepared {
+                    to: to.clone(),
+                    prepared,
+                },
+                receipts,
+            ),
             Err(_) => Sign::Failed(receipts),
         }
+    }
+
+    /// Once a day, drops the ids whose request lies two days before the request window (00:00 UTC yesterday). Such a
+    /// request is refused as malformed before anything is looked up, and a signed order waits seconds, never days.
+    fn forget_old_ids(&self) {
+        use box_limits::request_id::{request_id_of_client_order_id, uuid_v7_millis, DAY_MS};
+        use std::sync::atomic::Ordering;
+        let Some(now) = self.clock.trusted_now_ms() else {
+            return;
+        };
+        let since = box_limits::index::query_since(now) - 2 * DAY_MS;
+        if self.sent_since.fetch_max(since, Ordering::SeqCst) >= since {
+            return;
+        }
+        let old = |id: &str| {
+            request_id_of_client_order_id(id)
+                .and_then(|r| uuid_v7_millis(&r))
+                .is_some_and(|at| at < since)
+        };
+        let mut sent = self.sent.lock().unwrap_or_else(|p| p.into_inner());
+        sent.retain(|(_, id)| !old(id));
     }
 
     /// Sends once. A client order id this boot already sent is not sent again: the answer is `Unknown`, so box-main
     /// resolves it through `order_status`.
     pub async fn send(&self, prepared: ExchangePrepared) -> ExSent {
-        let key = (prepared.exchange, prepared.prepared.client_order_id.clone());
+        let key = (
+            prepared.to.exchange(),
+            prepared.prepared.client_order_id.clone(),
+        );
+        self.forget_old_ids();
         {
             let mut sent = self.sent.lock().unwrap_or_else(|p| p.into_inner());
             if sent.contains(&key) {
@@ -712,14 +902,14 @@ impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
             }
             sent.insert(key);
         }
-        let Ok(a) = self.adapter(prepared.exchange) else {
+        let Ok(a) = self.adapter(&prepared.to) else {
             return ExSent::NotSent {
                 reason: "exchange not configured".into(),
             };
         };
         // No KMS scope: a receipt made here would have nowhere to go, so a KMS call during a send fails closed
         // (`NotReached`, nothing signed, nothing sent with it).
-        each!(a, x => x.send(&prepared.prepared).await)
+        each!(&*a, x => x.send(&prepared.prepared).await)
     }
 
     /// `order_status` for box-main's `resolve`: any `Err` is `Unreachable` (keep asking, never `NotFound`). Its KMS
@@ -727,20 +917,107 @@ impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
     pub async fn order_status(
         &self,
         ctx: &OrderCtx,
-        exchange: Exchange,
+        to: &KeyServer,
         account: &Account,
         symbol: &str,
         client_order_id: &str,
     ) -> Status {
-        let Ok(a) = self.adapter(exchange) else {
+        let Ok(a) = self.adapter(to) else {
             return Status::Unreachable;
         };
         let mut receipts = Vec::new();
         let r = KMS_SCOPE
             .scope(KmsScope::Record(RecordTarget::Order(ctx.clone())), async {
-                each!(a, x => x.order_status(account, symbol, client_order_id, &mut receipts).await)
+                each!(&*a, x => x.order_status(account, symbol, client_order_id, &mut receipts).await)
             })
             .await;
+        Self::status_of(r)
+    }
+
+    /// The size the exchange holds for the order an amend names; None when it can't be read. Recorded like a status read.
+    pub async fn order_size(
+        &self,
+        ctx: &OrderCtx,
+        to: &KeyServer,
+        account: &Account,
+        order: &OrderRequest,
+    ) -> Option<box_ex_core::Amount> {
+        let (a, plan) = (self.adapter(to).ok()?, self.plan_change(to, order).ok()?);
+        let mut receipts = Vec::new();
+        KMS_SCOPE
+            .scope(KmsScope::Record(RecordTarget::Order(ctx.clone())), async {
+                each!(&*a, x => x.order_size(account, &plan, &mut receipts).await)
+            })
+            .await
+            .ok()
+    }
+
+    /// As [`Self::order_status`], for a cancel or an amend: whether it is in force.
+    pub async fn change_status(
+        &self,
+        ctx: &OrderCtx,
+        to: &KeyServer,
+        account: &Account,
+        order: &OrderRequest,
+    ) -> Status {
+        let (Ok(a), Ok(plan)) = (self.adapter(to), self.plan_change(to, order)) else {
+            return Status::Unreachable;
+        };
+        let mut receipts = Vec::new();
+        let r = KMS_SCOPE
+            .scope(KmsScope::Record(RecordTarget::Order(ctx.clone())), async {
+                each!(&*a, x => x.change_status(account, &plan, &mut receipts).await)
+            })
+            .await;
+        Self::status_of(r)
+    }
+
+    /// Every fill of the account since `since`, at least in `symbols`, as the adapter lists them. Its KMS calls are
+    /// recorded for `record` before their signatures are used. `Err`: the list is not complete, and nothing follows from it.
+    pub async fn fills_of(
+        &self,
+        record: RecordTarget,
+        to: &KeyServer,
+        account: &Account,
+        symbols: &[String],
+        since: pb_formats::UnixMillis,
+    ) -> Result<Vec<box_ex_core::Fill>, AdapterError> {
+        let a = self.adapter(to)?;
+        let mut receipts = Vec::new();
+        KMS_SCOPE
+            .scope(KmsScope::Record(record), async {
+                each!(&*a, x => x.fills_of(account, symbols, since, &mut receipts).await)
+            })
+            .await
+    }
+
+    /// What `change_status` compares with: a cancel's plan, or the amended size and price as PB sent them (they passed
+    /// every check when the change was approved).
+    fn plan_change(&self, to: &KeyServer, order: &OrderRequest) -> Result<OrderPlan, AdapterError> {
+        if is_cancel(order) {
+            return self.plan_cancel(to, order);
+        }
+        let price = order
+            .price
+            .as_ref()
+            .ok_or_else(|| AdapterError::Malformed("an amend needs a price".into()))?;
+        let a = self.unbound(order.exchange)?;
+        Ok(OrderPlan {
+            instrument: each!(a, x => box_ex_core::Instrument::parse(&order.symbol, x.categories()))?,
+            client_order_id: each!(a, x => x.client_order_id(&order.request_id))?,
+            buy: true,
+            qty: box_ex_core::decimal::positive(&order.qty, "quantity")?,
+            limit_price: Some(box_ex_core::decimal::positive(price, "price")?),
+            reduce_only: false,
+            set_leverage: None,
+            notional_usd: Default::default(),
+            size_usd: Default::default(),
+            terms: Default::default(),
+            change: order.change.clone(),
+        })
+    }
+
+    fn status_of(r: Result<OrderStatus, AdapterError>) -> Status {
         match r {
             Ok(OrderStatus::Found {
                 state: OrderState::Rejected { code },
@@ -760,15 +1037,15 @@ impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
         exchange: Exchange,
         request_id: &str,
     ) -> Result<String, AdapterError> {
-        let a = self.adapter(exchange)?;
+        let a = self.unbound(exchange)?;
         each!(a, x => x.client_order_id(request_id))
     }
 
-    /// The adapter's own settle window (§23.4, §57.6), clamped to box-main's bounds; an unconfigured exchange gets
-    /// the longest.
-    pub fn settle_window(&self, exchange: Exchange) -> Duration {
-        self.adapter(exchange)
-            .map(|a| each!(a, x => x.settle_window()))
+    /// The settle window at `to` (§23.4, §57.6): the longer of the adapter's own and its integration's, clamped to
+    /// box-main's bounds; an unconfigured exchange gets the longest.
+    pub fn settle_window(&self, to: &KeyServer) -> Duration {
+        self.adapter(to)
+            .map(|a| each!(&*a, x => x.settle_window()))
             .unwrap_or(MAX_SETTLE_WINDOW)
             .clamp(MIN_SETTLE_WINDOW, MAX_SETTLE_WINDOW)
     }
@@ -783,10 +1060,7 @@ impl<K: KmsSigner, S: KmsCallSink> ExchangeOrders<K, BoxExchangeHttp, S> {
         sink: Arc<S>,
         endpoints: &[ExchangeEndpoint],
     ) -> Result<Self, String> {
-        let list: Vec<(Exchange, String)> = endpoints
-            .iter()
-            .map(|e| (e.exchange, e.base_url.clone()))
-            .collect();
+        let list: Vec<Exchange> = endpoints.iter().map(|e| e.exchange).collect();
         Self::new(
             kms,
             http,
@@ -966,7 +1240,7 @@ fn exchange_error(e: AdapterError) -> keys_intake::ports::ExchangeError {
     }
 }
 
-impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
+impl<K: KmsSigner, H: ApprovedHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
     fn checked_at(&self) -> Result<pb_formats::UnixMillis, keys_intake::ports::ExchangeError> {
         self.clock
             .trusted_now_ms()
@@ -974,7 +1248,7 @@ impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
     }
 }
 
-impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> keys_intake::ports::ExchangePort
+impl<K: KmsSigner, H: ApprovedHttp, S: KmsCallSink> keys_intake::ports::ExchangePort
     for ExchangeOrders<K, H, S>
 {
     fn profile(&self, exchange: Exchange) -> keys_intake::ports::ExchangeProfile {
@@ -1023,9 +1297,10 @@ impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> keys_intake::ports::Exchange
             passphrase: passphrase.map(|p| zeroize::Zeroizing::new(p.to_string())),
         };
         let at = self.checked_at()?;
-        let a = self.adapter(req.exchange).map_err(exchange_error)?;
+        let to = key_check_host(req.exchange)?;
+        let a = self.adapter(&to).map_err(exchange_error)?;
         let mut receipts = Vec::new();
-        each!(a, x => x.check_key(&account, at, &mut receipts).await).map_err(exchange_error)
+        each!(&*a, x => x.check_key(&account, at, &mut receipts).await).map_err(exchange_error)
     }
 
     /// Signed through KMS with the key named in the request; each KMS call is recorded in the owner's stream before
@@ -1056,7 +1331,8 @@ impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> keys_intake::ports::Exchange
                 .map(|p| zeroize::Zeroizing::new(p.to_string())),
         };
         let at = self.checked_at()?;
-        let a = self.adapter(req.exchange).map_err(exchange_error)?;
+        let to = key_check_host(req.exchange)?;
+        let a = self.adapter(&to).map_err(exchange_error)?;
         let target = RecordTarget::Key {
             owner: req.owner.clone(),
             key_ref: req.key_ref.clone(),
@@ -1064,7 +1340,7 @@ impl<K: KmsSigner, H: ExchangeHttp, S: KmsCallSink> keys_intake::ports::Exchange
         let mut receipts = Vec::new();
         KMS_SCOPE
             .scope(KmsScope::Record(target), async {
-                each!(a, x => x.check_key(&account, at, &mut receipts).await)
+                each!(&*a, x => x.check_key(&account, at, &mut receipts).await)
             })
             .await
             .map_err(exchange_error)
@@ -1080,6 +1356,25 @@ pub fn order_sent(s: ExSent) -> Sent {
         ExSent::NotSent { .. } => Sent::NotSent,
         ExSent::Unknown => Sent::Unknown,
     }
+}
+
+/// `host` as a connect statement names it for a key of `exchange`, on a log without entries.
+#[cfg(test)]
+pub(crate) fn approved(exchange: Exchange, host: &str) -> KeyServer {
+    use pb_formats::statement::{KeyIntake, StatementBody};
+    box_ex_core::host::server_of_connect(&StatementBody::ConnectKey {
+        exchange,
+        intake: KeyIntake::Pasted,
+        key_spec: pb_formats::KeySpec::HmacSha256,
+        exchange_key_id: None,
+        label: None,
+        canary_role: None,
+        tenant: None,
+        exchange_host: Some(host.into()),
+    })
+    .unwrap()
+    .approve(&box_ex_core::host::Approval::ConfigRoots)
+    .unwrap_or_else(|e| panic!("{e:?}"))
 }
 
 #[cfg(test)]
@@ -1186,10 +1481,30 @@ mod tests {
         script: Mutex<VecDeque<Result<HttpResponse, HttpError>>>,
         log: Log,
     }
-    impl ExchangeHttp for ScriptHttp {
-        async fn send(&self, req: &HttpRequest) -> Result<HttpResponse, HttpError> {
+    /// The approved server each test uses.
+    fn on(exchange: Exchange) -> KeyServer {
+        approved(
+            exchange,
+            match exchange {
+                Exchange::Bybit => "api.bybit.example",
+                _ => "api.other.example",
+            },
+        )
+    }
+
+    impl ApprovedHttp for ScriptHttp {
+        async fn send_to(
+            &self,
+            to: &KeyServer,
+            req: &HttpRequest,
+        ) -> Result<HttpResponse, HttpError> {
             let path = req.url.split('?').next().unwrap_or("");
-            let path = path.trim_start_matches("https://api.bybit.com");
+            let path = path
+                .strip_prefix(&format!("https://{}", to.host()))
+                .expect("the request names the approved server");
+            if to.host() != "api.bybit.example" {
+                self.log.lock().unwrap().push(format!("to {}", to.host()));
+            }
             self.log.lock().unwrap().push(format!("http {path}"));
             self.script
                 .lock()
@@ -1238,10 +1553,7 @@ mod tests {
             http.clone(),
             sink,
             clock,
-            &[
-                (Exchange::Bybit, "https://api.bybit.com".to_string()),
-                (Exchange::Coinbase, "https://api.coinbase.com".to_string()),
-            ],
+            &[Exchange::Bybit, Exchange::Coinbase],
         )
         .unwrap();
         Rig {
@@ -1296,10 +1608,12 @@ mod tests {
             buy: true,
             qty: d("0.001"),
             limit_price: Some(d("64960")),
-            ioc: true,
             reduce_only: false,
             set_leverage: None,
             notional_usd: d("64.96"),
+            size_usd: d("64.96"),
+            terms: Default::default(),
+            change: None,
         }
     }
 
@@ -1322,7 +1636,7 @@ mod tests {
         r.kms(Ok((vec![1; 32], receipt("req-1"))));
         let s = r
             .orders
-            .sign(Exchange::Bybit, &account(), &spot_plan())
+            .sign(&on(Exchange::Bybit), &account(), &spot_plan())
             .await;
         assert!(matches!(s, Sign::Failed(ref v) if v.is_empty()));
         assert!(r.log().is_empty(), "{:?}", r.log());
@@ -1353,7 +1667,7 @@ mod tests {
         r.kms(Ok((vec![7; 32], receipt("req-1"))));
         match r
             .orders
-            .sign(Exchange::Bybit, &account(), &spot_plan())
+            .sign(&on(Exchange::Bybit), &account(), &spot_plan())
             .await
         {
             Sign::Signed(p, receipts) => {
@@ -1376,7 +1690,7 @@ mod tests {
         }));
         match r
             .orders
-            .sign(Exchange::Bybit, &account(), &spot_plan())
+            .sign(&on(Exchange::Bybit), &account(), &spot_plan())
             .await
         {
             Sign::Failed(receipts) => assert_eq!(receipts, vec![receipt("")]),
@@ -1394,7 +1708,7 @@ mod tests {
         let prep = || async {
             match r
                 .orders
-                .sign(Exchange::Bybit, &account(), &spot_plan())
+                .sign(&on(Exchange::Bybit), &account(), &spot_plan())
                 .await
             {
                 Sign::Signed(p, _) => p,
@@ -1424,7 +1738,7 @@ mod tests {
         r.kms(Ok((vec![7; 32], receipt("req-1"))));
         let p = match r
             .orders
-            .sign(Exchange::Bybit, &account(), &spot_plan())
+            .sign(&on(Exchange::Bybit), &account(), &spot_plan())
             .await
         {
             Sign::Signed(p, _) => p,
@@ -1448,7 +1762,7 @@ mod tests {
         // The no-double-send guard stays: the same client order id is never sent again (Unknown, nothing leaves).
         let before = r.log().len();
         let again = ExchangePrepared {
-            exchange: Exchange::Bybit,
+            to: on(Exchange::Bybit),
             prepared: Prepared {
                 client_order_id: cid,
                 requests: vec![],
@@ -1457,7 +1771,7 @@ mod tests {
         assert!(matches!(r.orders.send(again).await, ExSent::Unknown));
         assert_eq!(r.log().len(), before, "a resend sends nothing");
         let p = ExchangePrepared {
-            exchange: Exchange::Deribit,
+            to: on(Exchange::Deribit),
             prepared: Prepared {
                 client_order_id: "other".into(),
                 requests: vec![],
@@ -1471,17 +1785,63 @@ mod tests {
             "only the 200 001st left"
         );
     }
+    /// The guard drops an id only long after its request is refused for its age, and never one it can't date.
+    #[tokio::test]
+    async fn the_never_resend_guard_forgets_only_requests_too_old_to_come_again() {
+        use box_limits::request_id::{day_start, DAY_MS};
+        let now = day_start(T as i64) + 1;
+        let r = rig(false, Some(now as u64));
+        let id = |at: i64| format!("{at:012x}7e5f8a9b0c1d2e3f4a5b");
+        let window = day_start(now) - DAY_MS;
+        let ids = [
+            id(now),
+            id(window),
+            id(window - DAY_MS),
+            id(window - 3 * DAY_MS),
+            "x".into(),
+        ];
+        let has = |id: &String| {
+            let sent = r.orders.sent.lock().unwrap();
+            sent.contains(&(Exchange::Bybit, id.clone()))
+        };
+        for id in &ids {
+            r.orders
+                .sent
+                .lock()
+                .unwrap()
+                .insert((Exchange::Bybit, id.clone()));
+        }
+        r.orders.forget_old_ids();
+        assert_eq!(ids.each_ref().map(has), [true, true, true, false, true]);
+        // Not again on the same day.
+        r.orders
+            .sent
+            .lock()
+            .unwrap()
+            .insert((Exchange::Bybit, ids[3].clone()));
+        r.orders.forget_old_ids();
+        assert!(has(&ids[3]));
+    }
+
     /// Rank 13 for status queries: each KMS call is recorded before the request it signs leaves.
     #[tokio::test]
     async fn status_records_each_kms_call_before_its_request() {
         let r = rig(false, Some(T));
         r.kms(Ok((vec![1; 32], receipt("req-1"))));
         r.kms(Ok((vec![2; 32], receipt("req-2"))));
+        r.kms(Ok((vec![3; 32], receipt("req-3"))));
+        r.http(list(serde_json::json!([])));
         r.http(list(serde_json::json!([])));
         r.http(list(serde_json::json!([])));
         let s = r
             .orders
-            .order_status(&ctx(), Exchange::Bybit, &account(), "spot:BTCUSDT", CID)
+            .order_status(
+                &ctx(),
+                &on(Exchange::Bybit),
+                &account(),
+                "spot:BTCUSDT",
+                CID,
+            )
             .await;
         assert_eq!(s, Status::NotFound);
         assert_eq!(
@@ -1492,6 +1852,9 @@ mod tests {
                 "http /v5/order/realtime".into(),
                 "kms".into(),
                 format!("record \"req-2\" {NONCE}"),
+                "http /v5/order/history".into(),
+                "kms".into(),
+                format!("record \"req-3\" {NONCE}"),
                 "http /v5/order/history".into(),
             ]
         );
@@ -1508,10 +1871,60 @@ mod tests {
         }));
         let s = r
             .orders
-            .order_status(&ctx(), Exchange::Bybit, &account(), "spot:BTCUSDT", CID)
+            .order_status(
+                &ctx(),
+                &on(Exchange::Bybit),
+                &account(),
+                "spot:BTCUSDT",
+                CID,
+            )
             .await;
         assert_eq!(s, Status::Unreachable);
         assert_eq!(r.log(), ["kms".to_string(), format!("record \"\" {NONCE}")]);
+    }
+
+    /// A read of the fills follows the same rule, for an order and for the regular round: no record, no request.
+    #[tokio::test]
+    async fn fills_unrecorded_signature_is_not_used() {
+        let c = ctx();
+        for target in [
+            RecordTarget::Order(c.clone()),
+            RecordTarget::Key {
+                owner: serde_json::from_value(serde_json::json!("c".repeat(64))).unwrap(),
+                key_ref: c.key_ref.clone(),
+            },
+        ] {
+            let r = rig(true, Some(T));
+            r.kms(Ok((vec![1; 32], receipt("req-1"))));
+            let fills = r
+                .orders
+                .fills_of(target, &on(Exchange::Bybit), &account(), &[], 0)
+                .await;
+            assert!(fills.is_err(), "{fills:?}");
+            assert!(
+                !r.log().iter().any(|l| l.starts_with("http")),
+                "{:?}",
+                r.log()
+            );
+        }
+    }
+
+    /// An exchange this box does not serve is asked nothing.
+    #[tokio::test]
+    async fn fills_of_an_unconfigured_exchange_are_an_error() {
+        let r = rig(false, Some(T));
+        let fills = r
+            .orders
+            .fills_of(
+                RecordTarget::Order(ctx()),
+                &on(Exchange::Deribit),
+                &account(),
+                &[],
+                0,
+            )
+            .await;
+        assert!(fills.is_err(), "{fills:?}");
+        assert!(r.log().is_empty());
     }
 
     /// A KmsCall record that did not land: the signature is withheld, nothing is sent.
@@ -1521,7 +1934,13 @@ mod tests {
         r.kms(Ok((vec![1; 32], receipt("req-1"))));
         let s = r
             .orders
-            .order_status(&ctx(), Exchange::Bybit, &account(), "spot:BTCUSDT", CID)
+            .order_status(
+                &ctx(),
+                &on(Exchange::Bybit),
+                &account(),
+                "spot:BTCUSDT",
+                CID,
+            )
             .await;
         assert_eq!(s, Status::Unreachable);
         assert_eq!(r.log(), ["kms"]);
@@ -1583,7 +2002,13 @@ mod tests {
             }
             let s = r
                 .orders
-                .order_status(&ctx(), Exchange::Bybit, &account(), "spot:BTCUSDT", CID)
+                .order_status(
+                    &ctx(),
+                    &on(Exchange::Bybit),
+                    &account(),
+                    "spot:BTCUSDT",
+                    CID,
+                )
                 .await;
             assert_eq!(s, want);
         }
@@ -1591,7 +2016,7 @@ mod tests {
         let r = rig(false, Some(T));
         let s = r
             .orders
-            .order_status(&ctx(), Exchange::Okx, &account(), "spot:BTC-USDT", CID)
+            .order_status(&ctx(), &on(Exchange::Okx), &account(), "spot:BTC-USDT", CID)
             .await;
         assert_eq!(s, Status::Unreachable);
     }
@@ -1616,12 +2041,17 @@ mod tests {
             "qty": "0.001", "price": null, "leverage": null, "reduce_only": false
         }))
         .unwrap();
-        let (reference, plan) = r.orders.plan_order(&order, Some(150)).await.unwrap();
+        let (reference, plan) = r
+            .orders
+            .plan_order(&on(Exchange::Bybit), &order, None)
+            .await
+            .unwrap();
         assert_eq!(reference, pb_formats::Decimal("64000.5".into()));
-        // 64000.5 × 1.015 = 64960.5075, rounded inside the band onto the 0.01 tick.
+        // A market order has no price; it is counted at the reference: 0.001 × 64000.5.
+        assert_eq!(plan.limit_price, None);
         assert_eq!(
-            box_ex_core::decimal::to_pb(plan.limit_price.unwrap()),
-            pb_formats::Decimal("64960.5".into())
+            box_ex_core::decimal::to_pb(plan.notional_usd),
+            pb_formats::Decimal("64.0005".into())
         );
         assert_eq!(
             r.log(),
@@ -1633,7 +2063,7 @@ mod tests {
         // The same reference again: the same plan, no ticker read (rules are cached).
         let again = r
             .orders
-            .plan_at(&order, &reference, Some(150))
+            .plan_at(&on(Exchange::Bybit), &order, &reference, None)
             .await
             .unwrap();
         assert_eq!(again, plan);
@@ -1642,7 +2072,12 @@ mod tests {
         for bad in ["0", "-1", "1e3", ""] {
             let e = r
                 .orders
-                .plan_at(&order, &pb_formats::Decimal(bad.into()), Some(150))
+                .plan_at(
+                    &on(Exchange::Bybit),
+                    &order,
+                    &pb_formats::Decimal(bad.into()),
+                    None,
+                )
                 .await;
             assert!(matches!(e, Err(AdapterError::Malformed(_))), "{bad}: {e:?}");
         }
@@ -1650,24 +2085,67 @@ mod tests {
         // Reference read by itself: unknown exchange → Malformed, nothing read.
         assert!(matches!(
             r.orders
-                .reference_price(Exchange::Okx, "spot:BTC-USDT")
+                .reference_price(&on(Exchange::Okx), "spot:BTC-USDT")
                 .await,
             Err(AdapterError::Malformed(_))
         ));
     }
+    /// The adapter of a listed server takes what its integration makes stricter; another server's keeps the code's.
+    #[test]
+    fn a_listed_servers_adapter_has_the_integrations_settle_window() {
+        use box_ex_core::host::{server_of_connect, Approval, Entry};
+        use pb_formats::statement::{KeyIntake, StatementBody};
+        let integration = serde_json::from_value(serde_json::json!({
+            "exchange": "bybit",
+            "hosts": [{ "api": "api.bybit.example", "private_stream": null, "tls_roots": ["MAA"] }],
+            "settle_window_ms": 60000,
+            "recv_window_ms": null,
+            "not_definite": [],
+            "refuse_permissions": []
+        }))
+        .unwrap();
+        let entry = Entry::load(&integration, |_| Ok(())).unwrap();
+        let named = server_of_connect(&StatementBody::ConnectKey {
+            exchange: Exchange::Bybit,
+            intake: KeyIntake::Pasted,
+            key_spec: pb_formats::KeySpec::HmacSha256,
+            exchange_key_id: None,
+            label: None,
+            canary_role: None,
+            tenant: None,
+            exchange_host: Some("api.bybit.example".into()),
+        })
+        .unwrap();
+        let listed = named
+            .approve(&Approval::Entry {
+                in_force: Some(entry.clone()),
+                newest: entry,
+            })
+            .unwrap();
+        let r = rig(false, Some(T));
+        assert_eq!(r.orders.settle_window(&listed), Duration::from_secs(60));
+        assert_eq!(
+            r.orders.settle_window(&on(Exchange::Bybit)),
+            box_ex_bybit::SETTLE_WINDOW
+        );
+    }
+
     /// §23.4, §57.6: each adapter's own window, clamped to box-main's bounds.
     #[test]
     fn settle_windows_per_adapter() {
         let r = rig(false, Some(T));
         assert_eq!(
-            r.orders.settle_window(Exchange::Bybit),
+            r.orders.settle_window(&on(Exchange::Bybit)),
             box_ex_bybit::SETTLE_WINDOW
         );
         assert_eq!(
-            r.orders.settle_window(Exchange::Coinbase),
+            r.orders.settle_window(&on(Exchange::Coinbase)),
             box_ex_coinbase::SETTLE_WINDOW
         );
-        assert_eq!(r.orders.settle_window(Exchange::Okx), MAX_SETTLE_WINDOW);
+        assert_eq!(
+            r.orders.settle_window(&on(Exchange::Okx)),
+            MAX_SETTLE_WINDOW
+        );
         for w in [
             box_ex_bybit::SETTLE_WINDOW,
             box_ex_binance::SETTLE_WINDOW,
@@ -1700,7 +2178,7 @@ mod tests {
         );
     }
 
-    /// The writer's config fixture gives one endpoint per exchange, each accepted by its host check and roots.
+    /// The writer's config fixture gives one endpoint per exchange, each with its roots.
     #[test]
     fn endpoints_from_the_dev_config() {
         let c = crate::config::BoxConfig::from_json(include_bytes!(
@@ -1710,7 +2188,6 @@ mod tests {
         let eps = ExchangeEndpoint::from_config(&c).unwrap();
         assert_eq!(eps.len(), c.exchanges.len());
         for ep in &eps {
-            ep.host().unwrap();
             assert!(!ep.roots.is_empty());
         }
     }
@@ -1940,34 +2417,40 @@ mod tests {
     #[tokio::test]
     async fn pasted_checks() {
         let r = rig(false, Some(T));
-        let e = r
-            .orders
-            .check_pasted(&pasted_req(Exchange::Bybit, KeySpec::Ed25519), b"x", None)
-            .await;
+        let e = with_key_check_host(on(Exchange::Bybit), async {
+            r.orders
+                .check_pasted(&pasted_req(Exchange::Bybit, KeySpec::Ed25519), b"x", None)
+                .await
+        })
+        .await;
         assert_eq!(
             e,
             Err(ExchangeError::Rejected("unsupported_key_spec".into()))
         );
         let r2 = rig(false, Some(T));
-        let e = r2
-            .orders
-            .check_pasted(
-                &pasted_req(Exchange::Coinbase, KeySpec::EcdsaP256),
-                b"x",
-                None,
-            )
-            .await;
+        let e = with_key_check_host(on(Exchange::Coinbase), async {
+            r2.orders
+                .check_pasted(
+                    &pasted_req(Exchange::Coinbase, KeySpec::EcdsaP256),
+                    b"x",
+                    None,
+                )
+                .await
+        })
+        .await;
         assert!(e.is_err(), "Coinbase isn't configured in this rig");
         assert!(r.log().is_empty());
         r.http(Err(HttpError::NotSent("down".into())));
-        let e = r
-            .orders
-            .check_pasted(
-                &pasted_req(Exchange::Bybit, KeySpec::HmacSha256),
-                b"s3cret",
-                None,
-            )
-            .await;
+        let e = with_key_check_host(on(Exchange::Bybit), async {
+            r.orders
+                .check_pasted(
+                    &pasted_req(Exchange::Bybit, KeySpec::HmacSha256),
+                    b"s3cret",
+                    None,
+                )
+                .await
+        })
+        .await;
         assert_eq!(e, Err(ExchangeError::Unavailable("exchange".into())));
         assert_eq!(
             r.log(),
@@ -1976,14 +2459,16 @@ mod tests {
         );
         // No trusted time: nothing is asked.
         let r = rig(false, None);
-        let e = r
-            .orders
-            .check_pasted(
-                &pasted_req(Exchange::Bybit, KeySpec::HmacSha256),
-                b"s",
-                None,
-            )
-            .await;
+        let e = with_key_check_host(on(Exchange::Bybit), async {
+            r.orders
+                .check_pasted(
+                    &pasted_req(Exchange::Bybit, KeySpec::HmacSha256),
+                    b"s",
+                    None,
+                )
+                .await
+        })
+        .await;
         assert_eq!(e, Err(ExchangeError::Unavailable("no trusted time".into())));
         assert!(r.log().is_empty());
     }
@@ -2008,7 +2493,11 @@ mod tests {
         let r = rig(false, Some(T));
         r.kms(Ok((vec![1; 32], receipt("req-1"))));
         r.http(Err(HttpError::NotSent("down".into())));
-        let e = r.orders.check_key(&key_req(Exchange::Bybit)).await;
+        let e = with_key_check_host(
+            on(Exchange::Bybit),
+            r.orders.check_key(&key_req(Exchange::Bybit)),
+        )
+        .await;
         assert_eq!(e, Err(ExchangeError::Unavailable("exchange".into())));
         assert_eq!(
             r.log(),
@@ -2020,7 +2509,11 @@ mod tests {
         );
         let r = rig(true, Some(T));
         r.kms(Ok((vec![1; 32], receipt("req-1"))));
-        let e = r.orders.check_key(&key_req(Exchange::Bybit)).await;
+        let e = with_key_check_host(
+            on(Exchange::Bybit),
+            r.orders.check_key(&key_req(Exchange::Bybit)),
+        )
+        .await;
         assert_eq!(e, Err(ExchangeError::Unavailable("kms".into())));
         assert_eq!(
             r.log(),
@@ -2029,7 +2522,11 @@ mod tests {
         );
         let r = rig(false, Some(T));
         assert_eq!(
-            r.orders.check_key(&key_req(Exchange::Okx)).await,
+            with_key_check_host(
+                on(Exchange::Okx),
+                r.orders.check_key(&key_req(Exchange::Okx))
+            )
+            .await,
             Err(ExchangeError::Rejected("passphrase_unavailable".into())),
             "§71.57: without a passphrase, a distinct refusal, never Unavailable"
         );
@@ -2038,12 +2535,12 @@ mod tests {
         let mut req = key_req(Exchange::Okx);
         req.passphrase = Some(zeroize::Zeroizing::new("pp".into()));
         assert_eq!(
-            r.orders.check_key(&req).await,
+            with_key_check_host(on(Exchange::Okx), r.orders.check_key(&req)).await,
             Err(ExchangeError::Rejected("malformed".into()))
         );
         req.passphrase = Some(zeroize::Zeroizing::new(String::new()));
         assert_eq!(
-            r.orders.check_key(&req).await,
+            with_key_check_host(on(Exchange::Okx), r.orders.check_key(&req)).await,
             Err(ExchangeError::Rejected("passphrase_unavailable".into())),
             "an empty one counts as none"
         );
@@ -2077,30 +2574,48 @@ mod tests {
             ExchangeError::Unavailable("exchange".into())
         );
     }
-    #[test]
-    fn endpoint_hosts() {
-        let ep = |u: &str| ExchangeEndpoint {
-            exchange: Exchange::Bybit,
-            base_url: u.into(),
-            roots: vec![],
-        };
-        assert_eq!(ep("https://api.bybit.com").host().unwrap(), "api.bybit.com");
+    /// Without an approved server in scope, or with another exchange's, a key check signs and dials nothing.
+    #[tokio::test]
+    async fn a_key_check_without_an_approved_server_dials_nothing() {
+        let refused = Err(ExchangeError::Rejected("exchange_host_not_approved".into()));
+        let r = rig(false, Some(T));
+        let pasted = pasted_req(Exchange::Bybit, KeySpec::HmacSha256);
+        let key = key_req(Exchange::Bybit);
+        assert_eq!(r.orders.check_key(&key).await, refused);
+        assert_eq!(r.orders.check_pasted(&pasted, b"s", None).await, refused);
+        let other = on(Exchange::Coinbase);
         assert_eq!(
-            ep("https://api.bybit.com/").host().unwrap(),
-            "api.bybit.com"
+            with_key_check_host(other.clone(), r.orders.check_key(&key)).await,
+            refused
         );
-        for bad in [
-            "http://api.bybit.com",
-            "https://api.bybit.com:8443",
-            "https://api.bybit.com/v5",
-            "https://user@api.bybit.com",
-            "https://API.bybit.com",
-            "https://10.0.0.1",
-            "https://",
-            "https://api.bybit.com?x",
-        ] {
-            assert!(ep(bad).host().is_err(), "{bad}");
+        assert_eq!(
+            with_key_check_host(other, r.orders.check_pasted(&pasted, b"s", None)).await,
+            refused
+        );
+        assert!(r.log().is_empty(), "{:?}", r.log());
+    }
+
+    /// Two approved servers of one exchange: each request goes to its own. An adapter with no server sends nothing.
+    #[tokio::test]
+    async fn each_server_gets_only_its_own_requests() {
+        let r = rig(false, Some(T));
+        for host in ["api.eu.bybit.example", "api.nl.bybit.example"] {
+            let to = approved(Exchange::Bybit, host);
+            let _ = r.orders.reference_price(&to, "spot:BTCUSDT").await;
+            let log = r.log();
+            assert_eq!(
+                log[log.len() - 2..],
+                [format!("to {host}"), "http /v5/market/tickers".into()]
+            );
         }
+        let before = r.log().len();
+        let a = r.orders.unbound(Exchange::Bybit).unwrap();
+        assert!(each!(a, x => x.reference_price("spot:BTCUSDT").await).is_err());
+        assert_eq!(r.log().len(), before);
+    }
+
+    #[test]
+    fn an_exchange_listed_twice_is_refused() {
         let r = ExchangeOrders::<ScriptKms, ScriptHttp, LogSink>::new(
             Arc::new(ScriptKms {
                 script: Mutex::default(),
@@ -2115,20 +2630,17 @@ mod tests {
                 fail: false,
             }),
             Arc::new(TrustedNowClock::from_fn(|| None)),
-            &[
-                (Exchange::Bybit, "https://a".into()),
-                (Exchange::Bybit, "https://b".into()),
-            ],
+            &[Exchange::Bybit, Exchange::Bybit],
         );
         assert!(r.is_err(), "an exchange listed twice is refused");
     }
 }
 
-#[cfg(all(test, feature = "local-standin"))]
+#[cfg(test)]
 mod http_tests {
     use super::*;
     use crate::trusted_time::TrustedClock;
-    use box_transport::connect::{Route, Via};
+    use box_transport::connect::Via;
     use rcgen::{
         BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     };
@@ -2185,11 +2697,22 @@ mod http_tests {
 
     #[derive(Default)]
     struct Seen {
+        /// Connections to the door's exchange port, and what each asked for.
         connections: AtomicUsize,
+        asked: Mutex<Vec<String>>,
         heads: Mutex<Vec<String>>,
     }
 
     async fn server(ca: &Ca, reply: Reply) -> (std::net::SocketAddr, Arc<Seen>) {
+        door(ca, reply, "HTTP/1.1 200 OK\r\n\r\n").await
+    }
+
+    /// The door's exchange port answering `answer`, with the exchange server behind it.
+    async fn door(
+        ca: &Ca,
+        reply: Reply,
+        answer: &'static str,
+    ) -> (std::net::SocketAddr, Arc<Seen>) {
         let (cert, key) = ca.leaf(HOST);
         let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::aws_lc_rs::default_provider(),
@@ -2206,10 +2729,23 @@ mod http_tests {
         let s2 = seen.clone();
         tokio::spawn(async move {
             loop {
-                let (tcp, _) = l.accept().await.unwrap();
+                let (mut tcp, _) = l.accept().await.unwrap();
                 s2.connections.fetch_add(1, Ordering::SeqCst);
                 let (acceptor, seen, reply) = (acceptor.clone(), s2.clone(), reply.clone());
                 tokio::spawn(async move {
+                    let mut ask = Vec::new();
+                    while !ask.ends_with(b"\r\n\r\n") {
+                        match tcp.read_u8().await {
+                            Ok(b) => ask.push(b),
+                            Err(_) => return,
+                        }
+                    }
+                    seen.asked
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&ask).into_owned());
+                    let _ = tcp.write_all(answer.as_bytes()).await;
+                    // Even after a refusal the exchange stays reachable here: only the box's own check stops it.
                     let Ok(mut s) = acceptor.accept(tcp).await else {
                         return;
                     };
@@ -2247,24 +2783,30 @@ mod http_tests {
         (addr, seen)
     }
 
-    fn client(addr: &str, roots: &Ca) -> BoxExchangeHttp {
-        let connector = Connector::new([Route {
-            host: HOST.into(),
-            port: EXCHANGE_PORT,
-            via: Via::Tcp { addr: addr.into() },
-        }])
-        .unwrap();
-        BoxExchangeHttp::new(
+    /// The box's client with its approved server.
+    struct Client(BoxExchangeHttp, KeyServer);
+    impl Client {
+        async fn send(&self, req: &HttpRequest) -> Result<HttpResponse, HttpError> {
+            self.0.send_to(&self.1, req).await
+        }
+    }
+
+    fn client(addr: &str, roots: &Ca) -> Client {
+        let connector = Connector::new([])
+            .unwrap()
+            .with_exchange_proxy(Via::Tcp { addr: addr.into() })
+            .unwrap();
+        let http = BoxExchangeHttp::new(
             Arc::new(connector),
             TrustedClock::new(),
             &[ExchangeEndpoint {
                 exchange: Exchange::Bybit,
-                base_url: format!("https://{HOST}"),
                 roots: vec![roots.cert.clone()],
             }],
             Duration::from_secs(5),
         )
-        .unwrap()
+        .unwrap();
+        Client(http, approved(Exchange::Bybit, HOST))
     }
 
     fn req(url: &str) -> HttpRequest {
@@ -2302,6 +2844,12 @@ mod http_tests {
             .unwrap();
         assert_eq!((r.status, r.body.as_slice()), (200, b"{}".as_slice()));
         assert_eq!(seen.connections.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            *seen.asked.lock().unwrap(),
+            [format!(
+                "CONNECT {HOST}:443 HTTP/1.1\r\nHost: {HOST}:443\r\n\r\n"
+            )]
+        );
         let head = seen.heads.lock().unwrap()[0].to_ascii_lowercase();
         assert!(head.starts_with(&format!(
             "get /v5/order/realtime?category=spot&{SECRET_QUERY} http/1.1\r\n"
@@ -2404,6 +2952,166 @@ mod http_tests {
         assert!(seen.heads.lock().unwrap().is_empty());
     }
 
+    /// Anything but a complete 200 from the door: nothing is sent, not even a TLS hello.
+    #[tokio::test]
+    async fn a_door_refusal_sends_nothing() {
+        let ca = Ca::new();
+        for answer in [
+            "HTTP/1.1 403 Forbidden\r\n\r\n",
+            "HTTP/1.1 502 Bad Gateway\r\n\r\n",
+            "HTTP/1.1 2000 OK\r\n\r\n",
+            "HTTP/1.0 200 OK\r\n\r\n",
+            "200 OK\r\n\r\n",
+            "HTTP/1.1 200 OK\r\n",
+        ] {
+            let ok = Reply::Answer("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+            let (addr, seen) = door(&ca, ok, answer).await;
+            let mut c = client(&addr.to_string(), &ca);
+            c.0.call_timeout = Duration::from_millis(500);
+            let e = c.send(&req(&signed_url())).await.unwrap_err();
+            assert!(matches!(e, HttpError::NotSent(_)), "{answer:?}: {e:?}");
+            clean(&e);
+            assert!(seen.heads.lock().unwrap().is_empty(), "{answer:?}");
+        }
+    }
+
+    /// The log tells a refusal by the door from an untrusted certificate.
+    #[test]
+    fn connect_failures_have_their_own_words() {
+        use box_transport::Error as E;
+        let bad = rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+        assert_eq!(connect_failure(&E::DoorRefused(403)), "door_refused 403");
+        assert_eq!(connect_failure(&E::Tls(bad)), "tls_untrusted");
+        assert_eq!(connect_failure(&E::ConnectTimeout), "unreachable");
+    }
+
+    /// An approved server of an exchange with no roots configured is never dialled.
+    #[tokio::test]
+    async fn an_exchange_without_roots_is_not_dialled() {
+        let ca = Ca::new();
+        let (addr, seen) = server(&ca, Reply::Close).await;
+        let mut c = client(&addr.to_string(), &ca);
+        c.1 = approved(Exchange::Okx, HOST);
+        let e = c.send(&req(&signed_url())).await.unwrap_err();
+        assert!(matches!(e, HttpError::NotSent(_)), "{e:?}");
+        assert_eq!(seen.connections.load(Ordering::SeqCst), 0);
+    }
+
+    /// `host` under an entry for `exchange` that lists `HOST` with these roots.
+    fn listed(exchange: Exchange, roots: &[&Ca], host: &str) -> Result<KeyServer, String> {
+        use box_ex_core::host::{server_of_connect, Approval, Entry};
+        let mut ders: Vec<&[u8]> = roots.iter().map(|c| c.cert.as_ref()).collect();
+        ders.sort_by_key(|d| pb_formats::Hash32::of(d).0);
+        let ders: Vec<_> = ders.into_iter().map(pb_formats::B64u::encode).collect();
+        let integration = serde_json::from_value(serde_json::json!({
+            "exchange": exchange,
+            "hosts": [{ "api": HOST, "private_stream": null, "tls_roots": ders }],
+            "settle_window_ms": 20000,
+            "recv_window_ms": null,
+            "not_definite": [],
+            "refuse_permissions": []
+        }))
+        .unwrap();
+        let entry = Entry::load(&integration, usable_root)?;
+        let entry = Approval::Entry {
+            in_force: Some(entry.clone()),
+            newest: entry,
+        };
+        server_of_connect(&pb_formats::statement::StatementBody::ConnectKey {
+            exchange,
+            intake: pb_formats::statement::KeyIntake::Pasted,
+            key_spec: pb_formats::KeySpec::HmacSha256,
+            exchange_key_id: None,
+            label: None,
+            canary_role: None,
+            tenant: None,
+            exchange_host: Some(host.into()),
+        })
+        .ok_or("no server")?
+        .approve(&entry)
+        .map_err(|e| format!("{e:?}"))
+    }
+
+    /// Under an entry only that entry's roots count, for that exchange: not the config's, not another exchange's
+    /// entry's, also when those were used a moment ago for the same host.
+    #[tokio::test]
+    async fn an_entrys_roots_count_only_for_its_own_exchange_and_never_mix() {
+        let (real, other) = (Ca::new(), Ca::new());
+        let (addr, seen) = server(
+            &real,
+            Reply::Answer("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}"),
+        )
+        .await;
+        // The config trusts the server's real CA for Bybit; every answer below comes from the entries alone.
+        let mut c = client(&addr.to_string(), &real);
+        let get = req(&signed_url());
+        c.1 = listed(Exchange::Bybit, &[&real], HOST).unwrap();
+        assert_eq!(c.send(&get).await.unwrap().status, 200);
+        for (why, to) in [
+            ("a new entry", listed(Exchange::Bybit, &[&other], HOST)),
+            ("another exchange", listed(Exchange::Okx, &[&other], HOST)),
+        ] {
+            c.1 = to.unwrap();
+            let e = c.send(&get).await.unwrap_err();
+            assert!(matches!(e, HttpError::NotSent(_)), "{why}: {e:?}");
+            clean(&e);
+        }
+        assert_eq!(seen.heads.lock().unwrap().len(), 1);
+        c.1 = listed(Exchange::Bybit, &[&real, &other], HOST).unwrap();
+        assert_eq!(c.send(&get).await.unwrap().status, 200);
+    }
+
+    /// As on every log but the development one: the config's roots are not kept, so a server without an entry's roots is
+    /// not dialled, and one with them is.
+    #[tokio::test]
+    async fn without_the_configs_roots_only_a_listed_server_is_dialled() {
+        let ca = Ca::new();
+        let (addr, seen) = server(
+            &ca,
+            Reply::Answer("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}"),
+        )
+        .await;
+        let mut c = client(&addr.to_string(), &ca);
+        c.0.tls.clear();
+        let e = c.send(&req(&signed_url())).await.unwrap_err();
+        assert!(matches!(e, HttpError::NotSent(_)), "{e:?}");
+        assert_eq!(seen.connections.load(Ordering::SeqCst), 0);
+        c.1 = listed(Exchange::Bybit, &[&ca], HOST).unwrap();
+        assert_eq!(c.send(&req(&signed_url())).await.unwrap().status, 200);
+    }
+
+    /// A root must be one whole CA certificate that may sign certificates; one that is not refuses the entry.
+    #[test]
+    fn one_bad_root_refuses_the_entry() {
+        let ca = Ca::new();
+        assert_eq!(usable_root(&ca.cert), Ok(()));
+        let (leaf, _) = ca.leaf(HOST);
+        assert_eq!(usable_root(&leaf), Err("not a CA certificate".into()));
+        let key = KeyPair::generate().unwrap();
+        let mut p = CertificateParams::new(Vec::<String>::new()).unwrap();
+        p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        p.key_usages = vec![rcgen::KeyUsagePurpose::CrlSign];
+        let crl_only = p.self_signed(&key).unwrap().der().clone();
+        assert!(usable_root(&crl_only).is_err());
+        let mut longer = ca.cert.to_vec();
+        longer.push(0);
+        assert_eq!(
+            usable_root(&longer),
+            Err("bytes after the certificate".into())
+        );
+        assert!(usable_root(&[0x30, 0x00]).is_err());
+        assert!(usable_root(&[]).is_err());
+
+        let bad = Ca {
+            params: CertificateParams::new(Vec::<String>::new()).unwrap(),
+            key,
+            cert: leaf,
+        };
+        assert!(listed(Exchange::Bybit, &[&ca], HOST).is_ok());
+        let e = listed(Exchange::Bybit, &[&ca, &bad], HOST).unwrap_err();
+        assert!(e.ends_with("not a CA certificate"), "{e}");
+    }
+
     #[tokio::test]
     async fn unreachable_is_not_sent() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2422,7 +3130,6 @@ mod http_tests {
         let connector = Arc::new(Connector::new([]).unwrap());
         let ep = |roots: Vec<CertificateDer<'static>>| ExchangeEndpoint {
             exchange: Exchange::Bybit,
-            base_url: format!("https://{HOST}"),
             roots,
         };
         let new = |eps: &[ExchangeEndpoint]| {
@@ -2445,11 +3152,9 @@ mod http_tests {
             .is_err(),
             "an unparsable root"
         );
-        let mut okx = ep(vec![ca.cert.clone()]);
-        okx.exchange = Exchange::Okx;
         assert!(
-            new(&[ep(vec![ca.cert.clone()]), okx]).is_err(),
-            "two exchanges on one host"
+            new(&[ep(vec![ca.cert.clone()]), ep(vec![ca.cert.clone()])]).is_err(),
+            "one exchange listed twice"
         );
     }
 }

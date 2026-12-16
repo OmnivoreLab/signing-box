@@ -63,6 +63,22 @@
         },
         {
           "additionalProperties": false,
+          "description": "The running box version came into force without the waiting period, and the fund's rule book does not accept that: refused until the period has passed.",
+          "properties": {
+            "reason": {
+              "enum": [
+                "waiting_period"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "reason": {
               "enum": [
@@ -228,6 +244,22 @@
         },
         {
           "additionalProperties": false,
+          "description": "The exchange reports a fill that carries one of the box's order ids, but no approval for it is on record. The key is stopped.",
+          "properties": {
+            "reason": {
+              "enum": [
+                "unrecorded_fill"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "reason": {
               "enum": [
@@ -279,6 +311,22 @@
             "reason": {
               "enum": [
                 "exchange_unavailable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The rule book in force does not list the key's exchange server.",
+          "properties": {
+            "reason": {
+              "enum": [
+                "exchange_host_not_approved"
               ],
               "type": "string"
             }

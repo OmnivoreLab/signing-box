@@ -5,7 +5,7 @@
 
 use base64::Engine;
 use pb_formats::keys::KeyVerification;
-use pb_formats::order::{OrderRequest, OrderType, RefusalReason, Side};
+use pb_formats::order::{MarginMode, OrderRequest, OrderType, RefusalReason, Side, TimeInForce};
 use pb_formats::{Decimal, Exchange, Hash32};
 use pb_spec_tests::fixtures::rulebook::{d, genesis, order, tenant_id};
 use pb_spec_tests::fixtures::{seed32, unique, T0};
@@ -17,7 +17,7 @@ use pb_spec_tests::sut::{pending, stack_enabled};
 use serde_json::json;
 
 const REFERENCE: &str = "64000";
-const BAND_BPS: u32 = 150; // band edge: buy 64 960, sell 63 040
+const BAND_BPS: Option<u32> = Some(150); // [63 040, 64 960]
 
 /// The order's symbol, `<category>:<native symbol>` (F§57.4): spot where the mock funds balances, the
 /// Deribit perpetual (inverse) otherwise.
@@ -55,7 +55,7 @@ fn ed25519_public_pem(seed: &[u8; 32]) -> String {
 
 /// A fresh test key for `e` (HMAC everywhere but Coinbase, which takes Ed25519).
 fn test_key(e: Exchange) -> TestKey {
-    let suffix = std::env::var("PB_DNS_SUFFIX").unwrap_or_else(|_| "unset.pb-local".into());
+    let suffix = std::env::var("PB_DNS_SUFFIX").unwrap_or_else(|_| "unset.pb-testnet".into());
     let label = unique(&format!("ex-{}", exchange_name(e)));
     TestKey {
         exchange: e,
@@ -101,7 +101,7 @@ fn ctx_with(e: Exchange, scenario: &str, allowlist: Option<Option<&str>>) -> Ctx
     let Some(mock) = MockExchange::from_env() else {
         pending(
             "local-stack",
-            "PB_DNS_SUFFIX / MOCK_ADMIN_TOKEN not set (stack.sh mock-up + env caphub-spec-tests)",
+            "PB_DNS_SUFFIX / MOCK_ADMIN_TOKEN not set (stack.sh mock-up + env spec-tests)",
         )
     };
     let door_ip = own_ip(&format!(
@@ -161,6 +161,19 @@ fn test_order(e: Exchange, side: Side, order_type: OrderType, price: Option<&str
     o.side = side;
     o.order_type = order_type;
     o.price = price.map(d);
+    match e {
+        // "Place order", `tdMode`: required; `cash` is spot without margin
+        // (https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-place-order).
+        Exchange::Okx => o.margin_mode = Some(MarginMode::Cash),
+        // `timeInForce` is mandatory for a LIMIT order
+        // (https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints); a Coinbase limit
+        // order has no form without one (`order_configuration`: limit_limit_gtc, limit_limit_fok, sor_limit_ioc;
+        // https://docs.cdp.coinbase.com/api-reference/advanced-trade-api/rest-api/orders/create-order).
+        Exchange::Binance | Exchange::Coinbase if o.price.is_some() => {
+            o.time_in_force = Some(TimeInForce::Gtc)
+        }
+        _ => {}
+    }
     o
 }
 
@@ -297,24 +310,38 @@ fn client_order_id_is_the_request_id(e: Exchange) {
         "{e:?}: the client order id on the wire"
     );
     assert_instrument(e, &s, &o);
+    // The same order again: these exchanges refuse the id, and the first order may be live, so the answer is never
+    // "rejected". Deribit's label need not be unique, and the mock does not model what Coinbase does. What holds on all
+    // five is the box's own rule that a client order id is sent once (box-main, `a_client_order_id_is_sent_once`).
+    if matches!(e, Exchange::Binance | Exchange::Bybit | Exchange::Okx) {
+        let again = c.a.place(&o, &Decimal(REFERENCE.into()), BAND_BPS);
+        assert!(
+            matches!(again, Placed::Unknown),
+            "{e:?}: the same client order id again, got {again:?}"
+        );
+    }
 }
 
-fn market_orders_are_ioc_limits_at_the_band_edge(e: Exchange) {
+fn market_orders_have_no_price_with_or_without_a_band(e: Exchange) {
     let c = ctx(e, "success", true);
-    for (side, edge) in [(Side::Buy, "64960"), (Side::Sell, "63040")] {
-        let o = test_order(e, side, OrderType::Market, None);
-        sent(&c, &o, &format!("{side:?} market order"));
-        let s = last_sent(&c);
-        assert!(
-            s.ioc_limit,
-            "{e:?} {side:?}: a market request goes out as a native IOC limit, got {s:?}"
-        );
-        assert!(
-            s.limit_price.as_deref().is_some_and(|p| dec_eq(p, edge)),
-            "{e:?} {side:?}: limit at the band edge {edge}, got {s:?}"
-        );
-        assert_eq!(s.buy, side == Side::Buy);
-        assert_instrument(e, &s, &o);
+    let reference = Decimal(REFERENCE.into());
+    for side in [Side::Buy, Side::Sell] {
+        for band in [BAND_BPS, None] {
+            // An order of its own each time: exchanges refuse a client order id they have seen.
+            let o = test_order(e, side, OrderType::Market, None);
+            let out = c.a.place(&o, &reference, band);
+            assert!(
+                matches!(out, Placed::Sent { .. }),
+                "{e:?} {side:?} {band:?}: it is sent, got {out:?}"
+            );
+            let s = last_sent(&c);
+            assert!(
+                !s.ioc_limit && s.limit_price.is_none(),
+                "{e:?} {side:?} {band:?}: the exchange's own market order, with no price, got {s:?}"
+            );
+            assert_eq!(s.buy, side == Side::Buy);
+            assert_instrument(e, &s, &o);
+        }
     }
 }
 
@@ -423,9 +450,8 @@ fn key_checks_report_the_ip_lock_as_the_exchange_reports_it(e: Exchange) {
 }
 
 fn notional_is_instrument_aware(e: Exchange) {
-    // The adapter computes it from the order at the price box-limits passes: the counted price, which
-    // is the upper band edge for every order, either side and any type (F§56.5, §61.5). It may read
-    // instrument data first (tick, F§57.5), so it runs against the mock.
+    // The adapter computes it from the order at the price given. It may read instrument data first, so it runs
+    // against the mock.
     let c = ctx(e, "success", true);
     let a = &c.a;
     let orders = [
@@ -445,14 +471,13 @@ fn notional_is_instrument_aware(e: Exchange) {
         };
         assert!(
             dec_eq(&n.0, &want),
-            "{e:?} {:?} {:?}: notional {} at the upper edge (want {want})",
+            "{e:?} {:?} {:?}: notional {} at 64 960 (want {want})",
             o.side,
             o.order_type,
             n.0
         );
     }
-    // An off-tick counted price is rounded onto the tick away from the reference before the notional
-    // (F§61.5): 64 960.375 on a 0.01 tick is 64 960.38, so 0.001 × 64 960.38 = 64.96038.
+    // A price off the tick is taken as it is: 0.001 × 64 960.375 = 64.960375.
     let o = test_order(e, Side::Sell, OrderType::Market, None);
     let n = a
         .notional_usd(&o, &Decimal("64960.375".into()))
@@ -460,11 +485,11 @@ fn notional_is_instrument_aware(e: Exchange) {
     let want = if e == Exchange::Deribit {
         o.qty.0.clone()
     } else {
-        "64.96038".to_string()
+        "64.960375".to_string()
     };
     assert!(
         dec_eq(&n.0, &want),
-        "{e:?}: off-tick counted price, notional {} (want {want})",
+        "{e:?}: off-tick price, notional {} (want {want})",
         n.0
     );
 }
@@ -473,18 +498,17 @@ fn notional_is_instrument_aware(e: Exchange) {
 /// symbol shape.
 fn unsupported_symbol(e: Exchange) -> &'static str {
     match e {
-        Exchange::Bybit => "option:BTC-27DEC26-60000-C",
-        Exchange::Okx => "swap:BTC-USDT-SWAP",
-        Exchange::Binance => "usdm:BTCUSDT",
-        Exchange::Deribit => "option:BTC-27DEC26-60000-C",
+        Exchange::Bybit => "future:BTC-27DEC26",
+        Exchange::Okx => "linear:BTC-USDT-SWAP",
+        Exchange::Binance => "option:BTC-261227-60000-C",
+        Exchange::Deribit => "linear:BTCUSDT",
         Exchange::Coinbase => "linear:BTC-USD",
     }
 }
 
 fn an_unsupported_category_is_malformed_and_never_sent(e: Exchange) {
-    // Options (no defined notional or band reference), OKX swap and Binance usdm (no contract-size
-    // notional yet) and anything else outside the supported list are Malformed: refused before
-    // anything reaches the exchange, never NotSent (that would read as an outage).
+    // Anything outside the supported list is Malformed: refused before anything reaches the exchange, never NotSent
+    // (that would read as an outage).
     let c = ctx(e, "success", true);
     let mut o = test_order(e, Side::Buy, OrderType::Limit, Some(REFERENCE));
     o.symbol = unsupported_symbol(e).to_string();
@@ -526,13 +550,13 @@ fn the_band_reference_is_the_exchanges_own_price(e: Exchange) {
     );
 }
 
-fn market_orders_round_onto_the_tick_inside_the_band(e: Exchange) {
-    // F§57.5: the band-edge limit is rounded to the instrument's tick inside the band: buys down, sells
-    // up. Reference 3000.3, band 1.5 %: edges 3045.3045 / 2955.2955; tick 0.5 → 3045 / 2955.5.
+fn limit_prices_are_kept_and_must_be_on_the_tick(e: Exchange) {
+    // F§57.5: a price is never changed: on the instrument's tick it goes out as given, as a plain limit;
+    // off it the order is Malformed and nothing is sent. Reference 3000.3, tick 0.5.
     let c = ctx(e, "success", true);
     let (sym, native) = instrument(e, "AVAX");
-    let reference = "3000.3";
-    c.mock.set_price(e, &native, reference);
+    let reference = Decimal("3000.3".into());
+    c.mock.set_price(e, &native, &reference.0);
     let (rules, qty) = if e == Exchange::Deribit {
         (
             json!({"tick": "0.5", "lot_step": "1", "min_qty": "1", "contract_usd": "1"}),
@@ -545,17 +569,32 @@ fn market_orders_round_onto_the_tick_inside_the_band(e: Exchange) {
         )
     };
     c.mock.set_instrument(e, &native, rules);
-    for (side, want) in [(Side::Buy, "3045"), (Side::Sell, "2955.5")] {
-        let o = order_on(e, &sym, side, OrderType::Market, None, qty);
-        let out = c.a.place(&o, &Decimal(reference.into()), BAND_BPS);
+    for (side, on_tick, off_tick) in [
+        (Side::Buy, "3045", "3045.3"),
+        (Side::Sell, "2955.5", "2955.3"),
+    ] {
+        let before = orders_sent(&c).len();
+        let o = order_on(e, &sym, side, OrderType::Limit, Some(off_tick), qty);
+        let out = c.a.place(&o, &reference, BAND_BPS);
+        assert!(
+            matches!(&out, Placed::Rejected(RefusalReason::Malformed { .. })),
+            "{e:?} {side:?}: {off_tick} is off the tick, got {out:?}"
+        );
+        assert_eq!(
+            orders_sent(&c).len(),
+            before,
+            "{e:?} {side:?}: nothing sent"
+        );
+        let o = order_on(e, &sym, side, OrderType::Limit, Some(on_tick), qty);
+        let out = c.a.place(&o, &reference, BAND_BPS);
         assert!(
             matches!(out, Placed::Sent { .. }),
-            "{e:?} {side:?}: a market order on {sym} is sent, got {out:?}"
+            "{e:?} {side:?}: a limit order on {sym} is sent, got {out:?}"
         );
         let s = last_sent(&c);
         assert!(
-            s.ioc_limit && s.limit_price.as_deref().is_some_and(|p| dec_eq(p, want)),
-            "{e:?} {side:?}: IOC limit at the band edge rounded inside the band onto tick 0.5 ({want}), got {s:?}"
+            !s.ioc_limit && s.limit_price.as_deref().is_some_and(|p| dec_eq(p, on_tick)),
+            "{e:?} {side:?}: a plain limit at its own price {on_tick}, got {s:?}"
         );
         assert!(
             s.qty.as_deref().is_some_and(|q| dec_eq(q, qty)),
@@ -737,8 +776,8 @@ fn bybit_client_order_id_is_the_request_id() {
 // covers: SPEC-ORD-12
 #[test]
 #[ignore = "spec gate"]
-fn bybit_market_orders_are_ioc_limits_at_the_band_edge() {
-    market_orders_are_ioc_limits_at_the_band_edge(Exchange::Bybit)
+fn bybit_market_orders_have_no_price_with_or_without_a_band() {
+    market_orders_have_no_price_with_or_without_a_band(Exchange::Bybit)
 }
 
 // covers: SPEC-ORD-16
@@ -788,8 +827,8 @@ fn okx_client_order_id_is_the_request_id() {
 // covers: SPEC-ORD-12
 #[test]
 #[ignore = "spec gate"]
-fn okx_market_orders_are_ioc_limits_at_the_band_edge() {
-    market_orders_are_ioc_limits_at_the_band_edge(Exchange::Okx)
+fn okx_market_orders_have_no_price_with_or_without_a_band() {
+    market_orders_have_no_price_with_or_without_a_band(Exchange::Okx)
 }
 
 // covers: SPEC-ORD-16
@@ -839,8 +878,8 @@ fn binance_client_order_id_is_the_request_id() {
 // covers: SPEC-ORD-12
 #[test]
 #[ignore = "spec gate"]
-fn binance_market_orders_are_ioc_limits_at_the_band_edge() {
-    market_orders_are_ioc_limits_at_the_band_edge(Exchange::Binance)
+fn binance_market_orders_have_no_price_with_or_without_a_band() {
+    market_orders_have_no_price_with_or_without_a_band(Exchange::Binance)
 }
 
 // covers: SPEC-ORD-16
@@ -890,8 +929,8 @@ fn deribit_client_order_id_is_the_request_id() {
 // covers: SPEC-ORD-12
 #[test]
 #[ignore = "spec gate"]
-fn deribit_market_orders_are_ioc_limits_at_the_band_edge() {
-    market_orders_are_ioc_limits_at_the_band_edge(Exchange::Deribit)
+fn deribit_market_orders_have_no_price_with_or_without_a_band() {
+    market_orders_have_no_price_with_or_without_a_band(Exchange::Deribit)
 }
 
 // covers: SPEC-ORD-16
@@ -941,8 +980,8 @@ fn coinbase_client_order_id_is_the_request_id() {
 // covers: SPEC-ORD-12
 #[test]
 #[ignore = "spec gate"]
-fn coinbase_market_orders_are_ioc_limits_at_the_band_edge() {
-    market_orders_are_ioc_limits_at_the_band_edge(Exchange::Coinbase)
+fn coinbase_market_orders_have_no_price_with_or_without_a_band() {
+    market_orders_have_no_price_with_or_without_a_band(Exchange::Coinbase)
 }
 
 // covers: SPEC-ORD-16
@@ -1088,8 +1127,8 @@ fn coinbase_an_unsupported_category_is_malformed_and_never_sent() {
 // covers: SPEC-ORD-22
 #[test]
 #[ignore = "spec gate"]
-fn bybit_market_orders_round_onto_the_tick_inside_the_band() {
-    market_orders_round_onto_the_tick_inside_the_band(Exchange::Bybit)
+fn bybit_limit_prices_are_kept_and_must_be_on_the_tick() {
+    limit_prices_are_kept_and_must_be_on_the_tick(Exchange::Bybit)
 }
 
 // covers: SPEC-ORD-22
@@ -1109,8 +1148,8 @@ fn bybit_the_reference_is_the_mark_for_derivatives_and_the_last_trade_for_spot()
 // covers: SPEC-ORD-22
 #[test]
 #[ignore = "spec gate"]
-fn okx_market_orders_round_onto_the_tick_inside_the_band() {
-    market_orders_round_onto_the_tick_inside_the_band(Exchange::Okx)
+fn okx_limit_prices_are_kept_and_must_be_on_the_tick() {
+    limit_prices_are_kept_and_must_be_on_the_tick(Exchange::Okx)
 }
 
 // covers: SPEC-ORD-22
@@ -1130,8 +1169,8 @@ fn okx_the_reference_is_the_mark_for_derivatives_and_the_last_trade_for_spot() {
 // covers: SPEC-ORD-22
 #[test]
 #[ignore = "spec gate"]
-fn binance_market_orders_round_onto_the_tick_inside_the_band() {
-    market_orders_round_onto_the_tick_inside_the_band(Exchange::Binance)
+fn binance_limit_prices_are_kept_and_must_be_on_the_tick() {
+    limit_prices_are_kept_and_must_be_on_the_tick(Exchange::Binance)
 }
 
 // covers: SPEC-ORD-22
@@ -1151,8 +1190,8 @@ fn binance_the_reference_is_the_mark_for_derivatives_and_the_last_trade_for_spot
 // covers: SPEC-ORD-22
 #[test]
 #[ignore = "spec gate"]
-fn deribit_market_orders_round_onto_the_tick_inside_the_band() {
-    market_orders_round_onto_the_tick_inside_the_band(Exchange::Deribit)
+fn deribit_limit_prices_are_kept_and_must_be_on_the_tick() {
+    limit_prices_are_kept_and_must_be_on_the_tick(Exchange::Deribit)
 }
 
 // covers: SPEC-ORD-22
@@ -1172,8 +1211,8 @@ fn deribit_the_reference_is_the_mark_for_derivatives_and_the_last_trade_for_spot
 // covers: SPEC-ORD-22
 #[test]
 #[ignore = "spec gate"]
-fn coinbase_market_orders_round_onto_the_tick_inside_the_band() {
-    market_orders_round_onto_the_tick_inside_the_band(Exchange::Coinbase)
+fn coinbase_limit_prices_are_kept_and_must_be_on_the_tick() {
+    limit_prices_are_kept_and_must_be_on_the_tick(Exchange::Coinbase)
 }
 
 // covers: SPEC-ORD-22
@@ -1194,7 +1233,8 @@ fn coinbase_the_reference_is_the_mark_for_derivatives_and_the_last_trade_for_spo
 #[test]
 #[ignore = "spec gate"]
 fn bybit_sets_leverage_before_a_derivatives_order_and_skips_it_when_reducing() {
-    // F§61.2 on Bybit (one-way mode): a linear order is [set-leverage(order.leverage or 1), order].
+    // F§61.2 on Bybit (one-way mode): a linear order is [set-leverage(order.leverage), order], and the order
+    // alone when it names no leverage (F§71.152).
     // "Not modified" (110043) is success; any other set-leverage failure means the order is never sent
     // (Rejected{code}). Reduce-only orders and spot orders send no set-leverage.
     const SET: &str = "/v5/position/set-leverage";
@@ -1252,7 +1292,7 @@ fn bybit_sets_leverage_before_a_derivatives_order_and_skips_it_when_reducing() {
         );
         assert_eq!(lev(&posts[0].1), want("3"), "leverage 3, {round}");
     }
-    // No leverage on the order: set-leverage(1).
+    // No leverage on the order: no set-leverage, the exchange's own setting stands (F§71.152 amends F§61.2).
     let n = bybit_posts(&c).len();
     let out = place(&linear(None, false, Side::Buy));
     assert!(
@@ -1262,10 +1302,9 @@ fn bybit_sets_leverage_before_a_derivatives_order_and_skips_it_when_reducing() {
     let posts = posts_since(n);
     assert_eq!(
         posts.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-        [SET, CREATE],
-        "no leverage: set-leverage(1), then the order"
+        [CREATE],
+        "no leverage: the order alone"
     );
-    assert_eq!(lev(&posts[0].1), want("1"), "no leverage means 1x");
     // A set-leverage the exchange refuses (outside 1..=100): Rejected with its code, the order never sent.
     let n = bybit_posts(&c).len();
     let out = place(&linear(Some("1000"), false, Side::Buy));

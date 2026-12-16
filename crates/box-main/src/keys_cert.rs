@@ -544,7 +544,7 @@ mod tests {
     };
     use std::time::SystemTime;
 
-    const HOST: &str = "keys.capcore.dev";
+    const HOST: &str = "keys.example.org";
     const DAY: u64 = DAY_MS;
 
     fn now_ms() -> u64 {

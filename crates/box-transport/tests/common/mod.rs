@@ -31,7 +31,7 @@ use tokio::task::JoinHandle;
 
 pub const PB_NAME: &str = "pb-api.example.test";
 pub const LEDGER_NAME: &str = "ledger.example.test";
-pub const KEYS_HOST: &str = "keys.capcore.dev";
+pub const KEYS_HOST: &str = "keys.example.org";
 pub const BOX_NAME: &str = "box.example.test";
 
 /// Bound on every test's network wait, so a regression hangs for seconds, not forever.

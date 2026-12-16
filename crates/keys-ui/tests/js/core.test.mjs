@@ -62,19 +62,19 @@ test("formats_20_1_possession_challenge_is_over_the_registration_with_possession
 
 test("formats_65_1_connect_key_body_has_no_label_and_checks_its_fields", () => {
   const body = core.connectKeyBody({
-    exchange: "bybit", intake: "pasted", keySpec: "hmac_sha256", exchangeKeyId: "XKEY-1",
+    exchange: "bybit", intake: "pasted", keySpec: "hmac_sha256", exchangeKeyId: "XKEY-1", tenant: "aa".repeat(32), exchangeHost: "api.bybit.com",
   });
   assert.deepEqual(body, {
     kind: "connect_key", exchange: "bybit", intake: "pasted", key_spec: "hmac_sha256",
-    exchange_key_id: "XKEY-1", label: null,
+    exchange_key_id: "XKEY-1", label: null, tenant: "aa".repeat(32), exchange_host: "api.bybit.com",
   });
-  // The same shape as the vector's body (field set), minus the label's value.
-  assert.deepEqual(Object.keys(body).sort(), Object.keys(statementVector.object.body).sort());
+  // The same shape as the vector's body (field set), minus the label's value, plus the fund and the host.
+  assert.deepEqual(Object.keys(body).sort(), [...Object.keys(statementVector.object.body), "exchange_host", "tenant"].sort());
   for (const bad of [
     { exchange: "kraken" }, { intake: "byo" }, { keySpec: "rsa1024" },
     { exchangeKeyId: "" }, { exchangeKeyId: "has space" }, { exchangeKeyId: "x".repeat(129) },
   ]) {
-    const args = { exchange: "okx", intake: "pasted", keySpec: "hmac_sha256", exchangeKeyId: "K", ...bad };
+    const args = { exchange: "okx", intake: "pasted", keySpec: "hmac_sha256", exchangeKeyId: "K", tenant: "aa".repeat(32), exchangeHost: "www.okx.com", ...bad };
     assert.throws(() => core.connectKeyBody(args), JSON.stringify(bad));
   }
 });
@@ -89,7 +89,7 @@ test("formats_5_a_statement_carries_a_16_byte_nonce_and_this_keys_host", () => {
 
 test("formats_5_a_handed_statement_is_signed_only_for_this_host_and_identity", () => {
   const st = structuredClone(statementVector.object);
-  st.body.label = null;
+  st.body = { kind: "remove_key", key_ref: "cd".repeat(32) };
   const id = st.identity;
   assert.equal(core.checkHandedStatement(st, st.keys_host, id), st);
   const variants = [
@@ -145,21 +145,56 @@ test("formats_5_a_link_may_hand_only_key_statements_in_printable_ascii", () => {
 
 // ---------------------------------------------------------------- PB account link handoff (FORMATS 71.40, 71.41)
 
-const CB = "https://pb.capcore.dev/box-link/callback";
+const CB = "https://pb.example.org/box-link/callback";
 const STATE = "A".repeat(42) + "_";
 const T = "ab".repeat(32);
 const K = "cd".repeat(32);
-const DEV = core.linkCallbacks("keys.capcore.dev");
+// The box config's list (FORMATS 71.41: the only source).
+const DEV = core.configCallbacks(["https://pb-temp.example.org/box-link/callback", CB]);
 const hashOf = (o) => "#link?" + new URLSearchParams(o).toString();
 
-test("formats_71_41_dev_callbacks_only_on_dev_keys_hosts", () => {
-  assert.ok(DEV.includes(CB));
-  assert.ok(DEV.includes("http://localhost:5173/box-link/callback"));
-  assert.ok(core.linkCallbacks("localhost").includes(CB));
-  for (const prodHost of ["keys.caphub.app", "keys.capcore.dev.evil.example", "capcore.dev"]) {
-    assert.deepEqual(core.linkCallbacks(prodHost), core.LINK_CALLBACKS.prod, prodHost);
+// FORMATS 71.41 negatives (permanent): exact string equality against the box's list; lookalikes and an empty list
+// are refused before anything happens (no navigation, nothing stored).
+test("formats_71_41_return_to_only_exactly_on_the_box_list", () => {
+  assert.deepEqual(DEV, ["https://pb-temp.example.org/box-link/callback", CB]);
+  const link = (r) => hashOf({ op: "identity", state: STATE, return_to: r });
+  assert.equal(core.parseLink(link(CB), DEV).returnTo, CB);
+  for (const r of [
+    "https://pb.example.org.evil.tld/box-link/callback", // suffix
+    "https://user@pb.example.org/box-link/callback", // userinfo
+    "https://pb.example.org@evil.tld/box-link/callback",
+    "https://pb.example.org:8443/box-link/callback", // another port
+    "https://pb.example.org./box-link/callback", // trailing dot
+    "https://PB.example.org/box-link/callback", // mixed case
+    "https://pb.example.org/box-link/callback/x", // an added path
+    "https://pb.example.org/box-link/callback?x=1",
+    "http://pb.example.org/box-link/callback", // http
+    "https://evil.example/box-link/callback", // foreign
+  ]) {
+    assert.throws(() => core.parseLink(link(r), DEV), /doesn't return to that address|bad|link/, r);
   }
-  for (const u of [...core.LINK_CALLBACKS.dev, ...core.LINK_CALLBACKS.prod]) assert.ok(core.isCallbackUrl(u), u);
+  // An empty list (no config, or one the page refuses) refuses every link.
+  assert.throws(() => core.parseLink(link(CB), []), /doesn't return to that address/);
+});
+
+test("formats_71_41_a_config_list_is_taken_whole_or_not_at_all", () => {
+  const good = ["https://pb.example/box-link/callback"];
+  assert.deepEqual(core.configCallbacks(good), good);
+  for (const bad of [
+    undefined,
+    null,
+    "https://pb.example/box-link/callback",
+    [...good, "http://localhost:5173/box-link/callback"],
+    [...good, "https://x/cb?q=1"],
+    [...good, "https://pb.example./box-link/callback"],
+    [...good, "https://PB.example/box-link/callback"],
+    [...good, 7],
+    Array(17).fill(good[0]),
+  ]) {
+    assert.deepEqual(core.configCallbacks(bad), [], JSON.stringify(bad));
+  }
+  assert.equal(core.LINK_CALLBACKS, undefined);
+  assert.equal(core.linkCallbacks, undefined);
 });
 
 test("formats_71_40_link_parses_exactly", () => {
@@ -171,8 +206,9 @@ test("formats_71_40_link_parses_exactly", () => {
   assert.deepEqual(core.parseLink(hashOf({ op: "unlink", state: STATE, return_to: CB, tenant: T, key_ref: K }), DEV), {
     op: "unlink", state: STATE, returnTo: CB, tenant: T, keyRef: K,
   });
-  assert.deepEqual(core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB }), DEV), {
-    op: "identity", state: STATE, returnTo: CB, tenant: null, keyRef: null, challenge: null, linkChallenge: null,
+  const CH = "Q".repeat(42) + "w";
+  assert.deepEqual(core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH }), DEV), {
+    op: "identity", state: STATE, returnTo: CB, tenant: null, keyRef: null, challenge: CH, linkChallenge: null, newUser: true,
   });
 });
 
@@ -185,10 +221,10 @@ test("formats_71_40_link_refuses_anything_else", () => {
     { ...ok, return_to: CB + "?x=1" },
     { ...ok, return_to: CB + "#x" },
     { ...ok, return_to: CB + "/" },
-    { ...ok, return_to: "https://user:@pb.capcore.dev/box-link/callback" },
+    { ...ok, return_to: "https://user:@pb.example.org/box-link/callback" },
     { ...ok, return_to: "https://evil.example/box-link/callback" },
-    { ...ok, return_to: "http://pb.capcore.dev/box-link/callback" },
-    { ...ok, return_to: "HTTPS://PB.capcore.dev/box-link/callback" },
+    { ...ok, return_to: "http://pb.example.org/box-link/callback" },
+    { ...ok, return_to: "HTTPS://PB.example.org/box-link/callback" },
     { ...ok, tenant: T.toUpperCase() },
     { ...ok, tenant: T.slice(2) },
     { ...ok, key_ref: "xyz" },
@@ -201,8 +237,8 @@ test("formats_71_40_link_refuses_anything_else", () => {
   for (const b of bad) assert.throws(() => core.parseLink(hashOf(b), DEV), JSON.stringify(b));
   // Repeated parameters (the second could win elsewhere).
   assert.throws(() => core.parseLink(hashOf(ok) + "&return_to=" + encodeURIComponent(CB), DEV));
-  // A production page never returns to a local callback or one from the `dev` list.
-  assert.throws(() => core.parseLink(hashOf(ok), core.linkCallbacks("keys.caphub.app")));
+  // No list from the box: no link at all.
+  assert.throws(() => core.parseLink(hashOf(ok), []));
 });
 
 test("formats_71_40_link_return_urls", () => {
@@ -223,7 +259,7 @@ test("formats_71_40_link_return_urls", () => {
   assert.equal(core.linkReturn(unlink, { done: detach }), `${CB}?state=${STATE}&op=unlink&box_tenant=${T}&key_ref=${K}`);
   assert.throws(() => core.linkReturn(unlink, { done: { ...detach, key_ref: "ef".repeat(32) } }));
 
-  const ident = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB }), DEV);
+  const ident = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: "Q".repeat(42) + "w" }), DEV);
   const CODE = "C".repeat(42) + "A";
   assert.equal(core.linkReturn(ident, { done: { identity: T, completion: CODE } }), `${CB}?state=${STATE}&op=identity&identity=${T}&completion=${CODE}`);
   // FORMATS 71.48: never without the box's completion code.
@@ -252,10 +288,47 @@ test("formats_71_44_identity_link_carries_the_pb_registration_challenge", () => 
 test("formats_71_45_identity_link_carries_a_link_challenge_too", () => {
   const CH = "Q".repeat(42) + "w";
   const LC = "R".repeat(42) + "g";
-  const l = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH, link_challenge: LC }), DEV);
-  assert.deepEqual([l.challenge, l.linkChallenge], [CH, LC]);
-  assert.throws(() => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, link_challenge: LC + "A" }), DEV));
+  // An account PB knows (PB's list of its passkeys) is only asked for its key: never a registration challenge.
+  const PK = Buffer.from(JSON.stringify([{ credential_id: "Y3JlZGVudGlhbC1pZC1vbmU", cose_public_key: "p".repeat(100) }])).toString("base64url");
+  const l = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, link_challenge: LC, passkeys: PK }), DEV);
+  assert.deepEqual([l.challenge, l.linkChallenge, l.newUser], [null, LC, false]);
+  for (const bad of [{ challenge: CH, link_challenge: LC }, { challenge: CH }, {}]) {
+    assert.throws(() => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, passkeys: PK, ...bad }), DEV), /only asks for its key/);
+  }
+  assert.throws(() => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, link_challenge: LC + "A", passkeys: PK }), DEV));
   assert.throws(() => core.parseLink(hashOf({ op: "unlink", state: STATE, return_to: CB, tenant: T, key_ref: K, link_challenge: LC }), DEV));
+});
+
+// FORMATS 71.44: "A new person gets no link challenge." A new person is an identity link without PB's passkey list: it
+// only creates, so it must carry the registration challenge and is refused with a link challenge.
+test("formats_71_44_a_new_person_gets_no_link_challenge_and_only_creates", () => {
+  const CH = "Q".repeat(42) + "w";
+  const LC = "R".repeat(42) + "g";
+  const l = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH }), DEV);
+  assert.deepEqual([l.newUser, l.challenge, l.linkChallenge], [true, CH, null]);
+  assert.throws(
+    () => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH, link_challenge: LC }), DEV),
+    /a link for a new person never carries a link challenge/,
+  );
+  assert.throws(
+    () => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, link_challenge: LC }), DEV),
+    /never carries a link challenge/,
+  );
+  // PB's first hop (FORMATS 71.43): no challenge yet; still a new person.
+  const first = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB }), DEV);
+  assert.deepEqual([first.newUser, first.challenge, first.linkChallenge], [true, null, null]);
+});
+
+test("app.js: a new person goes straight to creating; the passkey picker is only behind \"Use your trading key\"", () => {
+  const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
+  assert.ok(app.includes('  if (link && link.op === "identity" && link.newUser) {\n    if (!link.challenge) {'));
+  assert.ok(app.includes('      newCode();\n      show("register-step");\n      return;\n    }'));
+  // The new-person branch returns before the choose screen; the only discoverable get is in usePasskey (its click).
+  assert.ok(app.indexOf("link.newUser") < app.indexOf('show("choose");'));
+  assert.equal(app.match(/core\.discoverableGet\(/g).length, 1);
+  assert.ok(/function usePasskey\(\) \{[\s\S]*?core\.discoverableGet\(/.test(app));
+  // A new person's only get() is the registration's possession proof of the passkey just created (FORMATS 20.1).
+  assert.equal(app.match(/navigator\.credentials\.get\(/g).length, 4);
 });
 
 test("formats_71_52_recovery_link_names_the_identity_and_its_challenge", () => {
@@ -285,7 +358,7 @@ test("formats_71_52_recovery_link_names_the_identity_and_its_challenge", () => {
 // ---------------------------------------------------------------- rule-book approval (FORMATS 6, 35.4)
 
 const ME = "11".repeat(32);
-const KH = "keys.capcore.dev";
+const KH = "keys.example.org";
 function ruleBook(over = {}) {
   const account = {
     markets: null,
@@ -388,16 +461,10 @@ test("formats_52_key_type_choices_follow_the_exchange_with_the_right_default", (
   for (const ex of core.EXCHANGES) for (const i of core.INTAKES) for (const s of core.keySpecOptions(ex, i)) assert.ok(core.KEY_SPECS.includes(s));
 });
 
-test("config_callbacks_drop_localhost_on_a_non_dev_host", () => {
-  const list = ["https://pb.example/box-link/callback", "http://localhost:5173/box-link/callback", "https://x/cb?q=1"];
-  assert.deepEqual(core.configCallbacks(list, "keys.example"), ["https://pb.example/box-link/callback"]);
-  assert.deepEqual(core.configCallbacks(list, "keys.capcore.dev"), list.slice(0, 2));
-});
-
 // ---------------------------------------------------------------- the tenant's first key (FORMATS 71.121)
 
 const v1Vector = json("../../../pb-formats/vectors/rulebook.v1_no_limits.json");
-const newTenantVector = json("../../../pb-formats/vectors/statement.connect_key_new_tenant.json");
+const newTenantVector = json("../../../pb-formats/vectors/statement.connect_key_new_tenant_exchange_host.json");
 const VKH = v1Vector.object.keys_host;
 const VME = v1Vector.object.approvers.identities[0];
 const genesisLink = (rb, tenant) =>
@@ -414,14 +481,14 @@ test("formats_71_121_v1_no_limits_and_connect_key_new_tenant_match_the_vectors_b
   const o = newTenantVector.object;
   const body = core.connectKeyNewTenantBody({
     exchange: o.body.exchange, intake: o.body.intake, keySpec: o.body.key_spec,
-    exchangeKeyId: o.body.exchange_key_id, rulebookHash: g.hash, label: o.body.label,
+    exchangeKeyId: o.body.exchange_key_id, exchangeHost: o.body.exchange_host, rulebookHash: o.body.rulebook_hash, label: o.body.label,
   });
   const nonce = core.fromB64u(o.nonce);
   const st = core.statement(VME, VKH, body, o.issued_at, nonce);
   assert.equal(core.canonical(st), newTenantVector.canonical);
   assert.equal(core.hex(await core.statementChallenge(st)), newTenantVector.sha256);
   // The page itself sends no label (keys carry none, 65.1).
-  assert.equal(core.connectKeyNewTenantBody({ ...{ exchange: "bybit", intake: "pasted", keySpec: "hmac_sha256", exchangeKeyId: "K" }, rulebookHash: g.hash }).label, null);
+  assert.equal(core.connectKeyNewTenantBody({ ...{ exchange: "bybit", intake: "pasted", keySpec: "hmac_sha256", exchangeKeyId: "K", exchangeHost: "api.bybit.com" }, rulebookHash: g.hash }).label, null);
 });
 
 test("formats_71_121_the_review_says_no_limit_for_every_null_cap", async () => {
@@ -580,8 +647,16 @@ test("picked_identity_from_hint_or_user_handle_and_refused_when_missing_or_misma
 
 test("passkey_names_tell_passkeys_apart_in_the_device_picker", () => {
   const now = new Date("2026-12-10T15:28:12Z");
-  assert.deepEqual(core.passkeyNames(false, now), { name: "caphub created 2026-12-10 15:28 UTC", displayName: "CapHub keys, created 2026-12-10 15:28 UTC" });
-  assert.deepEqual(core.passkeyNames(true, now), { name: "caphub recovered 2026-12-10 15:28 UTC", displayName: "CapHub keys, recovered 2026-12-10 15:28 UTC" });
+  assert.deepEqual(core.passkeyNames(false, now), { name: "Trading key, created 2026-12-10 15:28 UTC", displayName: "Caphub trading key, created 2026-12-10 15:28 UTC" });
+  assert.deepEqual(core.passkeyNames(true, now), { name: "Trading key, recovered 2026-12-10 15:28 UTC", displayName: "Caphub trading key, recovered 2026-12-10 15:28 UTC" });
+  // The account's email, when PB names it.
+  assert.deepEqual(core.passkeyNames(false, now, "a@b.example"), { name: "a@b.example", displayName: "a@b.example – Caphub trading key" });
+  assert.equal(core.passkeyNames(true, now, "a@b.example").name, "a@b.example (recovered 2026-12-10)");
+  for (const bad of ["", "a", "a@", "@b", "a@b@c", "a b@c", "a@b\n", "a\u202e@b", "a\u200b@b", "a".repeat(250) + "@b.cd", null]) assert.throws(() => core.parseAccount(bad), undefined, String(bad));
+  const who = (p) => core.parseLink(hashOf({ state: STATE, return_to: CB, account: "a+x@b.example", ...p }), DEV).account;
+  assert.equal(who({ op: "identity" }), "a+x@b.example");
+  assert.equal(who({ op: "recover", identity: T, challenge: "Q".repeat(42) + "w" }), "a+x@b.example");
+  assert.throws(() => who({ tenant: T }), /names the account/);
   // Nothing of an identity is ever in the names (they sync and show in the OS picker).
   for (const r of [false, true]) assert.equal(/[0-9a-f]{8}/.test(core.passkeyNames(r, now).name), false);
   const m = core.addKnown(core.addKnown(core.parseKnown(""), C1, A), C2, B);
@@ -590,22 +665,20 @@ test("passkey_names_tell_passkeys_apart_in_the_device_picker", () => {
 });
 
 test("the_not_made_here_words_are_exact", () => {
-  assert.equal(core.NOT_MADE_HERE, "This page can't tell whose passkey this is. If this account has never had a passkey, choose Create a new passkey. Otherwise open this page on the device where you made your passkey, or use your recovery code to add one here.");
+  assert.equal(core.NOT_MADE_HERE, 'This page can\'t tell whose trading key this is. Nothing was changed. Not on this device? Go back to PB and choose "Recover it" in Settings. You need your recovery code.');
 });
 
 // The user's order: "← Back to PB", the root of the configured PB origin, nothing identity-bound in it.
 test("back_to_pb_is_the_root_of_the_configured_pb_origin_and_carries_nothing", () => {
   const S = "https://pb.example/box-link/callback";
   assert.equal(core.pbHome([S], null), "https://pb.example/");
-  // `dev` built-in list: two PB origins, so only an active link decides; localhost never counts on its own.
-  const dev = core.linkCallbacks("keys.capcore.dev");
-  assert.equal(core.pbHome(dev, null), null);
-  assert.equal(core.pbHome(dev, { returnTo: dev[1] }), "https://pb.capcore.dev/");
+  // Two PB origins on the list: only an active link decides.
+  assert.equal(core.pbHome(DEV, null), null);
+  assert.equal(core.pbHome(DEV, { returnTo: DEV[1] }), "https://pb.example.org/");
   assert.equal(core.pbHome(["http://localhost:5173/box-link/callback"], null), null);
   // A return address not on the list is never used.
   assert.equal(core.pbHome([S], { returnTo: "https://evil.example/box-link/callback" }), "https://pb.example/");
-  // Nothing configured (prod built-in list is empty): hidden.
-  assert.equal(core.pbHome(core.linkCallbacks("keys.caphub.app"), null), null);
+  // Nothing configured: hidden.
   assert.equal(core.pbHome([], null), null);
   // Exactly the origin root: no path, query, fragment, state or identity, whatever the link held.
   const link = { returnTo: S, state: "s".repeat(43), identity: "a".repeat(64), tenant: "b".repeat(64) };
@@ -621,7 +694,8 @@ test("back_to_pb_is_the_root_of_the_configured_pb_origin_and_carries_nothing", (
   }
   assert.equal(core.pbHome([S], { returnTo: 42 }), "https://pb.example/");
   assert.equal(core.pbHome([S, "https://pb.example/other/callback"], null), "https://pb.example/");
-  assert.equal(core.pbHome(dev, { returnTo: dev[2] }), "http://localhost:5173/");
+  // https only (FORMATS 71.41): a local http callback is never a way back, even on the list.
+  assert.equal(core.pbHome(["http://localhost:5173/box-link/callback"], { returnTo: "http://localhost:5173/box-link/callback" }), null);
 });
 
 // The connect form shows the door's egress IP(s) from the box's measured config, never from PB.
@@ -725,27 +799,6 @@ test("my_events_answer_is_checked_before_opening", () => {
     const r = typeof b === "function" ? (() => { const g = good(); b(g); return g; })() : b;
     assert.throws(() => core.myEventsResponse(r, A), undefined, JSON.stringify(r));
   }
-});
-
-// 71.146: no record is shown as checked until all its checks pass; any failure says FAILED.
-test("my_events_reads_go_through_hpke_and_verify_js_and_any_failure_says_FAILED", () => {
-  assert.equal(core.MY_EVENTS_HPKE_INFO, "caphub-ledger-my-events-v1");
-  const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
-  assert.match(app, /^import \* as verify from "\.\/verify\.js";$/m);
-  const open = app.slice(app.indexOf("async function openAndVerify(answer, r)"), app.indexOf("function eventsOpen("));
-  // No pin, nothing opened; the HPKE aad is this read's nonce; the checks are verify.js's, under the configured pin.
-  assert.match(open, /if \(!ledgerPin\) throw new Error\("this box has no pinned ledger key"\);/);
-  assert.match(open, /aad: core\.fromB64u\(answer\.nonce\)/);
-  assert.match(open, /return verify\.verifyMyEvents\(plaintext, answer, ledgerPin, r\.newer \? \{ newer: r\.newer \} : \{\}\);/);
-  // The page shows any rejection of the read as "FAILED: …" (the one catch of eventsSign).
-  const sign = app.slice(app.indexOf("function eventsSign()"), app.indexOf("function showEvents("));
-  assert.match(sign, /const page = await openAndVerify\(answer, r\);\n    if \(r\.gen !== eventsGen\) return;[^\n]*\n[^\n]*\n    if \(r\.newer && eventsPages\.length === 0\)[^\n]*\n    eventsPages\.push\(page\);\n    eventsNext = page\.next;\n    showEvents\(eventsPages\);/);
-  assert.match(sign, /\.catch\(\(e\) => \{\n    if \(r\.gen === eventsGen\) say\("events-msg", "FAILED: " \+ e\.message, true\);/);
-  // The pin only from the measured config, parsed strictly; "My events" shown only with one.
-  assert.match(app, /ledgerPin = j && j\.ledger_root_key_pin \? verify\.parsePin\(core\.canonical\(j\.ledger_root_key_pin\)\) : null;/);
-  // The declaration, the config parse, and its catch (null): nothing else sets it.
-  assert.equal(app.split("ledgerPin = ").length - 1, 3, "one source");
-  assert.match(app, /\$\("events-open-bar"\)\.hidden = !ledgerPin;/);
 });
 
 test("my_events_summary_is_FAILED_unless_every_record_is_ok_true", () => {

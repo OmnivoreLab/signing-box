@@ -146,7 +146,7 @@ fresh; put crates/box-main/src/x.rs '#[cfg(test)]
 mod tests {
     fn t() {}'
 [ "$(check)" = 1 ] && said "cannot scan" && ok "a #[cfg(test)] item that never ends fails closed" || bad "unclosed cfg(test)"
-# security-auditor (2026-12-08) and §71.13 duties.
+# Security review (2026-12-08) and §71.13 duties.
 fresh; put crates/box-main/src/x.rs 'pub fn prod() { let s = cr"\"; let _ = VersionSnapshot::new(1, []); // "; }'
 refused_at 1 "a C raw string (cr\"..\") ends at its first quote: the call after it is seen"
 fresh; put crates/box-main/src/trusted_time.rs 'pub fn now() -> TrustedNow { let _s = VersionSnapshot::new(1, []); TrustedNow::from_trusted_clock(t) }'
@@ -202,7 +202,7 @@ name = "box-main"
 [lints.clippy]
 pedantic = "warn"'
 [ "$(check)" = 0 ] && ok "other lint settings in a Cargo.toml are fine" || { bad "other lints"; cat "$W/out.txt"; }
-# security-auditor (clippy branch): lint groups, allow scope, config and workflow overrides.
+# Security review (clippy branch): lint groups, allow scope, config and workflow overrides.
 for a in '#[allow(clippy::all)]' '#[allow(clippy::style)]' '#![allow(warnings)]' '#[expect(clippy::style)]' '#[cfg_attr(feature = "x", allow(clippy::all))]' '#[allow(unused, clippy :: style)]'; do
   fresh; put crates/box-main/src/x.rs "$a
 fn f() {}"

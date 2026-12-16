@@ -1,0 +1,36 @@
+# Pinned inputs of the capdev box image (host target; for LOG=capdev only, FORMATS §71.192). Same source, lockfile,
+# toolchain and feature pins as ci/images/box-eif/inputs.list; no platform blobs (no EIF). Fingerprint:
+# `scripts/image-inputs.sh box-dev`. Change this list together with the build definition it describes.
+
+# Rust workspace and lockfile
+path Cargo.toml
+path Cargo.lock
+path crates
+optional rust-toolchain.toml
+# These change what `git archive` / the Docker build context contain
+optional .gitattributes
+optional .dockerignore
+optional .cargo
+# Static keys page assets built into the image (caphub-keys-ui)
+optional crates/keys-ui
+# Door software (in the workspace, so in the build graph's lockfile resolution)
+optional door
+# Workspace test crates (in the workspace, so in the lockfile resolution) and the release-check fixtures
+optional tests
+# The capdev trust root laid out beside the config, the baked capdev config (its absence fails the build) and the
+# staging/prod configs check-no-standin.sh reads
+optional release/trust-root.capdev.sha256
+optional release/box-config.prod.json
+optional release/box-config.dev.json
+# Build definition and the scripts it runs
+path ci/images/box-dev
+path scripts/check-no-standin.sh
+path scripts/check-release-configs.sh
+path scripts/check-binary-no-standin.sh
+path scripts/check-rootfs-libs.sh
+path scripts/image-inputs.sh
+
+pin rust-image rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+pin runtime-image debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+pin rust-toolchain 1.94.1
+pin cargo-features box-main/nitro,box-main/dev-log CAPHUB_BOX_DEV_LOG_ROOT=release/trust-root.capdev.sha256

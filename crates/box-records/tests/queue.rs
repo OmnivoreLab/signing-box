@@ -64,6 +64,12 @@ fn order(id: &str) -> OrderRequest {
         price: None,
         leverage: None,
         reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: None,
     }
 }
 
@@ -530,7 +536,7 @@ fn formats_14_check_sequences_keeps_boots_and_box_versions_apart() {
     assert!(check_sequences([&ra[0], &ra[1], &ra[2], &other_version]).is_empty());
 }
 
-// ---------- drain and cancellation (qa-lead F1) ----------
+// ---------- drain and cancellation (review F1) ----------
 
 #[test]
 fn formats_14_5_a_record_being_written_counts_as_not_drained() {

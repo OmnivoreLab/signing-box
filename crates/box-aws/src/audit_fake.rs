@@ -1,4 +1,4 @@
-//! Test-only fakes shared by the gap tests (from the test-engineer audit of the box-aws branch).
+//! Test-only fakes shared by the gap tests (from the test audit of the box-aws branch).
 use crate::client::{Endpoint, Session};
 use crate::http::{AwsHttp, AwsResponse, TransportError};
 use crate::sigv4::{Credentials, Scope, SignedRequest};

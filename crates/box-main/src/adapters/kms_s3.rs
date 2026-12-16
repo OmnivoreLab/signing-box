@@ -72,11 +72,6 @@ fn host_ok(h: &str) -> bool {
         && !h.contains("..")
 }
 
-/// The local stand-in's single AWS host (aws-gate), allowed only in `local-standin` builds (§64.9).
-fn standin_host(h: &str) -> bool {
-    cfg!(feature = "local-standin") && h == crate::config::STANDIN_AWS_HOST
-}
-
 impl Endpoints {
     /// From the image config: KMS, IAM and Roles Anywhere hosts, and the signing bucket as box-main's config builds
     /// it ([`AwsConfig::signing_bucket`]).
@@ -95,8 +90,9 @@ impl Endpoints {
 
     /// Checked construction. On AWS the hosts are pinned exactly: `kms.<region>.amazonaws.com`,
     /// `iam.amazonaws.com`, `rolesanywhere.<region>.amazonaws.com`, and a virtual-hosted
-    /// `<bucket>.s3.<region>.amazonaws.com` with no path-style bucket. In `local-standin` builds the stand-in host
-    /// `aws` is accepted for each, and the bucket is then path-style and must be named. The account is 12 digits.
+    /// `<bucket>.s3.<region>.amazonaws.com` with no path-style bucket (FORMATS §71.192: no other host). The account is
+    /// 12 digits.
+    #[allow(clippy::too_many_arguments)]
     pub fn from_parts(
         region: &str,
         account_id: &str,
@@ -125,13 +121,12 @@ impl Endpoints {
                 format!("rolesanywhere.{region}.amazonaws.com"),
             ),
         ] {
-            if h != want && !standin_host(h) {
+            if h != want {
                 return Err(EndpointError(format!("{name} {h:?} is not {want}")));
             }
         }
         let path_bucket = match sealed_path_style_bucket {
-            Some(b) if standin_host(sealed_host) && !b.is_empty() && host_ok(b) => Some(b.to_string()),
-            None if !standin_host(sealed_host) => {
+            None => {
                 let suffix = format!(".s3.{region}.amazonaws.com");
                 let label = sealed_host.strip_suffix(&suffix).unwrap_or("");
                 if label.is_empty() || !host_ok(sealed_host) {
@@ -533,10 +528,9 @@ mod tests {
         port(&k.kms());
     }
 
-    // Hosts are pinned exactly on AWS; the stand-in host and a path-style bucket only in
-    // local-standin builds, and then the bucket must be named.
+    // FORMATS §71.192: hosts are pinned exactly on AWS, never path-style, and no other host is accepted.
     #[test]
-    fn hosts_pinned_and_standin_only_in_standin_builds() {
+    fn hosts_pinned_exactly() {
         let p = |kms: &str, sealed: &str, bucket: Option<&str>| {
             Endpoints::from_parts("eu-central-1", "111122223333", kms, IAM, RA, sealed, bucket)
         };
@@ -545,22 +539,11 @@ mod tests {
             "other region"
         );
         assert!(p("kms.eu-central-1.amazonaws.com.evil.example", SEALED, None).is_err());
-        assert!(
-            p(KMS, SEALED, Some("pb-signing")).is_err(),
-            "path-style on AWS"
-        );
-        let standin = p("aws", "aws", Some("box-ex-signing"));
-        assert_eq!(standin.is_ok(), cfg!(feature = "local-standin"));
-        if let Ok(e) = standin {
-            assert_eq!(
-                e.sealed_path_style_bucket.as_deref(),
-                Some("box-ex-signing")
-            );
-        }
-        assert!(
-            p("aws", "aws", None).is_err(),
-            "stand-in bucket must be named"
-        );
+        assert!(p(KMS, SEALED, Some("pb-signing")).is_err(), "path-style");
+        assert!(p("aws", "aws", Some("box-ex-signing")).is_err(), "not AWS");
+        assert!(p(KMS, "aws", None).is_err(), "not AWS");
+        let e = p(KMS, SEALED, None).unwrap();
+        assert_eq!(e.sealed_path_style_bucket, None);
     }
 
     #[test]
@@ -685,9 +668,6 @@ mod tests {
             Ok(box_attest_seal::attest::PcrSet(
                 (0u16..3).map(|i| (i, vec![5u8; 48])).collect(),
             ))
-        }
-        fn is_local_standin(&self) -> bool {
-            false
         }
     }
 

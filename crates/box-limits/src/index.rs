@@ -181,6 +181,20 @@ impl Request {
     /// approvals count on every day while the request is in the index, and refusals by a
     /// restrict-only signer never subtract.
     fn counted(&self, day: Option<UnixMillis>, off: &dyn Switches) -> D {
+        self.counted_as(day, off, |d| d.notional)
+    }
+
+    /// An approval stands, whatever it is worth (a cancel is worth 0).
+    fn stands(&self, off: &dyn Switches) -> bool {
+        self.counted_as(None, off, |d| d.notional.map(|_| D::ONE)) > D::ZERO
+    }
+
+    fn counted_as(
+        &self,
+        day: Option<UnixMillis>,
+        off: &dyn Switches,
+        worth: impl Fn(&Dec) -> Option<D>,
+    ) -> D {
         let mut active_max: Option<D> = None;
         let mut off_max: Option<D> = None;
         let mut refused = false;
@@ -198,7 +212,7 @@ impl Request {
                 let ws = day.map(|s| s - DAY_MS);
                 let in_window =
                     ws.is_none_or(|w| d.decided_at >= w || self.at >= w || self.loaded_day >= w);
-                if let (Some(n), true) = (d.notional, in_window) {
+                if let (Some(n), true) = (worth(d), in_window) {
                     off_max = Some(off_max.map_or(n, |m| m.max(n)));
                 }
                 // Monotone (QA of e2502ad, finding 2): a record becoming restrict-only must never
@@ -209,7 +223,7 @@ impl Request {
                 }
                 continue;
             }
-            if let Some(n) = d.notional {
+            if let Some(n) = worth(d) {
                 if day.is_none_or(|s| day_start(d.decided_at) == s) {
                     active_max = Some(active_max.map_or(n, |m| m.max(n)));
                 }
@@ -405,20 +419,8 @@ fn rebuild_pages<R: Deref<Target = BoxRecord>>(
         );
     }
     let index = AccountIndex::from_records(account, seen, now)?;
-    // §13.12: a box-tagged fill (its client id is a UUIDv7) the box has no counted record of.
-    for o in exchange_orders {
-        // Only ids inside the index window: an order placed before it (a resting GTC order) has
-        // no record left to find.
-        let in_window =
-            |rid: &str| uuid_v7_millis(rid).is_some_and(|t| t >= day_start(now) - DAY_MS);
-        if let Some(rid) =
-            request_id_of_client_order_id(&o.client_order_id).filter(|r| in_window(r))
-        {
-            match index.requests.get(&rid) {
-                Some(r) if r.counted(None, off) > D::ZERO => {}
-                _ => return Err(NOT_COUNTED),
-            }
-        }
+    if !index.unrecorded_fills(exchange_orders, off, now).is_empty() {
+        return Err(NOT_COUNTED);
     }
     Ok(index)
 }
@@ -447,8 +449,8 @@ fn notional_of(d: &Decision) -> Result<Option<D>, RefusalReason> {
     match d {
         Decision::Approved { notional_usd } => {
             let n = exact::parse("notional_usd", notional_usd).map_err(|_| NOT_COUNTED)?;
-            // check() only approves a positive notional.
-            if n <= D::ZERO {
+            // 0 is a cancel.
+            if n < D::ZERO {
                 return Err(NOT_COUNTED);
             }
             Ok(Some(n))
@@ -514,6 +516,7 @@ impl AccountIndex {
                 rulebook_version,
                 order_hash,
                 decision,
+                ..
             } = &r.body
             else {
                 return Err(NOT_COUNTED);
@@ -600,6 +603,49 @@ impl AccountIndex {
 
     pub fn get(&self, request_id: &str, off: &dyn Switches) -> Option<IndexEntry> {
         self.requests.get(request_id).map(|r| r.entry(off))
+    }
+
+    /// An approval of this request stands: recorded, and not taken back by a later refusal.
+    pub fn stands(&self, request_id: &str, off: &dyn Switches) -> bool {
+        self.requests.get(request_id).is_some_and(|r| r.stands(off))
+    }
+
+    /// §13.12: the request ids of box-tagged fills (the client id is a UUIDv7) for which no approval stands. Only ids
+    /// inside the index window: an order placed before it (a resting GTC order) has no record left to find here. A fill
+    /// of an amended order carries the id of the order, so the order's own approval answers for it.
+    pub fn unrecorded_fills(
+        &self,
+        fills: &[ExchangeOrder],
+        off: &dyn Switches,
+        now: UnixMillis,
+    ) -> BTreeSet<String> {
+        let window = day_start(now) - DAY_MS;
+        fills
+            .iter()
+            .filter_map(|o| request_id_of_client_order_id(&o.client_order_id))
+            .filter(|rid| uuid_v7_millis(rid).is_some_and(|t| t >= window))
+            .filter(|rid| !self.stands(rid, off))
+            .collect()
+    }
+
+    /// Every approval that stands in `old` for a request inside the window stands here too: this index, read from the
+    /// ledger just now, may replace `old` without losing turnover.
+    pub fn covers(&self, old: &AccountIndex, off: &dyn Switches, now: UnixMillis) -> bool {
+        let window = day_start(now) - DAY_MS;
+        old.requests
+            .iter()
+            .all(|(id, r)| r.at < window || !r.stands(off) || self.stands(id, off))
+    }
+
+    /// The symbols the account has orders in: of every request ever approved for a value, also one refused later (the
+    /// exchange may have it all the same). A cancel is worth nothing and names no order of the box's.
+    pub fn symbols(&self) -> BTreeSet<String> {
+        let worth = |d: &Dec| d.notional.is_some_and(|n| n > D::ZERO);
+        self.requests
+            .values()
+            .filter(|r| r.decisions.iter().any(worth))
+            .map(|r| r.symbol.clone())
+            .collect()
     }
 
     /// The request_ids in the index.

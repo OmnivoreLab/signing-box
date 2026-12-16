@@ -6,6 +6,7 @@
 //! | `POST /v1/link/challenge`               | same                                    | `RegistrationChallengeRequest` → `RegistrationChallenge` |
 //! | `POST /v1/recovery/challenge`           | same                                    | `RecoveryChallengeRequest` → `RegistrationChallenge` (§71.52–71.53) |
 //! | `POST /v1/registration/challenge/status`| same                                    | `RegistrationChallengeStatusQuery` → `RegistrationChallengeStatus` |
+//! | `POST /v1/page-entry`                   | same                                    | `PageEntryRequest` → `PageEntry`: only for PB's signed-in, registered user |
 //!
 //! PB user ids never reach the box: PB binds challenge → user in its own database (§71.43). The sidecar checks PB's
 //! bytes (canonical, `v`), forwards exactly those bytes, checks the box's answer against the pb-formats type, and
@@ -13,8 +14,8 @@
 
 use bytes::Bytes;
 use pb_formats::api::{
-    ApiError, RecoveryChallengeRequest, RegistrationChallenge, RegistrationChallengeRequest,
-    RegistrationChallengeStatus, RegistrationChallengeStatusQuery,
+    ApiError, PageEntry, PageEntryRequest, RecoveryChallengeRequest, RegistrationChallenge,
+    RegistrationChallengeRequest, RegistrationChallengeStatus, RegistrationChallengeStatusQuery,
 };
 use pb_formats::canonical::{canonical_bytes, from_slice_checked};
 use pb_formats::FORMAT_VERSION;
@@ -36,6 +37,7 @@ pub enum ChallengeRoute {
     Link,
     Recovery,
     Status,
+    PageEntry,
 }
 
 impl ChallengeRoute {
@@ -45,6 +47,7 @@ impl ChallengeRoute {
             "/v1/link/challenge" => Some(Self::Link),
             "/v1/recovery/challenge" => Some(Self::Recovery),
             "/v1/registration/challenge/status" => Some(Self::Status),
+            "/v1/page-entry" => Some(Self::PageEntry),
             _ => None,
         }
     }
@@ -55,6 +58,7 @@ impl ChallengeRoute {
             Self::Link => "/v1/link/challenge",
             Self::Recovery => "/v1/recovery/challenge",
             Self::Status => "/v1/registration/challenge/status",
+            Self::PageEntry => "/v1/page-entry",
         }
     }
 }
@@ -131,6 +135,15 @@ pub fn check_request(route: ChallengeRoute, bytes: &[u8]) -> Result<(), String> 
                 return Err("challenge and completion must be 32 bytes, base64url".into());
             }
         }
+        ChallengeRoute::PageEntry => {
+            let r: PageEntryRequest = checked(bytes, |r: &PageEntryRequest| r.v)?;
+            if r.keys_host.is_empty() || r.keys_host.len() > 253 {
+                return Err("keys_host is not a host name".into());
+            }
+            if r.browser.decode().map(|b| b.len()) != Ok(32) {
+                return Err("browser must be 32 bytes, base64url".into());
+            }
+        }
     }
     Ok(())
 }
@@ -168,6 +181,13 @@ pub fn classify(route: ChallengeRoute, status: u16, body: &[u8]) -> ChallengeAns
             })
         }
         (200, ChallengeRoute::Status) => ok_value(body, |s: &RegistrationChallengeStatus| s.v),
+        (200, ChallengeRoute::PageEntry) => ok_value(body, |e: &PageEntry| e.v).and_then(|val| {
+            let e: PageEntry = serde_json::from_value(val.clone()).map_err(|e| e.to_string())?;
+            if e.ticket.decode().map(|b| b.len()) != Ok(32) {
+                return Err("ticket is not 32 bytes".into());
+            }
+            Ok(val)
+        }),
         (400 | 404 | 409 | 503, _) => {
             return match from_slice_checked::<ApiError>(body) {
                 Ok(error) if error.v == v => ChallengeAnswer::BoxError { v, status, error },

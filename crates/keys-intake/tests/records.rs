@@ -1105,6 +1105,7 @@ fn spec_71_121_first_key_seq_1_is_attached_to_the_new_tenant() {
     let t = tenant();
     let signed = o.sign(
         StatementBody::ConnectKeyNewTenant {
+            exchange_host: None,
             exchange: Exchange::Binance,
             intake: KeyIntake::Pasted,
             key_spec: KeySpec::HmacSha256,

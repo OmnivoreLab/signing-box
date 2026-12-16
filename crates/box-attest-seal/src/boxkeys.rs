@@ -732,9 +732,6 @@ mod tests {
                 (0..3).map(|i| (i, vec![self.0 + i as u8; 48])).collect(),
             ))
         }
-        fn is_local_standin(&self) -> bool {
-            cfg!(feature = "local-standin")
-        }
     }
 
     /// (key ARN, EncryptionContext, data key) per issued blob.

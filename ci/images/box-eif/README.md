@@ -15,6 +15,7 @@ The box runs as an AWS Nitro Enclave on the door, a c7g.large (Graviton). The EI
 - **Signers**: rebuild on their own arm64 machine (Apple Silicon or Graviton, Docker `linux/arm64`) and compare.
 - **Door instance**: native build with nitro-cli.
 - **Never on x86.** No emulation is used, and none may be installed.
+- **`LOG=capdev`, x86_64**: the `capdev` arm of the Dockerfile's `LOG` case builds the same Dockerfile natively for `linux/amd64`. `build.sh` accepts only `prod`/`dev` on aarch64.
 
 ## Acceptance check (required)
 

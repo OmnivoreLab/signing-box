@@ -72,6 +72,7 @@ mod tests {
     fn report(acts: Vec<Activation>, off: &[&str]) -> LogReport {
         let h = Hash32("00".repeat(32));
         LogReport {
+            integrations: Default::default(),
             log_id: h.clone(),
             head_seq: 0,
             head_hash: h,
@@ -93,6 +94,11 @@ mod tests {
             fresh: true,
             box_versions_off: off.iter().map(|p| (p.to_string(), D)).collect(),
             box_version_periods: BTreeMap::new(),
+            releases: BTreeMap::new(),
+            dev_passed: vec![],
+            dev_runner_since: None,
+            last_off_all: None,
+            last_off_box_version: BTreeMap::new(),
         }
     }
 

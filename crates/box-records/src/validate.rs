@@ -153,6 +153,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
             order_hash,
             decision,
             symbol,
+            change,
             ..
         } => {
             text(request_id, "order request_id")?;
@@ -171,6 +172,9 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
                     }
                 }
                 Decision::Refused { refusal } => refusal_text(refusal)?,
+            }
+            if let Some(c) = change {
+                text(&c.exchange_order_id, "changed exchange_order_id")?;
             }
             Ok(())
         }

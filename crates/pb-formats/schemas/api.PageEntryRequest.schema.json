@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "POST /v1/page-entry (PB mTLS listener only): lets one browser of a user registered in PB load the keys page. PB asks only for its own signed-in user. It names no user: the answer is worth nothing but loading the page.",
+  "properties": {
+    "browser": {
+      "description": "The `browser` parameter the box put in its redirect to PB, unchanged: SHA-256 of that browser's entry cookie.",
+      "type": "string"
+    },
+    "keys_host": {
+      "type": "string"
+    },
+    "v": {
+      "format": "uint16",
+      "minimum": 0.0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "browser",
+    "keys_host",
+    "v"
+  ],
+  "title": "PageEntryRequest",
+  "type": "object"
+}

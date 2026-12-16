@@ -1,4 +1,4 @@
-//! FORMATS 24, 34.3, 45.2, 45.5: on every caphub-spec-tests release-log scenario, each answer the
+//! FORMATS 24, 34.3, 45.2, 45.5: on every spec-tests release-log scenario, each answer the
 //! follower gives equals pb-releaselog's own reading of the same objects: the alarms it raised
 //! (equivocation keys as the scenario expects), where it paused, the latest activation of every
 //! PCR0, which box files count, and which on switches came after a seq.
@@ -64,11 +64,7 @@ struct Read {
 
 async fn read_all() -> Vec<Read> {
     let all = scenarios();
-    assert_eq!(
-        all.len(),
-        49,
-        "every caphub-spec-tests release-log scenario"
-    );
+    assert_eq!(all.len(), 49, "every spec-tests release-log scenario");
     let mut out = Vec::new();
     for (name, s) in all {
         let store = VectorStore::from(&s);

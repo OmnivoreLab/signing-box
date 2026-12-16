@@ -3,7 +3,7 @@
 //! The keys host is configuration and never hard-coded, for example `keys.caphub.app`;
 //! a mode C tenant uses its own host.
 //! Each passkey is bound to the exact keys host (the RP ID is the host itself, never its parent
-//! domain). The docs site (`docs.capcore.dev`) is a related origin of every keys host. Its passkey
+//! domain). The docs site (`docs.example.org`) is a related origin of every keys host. Its passkey
 //! sign-ins carry the docs origin, so the box refuses them for any key action.
 
 use sha2::{Digest, Sha256};
@@ -109,8 +109,8 @@ pub struct PasskeyConfig {
 
 impl PasskeyConfig {
     /// `keys_hosts`: the exact hosts this box serves keys pages for, for example
-    /// `["keys.capcore.dev"]`. `related_origins`: origins listed in `/.well-known/webauthn`, for
-    /// example `["https://docs.capcore.dev"]`. These may use the passkey; the box never accepts them.
+    /// `["keys.example.org"]`. `related_origins`: origins listed in `/.well-known/webauthn`, for
+    /// example `["https://docs.example.org"]`. These may use the passkey; the box never accepts them.
     pub fn new<S: AsRef<str>>(
         keys_hosts: &[S],
         related_origins: &[S],

@@ -99,9 +99,9 @@ async fn formats_45_2_fast_lane_version_waits_14_days_by_aws_time() {
     // on this check's listings (FORMATS 45.2, 47). The time only moves forward.
     let o = order(&ids, &pcr0, false);
     store.now = Some(visible);
-    assert_eq!(f.check_order(&store, &o).await, Err(Refusal::OffSwitch));
+    assert_eq!(f.check_order(&store, &o).await, Err(Refusal::WaitingPeriod));
     store.now = Some(visible + FOURTEEN_DAYS_MS - 1);
-    assert_eq!(f.check_order(&store, &o).await, Err(Refusal::OffSwitch));
+    assert_eq!(f.check_order(&store, &o).await, Err(Refusal::WaitingPeriod));
     store.now = Some(visible + FOURTEEN_DAYS_MS);
     assert_eq!(f.check_order(&store, &o).await, Ok(()));
     // An earlier S3 time later on cannot reinstate or lift anything: the trusted time never goes back.
@@ -160,7 +160,7 @@ async fn formats_47_without_any_aws_time_a_fast_lane_refusal_stands() {
     assert_eq!(f.newest_server_time(), None);
     assert_eq!(
         f.check_order(&store, &order(&ids, &pcr0, false)).await,
-        Err(Refusal::OffSwitch)
+        Err(Refusal::WaitingPeriod)
     );
 }
 

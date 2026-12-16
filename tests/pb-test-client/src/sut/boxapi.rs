@@ -1,8 +1,11 @@
 //! The box seen through its HTTP API (pb-formats `api.rs`, FORMATS §12), plus scenario helpers.
 //!
-//! Wiring: set `PB_SPEC_STACK=1`, `PB_SPEC_BOX_URL` (e.g. `https://box.pb-local:8443`) and
+//! Wiring: set `PB_SPEC_STACK=1`, `PB_SPEC_BOX_URL` (e.g. `https://box.<suffix>:8443`) and
 //! `PB_SPEC_KEYS_HOST` (the keys host the box is configured with). The HTTPS transport (TLS 1.3,
 //! X25519MLKEM768 only) is `sut::box_https`; without those variables every stack test is PENDING(box-main).
+//! The keys page answers only a browser PB has sent, and registration challenges come only from the PB listener: every
+//! test but those on `/.well-known/` also needs `PB_SPEC_ORDERS_URL` and a client certificate that listener admits
+//! (`PB_SPEC_CLIENT_CERT_FILE`, `PB_SPEC_CLIENT_KEY_FILE`; see `box_https`).
 
 use super::pending;
 use crate::fixtures::passkey::{RegOpts, SoftPasskey};
@@ -65,12 +68,17 @@ impl Reply {
 
 pub trait Transport: Send + Sync {
     fn send(&self, method: &str, path: &str, body: Option<&[u8]>) -> Reply;
+
+    /// Enters the keys page as a browser PB has sent, with a ticket asked for over `pb`.
+    fn begin_visit(&self, _pb: &dyn Transport) {}
 }
 
 pub struct BoxClient {
     transport: Box<dyn Transport>,
     /// The PB mTLS listener (`PB_SPEC_ORDERS_URL`): challenges and orders live only there (F§71.43–71.45).
     pb: Option<Box<dyn Transport>>,
+    /// Set once this client has entered the keys page.
+    visit: std::sync::OnceLock<()>,
     pub keys_host: String,
 }
 
@@ -113,6 +121,11 @@ impl BoxClient {
     fn send(&self, method: &str, path: &str, body: Option<&[u8]>) -> Reply {
         match (&self.pb, Self::on_pb_listener(path)) {
             (Some(pb), true) => pb.send(method, path, body),
+            (Some(pb), false) if !path.starts_with("/.well-known/") => {
+                self.visit
+                    .get_or_init(|| self.transport.begin_visit(pb.as_ref()));
+                self.transport.send(method, path, body)
+            }
             _ => self.transport.send(method, path, body),
         }
     }
@@ -121,6 +134,7 @@ impl BoxClient {
         BoxClient {
             transport,
             pb: None,
+            visit: std::sync::OnceLock::new(),
             keys_host: keys_host.into(),
         }
     }

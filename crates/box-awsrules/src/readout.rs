@@ -61,7 +61,6 @@ pub fn aws_settings_readout(
         nonce: B64u::encode(&nonce),
         body,
         document: B64u::encode(&document),
-        local_standin: attester.is_local_standin(),
     })
 }
 
@@ -85,9 +84,6 @@ mod tests {
         }
         fn pcrs(&self) -> Result<PcrSet, AttestError> {
             Ok(PcrSet((0..3).map(|i| (i, vec![self.pcr; 48])).collect()))
-        }
-        fn is_local_standin(&self) -> bool {
-            box_attest_seal::LOCAL_STANDIN_BUILD
         }
     }
 
@@ -150,7 +146,6 @@ mod tests {
         assert_eq!(r.nonce.0, nonce());
         assert_eq!(r.document.decode().unwrap(), b"doc");
         assert_eq!(r.v, FORMAT_VERSION);
-        assert_eq!(r.local_standin, box_attest_seal::LOCAL_STANDIN_BUILD);
         let seen = a.seen.borrow();
         let mut expect = Sha256::new();
         expect.update(b"caphub-aws-settings-v1\n");

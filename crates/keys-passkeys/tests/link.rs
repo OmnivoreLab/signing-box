@@ -110,7 +110,7 @@ fn formats_71_45_link_refuses_anything_else() {
     );
     let ch = issue(&store, true);
     let mut p = AssertParts::for_challenge(&key, &ch, HOST);
-    p.origin = "https://docs.capcore.dev".into();
+    p.origin = "https://docs.example.org".into();
     assert_eq!(
         link(&store, &chain, &id, &ch, &p.assertion(&key)),
         Err(Refusal::WrongOrigin)

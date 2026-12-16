@@ -11,9 +11,11 @@ pub const MAX_NATIVE_LEN: usize = 64;
 /// The supported categories of each exchange (FORMATS §61.7).
 pub fn supported_categories(exchange: Exchange) -> &'static [&'static str] {
     match exchange {
-        Exchange::Bybit => &["spot", "linear", "inverse"],
-        Exchange::Deribit => &["future"],
-        Exchange::Okx | Exchange::Binance | Exchange::Coinbase => &["spot"],
+        Exchange::Bybit => &["spot", "linear", "inverse", "option"],
+        Exchange::Deribit => &["future", "option"],
+        Exchange::Okx => &["spot", "swap", "future", "option"],
+        Exchange::Binance => &["spot", "usdm"],
+        Exchange::Coinbase => &["spot"],
     }
 }
 

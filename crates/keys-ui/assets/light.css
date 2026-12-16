@@ -1,0 +1,16 @@
+/* The light theme: the brand tokens' light values, and the page's own error red. index.html says when it applies. */
+:root {
+  color-scheme: light;
+  --brand-bg: #f6f8fa;
+  --brand-surface: #ffffff;
+  --brand-border: #d0d7de;
+  --brand-text: #1f2328;
+  --brand-muted: #59636e;
+  --brand-accent: #1b749c;
+  --brand-accent-light: #2a6f94;
+  --brand-accent-dark: #145877;
+  --brand-ink: #1f2328;
+  --bad: #a94817;
+}
+/* The logo is drawn in white. */
+.logo { filter: invert(1); }

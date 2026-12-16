@@ -123,7 +123,7 @@ async fn a_fast_enclave_clock_is_capped_at_trusted_now() {
         "order_type": "market", "qty": "10", "price": null, "leverage": null, "reduce_only": false
     }))
     .unwrap();
-    let plan = a.plan(&order, D::from(64000), Some(150)).await.unwrap();
+    let plan = a.plan(&order, D::from(64000), None).await.unwrap();
     let p = a.prepare(&account(), &plan, &mut vec![]).await.unwrap();
     let body = String::from_utf8(p.requests[0].body.clone()).unwrap();
     assert!(body.contains(&format!("\"id\":{}", T + 2_000)), "{body}");

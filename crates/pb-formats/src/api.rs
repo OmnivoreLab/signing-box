@@ -12,10 +12,19 @@
 //!   GET  /v1/tenants/{tenant}/enforced       → BoxRecord (kind enforcing_version, signed)
 //! PB (mutual TLS, enrolled PB servers only):
 //!   POST /v1/orders                          OrderRequest → OrderResponse
+//!   GET  /v1/keys-hosts                      → KeysHostsResponse
+//!   GET  /v1/integrations?tenant=…           → IntegrationsResponse
+//!   POST /v1/page-entry                      PageEntryRequest → PageEntry
+//!   GET  /v1/keys/{key_ref}                  → KeyRecord (newest)
+//! PB's sign-out sends the browser through `https://<keys_host>/leave?return_to=<a configured link callback>`.
+//! On the keys host, only /enter, /leave, /v1/tenants/{tenant}/enforced and /.well-known/{attestation,
+//! attestation/login-authority, aws-settings, keys-csr, keys-cert, acme-challenge, webauthn, keys-page} are served
+//! without a visit (a page entry PB asked for): a browser is redirected to PB, any other request gets an empty 403.
 //! Status codes: 200 for every decided outcome (accepted or refused, see the outcome body);
 //! 400 + ApiError for malformed input; 503 + ApiError while starting or when S3 / ledger / KMS are unreachable.
 
 use crate::common::*;
+use crate::integration::MAX_INTEGRATION_HOSTS;
 use crate::rulebook::EnforcedVersion;
 use crate::statement::SignedStatement;
 use schemars::JsonSchema;
@@ -39,6 +48,28 @@ pub struct RegistrationChallenge {
     pub v: u16,
     pub challenge: B64u,
     pub expires_at: UnixMillis,
+}
+
+/// POST /v1/page-entry (PB mTLS listener only): lets one browser of a user registered in PB load the keys page. PB asks
+/// only for its own signed-in user. It names no user: the answer is worth nothing but loading the page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PageEntryRequest {
+    pub v: u16,
+    pub keys_host: String,
+    /// The `browser` parameter the box put in its redirect to PB, unchanged: SHA-256 of that browser's entry cookie.
+    pub browser: B64u,
+}
+
+/// PB sends the browser to `https://<keys_host>/enter#ticket=<ticket>[&theme=light|dark][&then=<fragment>]`: in the
+/// fragment, never the query. Single use, from that browser only. `theme`: the look the user has in PB, display only;
+/// `then`: the fragment of PB's own link, encoded.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PageEntry {
+    pub v: u16,
+    pub ticket: B64u,
+    pub expires_in_s: u32,
 }
 
 /// An exchange-made secret pasted on the keys page. Travels only inside TLS to the box, is imported
@@ -165,6 +196,78 @@ pub struct WellKnownWebauthn {
     pub origins: Vec<String>,
 }
 
+/// FORMATS §5 item 5: "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
+/// `api::KeysHostsResponse { keys_hosts: [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no other
+/// field (unknown fields are refused, as everywhere). The same path on the keys-host surface answers 404, any other
+/// method 405, and a non-PB client certificate is refused by the listener. There is no write route."
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KeysHostsResponse {
+    pub keys_hosts: Vec<String>,
+}
+
+/// GET /v1/integrations?tenant=…, PB mTLS listener only: the exchanges a fund can be served at now, from the release
+/// log read for this answer. `tenant` may be left out. Whether the fund accepts the fast lane is the box's own
+/// knowledge, from the fund's enforced rule book; without one it does not.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IntegrationsResponse {
+    pub v: u16,
+    /// Strictly ascending by the exchange's name. An exchange with nothing in force for the fund is left out.
+    pub integrations: Vec<IntegrationNow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IntegrationNow {
+    pub exchange: Exchange,
+    /// The `api` hosts, strictly ascending, never empty.
+    pub hosts: Vec<String>,
+}
+
+impl IntegrationNow {
+    /// The exchange's name as it is written in JSON.
+    fn name(&self) -> String {
+        serde_json::to_value(self.exchange)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+}
+
+impl IntegrationsResponse {
+    pub fn new(mut integrations: Vec<IntegrationNow>) -> Self {
+        integrations.sort_by_key(IntegrationNow::name);
+        IntegrationsResponse {
+            v: crate::FORMAT_VERSION,
+            integrations,
+        }
+    }
+
+    /// What every reader checks beyond the type. `Err` names the rule broken.
+    pub fn check(&self) -> Result<(), &'static str> {
+        if self.v != crate::FORMAT_VERSION {
+            return Err("unsupported v");
+        }
+        let names: Vec<String> = self.integrations.iter().map(IntegrationNow::name).collect();
+        if !names.windows(2).all(|w| w[0] < w[1]) {
+            return Err("integrations repeated or out of order");
+        }
+        for i in &self.integrations {
+            if !(1..=MAX_INTEGRATION_HOSTS).contains(&i.hosts.len()) {
+                return Err("an integration has no hosts, or too many");
+            }
+            if !i.hosts.iter().all(|h| is_exchange_host(h)) {
+                return Err("a host is not a bare host name");
+            }
+            if !i.hosts.windows(2).all(|w| w[0] < w[1]) {
+                return Err("hosts repeated or out of order");
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ApiErrorCode {
@@ -196,6 +299,14 @@ pub struct ApiError {
     pub v: u16,
     pub code: ApiErrorCode,
     pub detail: String,
+    /// Orders only, and only where the box is certain: nothing of this request id was ever signed or sent, and this
+    /// request sends nothing either. Absent: not known, so the order may be live.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub never_sent: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 // ---- pb-ledger read API for the box (contracts-v0.8; FORMATS §19.5) ----

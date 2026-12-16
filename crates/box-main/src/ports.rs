@@ -9,9 +9,10 @@ use std::future::Future;
 
 use box_transport::peer::PeerIdentity;
 use pb_formats::api::{
-    ApiError, ApiErrorCode, LinkAccepted, LinkAssertion, RegistrationChallenge,
-    RegistrationChallengeRequest, RegistrationChallengeStatus, RegistrationChallengeStatusQuery,
-    RegistrationOutcome, RuleBookOutcome, StatementOutcome, SubmitStatement,
+    ApiError, ApiErrorCode, IntegrationsResponse, LinkAccepted, LinkAssertion,
+    RegistrationChallenge, RegistrationChallengeRequest, RegistrationChallengeStatus,
+    RegistrationChallengeStatusQuery, RegistrationOutcome, RuleBookOutcome, StatementOutcome,
+    SubmitStatement,
 };
 use pb_formats::attestation::{AttestationResponse, AwsSettingsReadout, LoginAuthorityAttestation};
 use pb_formats::identity::{IdentityRecord, IdentityRegistration, RecoveryRequest};
@@ -28,6 +29,7 @@ pub fn api_error(code: ApiErrorCode, detail: impl Into<String>) -> ApiError {
         v: FORMAT_VERSION,
         code,
         detail: detail.into(),
+        never_sent: false,
     }
 }
 
@@ -118,6 +120,12 @@ pub trait BoxApi: Send + Sync + 'static {
     fn identity(&self, id: Hash32) -> impl Future<Output = ApiResult<IdentityRecord>> + Send;
     fn key(&self, key_ref: Hash32) -> impl Future<Output = ApiResult<KeyRecord>> + Send;
     fn enforced(&self, tenant: Hash32) -> impl Future<Output = ApiResult<BoxRecord>> + Send;
+    /// PB mTLS listener only: the exchanges the fund can be served at, from a release log read for this call. An
+    /// unreadable log is an error, never an earlier answer. `None`: no particular fund.
+    fn integrations(
+        &self,
+        tenant: Option<Hash32>,
+    ) -> impl Future<Output = ApiResult<IntegrationsResponse>> + Send;
     /// `caller` is the verified enrolled PB server (mutual TLS).
     fn order(
         &self,
@@ -198,6 +206,9 @@ impl BoxApi for NotWired {
         starting()
     }
     async fn enforced(&self, _: Hash32) -> ApiResult<BoxRecord> {
+        starting()
+    }
+    async fn integrations(&self, _: Option<Hash32>) -> ApiResult<IntegrationsResponse> {
         starting()
     }
     async fn order(&self, _: PeerIdentity, _: OrderRequest) -> ApiResult<OrderResponse> {

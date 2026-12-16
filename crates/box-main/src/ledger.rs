@@ -142,10 +142,10 @@ impl MtlsLedger {
             )
             .await
             .map_err(|e| format!("connect: {e}"))?;
-        let (mut sender, conn) =
-            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
-                .await
-                .map_err(|e| format!("http: {e}"))?;
+        let (mut sender, conn) = crate::http_client::http1()
+            .handshake(hyper_util::rt::TokioIo::new(stream))
+            .await
+            .map_err(|e| format!("http: {e}"))?;
         let driver = tokio::spawn(conn);
         let mut req = Request::builder()
             .method(method)

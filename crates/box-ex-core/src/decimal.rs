@@ -60,21 +60,21 @@ pub fn mul_exact(a: D, b: D) -> Result<D, AdapterError> {
     Ok(r)
 }
 
-/// The band edge for a market order (FORMATS §35.5): reference × (1 + band) for buys,
-/// reference × (1 − band) for sells, exactly.
+/// The band's edge (FORMATS §35.5): reference × (1 + band) for the upper one (`buy`), reference × (1 − band) for the
+/// lower one, exactly. A band of 100 % or more has no lower edge (refused); its upper edge is as good as any.
 pub fn band_edge(reference: D, band_bps: u32, buy: bool) -> Result<D, AdapterError> {
     if reference <= D::ZERO {
         return Err(malformed("reference price must be positive"));
     }
-    if band_bps >= 10_000 {
+    if !buy && band_bps >= 10_000 {
         return Err(malformed(format!(
             "band of {band_bps} bps leaves no sell price"
         )));
     }
     let factor = if buy {
-        10_000 + band_bps
+        10_000 + u64::from(band_bps)
     } else {
-        10_000 - band_bps
+        10_000 - u64::from(band_bps)
     };
     let mut x = mul_exact(reference, D::from(factor))?;
     let scale = x.scale() + 4;
@@ -222,7 +222,8 @@ mod tests {
     }
 
     /// FORMATS §35.5 at the limits of the band setting: 0 bps is the reference itself, 9 999 bps the
-    /// smallest sell edge; 10 000 bps and above are refused (and `10_000 + bps` must not overflow).
+    /// smallest lower edge; from 10 000 bps on there is no lower edge (refused), while the upper one is still exact, up
+    /// to the largest band a rule book can carry (`10_000 + bps` must not overflow).
     #[test]
     fn band_edge_at_the_band_limits() {
         let r = d("64000");
@@ -230,9 +231,14 @@ mod tests {
         assert_eq!(band_edge(r, 0, false).unwrap(), r);
         assert_eq!(band_edge(r, 9_999, false).unwrap(), d("6.4"));
         assert_eq!(band_edge(r, 9_999, true).unwrap(), d("127993.6"));
-        for bps in [10_000, 10_001, u32::MAX] {
-            assert!(is_malformed(band_edge(r, bps, false)), "sell {bps}");
-            assert!(is_malformed(band_edge(r, bps, true)), "buy {bps}");
+        for (bps, upper) in [
+            (10_000, "128000"),
+            (10_001, "128006.4"),
+            (999_999, "6463993.6"),
+            (u32::MAX, "27487854688"),
+        ] {
+            assert!(is_malformed(band_edge(r, bps, false)), "lower {bps}");
+            assert_eq!(band_edge(r, bps, true).unwrap(), d(upper), "upper {bps}");
         }
         assert!(is_malformed(band_edge(d("-64000"), 150, true)));
         assert!(is_malformed(band_edge(d("-64000"), 150, false)));

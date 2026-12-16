@@ -1,0 +1,12 @@
+{
+  "canonical": "{\"attestation_root_sha256\":\"dc83b4f97e650072c772b78c03b420f800625aa30db2e8697d2ddeb9a022bf60\",\"entries\":[],\"log_head_hash\":\"4f5555ffe698c96fb211a0551634e729770a8ab6686cf0a1dbd7f3b3c752a63a\",\"log_id\":\"cb1329a97fc5f10e272d492e4eb11535e713ba5f838b59bd07f155041874a768\",\"log_seq\":12,\"v\":2}",
+  "object": {
+    "attestation_root_sha256": "dc83b4f97e650072c772b78c03b420f800625aa30db2e8697d2ddeb9a022bf60",
+    "entries": [],
+    "log_head_hash": "4f5555ffe698c96fb211a0551634e729770a8ab6686cf0a1dbd7f3b3c752a63a",
+    "log_id": "cb1329a97fc5f10e272d492e4eb11535e713ba5f838b59bd07f155041874a768",
+    "log_seq": 12,
+    "v": 2
+  },
+  "sha256": "0952fcd897fc15446d222f421ea7525fec9b5727b3c1235a6acf8dce56b367b9"
+}

@@ -1,4 +1,4 @@
-//! Negatives added after the test-engineer and security-auditor reviews (7 Dec). Each test names the
+//! Negatives added after the test and security reviews (7 Dec). Each test names the
 //! FORMATS / SPEC rule it covers.
 
 use box_records::testing::{block_on, FixedClock, MemoryLedger};
@@ -48,6 +48,12 @@ fn order() -> OrderRequest {
         price: None,
         leverage: None,
         reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: None,
     }
 }
 

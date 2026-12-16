@@ -22,7 +22,7 @@ use rustls::{
 };
 
 use crate::identity::CertSlot;
-use crate::peer::{normalise_allow_list, CallerPolicy, PinnedCaVerifier, PinnedServerVerifier};
+use crate::peer::{CallerPolicy, PinnedCaVerifier, PinnedServerVerifier};
 use crate::Error;
 
 /// The only key exchange the box accepts on links it controls.
@@ -79,6 +79,8 @@ fn harden_client(mut cfg: ClientConfig) -> Arc<ClientConfig> {
 pub struct MtlsServer {
     pub(crate) config: Arc<ServerConfig>,
     pub(crate) allowed: Arc<[String]>,
+    /// The canary client's name (also in `allowed`), if one is admitted.
+    pub(crate) canary: Option<Arc<str>>,
 }
 
 /// Server side of PB → box (and any other caller of ours): mutual TLS 1.3, X25519MLKEM768 only. The caller's
@@ -94,13 +96,15 @@ pub fn mtls_server_config(
 ) -> Result<MtlsServer, Error> {
     let provider = pq_only_provider();
     let verifier = PinnedCaVerifier::new(policy, provider.clone())?;
+    let (allowed, canary) = policy.admitted()?;
     let cfg = ServerConfig::builder_with_details(provider, time)
         .with_protocol_versions(TLS13_ONLY)?
         .with_client_cert_verifier(Arc::new(verifier))
         .with_cert_resolver(cert);
     Ok(MtlsServer {
         config: harden_server(cfg),
-        allowed: normalise_allow_list(&policy.allowed_names)?.into(),
+        allowed: allowed.into(),
+        canary: canary.map(Arc::from),
     })
 }
 

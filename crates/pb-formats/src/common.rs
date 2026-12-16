@@ -105,3 +105,24 @@ pub enum KeySpec {
     HmacSha256,
     HmacSha512,
 }
+
+/// An exchange server's name: lowercase LDH labels, at least two, no scheme, port, path or trailing dot, and nothing a
+/// resolver could read as an IP address (an all-digit last label, or a `0x` hex label).
+pub fn is_exchange_host(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    let hex = |l: &str| {
+        l.strip_prefix("0x")
+            .is_some_and(|d| d.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    host.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|l| {
+            (1..=63).contains(&l.len())
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && !hex(l)
+        })
+        && !labels[labels.len() - 1].bytes().all(|b| b.is_ascii_digit())
+}

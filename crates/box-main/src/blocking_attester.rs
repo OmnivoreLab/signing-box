@@ -31,32 +31,6 @@ impl Attester for BlockingAttester {
     fn pcrs(&self) -> Result<PcrSet, AttestError> {
         off_the_worker(|| self.0.pcrs())
     }
-    fn is_local_standin(&self) -> bool {
-        self.0.is_local_standin()
-    }
-}
-
-/// Local stand-in only (e2e): a stand-in attester whose `attest` first blocks the calling thread for `delay`, like a
-/// slow NSM ioctl. Compiled only with `local-standin`, so no enclave image can contain it.
-#[cfg(feature = "local-standin")]
-pub struct SlowStandin {
-    pub inner: Arc<dyn Attester + Send + Sync>,
-    pub delay: std::time::Duration,
-}
-
-#[cfg(feature = "local-standin")]
-impl Attester for SlowStandin {
-    fn attest(&self, req: &AttestRequest<'_>) -> Result<Vec<u8>, AttestError> {
-        std::thread::sleep(self.delay);
-        self.inner.attest(req)
-    }
-    fn pcrs(&self) -> Result<PcrSet, AttestError> {
-        self.inner.pcrs()
-    }
-    fn is_local_standin(&self) -> bool {
-        // Always the stand-in: the wrapper is never a real attester.
-        true
-    }
 }
 
 /// Worker threads for the box's runtime: at least 2, so a worker blocked in a synchronous call (NSM, a slow crypto
@@ -81,9 +55,6 @@ mod tests {
         }
         fn pcrs(&self) -> Result<PcrSet, AttestError> {
             Ok(PcrSet(Default::default()))
-        }
-        fn is_local_standin(&self) -> bool {
-            true
         }
     }
 

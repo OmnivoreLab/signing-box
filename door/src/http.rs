@@ -33,7 +33,7 @@ enum Mode {
         port: u16,
     },
     /// Plain HTTP to a fixed address; the request's host is kept as the Host header. Reachable only through
-    /// [`ImdsClient`] (169.254.169.254) and, in the local stand-in build, [`DoorHttp::plain`] (aws-gate).
+    /// [`ImdsClient`] (IMDS) and unit tests; S3 is always TLS ([`DoorHttp::tls`]).
     Plain { addr: String },
 }
 
@@ -97,13 +97,6 @@ impl DoorHttp {
         }
     }
 
-    #[cfg(feature = "local-standin")]
-    pub fn plain(addr: impl Into<String>) -> Self {
-        DoorHttp {
-            mode: Mode::Plain { addr: addr.into() },
-        }
-    }
-
     async fn connect(&self, host: &str) -> Result<Box<dyn Io>, TransportError> {
         let not_sent = |e: String| TransportError::NotSent(e);
         match &self.mode {
@@ -142,10 +135,10 @@ impl DoorHttp {
         body: Vec<u8>,
     ) -> Result<hyper::Response<Incoming>, TransportError> {
         let io = self.connect(host).await?;
-        let (mut sender, conn) =
-            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io))
-                .await
-                .map_err(|e| TransportError::NotSent(e.to_string()))?;
+        let (mut sender, conn) = box_main::http_client::http1()
+            .handshake(hyper_util::rt::TokioIo::new(io))
+            .await
+            .map_err(|e| TransportError::NotSent(e.to_string()))?;
         tokio::spawn(async move {
             let _ = conn.await;
         });
@@ -328,5 +321,67 @@ impl DoorHttp {
             headers,
             body: buf,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use box_main::http_client::MAX_RESPONSE_HEADERS as MAX;
+    use tokio::io::AsyncReadExt;
+
+    /// A local server that answers one request with this many headers and stays open.
+    async fn server(headers: usize) -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut seen = Vec::new();
+            while !seen.ends_with(b"\r\n\r\n") {
+                let mut b = [0u8; 1024];
+                let n = s.read(&mut b).await.unwrap();
+                assert!(n > 0, "the request ended early");
+                seen.extend_from_slice(&b[..n]);
+            }
+            let mut out = String::from("HTTP/1.1 200 OK\r\n");
+            for i in 1..headers {
+                out.push_str(&format!("x-amz-meta-{i}: v\r\n"));
+            }
+            out.push_str("content-length: 2\r\n\r\nok");
+            let _ = s.write_all(out.as_bytes()).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn an_object_with_many_headers_is_read_and_one_over_the_limit_is_an_error() {
+        for (n, ok) in [(110, true), (600, true), (MAX, true), (MAX + 1, false)] {
+            let http = DoorHttp::plain_for_tests(server(n).await);
+            let req = SignedRequest {
+                method: "GET",
+                host: "s3.example".into(),
+                path_and_query: "/".into(),
+                headers: vec![],
+                body: vec![],
+                max_response_bytes: 16,
+            };
+            let r = tokio::time::timeout(Duration::from_secs(20), http.send(req))
+                .await
+                .expect("the request hangs");
+            match r {
+                Ok(a) => {
+                    assert!(ok, "{n}");
+                    assert_eq!(
+                        (a.status, a.headers.len(), &a.body[..]),
+                        (200, n, &b"ok"[..])
+                    );
+                }
+                Err(e) => assert!(
+                    !ok && matches!(e, TransportError::MaybeSent(_)),
+                    "{n}: {e:?}"
+                ),
+            }
+        }
     }
 }

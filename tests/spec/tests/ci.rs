@@ -1,6 +1,6 @@
 //! level: ci
 //! CI and build rules (S:Release flow, S:Testing; F§13.8, F§16) checked against the repository's own
-//! files. Spec gate only: these files belong to ci-repro and pb-cli-release.
+//! files. Spec gate only: these files belong to CI and pb-cli-release.
 
 use pb_spec_tests::sut::pending;
 use std::path::{Path, PathBuf};
@@ -39,10 +39,7 @@ fn workflows() -> Vec<(PathBuf, String)> {
         })
         .collect();
     if ws.is_empty() {
-        pending(
-            "ci-repro",
-            "no GitHub Actions workflow in the repository yet",
-        );
+        pending("ci", "no GitHub Actions workflow in the repository yet");
     }
     ws
 }
@@ -110,9 +107,13 @@ fn ci_runs_tests_advisories_and_the_standin_guard() {
         .map(|(_, s)| s)
         .collect::<Vec<_>>()
         .join("\n");
+    // box-transport's TCP code is behind its test-only `loopback-tests` feature: the workspace
+    // test enables it explicitly, so the integration tests that need it can never be skipped
+    // silently.
     assert!(
-        all.contains("cargo test --workspace --locked"),
-        "workspace tests"
+        all.lines().any(|l| l.trim()
+            == "- run: cargo test --workspace --locked --exclude pb-spec-tests --features box-transport/loopback-tests"),
+        "workspace tests, with box-transport's loopback-tests"
     );
     assert!(
         all.contains("cargo deny") && all.contains("advisories"),
@@ -120,13 +121,171 @@ fn ci_runs_tests_advisories_and_the_standin_guard() {
     );
     assert!(
         all.contains("scripts/check-no-standin.sh"),
-        "the local-standin release guard runs in CI"
+        "the stand-in release guard runs in CI"
     );
-    let guard =
-        std::fs::read_to_string(repo().join("scripts/check-no-standin.sh")).expect("guard script");
+    let read =
+        |p: &str| std::fs::read_to_string(repo().join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
+    let guard = read("scripts/check-no-standin.sh");
+    // F§71.192: no stand-in feature or module in any component, and box-main's release set has no test-only
+    // feature (box-transport loopback-tests among them).
     assert!(
-        guard.contains("local-standin"),
-        "the guard looks for the local-standin feature"
+        guard.contains("standin") && guard.contains("box-transport:loopback-tests"),
+        "the guard refuses stand-in features and box-transport's loopback-tests in a release set"
+    );
+    // F§71.192: the staging/prod configs are AWS-only (Nitro root, Amazon Root CA 1-4, *.amazonaws.com, vsock).
+    let configs = read("scripts/check-release-configs.sh");
+    assert!(
+        configs.contains("roots_pem") && configs.contains("amazonaws") && configs.contains("vsock"),
+        "the release-config check pins the attestation root, the AWS roots, the hosts and the listeners"
+    );
+    // Negative tests, each run in CI: the guards' own cases, and one named step per
+    // run-time config guard in box-main.
+    for script in [
+        "scripts/test-standin-guard.sh",
+        "scripts/test-release-configs.sh",
+        "scripts/check-release-configs.sh",
+        "scripts/test-check-binary-no-standin.sh",
+        "scripts/test-check-rootfs-libs.sh",
+        "scripts/test-check-eif-so-manifest.sh",
+    ] {
+        assert!(all.contains(script), "CI runs {script}");
+    }
+    for group in [
+        "attestation",
+        "tcp",
+        "aws-hosts",
+        "aws-roots",
+        "reasons",
+        "trust-71-197",
+    ] {
+        assert!(
+            all.contains(&format!("scripts/test-config-guards.sh {group}")),
+            "CI runs the config guard tests `{group}` as a named step"
+        );
+    }
+    // Fail-closed: a named test that no longer exists fails the step instead of running zero tests.
+    let named = read("scripts/test-config-guards.sh");
+    assert!(
+        named.contains("--exact") && named.contains("1 passed"),
+        "each guard test runs by exact name and must pass exactly once"
+    );
+}
+
+// covers: SPEC-REL-5, SPEC-REL-3
+#[test]
+#[ignore = "spec gate"]
+fn the_dev_image_builds_the_eif_binary() {
+    // F§71.192: one box-main binary. The capdev box image repeats the EIF's cargo build (same features, --locked,
+    // same determinism flags, same binary scan) and bakes its committed config byte for byte at the same path.
+    const EIF: &str = "ci/images/box-eif/Dockerfile";
+    const DEV: &str = "ci/images/box-dev/Dockerfile";
+    let read = |p: &str| std::fs::read_to_string(repo().join(p));
+    let Ok(dev) = read(DEV) else {
+        pending("ci", "the dev box image is not committed yet");
+    };
+    let eif = read(EIF).expect("EIF Dockerfile");
+    // The lines that decide the binary: the build image, the build environment, the release checks and the build.
+    let decisive = |s: &str| -> Vec<String> {
+        const ENV_KEYS: [&str; 4] = ["CARGO_", "RUSTFLAGS=", "CFLAGS=", "CXXFLAGS="];
+        s.lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .filter(|l| {
+                l.contains("cargo build")
+                    || l.contains("check-no-standin.sh")
+                    || l.contains("check-binary-no-standin.sh")
+                    || l.starts_with("ENV ")
+                    || l.starts_with("FROM rust:")
+                    || ENV_KEYS.iter().any(|k| l.starts_with(k))
+            })
+            .map(str::to_string)
+            .collect()
+    };
+    let (e, d) = (decisive(&eif), decisive(&dev));
+    let build = "cargo build --release --locked -p box-main --features nitro";
+    assert!(
+        e.iter().any(|l| l.contains(build)),
+        "the EIF runs `{build}`: {e:?}"
+    );
+    assert!(
+        e.iter()
+            .any(|l| l.contains("scripts/check-binary-no-standin.sh")),
+        "the EIF scans its binary for stand-in material: {e:?}"
+    );
+    assert_eq!(e, d, "the dev image builds box-main as the EIF");
+    for (name, s) in [(EIF, &eif), (DEV, &dev)] {
+        // Instructions only: a comment may name what is refused (LD_PRELOAD), the image build never runs it.
+        let code: String = s
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !s.contains("CAPHUB_BOX_LOG"),
+            "{name}: the binary does not depend on the log"
+        );
+        assert!(
+            s.contains("scripts/check-rootfs-libs.sh /rootfs"),
+            "{name}: the image adds no shared object (no LD_PRELOAD test shim)"
+        );
+        assert!(
+            !code.contains("LD_PRELOAD")
+                && !code.contains("dev-shim/target")
+                && !code.contains("libdev_shim"),
+            "{name}: no LD_PRELOAD test shim in the image"
+        );
+    }
+    assert!(
+        dev.contains("COPY --from=capdev-config box-config.json /in/box-config.json")
+            && !dev.contains("release/box-config.capdev.json")
+            && dev.contains("cmp \"$cfg\" /out/config.json")
+            && dev.contains("/rootfs/etc/caphub-box/config.json")
+            && dev.contains("USER 65532:65532"),
+        "the dev image bakes the capdev-config build context's config byte for byte (none from the tree) and runs unprivileged"
+    );
+}
+
+// covers: SPEC-REL-5
+#[test]
+#[ignore = "spec gate"]
+fn ci_rejects_shared_objects_in_image_files() {
+    // The rootfs check knows exactly glibc's libraries; it is not a no-op.
+    let s = std::fs::read_to_string(repo().join("scripts/check-rootfs-libs.sh"))
+        .expect("check-rootfs-libs.sh");
+    for lib in [
+        "libc.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "ld-linux",
+        "ld.so.preload",
+    ] {
+        assert!(s.contains(lib), "check-rootfs-libs.sh names {lib}");
+    }
+    // The EIF's full .so set equals the committed base manifest; no preload file, no LD_PRELOAD.
+    let eif = std::fs::read_to_string(repo().join("ci/images/box-eif/Dockerfile"))
+        .expect("EIF Dockerfile");
+    // Per arch (the EIF is built for linux/amd64 and linux/arm64): the manifest is picked by TARGETARCH.
+    assert!(
+        eif.contains("ARG TARGETARCH")
+            && eif.contains(
+                "SO_ARCH=\"$TARGETARCH\" scripts/check-eif-so-manifest.sh /eifroot \
+                 \"ci/images/box-eif/base-so.$TARGETARCH.manifest\""
+            ),
+        "the EIF build compares its full .so set with ci/images/box-eif/base-so.$TARGETARCH.manifest"
+    );
+    for arch in ["amd64", "arm64"] {
+        let m = format!("ci/images/box-eif/base-so.{arch}.manifest");
+        let text = std::fs::read_to_string(repo().join(&m)).unwrap_or_else(|e| panic!("{m}: {e}"));
+        assert!(
+            text.lines().any(|l| l == format!("# arch: {arch}")),
+            "{m} says it is for {arch}"
+        );
+    }
+    assert!(
+        repo()
+            .join("ci/images/box-eif/gen-base-so-manifest.sh")
+            .exists(),
+        "the base .so manifest generator is committed"
     );
 }
 
@@ -142,7 +301,7 @@ fn every_dockerfile_pins_its_base_image_by_digest() {
         })
         .collect();
     if dockerfiles.is_empty() {
-        pending("ci-repro", "no Dockerfile in the repository yet");
+        pending("ci", "no Dockerfile in the repository yet");
     }
     for p in dockerfiles {
         let s = std::fs::read_to_string(&p).unwrap_or_default();
@@ -218,7 +377,11 @@ fn trust_root_files_are_one_lowercase_sha256_line() {
         );
     }
     let mut seen = 0;
-    for name in ["release/trust-root.sha256", "release/trust-root.dev.sha256"] {
+    for name in [
+        "release/trust-root.sha256",
+        "release/trust-root.dev.sha256",
+        "release/trust-root.capdev.sha256",
+    ] {
         let p = repo().join(name);
         let Ok(s) = std::fs::read_to_string(&p) else {
             continue;
@@ -269,15 +432,15 @@ fn ci_builds_the_enclave_image_reproducibly() {
 #[test]
 #[ignore = "spec gate"]
 fn the_committed_build_manifest_fixture_is_a_build_manifest() {
-    // ci-repro's reproducible-build manifest (F§46.3) is read as outside JSON (F§1: from_slice_checked)
+    // CI's reproducible-build manifest (F§46.3) is read as outside JSON (F§1: from_slice_checked)
     // into the one shared type, pb_formats::releaselog::BuildManifest. If it doesn't parse into that
-    // type, that is a finding for ci-repro and pb-formats, never a reason to read it as another type.
+    // type, that is a finding for CI and pb-formats, never a reason to read it as another type.
     // The fixture sits outside ci/images/box-eif on purpose: that directory feeds the image fingerprint.
     const FIXTURE: &str = "ci/testdata/box-eif-build-prod.json";
     let Ok(bytes) = std::fs::read(repo().join(FIXTURE)) else {
         pending(
-            "ci-repro",
-            "ci/testdata/box-eif-build-prod.json lands with ci-repro's CI merge request (after contracts-v0.28)",
+            "ci",
+            "ci/testdata/box-eif-build-prod.json lands with CI's merge request (after contracts-v0.28)",
         );
     };
     let m: pb_formats::releaselog::BuildManifest =
@@ -334,8 +497,8 @@ fn the_committed_build_manifest_fixture_is_a_build_manifest() {
     assert_eq!(m.v, 1, "{FIXTURE}: v");
     assert_eq!(
         (m.image.as_str(), m.log.as_str()),
-        ("box-eif", "prod"),
-        "{FIXTURE}: the image and log its name says (<image>-build-<log>.json)"
+        (pb_releaselog::BOX_IMAGE_NAME, "prod"),
+        "{FIXTURE}: the one image name a Release with PCRs may carry, and the log its file name says"
     );
     assert!(
         is_hex(&m.commit, 40),
@@ -373,7 +536,7 @@ fn the_committed_build_manifest_fixture_is_a_build_manifest() {
         );
     }
     // F§71.17–71.18: the mode A rule-book key list (oldest first, the last encrypts): non-empty, key
-    // ARNs only (never aliases), no duplicates. The fixture comes from ci-repro's fake build
+    // ARNs only (never aliases), no duplicates. The fixture comes from CI's fake build
     // (scripts/test-image-inputs.sh, placeholder inputs), so it is checked for shape and validity only:
     // box_config_sha256 = SHA-256 of release/box-config.<log>.json is enforced where real manifests are
     // made (build.sh at HEAD, test-image-inputs.sh, CI's double build), not here.
@@ -403,7 +566,7 @@ fn ci_writes_a_sigstore_slsa_build_record() {
         || all.contains("slsa")
         || all.contains("attest-build-provenance"))
     {
-        pending("ci-repro", "no Sigstore / SLSA 3 build record in CI yet");
+        pending("ci", "no Sigstore / SLSA 3 build record in CI yet");
     }
     assert!(
         all.contains("id-token: write"),
@@ -710,7 +873,7 @@ fn private_key_detection_ignores_placeholders_and_misses_nothing() {
             format!("concat!(\"-----BEGIN PRIVATE KEY-----\", \"\\n{k}\\n\")"),
             true,
         ),
-        // Shapes qa-lead found a looser rule missing (all without END).
+        // Shapes a review found a looser rule missing (all without END).
         (
             "a Rust string with \\n\\ line continuation, no END",
             format!("\"-----BEGIN PRIVATE KEY-----\\n\\\n    {}\\n\\\n    {}\\n\"", &k[..32], &k[32..]),

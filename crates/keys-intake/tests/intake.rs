@@ -3491,6 +3491,8 @@ async fn formats_65_1_a_connect_key_with_a_label_is_malformed_before_any_work() 
         let i = scripted();
         let signed = o.sign(
             StatementBody::ConnectKey {
+                tenant: None,
+                exchange_host: None,
                 canary_role: None,
                 exchange: Exchange::Binance,
                 intake: KeyIntake::BringYourOwn,

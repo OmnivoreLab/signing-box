@@ -28,8 +28,7 @@ pub enum Target {
         cid: u32,
         port: u32,
     },
-    /// Local stand-in build only.
-    #[cfg(feature = "local-standin")]
+    /// Tests only. Always compiled; the installer only ever sets vsock targets.
     Tcp(SocketAddr),
 }
 
@@ -255,7 +254,6 @@ async fn dial(t: &Target) -> std::io::Result<Box<dyn Duplex>> {
         Target::Vsock { cid, port } => Ok(Box::new(
             tokio_vsock::VsockStream::connect(tokio_vsock::VsockAddr::new(*cid, *port)).await?,
         )),
-        #[cfg(feature = "local-standin")]
         Target::Tcp(a) => Ok(Box::new(TcpStream::connect(a).await?)),
     }
 }
@@ -273,11 +271,32 @@ pub async fn serve(
     target: TargetCell,
     admission: Admission,
 ) -> std::io::Result<()> {
-    let total = admission.total.clone();
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    serve_from(|| listener.accept(), port, target, admission).await
+}
+
+async fn serve_from<F>(
+    mut next: impl FnMut() -> F,
+    port: u16,
+    target: TargetCell,
+    admission: Admission,
+) -> std::io::Result<()>
+where
+    F: std::future::Future<Output = std::io::Result<(TcpStream, SocketAddr)>>,
+{
+    let total = admission.total.clone();
     let mut refusals = RefusalLog::new(port);
     loop {
-        let (sock, peer) = listener.accept().await?;
+        // Out of file handles, or the client already gone: wait a moment and go on. Giving up here would end the door,
+        // and the box with it.
+        let (sock, peer) = match next().await {
+            Ok(c) => c,
+            Err(_) => {
+                refusals.note("accept-error", Instant::now());
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
         let Ok(slot) = total.clone().try_acquire_owned() else {
             refusals.note("total", Instant::now());
             drop(sock);
@@ -317,7 +336,7 @@ async fn relay_one(mut sock: TcpStream, peer: SocketAddr, target: &Target, limit
 
 /// Copies both ways until either side ends or errors, nothing moves for `idle`, or `lifetime` passes. Ending on the
 /// first EOF (not waiting for both) means a silent client cannot hold a slot after the box has closed.
-async fn pump(
+pub(crate) async fn pump(
     a: &mut (impl AsyncRead + AsyncWrite + Unpin),
     b: &mut (impl AsyncRead + AsyncWrite + Unpin),
     idle: Duration,
@@ -378,6 +397,62 @@ pub fn nftables_rules(l: &Limits) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Running out of file handles must not end the relay: the door would exit, and the box with it.
+    #[tokio::test]
+    async fn an_accept_error_does_not_stop_the_relay() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to = server.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = server.accept().await.unwrap();
+            s.write_all(b"hello").await.unwrap();
+        });
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        let l = Arc::new(l);
+        let mut calls = 0;
+        let next = move || {
+            calls += 1;
+            let (l, out_of_handles) = (l.clone(), calls <= 3);
+            async move {
+                if out_of_handles {
+                    return Err(std::io::Error::from_raw_os_error(24)); // EMFILE
+                }
+                l.accept().await
+            }
+        };
+        let target: TargetCell = Arc::new(std::sync::RwLock::new(Some(Target::Tcp(to))));
+        tokio::spawn(serve_from(
+            next,
+            443,
+            target,
+            Admission::new(Limits::default()),
+        ));
+        let mut c = TcpStream::connect(at).await.unwrap();
+        let mut b = [0u8; 5];
+        tokio::time::timeout(Duration::from_secs(5), c.read_exact(&mut b))
+            .await
+            .expect("the relay stopped after an accept error")
+            .unwrap();
+        assert_eq!(&b, b"hello");
+    }
+
+    /// Two handles per connection on each of the three ports, plus room for the rest of the door.
+    #[test]
+    fn the_unit_allows_enough_file_handles_for_all_ports_at_their_limits() {
+        let unit = include_str!("../systemd/caphub-door.service");
+        let limit: usize = unit
+            .lines()
+            .find_map(|l| l.strip_prefix("LimitNOFILE="))
+            .expect("the default is too low")
+            .parse()
+            .unwrap();
+        let open = Limits::default().open_total
+            + Limits::authenticated().open_total
+            + crate::connect::MAX_OPEN;
+        assert!(limit >= 2 * open + 1024, "{limit} for {open} connections");
+    }
 
     fn lim() -> Limits {
         Limits {

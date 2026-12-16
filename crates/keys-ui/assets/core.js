@@ -108,17 +108,47 @@ export function statement(identity, keysHost, body, now, random16) {
   };
 }
 
-/** FORMATS 65.1: keys carry no label. */
-export function connectKeyBody({ exchange, intake, keySpec, exchangeKeyId }) {
+/** An exchange's server name in the one form the box accepts: lower-case ASCII labels, two or more, nothing around it
+ * (no scheme, port, path or trailing dot) and nothing that can be read as an IP address. */
+export function isExchangeHost(s) {
+  if (typeof s !== "string" || s.length > 253) return false;
+  const labels = s.split(".");
+  return (
+    labels.length >= 2 &&
+    labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l) && !/^0x[0-9a-f]*$/.test(l)) &&
+    !/^[0-9]+$/.test(labels[labels.length - 1])
+  );
+}
+
+/** A host split so that its end, the part that says whose it is, can be emphasised. Both parts are always shown.
+ * Three labels under a two-letter ending (example.co.uk), two otherwise. */
+export function hostParts(host) {
+  const labels = host.split(".");
+  const n = Math.min(labels.length, labels[labels.length - 1].length === 2 ? 3 : 2);
+  const end = labels.slice(-n).join(".");
+  return [host.slice(0, host.length - end.length), end];
+}
+
+/** True when a label is an encoded international name, which a browser may draw like another name. */
+export const isEncodedHost = (host) => host.split(".").some((l) => l.startsWith("xn--"));
+
+/** FORMATS 65.1: keys carry no label. `tenant` and `exchangeHost`: the fund, and the only host this key is used at. */
+export function connectKeyBody({ exchange, intake, keySpec, exchangeKeyId, tenant, exchangeHost }) {
+  if (typeof tenant !== "string" || !HEX64.test(tenant)) throw new Error("bad tenant");
+  return { ...keyFields({ exchange, intake, keySpec, exchangeKeyId, exchangeHost }), kind: "connect_key", tenant };
+}
+
+function keyFields({ exchange, intake, keySpec, exchangeKeyId, exchangeHost }) {
   if (!EXCHANGES.includes(exchange)) throw new Error("unknown exchange");
   if (!INTAKES.includes(intake)) throw new Error("unknown intake");
   if (!KEY_SPECS.includes(keySpec)) throw new Error("unknown key type");
   if (!/^[\x21-\x7e]{1,128}$/.test(exchangeKeyId)) {
     throw new Error("the exchange key id is 1-128 printable characters without spaces");
   }
+  if (!isExchangeHost(exchangeHost)) throw new Error("no valid address for this exchange");
   return {
-    kind: "connect_key",
     exchange,
+    exchange_host: exchangeHost,
     intake,
     key_spec: keySpec,
     exchange_key_id: exchangeKeyId,
@@ -126,8 +156,9 @@ export function connectKeyBody({ exchange, intake, keySpec, exchangeKeyId }) {
   };
 }
 
-/** The kinds a link may hand the page: key statements only. Passkey changes and rule books never. */
-export const HANDED_KINDS = ["connect_key", "replace_key", "remove_key", "attach_to_tenant", "detach_from_tenant"];
+/** The kinds a link may hand the page: key statements only. Passkey changes and rule books never; nor connect_key,
+ * which only the connect form builds, for the fund and the exchange address PB's link names. */
+export const HANDED_KINDS = ["replace_key", "remove_key", "attach_to_tenant", "detach_from_tenant"];
 
 /** Every string (keys too) is printable ASCII, so what the review shows is what is signed: no
  * invisible, bidi or look-alike characters. */
@@ -195,58 +226,50 @@ export function ipLockText(v) {
 
 // ---------------------------------------------------------------- PB account link handoff (agreed with identity-link)
 
-/** PB's exact callback URLs (FORMATS 71.41; scheme, host, port, path; no query, fragment or userinfo). Part of the
- * measured page: changing it is a release. `prod` is fixed at release; empty refuses every link. */
-export const LINK_CALLBACKS = {
-  dev: [
-    "https://pb-temp.capcore.dev/box-link/callback",
-    "https://pb.capcore.dev/box-link/callback",
-    "http://localhost:5173/box-link/callback",
-  ],
-  prod: [],
-};
-
-/** The list for the keys host serving the page: keys hosts `*.capcore.dev` and `localhost` get the `dev` list; every
- * other host the `prod` one, so a local callback or one from the `dev` list is never reachable from a production page. */
-/** The box config's callbacks (/.well-known/keys-page) this page may use: only URLs it would return to, and localhost
- * ones only on a keys host that gets the `dev` list (as the built-in split). */
-export function configCallbacks(list, keysHost) {
-  const dev = keysHost === "localhost" || keysHost.endsWith(".capcore.dev");
-  return list.filter((u) => isCallbackUrl(u) && (dev || new URL(u).hostname !== "localhost"));
-}
-
-export function linkCallbacks(keysHost) {
-  const dev = keysHost === "localhost" || keysHost.endsWith(".capcore.dev");
-  return dev ? LINK_CALLBACKS.dev : LINK_CALLBACKS.prod;
+/**
+ * FORMATS 71.41: PB's callback URLs come only from the box's measured, founder-signed config
+ * (BoxConfig.link_callbacks, served at /.well-known/keys-page); the page has no list of its own. A config list this
+ * page wouldn't return to in full (not an array, more than 16, or any entry not an exact https callback URL) counts
+ * as empty, and an empty list refuses every link (fail closed).
+ */
+export function configCallbacks(list) {
+  if (!Array.isArray(list) || list.length > 16 || !list.every(isCallbackUrl)) return [];
+  return [...list];
 }
 
 /**
  * "← Back to PB": the root of the PB origin this page is configured for, nothing
  * carried (no path, query, fragment, identity or state). During a link, the origin it returns to (already on the
- * list); otherwise the one non-localhost origin of the configured callbacks. None, or several: null (the link is
+ * list); otherwise the one origin of the configured callbacks. None, or several: null (the link is
  * hidden).
  */
 export function pbHome(callbacks, link) {
   if (link && isCallbackUrl(link.returnTo) && callbacks.includes(link.returnTo)) return new URL(link.returnTo).origin + "/";
   const origins = new Set(
-    callbacks.filter((u) => isCallbackUrl(u) && new URL(u).hostname !== "localhost").map((u) => new URL(u).origin),
+    callbacks.filter(isCallbackUrl).map((u) => new URL(u).origin),
   );
   return origins.size === 1 ? [...origins][0] + "/" : null;
 }
 
-const LINK_PARAMS = new Set(["op", "state", "return_to", "tenant", "key_ref", "challenge", "link_challenge", "identity", "rulebook", "passkeys"]);
+const LINK_PARAMS = new Set(["op", "state", "return_to", "tenant", "key_ref", "challenge", "link_challenge", "identity", "rulebook", "exchange", "exchange_host", "passkeys", "account"]);
 const HEX64 = /^[0-9a-f]{64}$/;
 
-/** A callback URL in the only form the page returns to: https (http only for localhost, `dev` list), no userinfo, query or fragment, already normalized. */
+/**
+ * A callback URL in the only form the page returns to (FORMATS 71.41): https, no userinfo, query or fragment, a host
+ * without a trailing dot, and already in normal form (lower-case host, no default port), so exact string equality
+ * is the only comparison ever needed.
+ */
 export function isCallbackUrl(s) {
+  if (typeof s !== "string" || s.length > 256) return false;
   let u;
   try {
     u = new URL(s);
   } catch {
     return false;
   }
-  const local = u.protocol === "http:" && u.hostname === "localhost";
-  return (u.protocol === "https:" || local) && !u.username && !u.password && !u.search && !u.hash && u.href === s;
+  return (
+    u.protocol === "https:" && !u.username && !u.password && !u.search && !u.hash && !u.hostname.endsWith(".") && u.href === s
+  );
 }
 
 /**
@@ -270,11 +293,14 @@ export function parseLink(hash, callbacks) {
   if (!["link", "unlink", "identity", "recover"].includes(op)) throw new Error("unknown link operation");
   if (seen.has("identity") && op !== "recover") throw new Error("only a recovery link names an identity");
   if (seen.has("rulebook") && op !== "link") throw new Error("only a first-key link carries a rule book");
-  // FORMATS 71.148(a): the signed-in person's own passkeys, from PB (untrusted; used only after the page verifies).
-  // Only on an identity link (the box-link round trip); a recovery registers a new passkey and never picks one.
-  if (seen.has("passkeys") && op !== "identity") throw new Error("only an identity link carries a passkey list");
+  if (op !== "link" && (seen.has("exchange") || seen.has("exchange_host"))) throw new Error("only a link that connects a key names an exchange address");
+  // FORMATS 71.148(a): the signed-in person's own passkeys, from PB (untrusted: what to ask the device for, and in a
+  // recovery what it must not duplicate). PB says which accounts are new; an empty list says nothing and is refused.
   const list = seen.has("passkeys") ? parsePasskeyCandidates(seen.get("passkeys")) : null;
-  const pk = list ? { passkeys: list } : {}; // an empty list is as if absent
+  const pk = list ? { passkeys: list } : {};
+  // The account's email, shown only as the name of the passkey made here.
+  if (seen.has("account") && op !== "identity" && op !== "recover") throw new Error("only a link that creates a key names the account");
+  const who = seen.has("account") ? { account: parseAccount(seen.get("account")) } : {};
   const state = seen.get("state") || "";
   if (!/^[A-Za-z0-9_-]{43}$/.test(state)) throw new Error("bad link state");
   const returnTo = seen.get("return_to") || "";
@@ -288,20 +314,34 @@ export function parseLink(hash, callbacks) {
     if (!HEX64.test(identity)) throw new Error("bad identity");
     const challenge = seen.get("challenge") || "";
     if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) throw new Error("bad challenge");
-    return { op, state, returnTo, tenant: null, keyRef: null, challenge, linkChallenge: null, identity };
+    return { op, state, returnTo, tenant: null, keyRef: null, challenge, linkChallenge: null, identity, ...who, ...pk };
   }
   if (op === "identity") {
     if (seen.has("tenant") || seen.has("key_ref")) throw new Error("an identity link names no tenant or key");
     // FORMATS 71.43, 71.44: the PB-issued registration challenge (32 bytes), for a browser with no passkey yet.
-    // 71.45: and a PB-issued link challenge, for a browser that already has one. PB sends both; the page uses one.
+    // 71.45: or a PB-issued link challenge, for an account that already has one. Never both.
     const challenge = seen.has("challenge") ? seen.get("challenge") : null;
     const linkChallenge = seen.has("link_challenge") ? seen.get("link_challenge") : null;
     for (const c of [challenge, linkChallenge]) {
       if (c !== null && !/^[A-Za-z0-9_-]{43}$/.test(c)) throw new Error("bad challenge");
     }
-    return { op, state, returnTo, tenant: null, keyRef: null, challenge, linkChallenge, ...pk };
+    // A new person: an identity link without PB's passkey list. FORMATS 71.44: "A new person gets no link challenge";
+    // the page only creates (never the device's picker) and refuses a link challenge. FORMATS 71.43: PB's first link
+    // carries no registration challenge (PB asks the box nothing at start); the challenge comes on PB's second link,
+    // after the recovery-code step.
+    const newUser = !list;
+    if (newUser && linkChallenge !== null) throw new Error("a link for a new person never carries a link challenge");
+    if (!newUser && (challenge !== null || linkChallenge === null)) throw new Error("a link for a known account only asks for its key");
+    return { op, state, returnTo, tenant: null, keyRef: null, challenge, linkChallenge, newUser, ...who, ...pk };
   }
   if (seen.has("challenge") || seen.has("link_challenge")) throw new Error("only an identity link carries a challenge");
+  // The account PB is connecting: its exchange and its host, both or neither. The page shows them and allows no other.
+  const named = {};
+  if (seen.has("exchange") || seen.has("exchange_host")) {
+    if (seen.has("key_ref")) throw new Error("only a link that connects a key names an exchange address");
+    if (!EXCHANGES.includes(seen.get("exchange")) || !isExchangeHost(seen.get("exchange_host"))) throw new Error("bad exchange address");
+    Object.assign(named, { exchange: seen.get("exchange"), exchangeHost: seen.get("exchange_host") });
+  }
   const tenant = seen.get("tenant") || "";
   if (!HEX64.test(tenant)) throw new Error("bad tenant");
   const keyRef = seen.has("key_ref") ? seen.get("key_ref") : null;
@@ -312,9 +352,9 @@ export function parseLink(hash, callbacks) {
     if (op !== "link" || keyRef !== null) throw new Error("only a first-key link carries a rule book");
     const rulebook = seen.get("rulebook");
     if (!/^[A-Za-z0-9_-]{1,8192}$/.test(rulebook)) throw new Error("bad rule book");
-    return { op, state, returnTo, tenant, keyRef, rulebook, ...pk };
+    return { op, state, returnTo, tenant, keyRef, rulebook, ...named, ...pk };
   }
-  return { op, state, returnTo, tenant, keyRef, ...pk };
+  return { op, state, returnTo, tenant, keyRef, ...named, ...pk };
 }
 
 /** The statement body a link asks for once its key is known: attach (link) or detach (unlink). */
@@ -425,7 +465,7 @@ export function parseRuleBook(b64u, keysHost, identity) {
   if (ap.threshold !== 1) throw new Error("rule books need exactly one approval");
   // This passkey is the ONLY approver. Another listed identity could approve later versions alone.
   if (!Array.isArray(ap.identities) || ap.identities.length !== 1 || ap.identities[0] !== identity) {
-    throw new Error("the only approver must be this passkey's identity");
+    throw new Error("the only approver must be your trading key's identity");
   }
   checkAccount(rb.defaults, "defaults");
   for (const [k, a] of Object.entries(rb.accounts)) {
@@ -478,10 +518,10 @@ export async function parseGenesis(link, keysHost, identity) {
 }
 
 /** FORMATS 71.121: connect the tenant's first key and create its v1 (canonical hash `rulebookHash`) in one approval. */
-export function connectKeyNewTenantBody({ exchange, intake, keySpec, exchangeKeyId, rulebookHash, label = null }) {
+export function connectKeyNewTenantBody({ exchange, intake, keySpec, exchangeKeyId, exchangeHost, rulebookHash, label = null }) {
   if (!HEX64.test(rulebookHash)) throw new Error("bad rule-book hash");
   if (label !== null && !plainText(label)) throw new Error("bad label");
-  return { ...connectKeyBody({ exchange, intake, keySpec, exchangeKeyId }), kind: "connect_key_new_tenant", label, rulebook_hash: rulebookHash };
+  return { ...keyFields({ exchange, intake, keySpec, exchangeKeyId, exchangeHost }), kind: "connect_key_new_tenant", label, rulebook_hash: rulebookHash };
 }
 
 // ---------------------------------------------------------------- passkeys this browser registered
@@ -545,6 +585,19 @@ export function discoverableGet(challenge, rpId) {
   return { publicKey: { challenge, rpId, userVerification: "required", timeout: 120000 } };
 }
 
+/** A prompt for exactly the account's keys PB named (FORMATS 71.148): the device offers no other, so none is mixed up. */
+export function accountGet(challenge, rpId, keys) {
+  return {
+    publicKey: {
+      challenge,
+      rpId,
+      allowCredentials: keys.map((k) => ({ type: "public-key", id: fromB64u(k.credentialId) })),
+      userVerification: "required",
+      timeout: 120000,
+    },
+  };
+}
+
 /** A prompt for exactly the passkey proved in this visit (statements, rule books: FORMATS 28.2, never a discoverable pick). */
 export function provenGet(challenge, rpId, proven) {
   return {
@@ -573,8 +626,15 @@ export function newUserId(identity, randomBytes) {
   return Uint8Array.from(identity.match(/../g), (h) => parseInt(h, 16));
 }
 /** The page's exact words when a picked passkey's identity can't be told (no guessing). */
-export const NOT_MADE_HERE =
-  "This page can't tell whose passkey this is. If this account has never had a passkey, choose Create a new passkey. Otherwise open this page on the device where you made your passkey, or use your recovery code to add one here.";
+export const LOST_KEY =
+  "Not on this device? Go back to PB and choose \"Recover it\" in Settings. You need your recovery code.";
+export const NOT_MADE_HERE = "This page can't tell whose trading key this is. Nothing was changed. " + LOST_KEY;
+/** The device brought a key that isn't one PB named for this account. */
+export const OTHER_ACCOUNT = "This isn't this account's trading key. Nothing was changed.";
+/** The device left out the key's user handle: asked once more, without naming keys. */
+export const ONCE_MORE = "Almost there: press the button once more.";
+/** A recovery on a device that still holds the account's key. */
+export const STILL_HERE = "This device still has your trading key. Use it. Nothing was changed.";
 
 
 /**
@@ -597,13 +657,62 @@ export function pickedIdentity(map, credential, userHandle) {
 }
 
 /**
- * user.name / displayName for a new passkey, so a device holding several tells them apart: when it was created (UTC),
- * and whether by a recovery.
+ * What a picked key means for the page: `{ identity }` when this browser's hint or the key's user handle names it
+ * (both are claims the box checks), `{ verify: true }` when only PB's list can (identityFromCandidate), or
+ * `{ again: true }` when the device left the user handle out, as it may when it was asked for named keys: without it a
+ * recovered key (user handle = identity) looks like a first one, so nothing is concluded. `keys`: PB's list or null.
  */
-export function passkeyNames(recovered, now) {
-  // Nothing of the identity: providers sync these names and the OS picker shows them.
-  const tag = (recovered ? "recovered " : "created ") + now.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-  return { name: "caphub " + tag, displayName: "CapHub keys, " + tag };
+export function pickStep(map, credential, userHandle, keys, named) {
+  if (keys && !keys.some((k) => k.credentialId === credential)) throw new Error(OTHER_ACCOUNT);
+  try {
+    return { identity: pickedIdentity(map, credential, userHandle) };
+  } catch (e) {
+    if (e.message !== NOT_MADE_HERE || !keys) throw e;
+  }
+  return named && !(userHandle && userHandle.byteLength) ? { again: true } : { verify: true };
+}
+
+/** The account's email from PB, as a passkey's name only: one @, at most 254 characters, no space, control or
+ * direction character. */
+export function parseAccount(s) {
+  if (typeof s !== "string" || s.length > 254 || !/^[^\s\p{C}@]+@[^\s\p{C}@]+$/u.test(s)) throw new Error("bad account name");
+  return s;
+}
+
+/**
+ * user.name / displayName for a new passkey: the account's email when PB named it, so the device's picker says whose
+ * key it is; a recovered one also says so, with its day. Never the identity: providers sync these names.
+ */
+export function passkeyNames(recovered, now, account = null) {
+  const at = now.toISOString();
+  if (account) {
+    const name = account + (recovered ? " (recovered " + at.slice(0, 10) + ")" : "");
+    return { name, displayName: name + " – Caphub trading key" };
+  }
+  const tag = (recovered ? "recovered " : "created ") + at.slice(0, 16).replace("T", " ") + " UTC";
+  return { name: "Trading key, " + tag, displayName: "Caphub trading key, " + tag };
+}
+
+/** The keys a recovery must not duplicate on this device: the account's live ones PB named, else this browser's hints. */
+export function excludedInRecovery(map, identity, keys) {
+  return keys ? keys.map((k) => ({ type: "public-key", id: fromB64u(k.credentialId) })) : knownCredentialsOf(map, identity);
+}
+
+/**
+ * The credential ids an accepted recovery of `identity` replaced, as far as this page can tell by itself: this
+ * browser's hints for it, and keys in PB's list whose hash IS the identity (its first key, FORMATS 4.3). Any other id
+ * PB names is left alone. Never `current`, the key just made.
+ */
+export async function replacedKeys(map, identity, keys, current) {
+  const ids = new Set(Object.keys(map).filter((c) => map[c] === identity));
+  for (const k of keys || []) if (hex(await sha256(fromB64u(k.cose))) === identity) ids.add(k.credentialId);
+  ids.delete(current);
+  return [...ids];
+}
+
+/** The hints without `ids`. */
+export function dropKnown(map, ids) {
+  return parseKnown(JSON.stringify(Object.fromEntries(Object.entries(map).filter(([c]) => !ids.includes(c)))));
 }
 
 /** The credentials this browser knows for `identity` (hints), as WebAuthn excludeCredentials. */
@@ -616,7 +725,7 @@ export function knownCredentialsOf(map, identity) {
 // ---------------------------------------------------------------- §71.148(a): PB as an untrusted key directory
 
 /**
- * PB's `passkeys` link parameter: base64url of the UTF-8 JSON array [{credential_id, cose_public_key}] (0–4, distinct
+ * PB's `passkeys` link parameter: base64url of the UTF-8 JSON array [{credential_id, cose_public_key}] (1–4, distinct
  * ids), the signed-in person's own rows. Nothing in it is trusted: a candidate counts only after the page verifies
  * the assertion against it (identityFromCandidate).
  */
@@ -630,8 +739,7 @@ export function parsePasskeyCandidates(param) {
   } catch {
     throw new Error("bad passkey list");
   }
-  if (!Array.isArray(list) || list.length > 4) throw new Error("bad passkey list");
-  if (list.length === 0) return null; // PB has no row for this person: the page behaves as without the parameter
+  if (!Array.isArray(list) || list.length === 0 || list.length > 4) throw new Error("bad passkey list");
   const ids = new Set();
   return list.map((c) => {
     const ok =
@@ -647,6 +755,14 @@ export function parsePasskeyCandidates(param) {
     ids.add(c.credential_id);
     return { credentialId: c.credential_id, cose: c.cose_public_key };
   });
+}
+
+/** `#rulebook=<base64url>` or `#sign=<base64url>`, optionally followed by `&passkeys=<PB's list>`; nothing else. */
+export function parseHandoff(hash, kind) {
+  const [value, ...rest] = hash.slice(("#" + kind + "=").length).split("&");
+  if (!hash.startsWith("#" + kind + "=") || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("it is malformed");
+  if (rest.length > 1 || (rest.length === 1 && !rest[0].startsWith("passkeys="))) throw new Error("unknown link parameter");
+  return { value, passkeys: rest.length ? parsePasskeyCandidates(rest[0].slice("passkeys=".length)) : null };
 }
 
 /** One CBOR head, shortest form only, definite lengths only (as the box: FORMATS 20.2). */
@@ -1061,3 +1177,197 @@ export function eventLinks(item, bases) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------- plain words for every refusal and box error
+
+/** The box's registration challenge ran out (FORMATS 71.43: single use, 5 minutes): start again from PB. */
+export const TOOK_TOO_LONG = "This took too long. Start again: nothing was registered.";
+
+const REFUSAL_TEXT = {
+  unknown_identity: "This trading key isn't registered with Caphub.",
+  unknown_credential: "This trading key isn't registered with Caphub.",
+  keys_host_mismatch: "Your device answered for another site. Nothing was changed.",
+  bad_client_data: "Your device's answer couldn't be read. Nothing was changed.",
+  challenge_mismatch: "This doesn't match what Caphub started. Start again: nothing was changed.",
+  challenge_expired: TOOK_TOO_LONG,
+  origin_mismatch: "Your device answered for another site. Nothing was changed.",
+  rp_id_mismatch: "Your device answered for another site. Nothing was changed.",
+  user_not_present_or_verified: "Your device didn't confirm it was you. Try again and approve on your device.",
+  unsupported_algorithm: "This passkey type isn't supported here.",
+  bad_signature: "Your trading key's signature didn't check out. Nothing was changed.",
+  statement_expired: "This took too long. Review it again, then sign.",
+  nonce_reused: "This was already submitted once. Nothing more was changed.",
+  not_allowed_for_identity: "Your trading key isn't allowed to do this.",
+  registration_exists: "This trading key is already registered.",
+  bad_recovery_code: "That recovery code isn't right. Check it and try again.",
+  rule_book_version_mismatch: "Your rule book changed in the meantime. Go back to PB and start again.",
+  rule_book_prev_hash_mismatch: "Your rule book changed in the meantime. Go back to PB and start again.",
+  rule_book_tenant_mismatch: "This rule book belongs to another fund.",
+  approval_threshold_not_met: "This rule book needs more approvals than yours.",
+  approver_not_authorized: "Your trading key can't approve this rule book.",
+  key_check_failed: "The exchange key didn't pass the box's checks.",
+  exchange_rejected: "The exchange refused this key.",
+  tenant_stopped: "This fund is stopped. Contact Caphub.",
+  chain_stopped: "This trading key is stopped. Contact Caphub.",
+  key_pending: "Another exchange key is still waiting for its check.",
+  key_not_awaiting_id: "This exchange key isn't waiting for an id.",
+  malformed: "The box couldn't read this request. Nothing was changed.",
+  internal: "The box had a problem. Nothing was changed: try again later.",
+};
+
+const API_ERROR_TEXT = {
+  malformed: "The box couldn't read this request. Nothing was changed.",
+  unsupported_version: "This page is out of date. Reload it and try again.",
+  starting: "The box is starting. Try again in a minute.",
+  s3_unavailable: "The box can't reach its storage right now. Try again later.",
+  ledger_unavailable: "The box can't reach the ledger right now. Try again later.",
+  kms_unavailable: "The box can't reach its key service right now. Try again later.",
+  not_found: "The box doesn't know this. Go back to PB and start again.",
+  outcome_unknown: "The box couldn't confirm the outcome. Try the same request again.",
+  request_id_conflict: "This request was already used for something else. Nothing was done.",
+  exchange_unavailable: "The exchange can't be reached right now. Try again later.",
+  recovery_in_flight: "A recovery is already in progress for this trading key.",
+  registration_in_flight: "Another registration is already in progress. Finish it, or start again from PB.",
+  busy: "The box is busy. Try again in a moment.",
+};
+
+/** A refusal ({ reason, detail?, code? }) in plain words; never the raw reason or code. */
+export function plainRefusal(refusal) {
+  const r = refusal && typeof refusal.reason === "string" ? refusal.reason : null;
+  const d = r === "key_check_failed" && refusal.detail ? sentence(refusal.detail) : "";
+  if (d) return REFUSAL_TEXT.key_check_failed + " " + d;
+  return (r && Object.hasOwn(REFUSAL_TEXT, r) && REFUSAL_TEXT[r]) || "The box refused this. Nothing was changed.";
+}
+
+/** A non-200 box answer ({ code, detail }) in plain words; never the raw code. */
+export function plainApiError(body, status) {
+  const c = body && typeof body.code === "string" ? body.code : null;
+  if (c && Object.hasOwn(API_ERROR_TEXT, c)) return API_ERROR_TEXT[c];
+  if (status === 403) return VISIT_ENDED;
+  return status >= 500 ? "The box had a problem. Try again later." : "The box couldn't do this. Nothing was changed.";
+}
+
+// The box's key-check detail is written for people ("withdrawals are enabled"); shown only as a whole sentence.
+const sentence = (s) => {
+  const t = String(s).trim().slice(0, 200);
+  return /^[\x20-\x7e]+$/.test(t) && !/^[a-z0-9_]+$/.test(t) ? t.charAt(0).toUpperCase() + t.slice(1).replace(/[.]?$/, ".") : "";
+};
+
+const DEVICE_ERROR_TEXT = {
+  NotAllowedError: "Your device didn't approve: it was cancelled or timed out. Nothing was changed.",
+  AbortError: "Your device's prompt was closed. Nothing was changed.",
+  SecurityError: "Your device refused this site for passkeys. Nothing was changed.",
+  NotSupportedError: "Your device can't make this kind of passkey.",
+  ConstraintError: "Your device can't verify you (no screen lock, PIN or biometrics set up).",
+  NetworkError: "The box couldn't be reached. Check your connection and try again.",
+};
+
+/** A passkey (WebAuthn) or network error in plain words, by its name; null for this page's own errors. */
+export function plainDeviceError(e) {
+  if (e && e.name === "TypeError" && /fetch/i.test(String(e.message))) return DEVICE_ERROR_TEXT.NetworkError;
+  return e && Object.hasOwn(DEVICE_ERROR_TEXT, e.name) ? DEVICE_ERROR_TEXT[e.name] : null;
+}
+
+/** Where an unused passkey is left when the browser can't be told (no Signal API). */
+export const UNUSED_PASSKEY = "Your device may list an unused Caphub trading key; you can delete it.";
+
+// ---------------------------------------------------------------- masked secret fields (no type=password)
+
+/** What a masked field shows in place of each character (one per UTF-16 code unit, so positions map 1:1). */
+export const MASK = "•";
+
+/**
+ * One edit of a masked field, from what the browser left in it: `shown` is the field's text after the edit (the old
+ * dots plus whatever was typed, pasted or committed), `caret` the caret after it. The text after the caret is the
+ * unchanged tail; the dots before the first new character are the unchanged head. Returns the new secret and the
+ * dots to show; the secret itself is never shown.
+ */
+export function maskEdit(secret, shown, caret) {
+  const oldLen = secret.length;
+  const end = Math.max(0, Math.min(caret, shown.length));
+  const tail = Math.min(shown.length - end, oldLen);
+  let head = 0;
+  while (head < end && head < oldLen - tail && shown[head] === MASK) head++;
+  const next = secret.slice(0, head) + shown.slice(head, end) + secret.slice(oldLen - tail);
+  return { secret: next, shown: MASK.repeat(next.length), caret: head + (end - head) };
+}
+
+/** Shown when someone starts an input-method composition in a secret field: composing is refused there. */
+export const NO_COMPOSING = "Type this with a standard keyboard layout.";
+
+/**
+ * A secret field. Where the browser masks text fields natively (CSS -webkit-text-security), the field holds the
+ * secret as any field does. Elsewhere the secret lives only in this closure: the field's value is dots, rewritten in
+ * the same input event, so the clear text is never painted. Input-method composition is refused on both paths (its
+ * candidate window would show the text in clear): the field is put back as it was, left so the composition ends, and
+ * `onRefuse` is told. `el` needs value, selectionStart/End, setSelectionRange, addEventListener, blur.
+ */
+export function maskedField(el, native, onRefuse = () => {}) {
+  let secret = "";
+  let composing = false;
+  let before = null; // the field as it was when a composition started: { value, start, end }
+  const restore = () => {
+    if (!before) return;
+    el.value = before.value;
+    el.setSelectionRange(before.start, before.end);
+  };
+  el.addEventListener("compositionstart", () => {
+    composing = true;
+    before = { value: String(el.value), start: el.selectionStart, end: el.selectionEnd };
+    onRefuse(NO_COMPOSING);
+    if (typeof el.blur === "function") el.blur(); // ends the composition: no candidate window over a secret
+  });
+  el.addEventListener("compositionend", () => {
+    composing = false;
+    restore(); // whatever the composition committed is dropped
+    before = null;
+  });
+  el.addEventListener("input", (e) => {
+    if (composing || (e && e.isComposing)) return restore();
+    if (!native) {
+      const out = maskEdit(secret, String(el.value), el.selectionEnd == null ? String(el.value).length : el.selectionEnd);
+      secret = out.secret;
+      el.value = out.shown;
+      el.setSelectionRange(out.caret, out.caret);
+    }
+  });
+  return native
+    ? { get value() { return el.value; }, clear() { el.value = ""; }, native: true }
+    : { get value() { return secret; }, clear() { secret = ""; el.value = ""; }, native: false };
+}
+
+// ---------------------------------------------------------------- the registration-challenge hop (FORMATS 71.43)
+
+/**
+ * PB's challenge page for a new person's link (PB's first link carries no challenge): `<origin of return_to>/
+ * box-link/challenge#state=<state>`, nothing else. The origin is that of a return_to already on this page's pinned
+ * callback list (parseLink refused any other), so the page never navigates to an origin the link alone names.
+ */
+export function challengeUrl(link, callbacks) {
+  if (!link || link.op !== "identity" || !link.newUser || link.challenge) throw new Error("no challenge hop for this link");
+  if (!isCallbackUrl(link.returnTo) || !callbacks.includes(link.returnTo)) throw new Error("this page doesn't return to that address");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(link.state)) throw new Error("bad link state");
+  return new URL(link.returnTo).origin + "/box-link/challenge#state=" + link.state;
+}
+
+/**
+ * What the tab keeps across the hop: the link's state and the SHA-256 of the recovery code (never the code; neither
+ * goes to PB). Parsed strictly: anything else is as if nothing was kept.
+ */
+export function parseHop(json) {
+  let v;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object" || Object.keys(v).sort().join() !== "code_hash,state") return null;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(v.state) || typeof v.code_hash !== "string" || !/^[0-9a-f]{64}$/.test(v.code_hash)) return null;
+  return v;
+}
+
+/** A second link the page didn't start (another tab, another person's, or a spent one): one plain refusal. */
+export const LINK_EXPIRED = "This link has expired. Start again.";
+
+/** The box no longer answers this browser: PB starts a new visit. */
+export const VISIT_ENDED = "Your visit to this page has ended. Nothing was changed. Go back to PB and start again.";

@@ -1,4 +1,4 @@
-//! Shared test support: S3 served from caphub-spec-tests release-log scenarios.
+//! Shared test support: S3 served from spec-tests release-log scenarios.
 #![allow(dead_code)]
 use box_freshness::*;
 use pb_formats::B64u;

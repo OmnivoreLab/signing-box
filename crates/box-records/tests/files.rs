@@ -76,7 +76,7 @@ fn identity_file() -> IdentityRecordFile {
             "identity": h("identity").0,
             "seq": 2,
             "prev_hash": h("prev").0,
-            "keys_host": "keys.capcore.dev",
+            "keys_host": "keys.example.org",
             "credentials": [{"credential_id": "AQID", "cose_public_key": "AQID", "added_at": 5}],
             "recovery_code_hash": h("code").0,
             "cause": h("cause").0,

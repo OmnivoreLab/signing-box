@@ -91,6 +91,14 @@ pub struct KeyRecord {
     /// None: expected refused (W/X/N), as before. Omitted when None.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canary_role: Option<CanaryRole>,
+    /// The tenant the connect statement named (for a first key, the one it creates): `exchange_host` counts only for
+    /// it. Carried by every later version. Omitted when None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_tenant: Option<TenantId>,
+    /// The only exchange server this key is used at, from its connect statement. Carried by every later version. None:
+    /// the key cannot be used. Omitted when None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange_host: Option<String>,
 }
 
 /// FORMATS 71.140: a canary key's role. G (good) must be Active; W (withdrawals), X (IP lock elsewhere) and N (no IP

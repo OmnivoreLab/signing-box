@@ -110,26 +110,29 @@ impl<S: CredentialSource> Artifacts for S3Artifacts<S> {
     }
 }
 
-/// vsock-proxy children, replaced as a set on every swap.
+/// The box's outbound side, replaced as a set on every swap: one vsock-proxy child per fixed route, and the exchange
+/// port (connect.rs) when the box config has one.
 pub struct ProxyProcesses {
     pub binary: String,
     pub allowlist_path: PathBuf,
+    /// The enclave: the only vsock peer the exchange port answers.
+    cid: u32,
     children: Arc<Mutex<Vec<Child>>>,
+    exchange: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
 impl ProxyProcesses {
-    pub fn new(binary: String, allowlist_path: PathBuf) -> Self {
+    pub fn new(binary: String, allowlist_path: PathBuf, cid: u32) -> Self {
         ProxyProcesses {
             binary,
             allowlist_path,
+            cid,
             children: Arc::new(Mutex::new(Vec::new())),
+            exchange: Arc::new(Mutex::new(None)),
         }
     }
-}
 
-impl Proxies for ProxyProcesses {
-    async fn apply(&self, routes: &BoxRoutes) -> Result<(), String> {
-        self.stop().await;
+    async fn start(&self, routes: &BoxRoutes) -> Result<(), String> {
         let path = self
             .allowlist_path
             .to_str()
@@ -147,13 +150,38 @@ impl Proxies for ProxyProcesses {
                 .map_err(|e| format!("vsock-proxy {}: {e}", argv[1]))?;
             children.push(child);
         }
+        if let Some(port) = routes.exchange_proxy_vsock {
+            let serve = crate::connect::serve_vsock(port, self.cid)
+                .await
+                .map_err(|e| format!("exchange port {port}: {e}"))?;
+            *self.exchange.lock().await = Some(tokio::spawn(async move {
+                serve.await;
+                eprintln!("ALARM caphub-door: exchange port {port} stopped by itself");
+            }));
+        }
         Ok(())
+    }
+}
+
+impl Proxies for ProxyProcesses {
+    /// All or nothing: a set that can't be started in full is stopped again.
+    async fn apply(&self, routes: &BoxRoutes) -> Result<(), String> {
+        self.stop().await;
+        let started = self.start(routes).await;
+        if started.is_err() {
+            self.stop().await;
+        }
+        started
     }
 
     async fn stop(&self) {
         let mut children = self.children.lock().await;
         for mut c in children.drain(..) {
             let _ = c.kill().await;
+        }
+        if let Some(t) = self.exchange.lock().await.take() {
+            t.abort();
+            let _ = t.await;
         }
     }
 }

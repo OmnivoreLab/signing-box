@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn describe_eif_accepts_nitro_cli_1_5_sha512_48_form() {
-        // Exactly what nitro-cli 1.5.3 (AL2023) prints, as in ci-repro's measurements-dev.json.
+        // Exactly what nitro-cli 1.5.3 (AL2023) prints, as in CI's measurements-dev.json.
         let j = format!(
             r#"{{"Measurements":{{"HashAlgorithm":"Sha512_48 {{ .. }}","PCR0":"{}","PCR1":"{}","PCR2":"{}"}}}}"#,
             hex96('a'),

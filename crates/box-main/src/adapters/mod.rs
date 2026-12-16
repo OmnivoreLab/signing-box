@@ -40,6 +40,7 @@ pub mod intake;
 pub mod kms_s3;
 pub mod limits;
 pub mod my_events;
+pub mod old_keys;
 pub mod order_ports;
 pub mod passkeys;
 pub mod rulebook;

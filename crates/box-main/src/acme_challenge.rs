@@ -282,7 +282,7 @@ fn challenge_cert(host: &str, key_authorization: &str) -> Result<Arc<CertifiedKe
 mod tests {
     use super::*;
 
-    const HOST: &str = "keys.capcore.dev";
+    const HOST: &str = "keys.example.org";
     const KA: &str =
         "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA.9jg46WB3rR_AHD-EBXdN7cBkH1WOu0tA3M9fm21mqTI";
     const THUMB: &str = "9jg46WB3rR_AHD-EBXdN7cBkH1WOu0tA3M9fm21mqTI";
@@ -294,7 +294,7 @@ mod tests {
         let t0 = Instant::now();
         assert!(c.answer(HOST, t0).is_none(), "nothing pending");
         c.set(KA, t0).unwrap();
-        assert!(c.answer("KEYS.capcore.dev", t0).is_some());
+        assert!(c.answer("KEYS.example.org", t0).is_some());
         assert!(c.answer("evil.example", t0).is_none(), "exact SNI only");
         assert!(c
             .answer(HOST, t0 + CHALLENGE_TTL - Duration::from_secs(1))

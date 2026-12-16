@@ -19,6 +19,8 @@ pub enum Error {
     Resumed,
     /// A mutual-TLS listener accepted a connection without a verified caller certificate (defence in depth).
     MissingPeerCertificate,
+    /// The door refused to open the named destination (its HTTP status), or answered with something else (0).
+    DoorRefused(u16),
     /// The outbound destination is not on the fixed list.
     DestinationNotAllowed {
         host: String,
@@ -56,6 +58,7 @@ impl fmt::Display for Error {
             Error::MissingPeerCertificate => {
                 f.write_str("mutual TLS without a verified peer certificate")
             }
+            Error::DoorRefused(status) => write!(f, "the door refused the destination ({status})"),
             Error::DestinationNotAllowed { host, port } => {
                 write!(f, "destination {host}:{port} is not on the fixed list")
             }

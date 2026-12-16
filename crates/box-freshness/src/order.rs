@@ -5,7 +5,7 @@
 //! lists `rulebooks/<t>/<N+1>`, verifies newer versions and owns every tenant stop, including the
 //! FORMATS 45.1 delete-marker rule. box-main calls both before every order.
 
-use crate::follower::{RefreshState, ReleaseLogFollower};
+use crate::follower::{FundIntegration, RefreshState, ReleaseLogFollower};
 use crate::store::ObjectStore;
 use pb_formats::order::RefusalReason;
 use pb_formats::releaselog::SwitchScope;
@@ -31,9 +31,10 @@ pub struct OrderScope<'a> {
 pub enum Refusal {
     /// The release log could not be read to its end (FORMATS 13.1, 24.8).
     S3Unavailable(String),
-    /// An off switch in force covers the order, the running version is not activated, or the
-    /// fast-lane rule applies (FORMATS 45.2).
+    /// An off switch in force covers the order, or the running version is not activated.
     OffSwitch,
+    /// The running version came by the fast lane, the tenant does not accept that, and the waiting period is not over.
+    WaitingPeriod,
 }
 
 impl Refusal {
@@ -41,6 +42,7 @@ impl Refusal {
         match self {
             Refusal::S3Unavailable(_) => RefusalReason::S3Unavailable,
             Refusal::OffSwitch => RefusalReason::OffSwitch,
+            Refusal::WaitingPeriod => RefusalReason::WaitingPeriod,
         }
     }
 }
@@ -64,13 +66,25 @@ impl ReleaseLogFollower {
         store: &impl ObjectStore,
         order: &OrderScope<'_>,
     ) -> Result<(), Refusal> {
+        self.check_order_integration(store, order).await.map(|_| ())
+    }
+
+    /// [`Self::check_order`], with what the same read says about the exchange's integration for this fund. `Ok` says
+    /// nothing about the key's server: the caller must still find it there.
+    pub async fn check_order_integration(
+        &self,
+        store: &impl ObjectStore,
+        order: &OrderScope<'_>,
+    ) -> Result<FundIntegration, Refusal> {
         if let RefreshState::Paused(reason) = self.refresh(store).await {
             return Err(Refusal::S3Unavailable(reason));
         }
-        // One locked read for both decisions (a concurrent refresh cannot mix two states). While
+        // One locked read for all decisions (a concurrent refresh cannot mix two states). While
         // another order's walk is partway through newly landed entries this can say "not fresh"
         // even though our own refresh reached the end: a brief, fail-closed refusal.
-        let Some((off, activation)) = self.order_view(order.own_pcr0) else {
+        let Some((off, activation, integration)) =
+            self.order_view(order.own_pcr0, order.exchange, order.accept_fast_lane)
+        else {
             return Err(Refusal::S3Unavailable("release log not fresh".into()));
         };
         if off.iter().any(|s| covers(s, order)) {
@@ -88,10 +102,38 @@ impl ReleaseLogFollower {
                 .newest_server_time()
                 .is_some_and(|now| now >= activation.stored_at.saturating_add(FOURTEEN_DAYS_MS));
             if !lifted {
-                return Err(Refusal::OffSwitch);
+                return Err(Refusal::WaitingPeriod);
             }
         }
-        Ok(())
+        Ok(integration)
+    }
+
+    /// The exchange's integration for a fund, from a log read made now: what a connect, a key check and an order's
+    /// status query need. Off switches are not judged: an order already sent must still be resolved.
+    pub async fn read_integration(
+        &self,
+        store: &impl ObjectStore,
+        exchange: Exchange,
+        accept_fast_lane: bool,
+    ) -> Result<FundIntegration, Refusal> {
+        if let RefreshState::Paused(reason) = self.refresh(store).await {
+            return Err(Refusal::S3Unavailable(reason));
+        }
+        self.integration(exchange, accept_fast_lane)
+            .ok_or_else(|| Refusal::S3Unavailable("release log not fresh".into()))
+    }
+
+    /// Every exchange's integration for a fund, as [`Self::read_integration`] gives one.
+    pub async fn read_integrations(
+        &self,
+        store: &impl ObjectStore,
+        accept_fast_lane: bool,
+    ) -> Result<Vec<FundIntegration>, Refusal> {
+        if let RefreshState::Paused(reason) = self.refresh(store).await {
+            return Err(Refusal::S3Unavailable(reason));
+        }
+        self.integrations(accept_fast_lane)
+            .ok_or_else(|| Refusal::S3Unavailable("release log not fresh".into()))
     }
 
     /// A fresh read made now (e.g. after a stop decision, FORMATS 27.2): the head seq once the

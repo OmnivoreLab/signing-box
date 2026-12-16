@@ -34,7 +34,7 @@ fi
 EOS
 chmod +x "$FB/docker"
 export PATH="$FB:$PATH" FAKE_LOG="$W/docker.log"
-# PB_HOST_ROOT: this checkout may live under /workspace; the fake docker ignores the mapping.
+# PB_HOST_ROOT: this checkout may live under PB_WORK_ROOT; the fake docker ignores the mapping.
 run() { rm -f "$FAKE_LOG"; local rc=0; PB_HOST_ROOT=/host-root-for-test "$BUILD" "$@" >"$W/out.txt" 2>&1 || rc=$?; echo "$rc"; }
 said() { grep -q -- "$1" "$W/out.txt"; }
 called() { [ -f "$FAKE_LOG" ]; }
@@ -45,8 +45,8 @@ echo "# build.sh arguments"
 [ "$(run "$W/a" --bogus)" = 2 ] && ! called && ok "bad mode refused" || bad "bad mode"
 [ "$(run "$W/a:b")" = 2 ] && ok "':' in out-dir refused" || bad "colon"
 mkdir -p "$W/full" && touch "$W/full/.x"; [ "$(run "$W/full")" != 0 ] && ! called && ok "non-empty out (dotfile) refused before docker" || bad "non-empty"
-rc="$(env -u PB_HOST_ROOT "$BUILD" /workspace/pb-target/ci-repro-test-nonexistent >/dev/null 2>&1; echo $?)" || true
-[ "$rc" = 2 ] && [ ! -e /workspace/pb-target/ci-repro-test-nonexistent ] && ok "/workspace path without PB_HOST_ROOT: exit 2, nothing created" || bad "PB_HOST_ROOT guard (rc=$rc)"
+rc="$(env -u PB_HOST_ROOT -u PB_WORK_ROOT "$BUILD" /work/pb-target/blobs-test-nonexistent >/dev/null 2>&1; echo $?)" || true
+[ "$rc" = 2 ] && [ ! -e /work/pb-target/blobs-test-nonexistent ] && ok "PB_WORK_ROOT path without PB_HOST_ROOT: exit 2, nothing created" || bad "PB_HOST_ROOT guard (rc=$rc)"
 
 echo "# build.sh docker wiring"
 [ "$(run "$W/c1")" = 0 ] && ok "cached build succeeds" || { bad "cached build"; cat "$W/out.txt"; }

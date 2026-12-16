@@ -2,6 +2,38 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "BoxMain": {
+      "additionalProperties": false,
+      "description": "The box-main binary inside a box image (FORMATS §71.186). Each env's box EIF differs by its baked config only; this names the binary itself.",
+      "properties": {
+        "arch": {
+          "description": "Target triple it was built for: `aarch64-unknown-linux-gnu` (the EIF) or `x86_64-unknown-linux-gnu` (the dev stand-in on the dev server).",
+          "type": "string"
+        },
+        "features": {
+          "description": "box-main's enabled cargo features, sorted and unique. Identical in every environment (user rule 2026-12-12: no stand-in code in any build; only the arch differs); no name contains \"standin\".",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "inputs_sha256": {
+          "description": "Fingerprint of the arch-independent build inputs (§46.1 style): source commit, Cargo.lock, resolved feature set and build definition. Equal across arch targets of one build definition.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the box-main executable as extracted from the image.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "arch",
+        "features",
+        "inputs_sha256",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "EntryBody": {
       "oneOf": [
         {
@@ -36,6 +68,24 @@
         {
           "additionalProperties": false,
           "properties": {
+            "box_config_sha256": {
+              "description": "FORMATS §71.187: SHA-256 of the committed `release/box-config.<log>.json` this box Release runs (closes the line-1807 provenance gap). Box Releases only. Absent in pre-`box_main` entries, and omitted from the JSON when absent, so those entries keep their exact bytes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "box_main": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/BoxMain"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "FORMATS §71.186: the box-main binary inside the box image. Box Releases only; absent in pre-`box_main` entries."
+            },
             "build_record": {
               "type": [
                 "string",
@@ -131,6 +181,7 @@
         },
         {
           "additionalProperties": false,
+          "description": "`release_seq` (here and in `run_staging`) names a release or an integration entry.",
           "properties": {
             "kind": {
               "enum": [
@@ -151,6 +202,76 @@
             "kind",
             "release_seq",
             "report_sha256"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The gate into staging (FORMATS §71.161), written into the STAGING log by dev's runner (Kd). It names no release_seq: dev passes before the staging Release exists, so it matches a Release by content.",
+          "properties": {
+            "box_main": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/BoxMain"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`box_main` (§71.186/187): the box-main binary dev tested. Present on every `box_main` entry; it marks the entry as a `box_main` one (no stand-in fields, `images` = all)."
+            },
+            "box_standin_fingerprint": {
+              "description": "Pre-`box_main` only, informational (§71.160's box exception). Absent from `box_main` entries.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "counts": {
+              "$ref": "#/definitions/TestCounts"
+            },
+            "dev_log_id": {
+              "type": "string"
+            },
+            "images": {
+              "description": "Without `box_main`: each image tested except the box and its sidecar; must equal the Release's images minus the stand-in ones (box, pb-box-client; §71.164). `box_main` present (§71.187): ALL images tested, box and pb-box-client included.",
+              "items": {
+                "$ref": "#/definitions/ImageRef"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "enum": [
+                "dev_passed"
+              ],
+              "type": "string"
+            },
+            "source_sha256": {
+              "description": "Must equal the staging Release's `source_sha256`.",
+              "type": "string"
+            },
+            "standin_images": {
+              "description": "Pre-`box_main` only, informational: the box builds dev ran (§71.164). Absent from `box_main` entries.",
+              "items": {
+                "$ref": "#/definitions/StandinImage"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "suite_sha256": {
+              "description": "The exact suite manifest run (includes the rejection cases and G/W/X/N, §71.75).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "counts",
+            "dev_log_id",
+            "images",
+            "kind",
+            "source_sha256",
+            "suite_sha256"
           ],
           "type": "object"
         },
@@ -187,6 +308,83 @@
             "kind",
             "pcr0",
             "release_seq"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "One exchange's integration facts. Takes effect only through an `integration_activation`.",
+          "properties": {
+            "integration": {
+              "$ref": "#/definitions/Integration"
+            },
+            "kind": {
+              "enum": [
+                "integration"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "integration",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Makes an integration entry the one in force for its exchange, under the rules of `activation`: staging passed for it, and 14 days after it was visible or the fast lane with a reason. The newest activation of an exchange wins; for a fund that does not accept the fast lane, a fast-lane one counts fully 14 days later and until then can only make the one before it stricter.",
+          "properties": {
+            "fast_lane": {
+              "type": "boolean"
+            },
+            "integration_seq": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "integration_activation"
+              ],
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "fast_lane",
+            "integration_seq",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Declares void an object of this log that too few keys signed and readers cannot read, so the signers go on without it. Changes nothing else; its 2 signatures are what settles the readers.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "void_entry"
+              ],
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "stored_sha256": {
+              "description": "SHA-256 of that object's stored bytes: one of this log that did not apply.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason",
+            "stored_sha256"
           ],
           "type": "object"
         },
@@ -386,6 +584,87 @@
       ],
       "type": "object"
     },
+    "Integration": {
+      "additionalProperties": false,
+      "description": "Everything exchange-specific that is data, not code. Lists are strictly ascending, so one integration has one encoding.",
+      "properties": {
+        "exchange": {
+          "$ref": "#/definitions/Exchange"
+        },
+        "hosts": {
+          "description": "The exchange's own servers, by `api`. A key is used only at the `api` host its connect statement names, and only while that host is listed here.",
+          "items": {
+            "$ref": "#/definitions/IntegrationHost"
+          },
+          "type": "array"
+        },
+        "not_definite": {
+          "description": "Error codes the box must NOT take as proof that an order was not placed, whatever its code says.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "recv_window_ms": {
+          "description": "The receive window sent with a request, where the exchange has one. The box uses the SHORTER of this and its own; None leaves its own.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "refuse_permissions": {
+          "description": "Names of key permissions the box must refuse, on top of those it refuses itself. Which names may trade is in the box's code only; a name neither knows is refused too.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "settle_window_ms": {
+          "description": "How long \"not found\" must repeat before an unanswered order counts as not placed. The box uses the LONGER of this and its own.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "exchange",
+        "hosts",
+        "not_definite",
+        "refuse_permissions",
+        "settle_window_ms"
+      ],
+      "type": "object"
+    },
+    "IntegrationHost": {
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "description": "REST host: a bare name, port 443.",
+          "type": "string"
+        },
+        "private_stream": {
+          "description": "The private stream host that belongs to this `api` host, if the exchange has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tls_roots": {
+          "description": "The only TLS roots accepted from these two names, for this exchange and nowhere else: one DER certificate each, ordered by their SHA-256.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "api",
+        "tls_roots"
+      ],
+      "type": "object"
+    },
     "KeySetMember": {
       "additionalProperties": false,
       "properties": {
@@ -442,6 +721,13 @@
           "type": "string"
         },
         {
+          "description": "Dev's test runner key Kd (FORMATS §71.161): may sign `dev_passed` only. Registering it in a staging key set is a trust change that needs the user's words.",
+          "enum": [
+            "dev_runner"
+          ],
+          "type": "string"
+        },
+        {
           "description": "The watcher's robot key: may sign `off_switch` only.",
           "enum": [
             "watcher_off"
@@ -466,6 +752,24 @@
           "type": "string"
         }
       ]
+    },
+    "StandinImage": {
+      "additionalProperties": false,
+      "description": "Pre-`box_main` only: an image dev ran in place of the promoted one (FORMATS §71.164).",
+      "properties": {
+        "digest": {
+          "description": "OCI image config digest `sha256:<hex>`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "name"
+      ],
+      "type": "object"
     },
     "SwitchScope": {
       "oneOf": [
@@ -582,6 +886,39 @@
           "type": "object"
         }
       ]
+    },
+    "TestCounts": {
+      "additionalProperties": false,
+      "description": "Test counts of one dev run (FORMATS §71.161). All green, no skips: any non-zero `failed`, `skipped` or `not_run` refuses the entry.",
+      "properties": {
+        "failed": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "not_run": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "passed": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "skipped": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "failed",
+        "not_run",
+        "passed",
+        "skipped"
+      ],
+      "type": "object"
     }
   },
   "properties": {

@@ -12,3 +12,5 @@ target
 **/*.pem
 !crates/box-main/roots/amazon-root-ca-1-4.pem
 !door/ami/amazon-roots.pem
+# The public AWS Nitro Enclaves root (box_attest_seal::AWS_NITRO_ROOT_PEM, compiled in): the staging/prod anchor.
+!crates/box-attest-seal/roots/*.pem

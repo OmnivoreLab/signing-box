@@ -722,7 +722,7 @@ mod tests {
     }
 
     fn passkeys(r: Arc<R>) -> Arc<Passkeys<R>> {
-        Passkeys::new(&["keys.capcore.dev"], &[], r).unwrap()
+        Passkeys::new(&["keys.example.org"], &[], r).unwrap()
     }
 
     /// The nonce ledger and keys-intake's replay claims share one replay state: a statement claimed through one is
@@ -748,7 +748,7 @@ mod tests {
     fn config_comes_from_the_image() {
         assert!(Passkeys::<R>::new::<&str>(&[], &[], recorder()).is_err());
         let pk = passkeys(recorder());
-        assert!(pk.config().served_host("keys.capcore.dev").is_some());
+        assert!(pk.config().served_host("keys.example.org").is_some());
         assert!(pk.config().served_host("evil.example").is_none());
     }
 
@@ -777,7 +777,7 @@ mod tests {
     fn keys_intake_test_statement() -> SignedStatement {
         let h = Hash32::of(b"key");
         serde_json::from_value(serde_json::json!({
-            "statement": {"v": 1, "identity": Hash32::of(b"o"), "keys_host": "keys.capcore.dev",
+            "statement": {"v": 1, "identity": Hash32::of(b"o"), "keys_host": "keys.example.org",
                 "issued_at": T0, "nonce": "AAAAAAAAAAAAAAAAAAAAAA", "body": {"kind": "remove_key", "key_ref": h}},
             "assertion": {"credential_id": "AA", "authenticator_data": "AA", "client_data_json": "AA",
                 "signature": "AA", "user_handle": null}
@@ -842,8 +842,8 @@ mod tests {
 
     fn pb() -> box_transport::peer::PeerIdentity {
         box_transport::peer::PeerIdentity {
-            matched_name: "pb.capcore.dev".into(),
-            dns_names: vec!["pb.capcore.dev".into()],
+            matched_name: "pb.example.org".into(),
+            dns_names: vec!["pb.example.org".into()],
             spki_sha256: Hash32::of(b"pb"),
             not_before: 0,
             not_after: i64::MAX,
@@ -853,7 +853,7 @@ mod tests {
     fn req() -> RegistrationChallengeRequest {
         RegistrationChallengeRequest {
             v: FORMAT_VERSION,
-            keys_host: "keys.capcore.dev".into(),
+            keys_host: "keys.example.org".into(),
             pb_user: "pb-user-1".into(),
         }
     }
@@ -942,7 +942,7 @@ mod tests {
             (ApiErrorCode::Malformed, "link refused")
         );
         assert_eq!(f.chains.0.load(Ordering::SeqCst), 1);
-        let h = keys_passkeys::KeysHost::parse("keys.capcore.dev").unwrap();
+        let h = keys_passkeys::KeysHost::parse("keys.example.org").unwrap();
         let bytes = live.decode().unwrap();
         assert_eq!(
             f.passkeys
@@ -954,7 +954,7 @@ mod tests {
 
     fn read_stmt(challenge: &pb_formats::B64u, body_kind_read: bool) -> SignedStatement {
         let mut s = keys_intake_test_statement();
-        s.statement.keys_host = "keys.capcore.dev".into();
+        s.statement.keys_host = "keys.example.org".into();
         if body_kind_read {
             s.statement.body = StatementBody::ReadMyEvents {
                 challenge: challenge.clone(),
@@ -970,7 +970,7 @@ mod tests {
     #[test]
     fn formats_71_146_read_checks_the_challenge_before_reading_a_chain_and_refuses_alike() {
         let f = flows(true);
-        let host = "keys.capcore.dev";
+        let host = "keys.example.org";
         let same = |e: ApiError| (e.code, e.detail);
         let refused = (ApiErrorCode::Malformed, "read refused".to_string());
         let unknown = pb_formats::B64u::encode(&[3u8; 32]);
@@ -1023,7 +1023,7 @@ mod tests {
     fn formats_71_43_register_without_a_pb_challenge_is_refused() {
         let f = flows(true);
         let reg: IdentityRegistration = serde_json::from_value(serde_json::json!({
-            "v": 1, "keys_host": "keys.capcore.dev",
+            "v": 1, "keys_host": "keys.example.org",
             "challenge": pb_formats::B64u::encode(&[5u8; 32]),
             "credential_id": "AA", "attestation_object": "AA", "client_data_json": "AA",
             "recovery_code_hash": Hash32::of(b"r"), "recovers": null, "possession": null
@@ -1039,7 +1039,7 @@ mod tests {
     fn rec_req(identity: IdentityId) -> RecoveryChallengeRequest {
         RecoveryChallengeRequest {
             v: FORMAT_VERSION,
-            keys_host: "keys.capcore.dev".into(),
+            keys_host: "keys.example.org".into(),
             identity,
         }
     }
@@ -1048,7 +1048,7 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "v": 1, "identity": Hash32::of(b"o"), "recovery_code": "aaaaa-bbbbb-ccccc-ddddd-eeeee-f",
             "new_registration": {
-                "v": 1, "keys_host": "keys.capcore.dev", "challenge": challenge,
+                "v": 1, "keys_host": "keys.example.org", "challenge": challenge,
                 "credential_id": "AA", "attestation_object": "AA", "client_data_json": "AA",
                 "recovery_code_hash": Hash32::of(b"r"), "recovers": Hash32::of(b"o"), "possession": null
             }
@@ -1112,7 +1112,7 @@ mod tests {
             .challenges()
             .issue_recovery(
                 f.passkeys.config(),
-                "keys.capcore.dev",
+                "keys.example.org",
                 &identity,
                 keys_passkeys_now(),
             )

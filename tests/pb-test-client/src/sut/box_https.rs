@@ -7,6 +7,9 @@
 //! `PB_SPEC_CLIENT_KEY_FILE` (paths to files mounted read-only, the key mode 0600; key material is never in an environment variable).
 
 use super::boxapi::{Reply, Transport};
+use crate::http::HttpReply;
+use pb_formats::api::{PageEntry, PageEntryRequest};
+use pb_formats::{B64u, FORMAT_VERSION};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
@@ -80,6 +83,18 @@ pub struct BoxHttps {
     config: Arc<ClientConfig>,
     /// SHA-256 of the box's TLS SPKI, from the last handshake (hex).
     pub spki_sha256: Arc<Mutex<Option<String>>>,
+    /// The `Cookie` header, as a browser on the keys host would send it (none until a visit begins).
+    cookie: Mutex<Option<String>>,
+}
+
+/// The value of cookie `name` in a reply's `Set-Cookie` headers; an emptied (cleared) cookie is none.
+fn set_cookie(r: &HttpReply, name: &str) -> Option<String> {
+    r.headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+        .filter_map(|(_, v)| v.split(';').next()?.split_once('='))
+        .find(|(k, v)| *k == name && !v.is_empty())
+        .map(|(_, v)| v.to_string())
 }
 
 impl BoxHttps {
@@ -139,10 +154,58 @@ impl BoxHttps {
             port,
             config: Arc::new(config),
             spki_sha256: seen,
+            cookie: Mutex::new(None),
         })
     }
 
-    fn request(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<Reply, String> {
+    /// What a browser does before the keys page serves it: it is sent to PB with the hash of its entry cookie, PB
+    /// asks the box for a ticket for that hash (over `pb`, the mutual-TLS listener), and the browser hands the ticket in
+    /// and gets the cookie of its visit.
+    fn enter(&self, pb: &dyn Transport) -> Result<(), String> {
+        const ENTRY: &str = "__Host-entry";
+        const VISIT: &str = "__Host-visit";
+        let first = self.request("GET", "/", None)?;
+        let entry = set_cookie(&first, ENTRY)
+            .ok_or_else(|| format!("GET / set no entry cookie (status {})", first.status))?;
+        let browser = first
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+            .and_then(|(_, v)| v.split_once("?browser="))
+            .map(|(_, h)| B64u(h.to_string()))
+            .ok_or("GET / did not redirect with a browser hash")?;
+        let ask = PageEntryRequest {
+            v: FORMAT_VERSION,
+            keys_host: self.name.clone(),
+            browser,
+        };
+        let ask = serde_json::to_vec(&ask).map_err(|e| e.to_string())?;
+        let given: PageEntry = pb.send("POST", "/v1/page-entry", Some(&ask)).decided();
+        *self.cookie.lock().unwrap() = Some(format!("{ENTRY}={entry}"));
+        let hand_in = serde_json::json!({ "ticket": given.ticket }).to_string();
+        let entered = self.request("POST", "/enter", Some(hand_in.as_bytes()))?;
+        let visit = set_cookie(&entered, VISIT)
+            .ok_or_else(|| format!("POST /enter began no visit (status {})", entered.status))?;
+        *self.cookie.lock().unwrap() = Some(format!("{VISIT}={visit}"));
+        Ok(())
+    }
+
+    /// The box is configured but not serving yet (no keys installed: TCP or TLS refused): the test waits on
+    /// box-main rather than failing. Anything after the handshake is a real failure.
+    fn failed(&self, what: &str, e: &str) -> ! {
+        if e.starts_with("connect ") || e.starts_with("TLS handshake") {
+            super::pending(
+                "box-main",
+                &format!(
+                    "the box at {}:{} doesn't serve TLS yet ({e})",
+                    self.host, self.port
+                ),
+            )
+        }
+        panic!("box HTTPS {what}: {e}")
+    }
+
+    fn request(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<HttpReply, String> {
         let name = ServerName::try_from(self.name.clone()).map_err(|e| e.to_string())?;
         let mut conn =
             ClientConnection::new(self.config.clone(), name).map_err(|e| e.to_string())?;
@@ -162,8 +225,12 @@ impl BoxHttps {
         }
         let mut tls = StreamOwned::new(conn, tcp);
         let body = body.unwrap_or_default();
+        let cookie = match self.cookie.lock().unwrap().as_deref() {
+            Some(c) => format!("cookie: {c}\r\n"),
+            None => String::new(),
+        };
         let head = format!(
-            "{method} {path} HTTP/1.1\r\nhost: {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nhost: {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{cookie}connection: close\r\n\r\n",
             self.name,
             body.len()
         );
@@ -177,11 +244,7 @@ impl BoxHttps {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && !raw.is_empty() => {}
             Err(e) => return Err(format!("read: {e}")),
         }
-        let r = crate::http::parse_http(&raw);
-        Ok(Reply {
-            status: r.status,
-            body: r.body,
-        })
+        Ok(crate::http::parse_http(&raw))
     }
 }
 
@@ -214,19 +277,17 @@ impl Transport for BoxHttps {
             {
                 super::pending("box-main", &format!("{method} {path}: 503 not wired"))
             }
-            Ok(r) => r,
-            // The box is configured but not serving yet (no keys installed: TCP or TLS refused): the test
-            // waits on box-main rather than failing. Anything after the handshake is a real failure.
-            Err(e) if e.starts_with("connect ") || e.starts_with("TLS handshake") => {
-                super::pending(
-                    "box-main",
-                    &format!(
-                        "the box at {}:{} doesn't serve TLS yet ({e})",
-                        self.host, self.port
-                    ),
-                )
-            }
-            Err(e) => panic!("box HTTPS {method} {path}: {e}"),
+            Ok(r) => Reply {
+                status: r.status,
+                body: r.body,
+            },
+            Err(e) => self.failed(&format!("{method} {path}"), &e),
+        }
+    }
+
+    fn begin_visit(&self, pb: &dyn Transport) {
+        if let Err(e) = self.enter(pb) {
+            self.failed("entering the keys page", &e)
         }
     }
 }

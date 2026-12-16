@@ -212,6 +212,49 @@ impl AccountIndexes {
         slot.lock_owned().await
     }
 
+    /// The account's guard if it has an index and nobody holds it now. Never waits and makes no index.
+    pub fn try_lock(
+        &self,
+        account: &Account,
+    ) -> Option<tokio::sync::OwnedMutexGuard<AccountIndex>> {
+        let slot = self
+            .slots()
+            .get(&(account.tenant.clone(), account.key_ref.clone()))
+            .cloned();
+        slot?.try_lock_owned().ok()
+    }
+
+    /// Whether the account has an index in this boot. [`Self::lock`] makes one, so it is called only for a key that is
+    /// known to be the fund's.
+    pub fn has(&self, account: &Account) -> bool {
+        self.slots()
+            .contains_key(&(account.tenant.clone(), account.key_ref.clone()))
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Drops what has left the window from every index not in use now; one in use drops its own with its next record.
+    pub fn prune(&self, now: UnixMillis) {
+        let all: Vec<SharedIndex> = self.slots().values().cloned().collect();
+        for ix in all {
+            if let Ok(mut ix) = ix.try_lock() {
+                ix.prune(now);
+            }
+        }
+    }
+
+    fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<(TenantId, KeyRef), SharedIndex>> {
+        self.accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Under the account's guard: rebuild its index from every ledger page if this boot has not yet (§40.4, §56.2).
     /// `exchange_orders` are the exchange's fills since the window start (§57.7). Any failure leaves the index
     /// un-rebuilt, so `check()` refuses with `TurnoverNotYetCounted` (never a partial index).

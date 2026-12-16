@@ -40,6 +40,9 @@ pub struct CallerPolicy {
     pub max_cert_lifetime: Duration,
     /// DNS SAN names allowed on this listener (exact, case-insensitive). Must not be empty.
     pub allowed_names: Vec<String>,
+    /// The canary client's one DNS SAN, admitted besides `allowed_names` and never one of them. Its connections come
+    /// back as [`crate::listen::Accepted::canary`]. `None`: no canary is admitted.
+    pub canary_name: Option<String>,
 }
 
 impl CallerPolicy {
@@ -48,7 +51,31 @@ impl CallerPolicy {
             ca_certs,
             max_cert_lifetime: MAX_CALLER_CERT_LIFETIME,
             allowed_names,
+            canary_name: None,
         }
+    }
+
+    /// Also admit the canary client under its own name.
+    pub fn with_canary(mut self, name: Option<String>) -> Self {
+        self.canary_name = name;
+        self
+    }
+
+    /// Every admitted name and, apart, the canary's (both normalised). The canary's name on the allow-list is a
+    /// config error: one name never stands for two callers.
+    pub(crate) fn admitted(&self) -> Result<(Vec<String>, Option<String>), Error> {
+        let mut allowed = normalise_allow_list(&self.allowed_names)?;
+        let Some(name) = &self.canary_name else {
+            return Ok((allowed, None));
+        };
+        let canary = normalise_allow_list(std::slice::from_ref(name))?.remove(0);
+        if allowed.contains(&canary) {
+            return Err(Error::Config(format!(
+                "caller policy: {canary:?} is both the canary and another caller"
+            )));
+        }
+        allowed.push(canary.clone());
+        Ok((allowed, Some(canary)))
     }
 }
 
@@ -148,10 +175,14 @@ pub(crate) fn normalise_allow_list(names: &[String]) -> Result<Vec<String>, Erro
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyError {
     Unparseable(String),
-    LifetimeTooLong { seconds: i64 },
+    LifetimeTooLong {
+        seconds: i64,
+    },
     MissingClientAuthEku,
     MissingServerAuthEku,
     NameNotAllowed,
+    /// The canary's name next to another one: the certificate could stand for two callers.
+    CanaryNameNotAlone,
 }
 
 impl fmt::Display for PolicyError {
@@ -165,6 +196,9 @@ impl fmt::Display for PolicyError {
             PolicyError::MissingServerAuthEku => f.write_str("certificate lacks EKU serverAuth"),
             PolicyError::NameNotAllowed => {
                 f.write_str("no certificate DNS name is on this listener's allow-list")
+            }
+            PolicyError::CanaryNameNotAlone => {
+                f.write_str("the canary's certificate names another DNS name too")
             }
         }
     }
@@ -246,6 +280,16 @@ impl CertInfo {
         Ok(())
     }
 
+    /// A certificate carrying the canary's name carries no other: the canary is never another caller as well.
+    pub(crate) fn check_canary(&self, canary: Option<&str>) -> Result<(), PolicyError> {
+        match canary {
+            Some(c) if self.dns_names.iter().any(|n| n == c) && self.dns_names.len() != 1 => {
+                Err(PolicyError::CanaryNameNotAlone)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Service policy (box → ledger): lifetime and EKU serverAuth (the name is checked by webpki).
     pub(crate) fn check_server(&self, max_lifetime: Duration) -> Result<(), PolicyError> {
         self.check_lifetime(max_lifetime)?;
@@ -273,6 +317,7 @@ pub(crate) struct PinnedCaVerifier {
     inner: Arc<dyn ClientCertVerifier>,
     max_lifetime: Duration,
     allowed: Vec<String>,
+    canary: Option<String>,
 }
 
 impl PinnedCaVerifier {
@@ -282,7 +327,7 @@ impl PinnedCaVerifier {
                 "caller policy: lifetime above 1 h + 60 s".into(),
             ));
         }
-        let allowed = normalise_allow_list(&policy.allowed_names)?;
+        let (allowed, canary) = policy.admitted()?;
         let inner =
             WebPkiClientVerifier::builder_with_provider(pinned_roots(&policy.ca_certs)?, provider)
                 .build()
@@ -291,6 +336,7 @@ impl PinnedCaVerifier {
             inner,
             max_lifetime: policy.max_cert_lifetime,
             allowed,
+            canary,
         })
     }
 }
@@ -320,7 +366,10 @@ impl ClientCertVerifier for PinnedCaVerifier {
         let _ = intermediates;
         self.inner.verify_client_cert(end_entity, &[], now)?;
         CertInfo::parse(end_entity)
-            .and_then(|info| info.check(self.max_lifetime, &self.allowed))
+            .and_then(|info| {
+                info.check(self.max_lifetime, &self.allowed)?;
+                info.check_canary(self.canary.as_deref())
+            })
             .map_err(refuse)?;
         Ok(ClientCertVerified::assertion())
     }
@@ -447,7 +496,7 @@ mod tests {
     #[test]
     fn dns_names_and_ip_literals() {
         for ok in [
-            "ledger.pb-local",
+            "ledger.pb-tests",
             "kms.eu-central-1.amazonaws.com",
             "a1.b2",
             "x",
@@ -459,7 +508,7 @@ mod tests {
             "10.0.0.1",
             "host.123",
             "1",
-            "Ledger.pb-local",
+            "Ledger.pb-tests",
             "a..b",
             "a.",
             "-a.b",
@@ -535,14 +584,61 @@ mod tests {
         );
     }
 
+    // The canary's certificate names the canary only; without a canary configured the rule changes nothing.
+    #[test]
+    fn canary_name_stands_alone() {
+        let c = Some("canary.example");
+        let both = info(60, true, false, &["canary.example", "pb-api.example"]);
+        let other = info(60, true, false, &["other.example", "canary.example"]);
+        for i in [&both, &other] {
+            assert_eq!(i.check_canary(c), Err(PolicyError::CanaryNameNotAlone));
+            assert_eq!(i.check_canary(None), Ok(()));
+        }
+        assert_eq!(
+            info(60, true, false, &["canary.example"]).check_canary(c),
+            Ok(())
+        );
+        assert_eq!(
+            info(60, true, false, &["pb-api.example", "other"]).check_canary(c),
+            Ok(())
+        );
+    }
+
+    // The canary's name is checked like any caller name and is never also another caller's; absent, it adds nothing.
+    #[test]
+    fn canary_name_is_validated_and_distinct() {
+        let policy = |canary: Option<&str>| {
+            CallerPolicy::new(vec![], vec!["pb-api.example".into()])
+                .with_canary(canary.map(String::from))
+                .admitted()
+        };
+        assert_eq!(
+            policy(None).unwrap(),
+            (vec!["pb-api.example".to_string()], None)
+        );
+        assert_eq!(
+            policy(Some("Canary.Example")).unwrap(),
+            (
+                vec!["pb-api.example".to_string(), "canary.example".to_string()],
+                Some("canary.example".to_string())
+            )
+        );
+        for bad in ["pb-api.example", "PB-API.example", "*.example", "", " "] {
+            assert!(
+                matches!(policy(Some(bad)), Err(Error::Config(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
     // FORMATS §13.14 allow-list: entries are normalised, and wildcards / trailing dots / bad labels fail at config.
     #[test]
     fn allow_list_entries_are_validated() {
         let ok = normalise_allow_list(&[" PB-API.Example.Test ".into()]).unwrap();
         assert_eq!(ok, vec!["pb-api.example.test".to_string()]);
         for bad in [
-            "*.pb-local",
-            "pb-api.pb-local.",
+            "*.pb-tests",
+            "pb-api.pb-tests.",
             "pb..local",
             "-pb.local",
             "pb_api.local",

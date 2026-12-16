@@ -33,7 +33,7 @@ Key kinds: Bybit HMAC or RSA; Binance HMAC, RSA or Ed25519; OKX HMAC (with the p
 |---|---|---|
 | band reference | `reference_price(symbol)` | `Err(ExchangeUnavailable)` → 503 `ExchangeUnavailable` (§55.2) |
 | plan | `plan(order, reference, band_bps)` → `OrderPlan` | `Err(Malformed(d))` → refused `Malformed`; `Err(ExchangeUnavailable)` / `Err(Protocol)` (instrument rules unreadable) → `ExchangeUnavailable`, nothing was sent; `Err(Exchange{code})` (the exchange refused the instrument read) → refused `ExchangeRejected{code}` |
-| limits | `plan.notional_usd` is the counted notional (§61.5: qty × upper band edge on the tick; inverse: contract USD) | box-limits uses it; `counted_notional(rules, qty, upper_edge)` gives the same number from an upper edge box-limits computed itself |
+| limits | `plan.notional_usd` is the order's value: qty × its limit price, else a market order's trigger price, else the current price (inverse: contract USD) | box-limits uses it; `counted_notional(rules, qty, price)` gives the same number |
 | sign | `prepare(account, &plan, &mut receipts)` → `Prepared` (one or more requests: set-leverage first for derivatives, §61.2) | record every receipt as a `KmsCall` before sending (§23 step 2); `Err(Kms(_))` → `KmsUnavailable` |
 | send | `send(&prepared)` → `Sent` | `Accepted{id}` → sent; `Rejected{code}` → refused `ExchangeRejected{code}` (definitely not placed); `NotSent{reason}` → `ExchangeUnavailable` (nothing left the box); `Unknown` → resolve through `order_status` within `settle_window()`, **never** refuse |
 | resolve | `order_status(account, symbol, client_order_id, &mut receipts)` | `Found{state}` → sent; `NotFound` repeated for the whole `settle_window()` → refused; `Err` → keep asking (never NotFound) |
@@ -71,8 +71,8 @@ For the pasted-secret check (§52.2) build the account with `SigningKey::Plainte
 
 ## A synchronous harness (spec-tests)
 
-`tests/spec` is synchronous and must not enable `box-ex-core/local-standin` from `src/` (the release guard
-checks the workspace's normal dependencies). It doesn't need to: with a blocking `ExchangeHttp` and a
+`tests/spec` is synchronous and does not use the async test HTTP client of the adapters' mock tests
+(`crates/box-ex-core/tests/support/mock_http.rs`, outside the library). It doesn't need it: with a blocking `ExchangeHttp` and a
 `Plaintext` key, every adapter future completes on its first poll, so a no-waker `block_on` is enough.
 
 ```rust

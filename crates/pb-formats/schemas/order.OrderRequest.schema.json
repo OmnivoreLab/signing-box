@@ -2,6 +2,13 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "ChangeAction": {
+      "enum": [
+        "cancel",
+        "amend"
+      ],
+      "type": "string"
+    },
     "Exchange": {
       "description": "Exchanges wired.",
       "enum": [
@@ -10,6 +17,43 @@
         "binance",
         "deribit",
         "coinbase"
+      ],
+      "type": "string"
+    },
+    "MarginMode": {
+      "enum": [
+        "cash",
+        "cross",
+        "isolated"
+      ],
+      "type": "string"
+    },
+    "OrderChange": {
+      "additionalProperties": false,
+      "description": "The existing order a request changes, by the exchange's own order id.",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/ChangeAction"
+        },
+        "exchange_order_id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/OrderIdKind"
+        }
+      },
+      "required": [
+        "action",
+        "exchange_order_id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "OrderIdKind": {
+      "description": "What an order id names: some exchanges keep waiting trigger orders apart from working orders.",
+      "enum": [
+        "order",
+        "trigger"
       ],
       "type": "string"
     },
@@ -26,10 +70,94 @@
         "sell"
       ],
       "type": "string"
+    },
+    "TimeInForce": {
+      "oneOf": [
+        {
+          "description": "Good till cancelled.",
+          "enum": [
+            "gtc"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Immediate or cancel.",
+          "enum": [
+            "ioc"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Fill or kill.",
+          "enum": [
+            "fok"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Only as a maker, good till cancelled.",
+          "enum": [
+            "post_only"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "Trigger": {
+      "additionalProperties": false,
+      "properties": {
+        "direction": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TriggerDirection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "From which side the price reaches it. None where the exchange takes no direction."
+        },
+        "price": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "price"
+      ],
+      "type": "object"
+    },
+    "TriggerDirection": {
+      "oneOf": [
+        {
+          "description": "The price rises to it.",
+          "enum": [
+            "up"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The price falls to it.",
+          "enum": [
+            "down"
+          ],
+          "type": "string"
+        }
+      ]
     }
   },
   "description": "POST /v1/orders",
   "properties": {
+    "change": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/OrderChange"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Set only by the box, for an order made from a [`CancelRequest`] or an [`AmendRequest`]. Refused in POST /v1/orders."
+    },
     "exchange": {
       "$ref": "#/definitions/Exchange"
     },
@@ -41,6 +169,17 @@
         "string",
         "null"
       ]
+    },
+    "margin_mode": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/MarginMode"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Which margin the order uses, where the exchange takes it with each order (OKX)."
     },
     "order_type": {
       "$ref": "#/definitions/OrderType"
@@ -70,12 +209,48 @@
     "side": {
       "$ref": "#/definitions/Side"
     },
+    "stop_loss": {
+      "description": "As `take_profit`, on the losing side.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "symbol": {
       "description": "`<category>:<native symbol>` (contracts-v0.26, FORMATS §57.4), e.g. `linear:BTCUSDT`, `spot:BTC-USDT`.",
       "type": "string"
     },
+    "take_profit": {
+      "description": "Closes this order's size at the market when the price reaches it.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "tenant": {
       "type": "string"
+    },
+    "time_in_force": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/TimeInForce"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "How long the order stays in force. None: not part of this order, so the exchange's own default applies; the box never fills it in. The same holds for every optional field below."
+    },
+    "trigger": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Trigger"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The order waits on the exchange until this price is reached, then goes out as `order_type`."
     },
     "v": {
       "format": "uint16",

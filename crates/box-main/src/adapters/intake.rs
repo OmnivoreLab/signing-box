@@ -40,6 +40,8 @@ use pb_formats::statement::KeyIntake;
 use pb_formats::time::TrustedNow;
 use pb_formats::{Hash32, IdentityId, KeyRef, TenantId, UnixMillis};
 
+use super::order_ports::OffSwitches;
+
 const DAY_MS: u64 = 86_400_000;
 /// Failed pasted checks allowed per identity per trusted UTC day (each one is a signed request from the door).
 pub const PASTED_FAILURES_PER_DAY: u32 = 5;
@@ -808,6 +810,15 @@ pub trait KeyRecords: Send + Sync {
         &self,
         key_ref: &KeyRef,
     ) -> impl Future<Output = Result<Option<pb_formats::keys::KeyRecord>, StoreError>> + Send;
+
+    /// S3's time of the newest version of `key_ref` that a signed statement caused (not a box check). `None`: not
+    /// known, and then no older key is given a server.
+    fn last_statement_at(
+        &self,
+        _key_ref: &KeyRef,
+    ) -> impl Future<Output = Result<Option<UnixMillis>, StoreError>> + Send {
+        async { Ok(None) }
+    }
 }
 
 /// A KMS key ARN in canonical form (`arn:aws:kms:<region>:<12-digit account>:key/<lowercase UUID>`, aws partition),
@@ -1064,6 +1075,24 @@ pub enum RetireTarget {
 pub struct Deletion {
     pub kms_key_arn: String,
     pub target: RetireTarget,
+}
+
+/// Most statements, and most identities with their pending keys, the guard remembers. Past it a statement or an identity
+/// it does not know yet is answered Busy: nothing is forgotten to make room.
+pub const MAX_GUARDED: usize = 100_000;
+
+impl Entry {
+    /// Nothing was started under the statement: no claim, no key, nothing it must be refused for later.
+    fn is_empty(&self) -> bool {
+        !(self.busy
+            || self.in_flight
+            || self.claim.is_some()
+            || self.created.is_some()
+            || self.retired
+            || self.blocked
+            || self.stored
+            || self.stopped)
+    }
 }
 
 #[derive(Default)]
@@ -1363,6 +1392,15 @@ impl<S: StoredKeys, O: OwnerKeyIndex> IntakeGuard for BoxIntakeGuard<S, O> {
         if !lock(&self.state).seeded {
             return Ok(IntakeBegin::Busy);
         }
+        {
+            let st = lock(&self.state);
+            let statements =
+                !st.statements.contains_key(statement_hash) && st.statements.len() >= MAX_GUARDED;
+            let owners = !st.pending.contains_key(owner) && st.pending.len() >= MAX_GUARDED;
+            if statements || (owners && intake == KeyIntake::BringYourOwn) {
+                return Ok(IntakeBegin::Busy);
+            }
+        }
         if intake == KeyIntake::BringYourOwn && !lock(&self.state).pending.contains_key(owner) {
             // FORMATS 54: Busy until this owner's keys are loaded.
             let Ok(keys) = self.owners.pending_keys(owner).await else {
@@ -1506,6 +1544,11 @@ impl<S: StoredKeys, O: OwnerKeyIndex> IntakeGuard for BoxIntakeGuard<S, O> {
         let pasted_owner = (e.intake == Some(KeyIntake::Pasted))
             .then(|| e.owner.clone())
             .flatten();
+        // An attempt that ended before its claim leaves nothing to resume: the statement is as new as before it.
+        let nothing_started = e.is_empty();
+        if nothing_started {
+            st.statements.remove(statement_hash);
+        }
         if let Some(o) = pasted_owner {
             st.pasted_busy.remove(&o);
         }
@@ -1707,6 +1750,9 @@ impl<T: KeyRecords> KeyRecords for Arc<T> {
     ) -> Result<Option<pb_formats::keys::KeyRecord>, StoreError> {
         (**self).newest(key_ref).await
     }
+    async fn last_statement_at(&self, key_ref: &KeyRef) -> Result<Option<UnixMillis>, StoreError> {
+        (**self).last_statement_at(key_ref).await
+    }
 }
 
 /// box-awsrules' per-use exchange-key checks (FORMATS 43, 53.3) over the box's read-only AWS port, against the
@@ -1813,13 +1859,21 @@ impl<L, P, S> BoxOwnerKeys<L, P, S> {
     }
 }
 
-impl<L, P, S> OwnerKeyIndex for BoxOwnerKeys<L, P, S>
+/// Every key an identity ever connected, whatever became of it. Any failure is `Err`, never a shorter list.
+pub trait KeysOfOwner: Send + Sync {
+    fn keys_of(
+        &self,
+        owner: &IdentityId,
+    ) -> impl Future<Output = Result<Vec<KeyRef>, String>> + Send;
+}
+
+impl<L, P, S> KeysOfOwner for BoxOwnerKeys<L, P, S>
 where
     L: crate::startup::LedgerClient,
     P: box_records::PinVerifier + Send + Sync,
-    S: StoredKeys,
+    S: Send + Sync,
 {
-    async fn pending_keys(&self, owner: &IdentityId) -> Result<Vec<KeyRef>, String> {
+    async fn keys_of(&self, owner: &IdentityId) -> Result<Vec<KeyRef>, String> {
         use pb_formats::api::{BoxKeysQuery, BoxKeysResponse, HeadOwner};
         let stream = HeadOwner::Identity(owner.clone());
         let mut pager = Pager::default();
@@ -1867,8 +1921,19 @@ where
                 Some(c) => cursor = Some(c),
             }
         }
+        Ok(key_refs)
+    }
+}
+
+impl<L, P, S> OwnerKeyIndex for BoxOwnerKeys<L, P, S>
+where
+    L: crate::startup::LedgerClient,
+    P: box_records::PinVerifier + Send + Sync,
+    S: StoredKeys,
+{
+    async fn pending_keys(&self, owner: &IdentityId) -> Result<Vec<KeyRef>, String> {
         let mut pending = Vec::new();
-        for kr in key_refs {
+        for kr in self.keys_of(owner).await? {
             match self.store.stored(&kr).await {
                 Ok(Some(s))
                     if matches!(
@@ -1977,7 +2042,10 @@ type ProdIntake<X> = keys_intake::Intake<
 pub struct IntakeApi<X> {
     intake: ProdIntake<X>,
     rulebooks: Arc<super::order_ports::RuleBookService>,
+    /// The order path's release-log reads: which exchange servers are approved.
+    log: Arc<super::order_ports::ReleaseLogOff<crate::aws_http::BoxAwsHttp>>,
     store: Arc<ProdStore>,
+    old_keys: super::old_keys::OldKeyRule,
     passkeys: Arc<super::passkeys::Passkeys<super::BoxRecorder>>,
     pins: Arc<super::order_ports::LivePins>,
     versions: super::version_status::ReleaseLogVersions<super::order_ports::FollowerView>,
@@ -2039,7 +2107,9 @@ pub fn production<G, X: keys_intake::ports::ExchangePort>(
     Ok(IntakeApi {
         intake,
         rulebooks: production.rulebooks.clone(),
+        log: production.ports.off.clone(),
         store: production.store.clone(),
+        old_keys: super::old_keys::OldKeyRule::from_deps(d),
         passkeys,
         pins,
         versions: super::version_status::ReleaseLogVersions(super::order_ports::FollowerView(
@@ -2186,10 +2256,16 @@ pub(crate) trait KeyCheckOps: Send + Sync {
         &self,
         key_ref: &KeyRef,
     ) -> impl Future<Output = Result<Option<pb_formats::keys::KeyRecord>, String>> + Send;
-    /// keys-intake's `check`: the exchange's report on the key (permissions, withdrawals, IP lock).
+    /// The server the key is checked at, if it is approved now.
+    fn check_server(
+        &self,
+        current: &pb_formats::keys::KeyRecord,
+    ) -> impl Future<Output = Result<box_ex_core::host::KeyServer, NoCheckServer>> + Send;
+    /// keys-intake's `check`: the exchange's report on the key (permissions, withdrawals, IP lock), asked at `to`.
     fn ask_exchange(
         &self,
         current: &pb_formats::keys::KeyRecord,
+        to: box_ex_core::host::KeyServer,
     ) -> impl Future<Output = Result<pb_formats::keys::KeyVerification, IntakeError>> + Send;
     /// The box-signed `KeyCheck` record, in the owner's stream (naming the checked seq and exchange key id).
     fn record_check(
@@ -2231,6 +2307,18 @@ pub enum KeyCheckOutcome {
     /// FORMATS 71.75: a canary key (expected refused) was reported ACCEPTABLE by its exchange. Recorded, never written
     /// (it stays unusable); a HIGH alarm follows.
     CanaryAccepted { owner: IdentityId },
+    /// Its server is not approved now, for this reason: nothing asked. Not a failure of the key.
+    ServerNotApproved(&'static str),
+}
+
+/// Why a key has no server to be checked at now.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum NoCheckServer {
+    /// The exchange's integration in force does not list it, the fund still waits for the one that does, or the release
+    /// log can't be read. It can change without the key.
+    NotApproved(&'static str),
+    /// A failed check: the key has no server of its own, or that can't be told now.
+    Failed(IntakeError),
 }
 
 /// FORMATS 39.4: one key check. The exchange's report is recorded first (a box-signed `KeyCheck` naming the
@@ -2251,10 +2339,14 @@ pub(crate) async fn key_check_once<O: KeyCheckOps>(
     if !checkable {
         return Ok(KeyCheckOutcome::NotCheckable(current.status));
     }
-    let verification = ops
-        .ask_exchange(&current)
-        .await
-        .map_err(|e| format!("{CHECK_FAILED_PREFIX}{}: {e:?}", exchange_failure_class(&e)))?;
+    let failed =
+        |e: IntakeError| format!("{CHECK_FAILED_PREFIX}{}: {e:?}", exchange_failure_class(&e));
+    let to = match ops.check_server(&current).await {
+        Ok(to) => to,
+        Err(NoCheckServer::NotApproved(why)) => return Ok(KeyCheckOutcome::ServerNotApproved(why)),
+        Err(NoCheckServer::Failed(e)) => return Err(failed(e)),
+    };
+    let verification = ops.ask_exchange(&current, to).await.map_err(failed)?;
     let verdict = ops.verdict(&verification);
     let check = ops.record_check(&current, verification).await?;
     if canary {
@@ -2283,6 +2375,147 @@ pub(crate) async fn key_check_once<O: KeyCheckOps>(
         status,
         owner: current.owner,
     })
+}
+
+/// A tenant's newest rule book, read and verified now.
+pub(crate) trait TenantBooks: Send + Sync {
+    fn newest_book(&self, tenant: &TenantId, now: TrustedNow) -> BookFuture<'_>;
+}
+
+/// A rule-book read in flight (boxed `Send`, as for key writes).
+pub(crate) type BookFuture<'a> = std::pin::Pin<Box<dyn Future<Output = BookResult> + Send + 'a>>;
+type BookResult = Result<pb_formats::rulebook::RuleBook, box_rulebook::RuleBookError>;
+
+impl TenantBooks for super::order_ports::RuleBookService {
+    fn newest_book(&self, tenant: &TenantId, now: TrustedNow) -> BookFuture<'_> {
+        let tenant = tenant.clone();
+        Box::pin(async move { self.refresh(&tenant, now).await })
+    }
+}
+
+pub(crate) const NO_RULE_BOOK: &str = "no_rule_book";
+pub(crate) const HOST_NOT_APPROVED: &str = "exchange_host_not_approved";
+pub(crate) const WAITING_PERIOD: &str = "waiting_period";
+pub(crate) const RELEASE_LOG_UNREADABLE: &str = "release log";
+
+/// The exchange server a connect names. The statement's signature is already verified; its signer must also be an
+/// approver of the tenant it names, by that tenant's newest verified rule book: nobody connects a key for another
+/// tenant. A first key brings version 1, which its own statement signs by hash (`genesis`, checked against the
+/// statement); once that tenant exists, its newest version names the approvers instead. The server must also be listed
+/// in the exchange's integration in force for that tenant, by a release-log read made now.
+pub(crate) async fn connect_server<B: TenantBooks, O: OffSwitches>(
+    books: &B,
+    log: &O,
+    st: &pb_formats::statement::Statement,
+    genesis: Option<&pb_formats::rulebook::RuleBook>,
+    now: TrustedNow,
+) -> Result<box_ex_core::host::KeyServer, box_rulebook::RuleBookError> {
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::StatementBody as B;
+    let refused = |detail: &str| {
+        E::Statement(StatementRefusal::KeyCheckFailed {
+            detail: detail.into(),
+        })
+    };
+    let tenant = match &st.body {
+        B::ConnectKey { tenant, .. } => tenant.as_ref(),
+        B::ConnectKeyNewTenant { rulebook_hash, .. } => Some(rulebook_hash),
+        _ => return Err(E::Statement(StatementRefusal::NotAllowedForIdentity)),
+    };
+    let tenant = tenant.ok_or_else(|| refused(NO_RULE_BOOK))?;
+    let book = match (books.newest_book(tenant, now).await, genesis) {
+        (Ok(book), _) => book,
+        (Err(E::NoRuleBook(_)), Some(v1)) => v1.clone(),
+        (Err(E::NoRuleBook(_)), None) => return Err(refused(NO_RULE_BOOK)),
+        (Err(e), _) => return Err(e),
+    };
+    if !book.approvers.identities.contains(&st.identity) {
+        return Err(E::Statement(StatementRefusal::NotAllowedForIdentity));
+    }
+    let named =
+        box_ex_core::host::server_of_connect(&st.body).ok_or_else(|| refused(HOST_NOT_APPROVED))?;
+    let approval = log
+        .approval(named.exchange(), book.accept_fast_lane)
+        .await
+        .map_err(|_| E::S3Unavailable(RELEASE_LOG_UNREADABLE.into()))?;
+    named
+        .approve(&approval)
+        .map_err(|e| refused(not_approved(e)))
+}
+
+/// The detail of a refusal for the server.
+fn not_approved(e: box_ex_core::host::NotApproved) -> &'static str {
+    match e {
+        box_ex_core::host::NotApproved::NotListed => HOST_NOT_APPROVED,
+        box_ex_core::host::NotApproved::Waiting => WAITING_PERIOD,
+    }
+}
+
+/// The server `named` of an existing key, while the exchange's integration in force for the key's tenant lists it, by a
+/// release-log read made now; `Err` says why not. Without a readable rule book: as for a tenant that does not accept the
+/// fast lane.
+pub(crate) async fn approved_for_recheck<B: TenantBooks, O: OffSwitches>(
+    books: &B,
+    log: &O,
+    key: &pb_formats::keys::KeyRecord,
+    named: &box_ex_core::host::NamedServer,
+    now: TrustedNow,
+) -> Result<box_ex_core::host::KeyServer, &'static str> {
+    let accept_fast_lane = match key.tenant.as_ref().or(key.host_tenant.as_ref()) {
+        Some(t) => books
+            .newest_book(t, now)
+            .await
+            .is_ok_and(|b| b.accept_fast_lane),
+        None => false,
+    };
+    let approval = log
+        .approval(named.exchange(), accept_fast_lane)
+        .await
+        .map_err(|_| RELEASE_LOG_UNREADABLE)?;
+    named.approve(&approval).map_err(not_approved)
+}
+
+/// The exchange server an existing key is checked at: its own, for the tenant it is attached to (before that, the one
+/// it was connected for).
+pub(crate) fn recheck_server(
+    key: &pb_formats::keys::KeyRecord,
+) -> Result<box_ex_core::host::NamedServer, IntakeError> {
+    key.tenant
+        .as_ref()
+        .or(key.host_tenant.as_ref())
+        .and_then(|t| box_ex_core::host::server_of_key(key, t))
+        .ok_or_else(|| {
+            IntakeError::Refused(StatementRefusal::ExchangeRejected {
+                code: HOST_NOT_APPROVED.into(),
+            })
+        })
+}
+
+/// The server an older key is re-checked at: the one the older box version used, while the key may still trade there
+/// (`old_keys.rs`). It still needs [`approved_for_recheck`]. Any other key without a server of its own is refused by name.
+pub(crate) async fn old_recheck_server<B: TenantBooks, N: KeyRecords>(
+    books: &B,
+    records: &N,
+    rule: &super::old_keys::OldKeyRule,
+    key: &pb_formats::keys::KeyRecord,
+    now: TrustedNow,
+) -> Result<box_ex_core::host::NamedServer, IntakeError> {
+    let refused = || {
+        IntakeError::Refused(StatementRefusal::ExchangeRejected {
+            code: HOST_NOT_APPROVED.into(),
+        })
+    };
+    let tenant = key.tenant.as_ref().ok_or_else(refused)?;
+    let old = rule
+        .server(records, key, tenant)
+        .await
+        .map_err(|e| IntakeError::s3(format!("key chain: {e:?}")))?
+        .ok_or_else(refused)?;
+    let book = books
+        .newest_book(tenant, now)
+        .await
+        .map_err(|e| IntakeError::s3(format!("rule book: {e:?}")))?;
+    old.now(&book.approvers.identities).ok_or_else(refused)
 }
 
 type StatementResult = Result<pb_formats::api::StatementOutcome, pb_formats::api::ApiError>;
@@ -2387,6 +2620,11 @@ impl<X> IntakeApi<X>
 where
     X: keys_intake::ports::ExchangePort + 'static,
 {
+    /// The keys this box knows from its own intake records and this boot's connects.
+    pub fn known_key_refs(&self) -> Vec<KeyRef> {
+        self.intake.guard.known_key_refs()
+    }
+
     /// The guard's records (FORMATS 71.55: `POST /v1/box-intake/query`, every page verified) and the release-log
     /// snapshot at seeding. Until this runs, ConnectKey answers Busy.
     pub fn seed<'a>(
@@ -2614,7 +2852,22 @@ where
                 detail: "rule-book versions are submitted with their file".into(),
             }),
             Route::Connect => {
-                let connected = match self.intake.connect(signed, pasted.0.take(), now).await {
+                // The signer's right to the tenant and the server come first: no key is made, and nothing is dialled,
+                // without both.
+                let to = match connect_server(
+                    &*self.rulebooks,
+                    &*self.log,
+                    &signed.statement,
+                    genesis,
+                    now,
+                )
+                .await
+                {
+                    Ok(to) => to,
+                    Err(e) => return Self::rulebook_error(&e),
+                };
+                let connect = self.intake.connect(signed, pasted.0.take(), now);
+                let connected = match super::exchange::with_key_check_host(to, connect).await {
                     Ok(c) => c,
                     Err(e) => return self.intake_error(&e),
                 };
@@ -2803,11 +3056,38 @@ where
             e => format!("key chain: {e:?}"),
         })
     }
+    async fn check_server(
+        &self,
+        current: &pb_formats::keys::KeyRecord,
+    ) -> Result<box_ex_core::host::KeyServer, NoCheckServer> {
+        use NoCheckServer::{Failed, NotApproved};
+        let now = self
+            .deps
+            .trusted_now()
+            .ok_or_else(|| Failed(IntakeError::s3("no trusted time yet")))?;
+        let named = match recheck_server(current) {
+            Ok(named) => named,
+            Err(_) => {
+                // Which box version an older key's statement was stored under is read from the log too.
+                self.log
+                    .approval(current.exchange, false)
+                    .await
+                    .map_err(|_| NotApproved(RELEASE_LOG_UNREADABLE))?;
+                old_recheck_server(&*self.rulebooks, &*self.store, &self.old_keys, current, now)
+                    .await
+                    .map_err(Failed)?
+            }
+        };
+        approved_for_recheck(&*self.rulebooks, &*self.log, current, &named, now)
+            .await
+            .map_err(NotApproved)
+    }
     async fn ask_exchange(
         &self,
         current: &pb_formats::keys::KeyRecord,
+        to: box_ex_core::host::KeyServer,
     ) -> Result<pb_formats::keys::KeyVerification, IntakeError> {
-        self.intake.check(current).await
+        super::exchange::with_key_check_host(to, self.intake.check(current)).await
     }
     async fn record_check(
         &self,
@@ -2903,7 +3183,8 @@ pub(crate) fn check_failure_class(cause: &str) -> &str {
 /// FORMATS 71.139: what a check does to a key's failing streak. `before` is the streak's class so far (`None`: no
 /// streak); `leaving`: this check takes the key out of the rounds. Returns the class after this check and whether a
 /// `KeyCheckFailing` is written now: on the first failure of a streak, on a class change, and when leaving. A
-/// concluded check (or a definite end: no such key, a stopped chain) ends the streak without a record.
+/// concluded check (or a definite end: no such key, a stopped chain) ends the streak without a record. A key whose server
+/// is not approved was not checked: the streak stays as it is.
 pub(crate) fn failing_streak(
     r: &Result<KeyCheckOutcome, String>,
     before: Option<&str>,
@@ -2915,6 +3196,7 @@ pub(crate) fn failing_streak(
             let write = leaving || before != Some(class);
             (Some(class.to_string()), write)
         }
+        Ok(KeyCheckOutcome::ServerNotApproved(_)) => (before.map(str::to_string), false),
         _ => (None, false),
     }
 }
@@ -2993,7 +3275,8 @@ pub(crate) enum NextCheck {
 /// [`MAX_CHECK_BACKOFF`] and leaves after [`MAX_CHECK_FAILURES`]; a key that doesn't exist leaves at once. `status` is
 /// the key's status as read after the check (a concurrent write wins over the check's own outcome).
 /// `canary`: the key belongs to a canary identity (FORMATS 71.75): refused or not, it is re-checked every
-/// [`ACTIVE_RECHECK_INTERVAL`] for the life of the box.
+/// [`ACTIVE_RECHECK_INTERVAL`] for the life of the box. So is a key whose server is not approved now, which adds nothing to
+/// its failures and takes none away.
 #[cfg(test)]
 pub(crate) fn next_check(
     result: &Result<KeyCheckOutcome, String>,
@@ -3043,6 +3326,10 @@ pub(crate) fn next_check_with(
     };
     match result {
         Ok(KeyCheckOutcome::CanaryAccepted { .. }) => recheck,
+        Ok(KeyCheckOutcome::ServerNotApproved(_)) => NextCheck::Again {
+            after: ACTIVE_RECHECK_INTERVAL,
+            failures,
+        },
         Ok(KeyCheckOutcome::NotCheckable(_)) => NextCheck::Drop { alarm: false },
         Ok(KeyCheckOutcome::Unchanged(s)) | Ok(KeyCheckOutcome::Written { status: s, .. }) => {
             after_status(status.unwrap_or(s))
@@ -3199,8 +3486,12 @@ where
             self.record_failing(key_ref, &class, failures).await;
         }
         lock(&self.checking).remove(key_ref);
-        if let Err(cause) = &r {
-            eprintln!("caphub-box: key check: {cause:?}");
+        match &r {
+            Err(cause) => eprintln!("caphub-box: key check: {cause:?}"),
+            Ok(KeyCheckOutcome::ServerNotApproved(why)) => {
+                eprintln!("caphub-box: key check: not asked, {why}")
+            }
+            Ok(_) => {}
         }
         r
     }

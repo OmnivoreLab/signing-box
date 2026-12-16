@@ -267,7 +267,7 @@ mod tests {
             tls_spki_sha256: pb_formats::Hash32::of(b"spki"),
             record_key_id: pb_formats::Hash32::of(b"rk"),
             record_public_key: B64u::encode(b"rk"),
-            local_standin: true,
+            attestation_root_sha256: pb_formats::Hash32("ab".repeat(32)),
         }
     }
 

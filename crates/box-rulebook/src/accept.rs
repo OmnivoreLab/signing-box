@@ -9,8 +9,9 @@ use pb_formats::statement::StatementBody;
 use pb_formats::{Hash32, IdentityId, TenantId, FORMAT_VERSION};
 use std::collections::BTreeSet;
 
-/// Cap on approvers per rule book and approvals per file (one oversized file must not stall the box).
-pub const MAX_APPROVERS: usize = 20;
+/// Memory ceiling on approvers per rule book and approvals per file (one oversized file must not stall the box), not a
+/// rule about funds: `threshold` is a u8, so no larger number could ever all be required to sign.
+pub const MAX_APPROVERS: usize = 255;
 
 /// Result of a successful check.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,7 +132,9 @@ pub fn validate_shape(rb: &RuleBook, keys_hosts: &BTreeSet<String>) -> Result<()
     }
     let a = &rb.approvers;
     if a.identities.len() > MAX_APPROVERS {
-        return bad("at most 20 approvers");
+        return Err(RuleBookError::InvalidRuleBook(format!(
+            "at most {MAX_APPROVERS} approvers"
+        )));
     }
     if a.threshold == 0 || usize::from(a.threshold) > a.identities.len() {
         return bad("approvers.threshold must be between 1 and the number of approvers");

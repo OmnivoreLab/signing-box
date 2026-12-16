@@ -1,4 +1,4 @@
-//! FORMATS 24, 34–36, 45.4: the follower reads caphub-spec-tests' release-log scenarios (the vectors
+//! FORMATS 24, 34–36, 45.4: the follower reads spec-tests' release-log scenarios (the vectors
 //! pb-releaselog tests against) through an in-memory S3, and must reach exactly the state that
 //! pb-releaselog reaches reading the same objects directly: same pause point, same head, same off
 //! switches and activations. This tests box-freshness's S3 translation (listing → oldest version →
@@ -67,6 +67,10 @@ async fn formats_24_follower_matches_pb_releaselog_on_every_spec_scenario() {
             (RefreshState::Paused(r), None) if want.head().is_none() => {
                 // No entry 1 at all: never fresh (FORMATS 24.8).
                 assert!(r.contains("entry 1"), "{name}: {r}");
+            }
+            (RefreshState::Paused(r), None) if want.unsettled().is_some() => {
+                // One key signed an entry this build cannot read: the log goes on, but nothing is fresh.
+                assert!(r.contains("cannot be read here"), "{name}: {r}");
             }
             other => panic!("{name}: follower {other:?}, expected paused_at {paused_at:?}"),
         }

@@ -96,6 +96,8 @@ s2="$(awk '/BEGIN/{n++} n==2' "$T/srv/tls.crt" | openssl x509 -noout -subject -n
 [ "$n" = 2 ] && [ "$s2" = "subject=CN=pki_int" ] && ok "tls.crt = leaf, then pki_int; root left out" || fail "layout" "$n certs, second: $s2"
 openssl verify -CAfile "$T/root.pem" -untrusted "$T/srv/tls.crt" "$T/srv/tls.crt" >/dev/null 2>&1 && ok "installed file verifies to the root" || fail "verify" "no"
 grep -q 'SECRET' "$T/argv" && fail "token" "token on curl's argv" || ok "token never on a command line"
+grep -q -- "--proto =https -" "$T/argv" && ! grep -q -- "https,http" "$T/argv" && ok "curl may only speak https (--proto =https)" \
+  || fail "proto" "$(grep -m1 -- --proto "$T/argv")"
 [ "$(cat "$T/revoked" 2>/dev/null)" = 200 ] && ok "token revoked (with the token) after the sign call" || fail "revoke" "$(cat "$T/calls" | tr '\n' ' ')"
 [ ! -e "$T/srv/tls.crt.tmp" ] && [ -z "$(ls -A "$T/tmp")" ] && ok "first install (no tls.crt yet): no temp dirs left" || fail "leftovers" "$(ls -A "$T/tmp")"; rm -rf "$T/tmp/"*
 cp "$T/srv/tls.crt" "$T/good.crt"
@@ -130,6 +132,9 @@ SSL_CERT_DIR="$T/sys" openssl verify "$T/leaf.pem" >/dev/null 2>&1 && ok "(contr
 if ! run SSL_CERT_DIR="$T/sys" PB_MAX_TTL_SECS=90000 && grep -q "not installed: does not chain" "$T/out" && cmp -s "$T/srv/tls.crt" "$T/good.crt"; then
   ok "a root in the system store is not trusted"; else fail "system store" "$(cat "$T/out")"; fi
 if ! run PB_BAO_CACERT= && grep -q "PB_BAO_CACERT is required" "$T/out"; then ok "https without PB_BAO_CACERT refused"; else fail "cacert" "$(cat "$T/out")"; fi
+: > "$T/calls"
+if ! run PB_BAO_ADDR=http://bao.test:8200 PB_ENROLL_LOCAL=1 && grep -q "plain http:// is refused" "$T/out" && [ ! -s "$T/calls" ]; then
+  ok "plain http refused, even with PB_ENROLL_LOCAL=1"; else fail "http" "$(cat "$T/calls" "$T/out")"; fi
 START="-90 min" leaf ledger DNS:ledger.pb.example -30; reply; name="expired certificate from OpenBao refused"; why="expired"; refused
 
 # --- threshold: only renew when needed (no --force) ---

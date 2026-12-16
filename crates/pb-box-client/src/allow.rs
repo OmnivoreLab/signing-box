@@ -4,9 +4,10 @@
 //! pb-ledger. This module re-reads it whenever its modification time changes, so an off switch takes effect on the
 //! next connection (§33.2) without a restart. A file that fails to parse is refused and the previous list stays.
 
-use pb_formats::canonical::{canonical_bytes, from_slice_checked};
-use pb_formats::releaselog::Pcr0AllowList;
-use pb_formats::FORMAT_VERSION;
+use pb_formats::releaselog::{
+    parse_pcr0_allow_list_v2, Pcr0AllowListError, Pcr0AllowListV2, PCR0_ALLOW_LIST_V2,
+};
+use pb_formats::Hash32;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use std::time::SystemTime;
@@ -18,44 +19,86 @@ pub enum AllowError {
     Read(String),
     Parse(String),
     NotCanonical,
-    UnsupportedVersion,
+    /// The file's `v` is not 2 (a v1 list names no attestation root).
+    UnsupportedVersion(u64),
+    /// The list was written for another attestation root than the one this build accepts.
+    WrongAttestationRoot {
+        list: Hash32,
+        build: Hash32,
+    },
     /// A PCR0 that is not 96 lowercase hex, or all zeros, or entries not strictly sorted.
     Entries,
 }
 
-/// Parse and check one allow-list file's bytes.
-pub fn parse(bytes: &[u8]) -> Result<Pcr0AllowList, AllowError> {
+impl std::fmt::Display for AllowError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read(e) => write!(f, "cannot read the file: {e}"),
+            Self::Parse(e) => write!(f, "not a valid list: {e}"),
+            Self::NotCanonical => f.write_str("the bytes are not canonical"),
+            Self::UnsupportedVersion(v) => write!(
+                f,
+                "the list is v {v}; only v {PCR0_ALLOW_LIST_V2} (bound to an attestation root) is accepted"
+            ),
+            Self::WrongAttestationRoot { list, build } => write!(
+                f,
+                "the list is for attestation root {}, but this build accepts only {}",
+                list.0, build.0
+            ),
+            Self::Entries => f.write_str("malformed, all-zero or unsorted PCR0 entries"),
+        }
+    }
+}
+
+/// Only the version, read first so that a v1 file is named as such instead of as a missing field.
+#[derive(serde::Deserialize)]
+struct Version {
+    v: u64,
+}
+
+/// Parse and check one allow-list file's bytes. Only v 2 is accepted, and only a list bound to `root`, the
+/// attestation root this build accepts.
+pub fn parse(bytes: &[u8], root: &Hash32) -> Result<Pcr0AllowListV2, AllowError> {
     if bytes.len() > MAX_ALLOW_BYTES {
         return Err(AllowError::Parse("file too large".into()));
     }
-    let list: Pcr0AllowList =
-        from_slice_checked(bytes).map_err(|e| AllowError::Parse(format!("{e:?}")))?;
-    if list.v != FORMAT_VERSION {
-        return Err(AllowError::UnsupportedVersion);
+    let version: Version =
+        serde_json::from_slice(bytes).map_err(|e| AllowError::Parse(e.to_string()))?;
+    if version.v != u64::from(PCR0_ALLOW_LIST_V2) {
+        return Err(AllowError::UnsupportedVersion(version.v));
     }
-    if canonical_bytes(&list).ok().as_deref() != Some(bytes) {
-        return Err(AllowError::NotCanonical);
+    let list = parse_pcr0_allow_list_v2(bytes).map_err(|e| match e {
+        Pcr0AllowListError::NotCanonical => AllowError::NotCanonical,
+        Pcr0AllowListError::BadPcr0(_) | Pcr0AllowListError::Unsorted => AllowError::Entries,
+        other => AllowError::Parse(other.to_string()),
+    })?;
+    // The debug-mode PCR0 is never a released box.
+    if list
+        .entries
+        .iter()
+        .any(|e| e.pcr0.bytes().all(|c| c == b'0'))
+    {
+        return Err(AllowError::Entries);
     }
-    let mut prev: Option<&str> = None;
-    for e in &list.entries {
-        let p = e.pcr0.as_str();
-        let hex_ok = p.len() == 96 && p.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
-        if !hex_ok || p.bytes().all(|c| c == b'0') || prev.is_some_and(|q| q >= p) {
-            return Err(AllowError::Entries);
-        }
-        prev = Some(p);
+    if list.attestation_root_sha256 != *root {
+        return Err(AllowError::WrongAttestationRoot {
+            list: list.attestation_root_sha256,
+            build: root.clone(),
+        });
     }
     Ok(list)
 }
 
 struct Loaded {
     mtime: Option<SystemTime>,
-    list: Pcr0AllowList,
+    list: Pcr0AllowListV2,
 }
 
 /// The allow-list file, re-read when it changes.
 pub struct AllowFile {
     path: PathBuf,
+    /// The attestation root this build accepts; a list bound to any other root is refused.
+    root: Hash32,
     current: RwLock<Option<Loaded>>,
     /// The last refresh error alarmed on, so a persisting fault alarms once, not on every connection.
     last_error: std::sync::Mutex<Option<AllowError>>,
@@ -63,9 +106,10 @@ pub struct AllowFile {
 
 impl AllowFile {
     /// Load once; a missing or bad file at start is an error (the sidecar does not start without a list).
-    pub fn open(path: &Path) -> Result<Self, AllowError> {
+    pub fn open(path: &Path, root: &Hash32) -> Result<Self, AllowError> {
         let f = AllowFile {
             path: path.to_owned(),
+            root: root.clone(),
             current: RwLock::new(None),
             last_error: std::sync::Mutex::new(None),
         };
@@ -93,7 +137,7 @@ impl AllowFile {
             }
         }
         let bytes = std::fs::read(&self.path).map_err(|e| AllowError::Read(e.to_string()))?;
-        let list = parse(&bytes)?;
+        let list = parse(&bytes, &self.root)?;
         *self.current.write().unwrap_or_else(|p| p.into_inner()) = Some(Loaded {
             mtime: Some(mtime),
             list,
@@ -110,7 +154,7 @@ impl AllowFile {
             Ok(()) => *last = None,
             Err(e) => {
                 if last.as_ref() != Some(&e) {
-                    eprintln!("pb-box-client: ALARM PCR0 allow-list refresh failed, previous list kept: {e:?}");
+                    eprintln!("pb-box-client: ALARM PCR0 allow-list refresh failed, previous list kept: {e}");
                 }
                 *last = Some(e);
             }
@@ -144,15 +188,24 @@ impl AllowFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pb_formats::releaselog::Pcr0Allowed;
-    use pb_formats::Hash32;
+    use pb_formats::canonical::canonical_bytes;
+    use pb_formats::releaselog::{Pcr0AllowList, Pcr0Allowed};
+
+    fn root() -> Hash32 {
+        Hash32::of(b"the accepted root")
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Pcr0AllowListV2, AllowError> {
+        super::parse(bytes, &root())
+    }
 
     fn list(pcrs: &[&str]) -> Vec<u8> {
-        let l = Pcr0AllowList {
-            v: 1,
+        let l = Pcr0AllowListV2 {
+            v: 2,
             log_id: Hash32::of(b"l"),
             log_seq: 3,
             log_head_hash: Hash32::of(b"h"),
+            attestation_root_sha256: root(),
             entries: pcrs
                 .iter()
                 .map(|p| Pcr0Allowed {
@@ -178,5 +231,60 @@ mod tests {
         let mut pretty = list(&[&a]);
         pretty.push(b'\n');
         assert!(parse(&pretty).is_err());
+    }
+
+    // A v1 list names no attestation root: refused, and the error names the version.
+    #[test]
+    fn v1_list_is_refused() {
+        let v1 = canonical_bytes(&Pcr0AllowList {
+            v: 1,
+            log_id: Hash32::of(b"l"),
+            log_seq: 3,
+            log_head_hash: Hash32::of(b"h"),
+            entries: vec![Pcr0Allowed {
+                pcr0: "a".repeat(96),
+                activation_seq: 2,
+            }],
+        })
+        .unwrap();
+        let e = parse(&v1).unwrap_err();
+        assert_eq!(e, AllowError::UnsupportedVersion(1));
+        assert!(e.to_string().contains("the list is v 1; only v 2"), "{e}");
+    }
+
+    // A list bound to another root is refused, naming both roots.
+    #[test]
+    fn list_for_another_attestation_root_is_refused() {
+        let other = Hash32::of(b"another root");
+        let e = super::parse(&list(&[&"a".repeat(96)]), &other).unwrap_err();
+        assert_eq!(
+            e,
+            AllowError::WrongAttestationRoot {
+                list: root(),
+                build: other.clone()
+            }
+        );
+        let text = e.to_string();
+        assert!(
+            text.contains(&root().0) && text.contains(&other.0),
+            "{text}"
+        );
+    }
+
+    // v 2 without the root, with a malformed one, or with an unknown field: refused.
+    #[test]
+    fn v2_list_needs_a_well_formed_root() {
+        let good = String::from_utf8(list(&[&"a".repeat(96)])).unwrap();
+        let field = format!("\"attestation_root_sha256\":\"{}\",", root().0);
+        assert!(good.contains(&field), "{good}");
+        let missing = parse(good.replace(&field, "").as_bytes()).unwrap_err();
+        assert!(
+            matches!(&missing, AllowError::Parse(m) if m.contains("attestation_root_sha256")),
+            "{missing}"
+        );
+        let upper = good.replace(&root().0, &root().0.to_uppercase());
+        assert!(matches!(parse(upper.as_bytes()), Err(AllowError::Parse(_))));
+        let extra = good.replacen('{', "{\"a\":1,", 1);
+        assert!(matches!(parse(extra.as_bytes()), Err(AllowError::Parse(_))));
     }
 }

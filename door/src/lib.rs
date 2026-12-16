@@ -6,6 +6,7 @@
 
 pub mod breakglass;
 pub mod config;
+pub mod connect;
 pub mod credentials;
 pub mod http;
 pub mod installer;

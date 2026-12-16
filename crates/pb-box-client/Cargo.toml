@@ -11,11 +11,13 @@ publish = false
 name = "pb-box-client"
 path = "src/main.rs"
 
+# The release-log trust root is baked in at build time (CAPHUB_PBBC_TRUST_ROOT, one build per log,
+# ci/pb-box-client/build.sh). FORMATS §71.197: the build alone decides the attestation root (src/root.rs).
 [features]
-default = []
-# Local build only: accept the stand-in attestation root ($PB_STANDIN_ROOT/root.pem). Release images never enable it;
-# scripts/check-no-standin.sh refuses it in any release feature set.
-local-standin = ["box-attest-seal/local-standin"]
+# For LOG=capdev only (the capdev sidecar): PBBC_ATTESTATION_ROOT_PEM required and pinned. Without it (every
+# staging/prod build) the compiled AWS Nitro root only. Refused in a release set (scripts/check-no-standin.sh) and by
+# the image build for LOG=`prod|dev`.
+dev-log = []
 
 [dependencies]
 pb-formats = { workspace = true }
@@ -37,15 +39,10 @@ sha2.workspace = true
 hex.workspace = true
 
 [dev-dependencies]
-rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "crypto"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "crypto", "x509-parser"] }
+# The test attestation signer (tests/flow.rs) writes Nitro-shaped CBOR documents.
+ciborium = "=0.2.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util"] }
-
-# The flow tests use stand-in attestations, so they need the local build: `cargo test -p pb-box-client --features
-# local-standin`. Named here so a missing feature is a hard error, and so a workspace-wide build never unifies
-# box-attest-seal's stand-in into other members (box-main refuses that).
-[[test]]
-name = "flow"
-required-features = ["local-standin"]
 
 [lints]
 workspace = true

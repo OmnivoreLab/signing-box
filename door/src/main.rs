@@ -1,8 +1,9 @@
 //! caphub-door: `run` (installer + relays) or `nftables` (print the per-IP limit rules).
 //!
-//! Settings come from the environment (set by caphub-aws-infra's instance setup); the release-log trust root is
+//! Settings come from the environment (set by infra's instance setup); the release-log trust root is
 //! baked in at build time (`CAPHUB_DOOR_TRUST_ROOT`) and must equal `DOOR_EXPECT_TRUST_ROOT` from user-data
-//! (FORMATS §71.24). The door has no shell path and takes no commands: everything it does follows the release log.
+//! (FORMATS §71.24). Every door runs the same code: there is no stand-in mode. The door has no shell path and takes
+//! no commands: everything it does follows the release log.
 
 #![forbid(unsafe_code)]
 
@@ -37,33 +38,33 @@ fn num<T: std::str::FromStr>(name: &str, default: &str) -> Result<T, String> {
         .map_err(|_| format!("{name} is not a number"))
 }
 
+/// Settings an earlier door read for a local stand-in mode. Every door is now the same: a set one is refused, so a
+/// deployment still setting it learns that the setting is gone instead of being silently ignored.
+const RETIRED_ENV: [&str; 3] = ["DOOR_BOX_CONFIG", "DOOR_AWS_PLAIN_ADDR", "DOOR_IMDS_ADDR"];
+
+fn refuse_retired_env() -> Result<(), String> {
+    match RETIRED_ENV.iter().find(|n| std::env::var_os(n).is_some()) {
+        Some(n) => Err(format!(
+            "{n} is no longer read: every door uses TLS to S3, IMDS at 169.254.169.254:80 and its baked trust root"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// FORMATS §71.24: the trust root baked into this build must equal `DOOR_EXPECT_TRUST_ROOT` from user-data.
 fn trust_root() -> Result<Hash32, String> {
     caphub_door::config::check_trust_root(
         option_env!("CAPHUB_DOOR_TRUST_ROOT"),
         &env("DOOR_EXPECT_TRUST_ROOT")?,
-        cfg!(feature = "local-standin"),
     )
 }
 
 fn http() -> Result<DoorHttp, String> {
-    #[cfg(feature = "local-standin")]
-    if let Ok(addr) = std::env::var("DOOR_AWS_PLAIN_ADDR") {
-        return Ok(DoorHttp::plain(addr));
-    }
     let pem = std::fs::read(env("DOOR_ROOTS_PEM")?).map_err(|e| format!("DOOR_ROOTS_PEM: {e}"))?;
     DoorHttp::tls(&pem).map_err(|e| e.to_string())
 }
 
-/// IMDS is always 169.254.169.254:80 on a door; only the local stand-in build may point it elsewhere.
-fn imds_addr() -> String {
-    #[cfg(feature = "local-standin")]
-    if let Ok(a) = std::env::var("DOOR_IMDS_ADDR") {
-        return a;
-    }
-    "169.254.169.254:80".into()
-}
-
-/// :443 limits with PB's pinned hosts exempt (`DOOR_PB_HOST_CIDRS`, rendered by aws-infra from the same `pbHostCidrs` as
+/// :443 limits with PB's pinned hosts exempt (`DOOR_PB_HOST_CIDRS`, rendered by infra from the same `pbHostCidrs` as
 /// the :8443 security group). A missing or bad list exempts nobody and raises an ALARM: fail closed, never "exempt all".
 /// Used by both the relay and the nftables ruleset, so the two cannot disagree.
 fn keys_page_limits() -> Limits {
@@ -86,6 +87,8 @@ fn now_ms() -> i64 {
 }
 
 async fn run() -> Result<(), String> {
+    // Retired settings and the trust root first, before any network call.
+    refuse_retired_env()?;
     let trust_root = trust_root()?;
     let region = env_or("DOOR_REGION", "eu-central-1");
     let endpoint = Endpoint {
@@ -106,7 +109,7 @@ async fn run() -> Result<(), String> {
     );
     // §71.30: eif/ is readable only by the door role; its IMDS credentials sign those reads.
     let imds = Imds {
-        http: ImdsClient::new(imds_addr()),
+        http: ImdsClient::new("169.254.169.254:80".to_string()),
         host: "169.254.169.254".into(),
         door_role_name: env("DOOR_ROLE_NAME")?,
     };
@@ -163,6 +166,7 @@ async fn run() -> Result<(), String> {
                 "DOOR_ALLOWLIST",
                 "/var/lib/caphub-door/vsock-proxy.yaml",
             )),
+            resources.cid,
         ),
         Journal,
         trust_root.clone(),

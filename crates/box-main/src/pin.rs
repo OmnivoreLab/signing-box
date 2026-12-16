@@ -3,7 +3,7 @@
 //!
 //! The obligations are box-records' trait contract, in order; any failure is `None`, never a panic:
 //! 1. verify the COSE_Sign1 chain to the trust anchor at the document's own time (old boots' certificates may have
-//!    expired; the stand-in root exists only in a `local-standin` build);
+//!    expired; the anchor is the root the measured config pins, `attestation.root_pem`, §71.192);
 //! 2. only then read `user_data`: present and exactly 64 bytes;
 //! 3. PCR0, PCR1 and PCR2 from the signed PCR map equal one activation in THIS deployment's release log, none of them
 //!    all zeros (§10, §28.3, §64.8);
@@ -124,18 +124,18 @@ mod rule_tests {
     }
 }
 
-#[cfg(all(test, feature = "local-standin"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_docs::DocSigner;
     use box_attest_seal::attest::{attestation_user_data, AttestRequest};
-    use box_attest_seal::standin::StandinAttester;
     use box_attest_seal::Attester;
     use box_records::PinVerifier;
 
     const PCRS: [[u8; 48]; 3] = [[1; 48], [2; 48], [3; 48]];
 
     struct Root {
-        attester: StandinAttester,
+        attester: DocSigner,
         der: Vec<u8>,
     }
 
@@ -144,17 +144,9 @@ mod tests {
     }
 
     fn root_with(pcrs: [[u8; 48]; 3]) -> Root {
-        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
-        let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
-        p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-        p.distinguished_name
-            .push(rcgen::DnType::CommonName, "test stand-in root");
-        let cert = p.self_signed(&key).unwrap();
-        let attester = StandinAttester::new(&cert.pem(), &key.serialize_pem(), pcrs).unwrap();
-        Root {
-            attester,
-            der: cert.der().to_vec(),
-        }
+        let attester = DocSigner::new(pcrs);
+        let der = attester.root_der();
+        Root { attester, der }
     }
 
     fn doc(r: &Root, user_data: &[u8]) -> B64u {
@@ -177,7 +169,9 @@ mod tests {
 
     fn verifier(r: &Root, activated: &[[[u8; 48]; 3]]) -> AttestPinVerifier {
         AttestPinVerifier::new(
-            TrustAnchor::Standin(r.der.clone()),
+            TrustAnchor::Pinned {
+                root_der: r.der.clone(),
+            },
             activated
                 .iter()
                 .map(|a| [hex::encode(a[0]), hex::encode(a[1]), hex::encode(a[2])])

@@ -1,6 +1,7 @@
 //! Unit tests: the spec-tests limits scenarios in the v0.26/v0.27 forms (qualified symbols,
-//! §57.4/§61.7; counted notional at the upper edge, §61.5), plus §61.4, §61.6 and the index.
+//! §57.4/§61.7; the value as the adapter computes it), plus §61.4, §61.6 and the index.
 
+use crate::check::{daily_cap_for, risk_price};
 use crate::index::{Account, ExchangeOrder, IndexEntry, Lookup, PageVerifier, VerifiedPage};
 use crate::*;
 use pb_formats::api::BoxOrdersResponse;
@@ -103,6 +104,12 @@ fn order(
         price: price.map(d),
         leverage: lev.map(d),
         reduce_only: false,
+        time_in_force: None,
+        margin_mode: None,
+        trigger: None,
+        take_profit: None,
+        stop_loss: None,
+        change: None,
     }
 }
 
@@ -138,13 +145,14 @@ fn run(
         reference_price: &d(px),
         band: &band,
         notional_usd: &d(notional),
+        size_usd: &d(notional),
         index: &index,
         switches: Some(&NoHistory(active)),
         now: NOON,
     })
 }
 
-/// A linear limit buy: notional = qty × upper edge (64 960 at 64 000 / 150 bps, §61.5).
+/// A linear limit buy, its value given as qty × 64 960. `check` takes the value as it is and never computes its own.
 fn decide(
     c: &Case,
     symbol: &str,
@@ -195,7 +203,7 @@ fn spec_symbols_must_name_a_supported_category() {
     c.rb.defaults.markets = None;
     for bad in [
         "BTCUSDT",
-        "option:BTC-27DEC-70000-C",
+        "future:BTC-27DEC26",
         "usdm:BTCUSDT",
         "linear:",
         "linear:BTC:USDT",
@@ -206,12 +214,12 @@ fn spec_symbols_must_name_a_supported_category() {
             "{bad}"
         );
     }
-    let mut o = order(&c, "swap:BTC-USDT-SWAP", "0.1", Some("64000"), None);
+    // Each exchange has its own categories: what OKX trades as a swap is linear at Bybit, and neither takes the other's name.
+    let mut o = order(&c, "linear:BTC-USDT-SWAP", "0.1", Some("64000"), None);
     o.exchange = Exchange::Okx;
-    assert!(
-        is_malformed(&run(&c, &o, "64000", "6496", "0")),
-        "OKX derivatives wait (§61.7)"
-    );
+    assert!(is_malformed(&run(&c, &o, "64000", "6496", "0")));
+    o.symbol = "swap:BTC-USDT-SWAP".into();
+    assert!(run(&c, &o, "64000", "6496", "0").is_ok());
     o.symbol = "spot:BTC-USDT".into();
     assert!(run(&c, &o, "64000", "6496", "0").is_ok());
     o.exchange = Exchange::Deribit;
@@ -312,23 +320,233 @@ fn spec_daily_turnover_is_a_subtraction() {
     assert!(run(&c2, &o, "64000", "335", big).is_ok());
 }
 
+/// A reduce-only order passes the market list and the size and turnover limits, not the band. Without the flag
+/// the same order is refused by each.
 #[test]
-fn spec_reduce_only_is_exempt_from_the_cap_only() {
-    // §56.4
+fn a_reduce_only_order_meets_the_band_only() {
     let c = case();
+    for (symbol, leverage, notional, used, refusal) in [
+        (
+            "linear:SOLUSDT",
+            None,
+            "6400",
+            "0",
+            RefusalReason::MarketNotAllowed,
+        ),
+        (
+            "linear:BTCUSDT",
+            None,
+            "50000.01",
+            "0",
+            RefusalReason::OrderTooLarge,
+        ),
+        (
+            "linear:BTCUSDT",
+            None,
+            "6400",
+            "493600.01",
+            RefusalReason::DailyTurnoverExceeded,
+        ),
+    ] {
+        let mut o = order(&c, symbol, "0.1", Some("64000"), leverage);
+        assert_eq!(run(&c, &o, "64000", notional, used), Err(refusal.clone()));
+        o.reduce_only = true;
+        assert_eq!(
+            run(&c, &o, "64000", notional, used),
+            Ok(x(notional)),
+            "{refusal:?}"
+        );
+        for price in ["63039.99", "64960.01"] {
+            o.price = Some(d(price));
+            assert_eq!(
+                run(&c, &o, "64000", notional, used),
+                Err(RefusalReason::PriceOutsideBand),
+                "{refusal:?}"
+            );
+        }
+    }
+    // Nothing needs to be known about today's turnover.
     let mut o = order(&c, "linear:BTCUSDT", "0.1", Some("64000"), None);
-    o.reduce_only = true;
-    assert!(
-        run(&c, &o, "64000", "6496", "500000").is_ok(),
-        "a tenant at its cap can close"
-    );
+    assert_eq!(daily_cap_for(&c.rb, &o), Ok(Some(x("500000"))));
     assert_eq!(
-        run(&c, &o, "64000", "60000", "0"),
+        run_uncounted(&c, &o, "6400"),
+        Err(RefusalReason::TurnoverNotYetCounted)
+    );
+    o.reduce_only = true;
+    assert_eq!(daily_cap_for(&c.rb, &o), Ok(None));
+    assert_eq!(run_uncounted(&c, &o, "6400"), Ok(x("6400")));
+}
+
+/// Naming a leverage sets it at the exchange, and it stays there: no order may name one above the limit, reduce-only or
+/// not, in any category whose adapter sets it.
+#[test]
+fn no_order_names_a_leverage_above_the_limit() {
+    let mut c = case();
+    c.rb.defaults.markets = None;
+    for (exchange, symbol) in [
+        (Exchange::Bybit, "linear:BTCUSDT"),
+        (Exchange::Bybit, "inverse:BTCUSD"),
+        (Exchange::Binance, "usdm:BTCUSDT"),
+        (Exchange::Okx, "swap:BTC-USDT-SWAP"),
+        (Exchange::Okx, "future:BTC-USDT-270326"),
+    ] {
+        for reduce_only in [false, true] {
+            let mut o = order(&c, symbol, "0.1", Some("64000"), Some("100"));
+            o.exchange = exchange;
+            o.reduce_only = reduce_only;
+            assert_eq!(
+                run(&c, &o, "64000", "6400", "0"),
+                Err(RefusalReason::LeverageTooHigh),
+                "{symbol}, reduce-only {reduce_only}"
+            );
+            o.leverage = Some(d("3"));
+            assert_eq!(run(&c, &o, "64000", "6400", "0"), Ok(x("6400")), "{symbol}");
+        }
+    }
+}
+
+/// Spot has no reduce-only flag at any exchange: there it lifts no limit.
+#[test]
+fn reduce_only_lifts_nothing_on_spot() {
+    let mut c = case();
+    c.rb.defaults.markets = Some(vec!["spot:BTCUSDT".into()]);
+    let mut o = order(&c, "spot:BTCUSDT", "0.1", Some("64000"), None);
+    o.reduce_only = true;
+    assert_eq!(daily_cap_for(&c.rb, &o), Ok(Some(x("500000"))));
+    assert_eq!(
+        run(&c, &o, "64000", "50000.01", "0"),
         Err(RefusalReason::OrderTooLarge)
     );
-    o.price = Some(d("60000"));
     assert_eq!(
-        run(&c, &o, "64000", "6000", "0"),
+        run(&c, &o, "64000", "6400", "493600.01"),
+        Err(RefusalReason::DailyTurnoverExceeded)
+    );
+    o.symbol = "spot:ETHUSDT".into();
+    assert_eq!(
+        run(&c, &o, "64000", "6400", "0"),
+        Err(RefusalReason::MarketNotAllowed)
+    );
+}
+
+/// The leverage limit is for futures: a spot order that names one is not held against it.
+#[test]
+fn the_leverage_limit_is_not_for_spot() {
+    let mut c = case();
+    c.rb.defaults.markets = None;
+    let o = |symbol| order(&case(), symbol, "0.1", Some("64000"), Some("5"));
+    assert_eq!(
+        run(&c, &o("spot:BTCUSDT"), "64000", "6400", "0"),
+        Ok(x("6400"))
+    );
+    for symbol in ["linear:BTCUSDT", "inverse:BTCUSD"] {
+        assert_eq!(
+            run(&c, &o(symbol), "64000", "6400", "0"),
+            Err(RefusalReason::LeverageTooHigh),
+            "{symbol}"
+        );
+    }
+}
+
+/// The one price an order is judged at, by kind, and what the band does with it.
+#[test]
+fn the_risk_price_of_each_order_kind() {
+    let c = case(); // the band at 64 000 is [63 040, 64 960]
+    let with = |price: Option<&str>, trigger: Option<&str>| {
+        let mut o = order(&c, "linear:BTCUSDT", "0.1", price, None);
+        o.trigger = trigger.map(|p| pb_formats::order::Trigger {
+            price: d(p),
+            direction: None,
+        });
+        // Far outside the band, and never looked at.
+        o.take_profit = Some(d("90000"));
+        o.stop_loss = Some(d("10000"));
+        o
+    };
+    let outside = Err(RefusalReason::PriceOutsideBand);
+    let ok = Ok(x("6400"));
+    for (why, price, trigger, risk, want) in [
+        ("market", None, None, None, &ok),
+        ("limit inside", Some("64960"), None, Some("64960"), &ok),
+        (
+            "limit outside",
+            Some("64961"),
+            None,
+            Some("64961"),
+            &outside,
+        ),
+        (
+            "stop-market inside",
+            None,
+            Some("63040"),
+            Some("63040"),
+            &ok,
+        ),
+        (
+            "stop-market below",
+            None,
+            Some("63039"),
+            Some("63039"),
+            &outside,
+        ),
+        (
+            "stop-market above",
+            None,
+            Some("64961"),
+            Some("64961"),
+            &outside,
+        ),
+        (
+            "stop-limit, only its trigger outside",
+            Some("64000"),
+            Some("70000"),
+            Some("64000"),
+            &ok,
+        ),
+        (
+            "stop-limit, only its limit outside",
+            Some("70000"),
+            Some("64000"),
+            Some("70000"),
+            &outside,
+        ),
+    ] {
+        let mut o = with(price, trigger);
+        assert_eq!(risk_price(&o), risk.map(d).as_ref(), "{why}");
+        for reduce_only in [false, true] {
+            o.reduce_only = reduce_only;
+            assert_eq!(
+                &run(&c, &o, "64000", "6400", "0"),
+                want,
+                "{why}, reduce-only {reduce_only}"
+            );
+        }
+    }
+    for bad in ["0", "-1", "6.4e4"] {
+        assert!(
+            is_malformed(&run(&c, &with(None, Some(bad)), "64000", "6400", "0")),
+            "trigger {bad}"
+        );
+    }
+}
+
+/// An amended order is checked like a new limit order: its whole value against what is left of the daily cap.
+#[test]
+fn an_amended_order_counts_in_full_at_the_edge_of_the_daily_cap() {
+    let c = case();
+    let mut a = order(&c, "linear:BTCUSDT", "0.1", Some("64000"), None);
+    a.change = Some(pb_formats::order::OrderChange {
+        action: pb_formats::order::ChangeAction::Amend,
+        exchange_order_id: "ex-1".into(),
+        kind: pb_formats::order::OrderIdKind::Order,
+    });
+    assert_eq!(run(&c, &a, "64000", "6400", "493600"), Ok(x("6400")));
+    assert_eq!(
+        run(&c, &a, "64000", "6400", "493600.01"),
+        Err(RefusalReason::DailyTurnoverExceeded)
+    );
+    a.price = Some(d("64961"));
+    assert_eq!(
+        run(&c, &a, "64000", "6400", "0"),
         Err(RefusalReason::PriceOutsideBand)
     );
 }
@@ -360,39 +578,14 @@ fn spec_per_account_rules_replace_the_defaults() {
 }
 
 #[test]
-fn spec_market_orders_and_counted_notional_at_the_upper_edge() {
+fn band_edges_are_exact_and_the_size_limit_takes_the_value_given() {
     // SPEC-ORD-12/16, §57.5, §61.5
     let b = band(x("64000"), 150).unwrap();
     assert_eq!((b.lower, b.upper), (x("63040"), x("64960")));
     let b = band(x("64000.3"), 150).unwrap(); // [63 040.2955, 64 960.3045]
-    assert_eq!(
-        b.market_limit_price(Side::Buy, x("0.5")).unwrap(),
-        x("64960"),
-        "buy: upper edge rounded down, inside"
-    );
-    assert_eq!(
-        b.market_limit_price(Side::Sell, x("0.5")).unwrap(),
-        x("63040.5"),
-        "sell: lower edge rounded up, inside"
-    );
-    assert_eq!(
-        b.counted_price(x("0.5")).unwrap(),
-        x("64960.5"),
-        "counted: upper edge rounded away from the reference"
-    );
-    assert!(
-        b.counted_price(x("0.5")).unwrap() >= b.market_limit_price(Side::Sell, x("0.5")).unwrap()
-    );
-    let narrow = band(x("100"), 1).unwrap(); // [99.99, 100.01]
-    assert!(narrow.market_limit_price(Side::Buy, x("1")).is_ok());
-    let narrow = band(x("100.5"), 1).unwrap(); // [100.48995, 100.51005]
-    assert!(
-        narrow.market_limit_price(Side::Buy, x("1")).is_err(),
-        "no tick inside the band"
-    );
-    // A market sell is checked with the adapter's notional at the upper edge.
+    assert_eq!((b.lower, b.upper), (x("63040.2955"), x("64960.3045")));
     let c = case();
-    let mut sell = order(&c, "linear:BTCUSDT", "0.77", None, None);
+    let mut sell = order(&c, "linear:BTCUSDT", "0.77", Some("64000"), None);
     sell.side = Side::Sell;
     assert_eq!(
         run(&c, &sell, "64000", "50019.2", "0"),
@@ -400,6 +593,17 @@ fn spec_market_orders_and_counted_notional_at_the_upper_edge() {
     );
     sell.qty = d("0.76");
     assert!(run(&c, &sell, "64000", "49369.6", "0").is_ok());
+    // A market sell, with no band, is checked with the notional at the reference: 0.79 and 0.78 × 64 000.
+    let mut c = case();
+    c.rb.defaults.price_band_bps = None;
+    let mut sell = order(&c, "linear:BTCUSDT", "0.79", None, None);
+    sell.side = Side::Sell;
+    assert_eq!(
+        run(&c, &sell, "64000", "50560", "0"),
+        Err(RefusalReason::OrderTooLarge)
+    );
+    sell.qty = d("0.78");
+    assert!(run(&c, &sell, "64000", "49920", "0").is_ok());
 }
 
 #[test]
@@ -408,6 +612,7 @@ fn spec_box_limits_uses_the_adapters_notional() {
     let c = case();
     let mut c2 = case();
     c2.rb.defaults.markets = Some(vec!["inverse:BTCUSD".into()]);
+    c2.rb.defaults.price_band_bps = None;
     let o = order(&c, "inverse:BTCUSD", "10", None, None);
     assert_eq!(run(&c2, &o, "64000", "10", "0"), Ok(x("10")));
     assert_eq!(
@@ -496,6 +701,7 @@ fn record(c: &Case, o: &OrderRequest, at: UnixMillis, seq: u64, decision: Decisi
             rulebook_version: o.rulebook_version_seen,
             order_hash: canonical_hash(o).unwrap(),
             decision,
+            change: None,
         },
         sig: B64u(String::new()),
     }
@@ -776,6 +982,69 @@ fn spec_a_box_tagged_exchange_order_without_a_record_stops_the_account() {
             "{id}"
         );
     }
+}
+
+#[test]
+fn unrecorded_fills_names_each_box_id_without_a_standing_approval() {
+    let c = case();
+    let (records, orders) = day(&c);
+    let idx = rebuild_v(&[page(records, None)], active, &c.account, &[], NOON).unwrap();
+    let off = NoHistory(active);
+    let fill = |id: String| ExchangeOrder {
+        client_order_id: id.replace('-', ""),
+    };
+    let (ghost, old) = (uuid_v7(NOON - MINUTE, 99), uuid_v7(T0 - 2 * DAY, 5));
+    let fills = [
+        fill(orders[0].request_id.clone()), // approved and sent
+        fill(orders[1].request_id.clone()), // approved, then refused
+        fill(ghost.clone()),
+        fill(ghost.clone()),
+        fill(old),
+        fill(String::new()),
+        fill("by hand 17".into()),
+    ];
+    let want = [orders[1].request_id.clone(), ghost].into();
+    assert_eq!(idx.unrecorded_fills(&fills, &off, NOON), want);
+    assert!(idx.stands(&orders[0].request_id, &off));
+}
+
+#[test]
+fn the_symbols_of_an_index_are_those_of_its_valued_approvals() {
+    let c = case();
+    let o = |symbol: &str, n: u64| {
+        let mut o = order(&c, symbol, "0.01", Some("64000"), None);
+        o.request_id = uuid_v7(NOON - MINUTE, n);
+        o
+    };
+    let sent = o("linear:BTCUSDT", 1);
+    let taken_back = o("linear:ETHUSDT", 2);
+    let cancel = o("linear:SOLUSDT", 3);
+    let never = o("linear:XRPUSDT", 4);
+    let t = NOON - MINUTE;
+    let records = vec![
+        record(&c, &sent, t, 1, approved("100")),
+        record(&c, &taken_back, t, 2, approved("100")),
+        record(&c, &taken_back, t + 1, 3, refused()),
+        record(&c, &cancel, t, 4, approved("0")),
+        record(&c, &never, t, 5, refused()),
+    ];
+    let idx = rebuild_v(&[page(records, None)], active, &c.account, &[], NOON).unwrap();
+    let want = ["linear:BTCUSDT", "linear:ETHUSDT"].map(String::from);
+    assert_eq!(idx.symbols(), want.into());
+}
+
+#[test]
+fn an_index_covers_another_only_with_all_its_approvals_in_the_window() {
+    let c = case();
+    let (records, _) = day(&c);
+    let off = NoHistory(active);
+    let read = |r: Vec<BoxRecord>| rebuild_v(&[page(r, None)], active, &c.account, &[], NOON);
+    let all = read(records).unwrap();
+    let none = read(vec![]).unwrap();
+    assert!(all.covers(&all, &off, NOON));
+    assert!(all.covers(&none, &off, NOON));
+    assert!(!none.covers(&all, &off, NOON), "approvals are missing");
+    assert!(none.covers(&all, &off, NOON + 2 * DAY), "all have aged out");
 }
 
 #[test]
@@ -1282,12 +1551,16 @@ fn spec_61_4_switched_off_approvals_count_and_refusals_never_subtract() {
 
 #[test]
 fn spec_review_input_hardening() {
-    // Spot has no exchange-enforced reduce-only flag: a reduce-only spot order would skip the cap.
+    // A reduce-only spot order is counted against the cap like any other.
     let mut c2 = case();
     c2.rb.defaults.markets = None;
     let mut s = order(&c2, "spot:BTCUSDT", "0.1", Some("64000"), None);
     s.reduce_only = true;
-    assert!(is_malformed(&run(&c2, &s, "64000", "6496", "500000")));
+    assert_eq!(
+        run(&c2, &s, "64000", "6496", "500000"),
+        Err(RefusalReason::DailyTurnoverExceeded)
+    );
+    assert_eq!(run(&c2, &s, "64000", "6496", "0"), Ok(x("6496")));
     // Native symbols are plain.
     for bad in [
         "spot:BTCUSDT&category=option",
@@ -1299,9 +1572,11 @@ fn spec_review_input_hardening() {
         let o = order(&c2, bad, "0.1", Some("64000"), None);
         assert!(is_malformed(&run(&c2, &o, "64000", "6496", "0")), "{bad}");
     }
-    // A band reaching zero.
-    assert!(band(x("64000"), 10_000).is_err());
-    assert!(band(x("64000"), 9_999).is_ok());
+    // A band reaching zero has no lower price.
+    let b = band(x("64000"), 10_000).unwrap();
+    assert_eq!((b.lower, b.upper), (D::ZERO, x("128000")));
+    let b = band(x("64000"), 9_999).unwrap();
+    assert_eq!((b.lower, b.upper), (x("6.4"), x("127993.6")));
     // Exact products with trailing zeros are not refused for scale; negatives are not rounded.
     assert_eq!(
         exact::mul(x("0.10000000000000"), x("0.100000000000000")).unwrap(),
@@ -1313,7 +1588,7 @@ fn spec_review_input_hardening() {
 
 #[test]
 fn spec_switched_off_approvals_count_today_whatever_their_dates() {
-    // qa-lead advisory: a switched-off version backdating both its `at` and its request_id to
+    // Review advisory: a switched-off version backdating both its `at` and its request_id to
     // yesterday still counts in today's turnover (§61.4: only restrict).
     let c = case();
     let (_, orders) = day(&c);
@@ -1426,24 +1701,12 @@ fn spec_the_restart_query_starts_five_minutes_before_the_window() {
 }
 
 #[test]
-fn spec_reduce_only_still_counts_and_is_leverage_checked() {
-    // Coverage audit rank 25, §56.4: exempt from the cap only.
-    let mut c = case();
-    c.rb.defaults.markets = None;
-    let mut o = order(&c, "linear:BTCUSDT", "0.1", Some("64000"), Some("5"));
+fn a_reduce_only_approval_counts_toward_turnover() {
+    let c = case();
+    let mut o = order(&c, "linear:BTCUSDT", "0.1", Some("64000"), Some("2"));
     o.reduce_only = true;
-    assert_eq!(
-        run(&c, &o, "64000", "6496", "500000"),
-        Err(RefusalReason::LeverageTooHigh)
-    );
-    o.leverage = Some(d("2"));
-    assert_eq!(
-        run(&c, &o, "64000", "6496", "500000"),
-        Ok(x("6496")),
-        "at the cap, still allowed"
-    );
     // Its approval counts toward turnover like any other.
-    let mut idx = index_with(&c, "500000");
+    let mut idx = index_with(&c, "493504");
     let e = IndexEntry {
         decision: approved("6496"),
         order_hash: canonical_hash(&o).unwrap(),
@@ -1453,7 +1716,7 @@ fn spec_reduce_only_still_counts_and_is_leverage_checked() {
     idx.apply(&o.request_id, e, "pcr0", NOON).unwrap();
     assert_eq!(
         idx.turnover_today(NOON, &NoHistory(active)),
-        Ok(x("506496"))
+        Ok(x("500000"))
     );
 }
 
@@ -1473,6 +1736,7 @@ fn check_inputs_are_tied_to_the_account_index_and_its_band() {
             reference_price: &d("64000"),
             band,
             notional_usd: &d("6496"),
+            size_usd: &d("6496"),
             index,
             switches: Some(&NoHistory(active)),
             now: NOON,
@@ -1559,6 +1823,7 @@ fn spec_an_off_switch_after_the_rebuild_reaches_the_next_order_through_the_port(
             reference_price: &d("64000"),
             band: &band,
             notional_usd: &d(notional),
+            size_usd: &d(notional),
             index: &idx,
             switches: Some(&NoHistory(now_off)),
             now: NOON,
@@ -1664,6 +1929,7 @@ fn check_refuses_an_index_not_rebuilt_another_tenant_and_the_defaults_band() {
             reference_price: &d("64000"),
             band,
             notional_usd: &d("6496"),
+            size_usd: &d("6496"),
             index,
             switches: Some(&NoHistory(active)),
             now: NOON,
@@ -2374,22 +2640,173 @@ fn formats_71_151_no_band_is_no_band_check_and_counts_at_the_reference() {
 }
 
 #[test]
-fn formats_71_151_band_30_prices_a_market_order_at_reference_x_1_003_floored_to_tick() {
+fn formats_71_151_band_30_bounds_a_limit_order_only() {
     let mut c = case();
     unbounded(&mut c);
     c.rb.defaults.price_band_bps = Some(30);
-    let o = order(&c, "spot:BTCUSDT", "0.1", None, None);
-    assert_eq!(band_bps_for(&c.rb, &o), Some(30));
-    // 64 123.45 × 1.003 = 64 315.82035: the buy floors to 64 315.82, the sell (× 0.997 = 63 931.07965) ceils.
-    let b = band_for(&c.rb, &o, &d("64123.45")).unwrap();
+    let m = order(&c, "spot:BTCUSDT", "0.1", None, None);
+    assert_eq!(band_bps_for(&c.rb, &m), Some(30));
+    assert_eq!(run(&c, &m, "64123.45", "6431.583", "0"), Ok(x("6431.583")));
+    // 64 123.45 ± 30 bps = [63 931.07965, 64 315.82035].
+    for (price, inside) in [
+        ("64315.82", true),
+        ("64315.83", false),
+        ("63931.08", true),
+        ("63931.07", false),
+    ] {
+        let l = order(&c, "spot:BTCUSDT", "0.1", Some(price), None);
+        let want = if inside {
+            Ok(x("6431.583"))
+        } else {
+            Err(RefusalReason::PriceOutsideBand)
+        };
+        assert_eq!(run(&c, &l, "64123.45", "6431.583", "0"), want, "{price}");
+    }
+}
+
+/// A market order has no price of its own: no band refuses it, whatever its width.
+#[test]
+fn a_price_band_lets_market_orders_of_either_side_pass() {
+    let mut c = case();
+    for side in [Side::Buy, Side::Sell] {
+        let mut m = order(&c, "linear:BTCUSDT", "0.1", None, None);
+        m.side = side;
+        for bps in [
+            None,
+            Some(0),
+            Some(1),
+            Some(150),
+            Some(10_000),
+            Some(1_000_000),
+        ] {
+            c.rb.defaults.price_band_bps = bps;
+            assert_eq!(
+                run(&c, &m, "64000", "6400", "0"),
+                Ok(x("6400")),
+                "{side:?} {bps:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_band_of_100_percent_or_more_checks_the_upper_price_only() {
+    let mut c = case();
+    unbounded(&mut c);
+    for (bps, upper, above) in [
+        (10_000, "128000", "128000.01"),
+        (15_000, "160000", "160000.01"),
+        (999_999, "6463993.6", "6463993.61"),
+    ] {
+        c.rb.defaults.price_band_bps = Some(bps);
+        for side in [Side::Buy, Side::Sell] {
+            let at = |price: &str| {
+                let mut l = order(&c, "linear:BTCUSDT", "0.1", Some(price), None);
+                l.side = side;
+                run(&c, &l, "64000", "12800", "0")
+            };
+            for price in ["0.01", "64000", upper] {
+                assert_eq!(at(price), Ok(x("12800")), "{side:?} {bps}: {price}");
+            }
+            assert_eq!(
+                at(above),
+                Err(RefusalReason::PriceOutsideBand),
+                "{side:?} {bps}: {above}"
+            );
+        }
+    }
+    // The old "no limit" value checks no price at all.
+    c.rb.defaults.price_band_bps = Some(1_000_000);
+    let l = order(&c, "linear:BTCUSDT", "0.1", Some("99999999"), None);
+    assert!(run(&c, &l, "64000", "6400", "0").is_ok());
+}
+
+/// `check` with an index never rebuilt and no switches known: it passes only where turnover isn't counted.
+fn run_uncounted(c: &Case, o: &OrderRequest, notional: &str) -> Result<D, RefusalReason> {
+    check(&Input {
+        rulebook: &c.rb,
+        order: o,
+        reference_price: &d("64000"),
+        band: &band_for(&c.rb, o, &d("64000")).unwrap(),
+        notional_usd: &d(notional),
+        size_usd: &d(notional),
+        index: &AccountIndex::new(c.account.clone()),
+        switches: None,
+        now: NOON,
+    })
+}
+
+#[test]
+fn a_daily_cap_of_exactly_10_to_the_15_is_no_cap_and_counts_nothing() {
+    let mut c = case();
+    let o = order(&c, "linear:BTCUSDT", "0.1", Some("64000"), None);
+    c.rb.defaults.daily_turnover_usd = Some(d("1000000000000000"));
+    assert_eq!(daily_cap(&c.rb.defaults), Ok(None));
+    assert_eq!(run_uncounted(&c, &o, "6496"), Ok(x("6496")));
     assert_eq!(
-        b.market_limit_price(Side::Buy, x("0.01")).unwrap(),
-        x("64315.82")
+        run(&c, &o, "64000", "6496", "1000000000000000"),
+        Ok(x("6496")),
+        "whatever was traded today"
     );
-    assert_eq!(
-        b.market_limit_price(Side::Sell, x("0.01")).unwrap(),
-        x("63931.08")
-    );
+    for cap in ["999999999999999", "1000000000000001"] {
+        c.rb.defaults.daily_turnover_usd = Some(d(cap));
+        assert_eq!(daily_cap(&c.rb.defaults), Ok(Some(x(cap))));
+        assert_eq!(
+            run_uncounted(&c, &o, "6496"),
+            Err(RefusalReason::TurnoverNotYetCounted),
+            "{cap}"
+        );
+        assert_eq!(
+            run(&c, &o, "64000", "6496", cap),
+            Err(RefusalReason::DailyTurnoverExceeded),
+            "{cap}"
+        );
+    }
+    c.rb.defaults.daily_turnover_usd = None;
+    assert_eq!(daily_cap(&c.rb.defaults), Ok(None));
+}
+
+#[test]
+fn an_order_cap_of_exactly_10_to_the_15_is_no_cap() {
+    let mut c = case();
+    unbounded(&mut c);
+    let o = order(&c, "linear:BTCUSDT", "0.1", Some("64000"), None);
+    let over = "1000000000000002";
+    c.rb.defaults.max_order_notional_usd = Some(d("1000000000000000"));
+    assert_eq!(run_uncounted(&c, &o, over), Ok(x(over)));
+    for cap in ["999999999999999", "1000000000000001"] {
+        c.rb.defaults.max_order_notional_usd = Some(d(cap));
+        assert_eq!(run_uncounted(&c, &o, cap), Ok(x(cap)), "inclusive");
+        assert_eq!(
+            run_uncounted(&c, &o, over),
+            Err(RefusalReason::OrderTooLarge),
+            "{cap}"
+        );
+    }
+}
+
+#[test]
+fn a_leverage_cap_of_exactly_1000_is_no_cap() {
+    let mut c = case();
+    for (cap, leverage, ok) in [
+        ("1000", "1001", true),
+        ("999", "999", true),
+        ("999", "1000", false),
+        ("1001", "1001", true),
+        ("1001", "1002", false),
+    ] {
+        c.rb.defaults.max_leverage = Some(d(cap));
+        let r = decide(&c, "linear:BTCUSDT", "0.1", "64000", Some(leverage), "0");
+        if ok {
+            assert_eq!(r, Ok(x("6496")), "cap {cap}, leverage {leverage}");
+        } else {
+            assert_eq!(
+                r,
+                Err(RefusalReason::LeverageTooHigh),
+                "cap {cap}, leverage {leverage}"
+            );
+        }
+    }
 }
 
 /// FORMATS §71.152: turnover is counted only for a cap the rule book sets. Unset: an index not yet rebuilt (and no
@@ -2409,6 +2826,7 @@ fn formats_71_152_turnover_is_counted_only_for_a_set_cap() {
             reference_price: &d("64000"),
             band: &band,
             notional_usd: &d("6496"),
+            size_usd: &d("6496"),
             index: &not_rebuilt,
             switches: sw,
             now: NOON,
@@ -2429,4 +2847,147 @@ fn formats_71_152_turnover_is_counted_only_for_a_set_cap() {
         "cap unset: never counted"
     );
     assert_eq!(run_with(&c, Some(&active_switches)), Ok(x("6496")));
+}
+
+/// The size limit is held against the size, the daily cap against the value, and the value is what is approved.
+#[test]
+fn the_size_limit_takes_the_size_and_the_daily_cap_the_value() {
+    let c = case(); // at most 50 000 an order and 500 000 a day
+    let o = order(&c, "linear:BTCUSDT", "0.1", Some("64000"), None);
+    let band = band_for(&c.rb, &o, &d("64000")).unwrap();
+    let go = |size: &str, value: &str, used: &str| {
+        check(&Input {
+            rulebook: &c.rb,
+            order: &o,
+            reference_price: &d("64000"),
+            band: &band,
+            notional_usd: &d(value),
+            size_usd: &d(size),
+            index: &index_with(&c, used),
+            switches: Some(&NoHistory(active)),
+            now: NOON,
+        })
+    };
+    assert_eq!(go("3000", "320000", "0"), Ok(x("320000")));
+    assert_eq!(go("50000", "320000", "180000"), Ok(x("320000")));
+    assert_eq!(
+        go("50000.01", "320000", "0"),
+        Err(RefusalReason::OrderTooLarge)
+    );
+    assert_eq!(
+        go("3000", "320000", "180000.01"),
+        Err(RefusalReason::DailyTurnoverExceeded)
+    );
+    for bad in ["0", "-1", "", "1e3"] {
+        assert!(is_malformed(&go(bad, "6400", "0")), "size {bad:?}");
+    }
+}
+
+/// Every kind of reduce-only order at every exchange: only those whose exchange documents that it enforces the flag for
+/// them pass a limit. All others are checked like the same order without the flag.
+#[test]
+fn reduce_only_lifts_limits_only_where_the_exchange_enforces_it() {
+    use pb_formats::order::{ChangeAction, MarginMode, OrderChange, OrderIdKind, Trigger};
+    const ALL: [Exchange; 5] = [
+        Exchange::Bybit,
+        Exchange::Okx,
+        Exchange::Binance,
+        Exchange::Deribit,
+        Exchange::Coinbase,
+    ];
+    let exempt = [
+        (Exchange::Bybit, "linear"),
+        (Exchange::Bybit, "inverse"),
+        (Exchange::Deribit, "future"),
+    ];
+    let limit: fn(&mut OrderRequest) = |_| {};
+    let market: fn(&mut OrderRequest) = |o| {
+        o.order_type = OrderType::Market;
+        o.price = None;
+    };
+    let stop_market: fn(&mut OrderRequest) = |o| {
+        o.order_type = OrderType::Market;
+        o.price = None;
+        o.trigger = Some(Trigger {
+            price: Decimal("64000".into()),
+            direction: None,
+        });
+    };
+    let stop_limit: fn(&mut OrderRequest) = |o| {
+        o.trigger = Some(Trigger {
+            price: Decimal("64000".into()),
+            direction: None,
+        });
+    };
+    let take_profit: fn(&mut OrderRequest) = |o| o.take_profit = Some(Decimal("65000".into()));
+    let stop_loss: fn(&mut OrderRequest) = |o| o.stop_loss = Some(Decimal("63000".into()));
+    let cash: fn(&mut OrderRequest) = |o| o.margin_mode = Some(MarginMode::Cash);
+    let cross: fn(&mut OrderRequest) = |o| o.margin_mode = Some(MarginMode::Cross);
+    let isolated: fn(&mut OrderRequest) = |o| o.margin_mode = Some(MarginMode::Isolated);
+    let amend: fn(&mut OrderRequest) = |o| {
+        o.change = Some(OrderChange {
+            action: ChangeAction::Amend,
+            exchange_order_id: "ex-1".into(),
+            kind: OrderIdKind::Order,
+        })
+    };
+    let mut c = case(); // at most 50 000 an order and 500 000 a day
+    let mut lifted = 0;
+    for exchange in ALL {
+        for category in symbol::supported_categories(exchange) {
+            let listed = exempt.contains(&(exchange, *category));
+            let deribit = exchange == Exchange::Deribit;
+            for (kind, edit, documented) in [
+                ("limit", limit, true),
+                ("market", market, true),
+                ("stop-market", stop_market, false),
+                ("stop-limit", stop_limit, false),
+                ("take-profit attached", take_profit, false),
+                ("stop-loss attached", stop_loss, false),
+                ("cash", cash, false),
+                ("cross", cross, deribit),
+                ("isolated", isolated, false),
+                ("amend", amend, false),
+            ] {
+                let why = format!("{exchange:?} {category} {kind}");
+                let mut o = order(&c, &format!("{category}:X"), "0.1", Some("64000"), None);
+                o.exchange = exchange;
+                edit(&mut o);
+                for flag in [false, true] {
+                    o.reduce_only = flag;
+                    let free = flag && listed && documented;
+                    lifted += usize::from(free);
+                    let want = |refusal| if free { Ok(()) } else { Err(refusal) };
+                    let go = |c: &Case, notional: &str, used: &str| {
+                        run(c, &o, "64000", notional, used).map(|_| ())
+                    };
+                    c.rb.defaults.markets = None;
+                    assert_eq!(
+                        go(&c, "50000.01", "0"),
+                        want(RefusalReason::OrderTooLarge),
+                        "{why}, size"
+                    );
+                    assert_eq!(
+                        go(&c, "6400", "493600.01"),
+                        want(RefusalReason::DailyTurnoverExceeded),
+                        "{why}, turnover"
+                    );
+                    assert_eq!(go(&c, "6400", "0"), Ok(()), "{why}: within every limit");
+                    let cap = if free { None } else { Some(x("500000")) };
+                    assert_eq!(daily_cap_for(&c.rb, &o), Ok(cap), "{why}, cap");
+                    c.rb.defaults.markets = Some(vec!["linear:BTCUSDT".into()]);
+                    assert_eq!(
+                        go(&c, "6400", "0"),
+                        want(RefusalReason::MarketNotAllowed),
+                        "{why}, market list"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(
+        lifted,
+        3 * 2 + 1,
+        "limit and market in each, cross on Deribit"
+    );
 }

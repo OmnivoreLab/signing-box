@@ -1037,6 +1037,8 @@ fn tenant() -> TenantId {
 fn key_record(passphrase: bool) -> pb_formats::keys::KeyRecord {
     let kr = keys_intake::records::key_ref_of(ARN);
     pb_formats::keys::KeyRecord {
+        host_tenant: None,
+        exchange_host: None,
         canary_role: None,
         v: 1,
         key_ref: kr.clone(),
@@ -1260,6 +1262,8 @@ fn formats_71_127_canary_signs_only_connect_and_remove() {
     assert_eq!(canary_refusal(true, &remove), None);
     let connect = |intake| {
         st(B::ConnectKey {
+            tenant: None,
+            exchange_host: None,
             canary_role: None,
             exchange: pb_formats::common::Exchange::Bybit,
             intake,
@@ -1557,7 +1561,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn signed_with(body: serde_json::Value) -> pb_formats::statement::SignedStatement {
     serde_json::from_value(serde_json::json!({
-        "statement": {"v": 1, "identity": owner(), "keys_host": "keys.capcore.dev",
+        "statement": {"v": 1, "identity": owner(), "keys_host": "keys.example.org",
             "issued_at": T0, "nonce": "AAAAAAAAAAAAAAAAAAAAAA", "body": body},
         "assertion": {"credential_id": "AA", "authenticator_data": "AA", "client_data_json": "AA",
             "signature": "AA", "user_handle": null}
@@ -1756,17 +1760,35 @@ struct FakeChecks {
     writes: AtomicUsize,
     asked: AtomicUsize,
     canary: Vec<IdentityId>,
+    /// Why its server is not approved, if it is not.
+    not_approved: Mutex<Option<&'static str>>,
+    /// The exchange is unreachable.
+    down: bool,
 }
 
 impl KeyCheckOps for FakeChecks {
     async fn current(&self, _: &KeyRef) -> Result<Option<pb_formats::keys::KeyRecord>, String> {
         Ok(lock(&self.current).clone())
     }
+    async fn check_server(
+        &self,
+        k: &pb_formats::keys::KeyRecord,
+    ) -> Result<box_ex_core::host::KeyServer, NoCheckServer> {
+        match *lock(&self.not_approved) {
+            Some(why) => Err(NoCheckServer::NotApproved(why)),
+            None => Ok(crate::adapters::exchange::approved(k.exchange, GOOD)),
+        }
+    }
     async fn ask_exchange(
         &self,
         _: &pb_formats::keys::KeyRecord,
+        to: box_ex_core::host::KeyServer,
     ) -> Result<pb_formats::keys::KeyVerification, IntakeError> {
+        assert_eq!(to.host(), GOOD);
         self.asked.fetch_add(1, Ordering::SeqCst);
+        if self.down {
+            return Err(IntakeError::s3("down"));
+        }
         Ok(self.answer.clone())
     }
     async fn record_check(
@@ -1816,6 +1838,8 @@ impl KeyCheckOps for FakeChecks {
 
 fn pending_key() -> pb_formats::keys::KeyRecord {
     pb_formats::keys::KeyRecord {
+        host_tenant: None,
+        exchange_host: None,
         canary_role: None,
         v: 1,
         key_ref: keys_intake::records::key_ref_of(ARN),
@@ -1858,6 +1882,8 @@ fn checks(answer: pb_formats::keys::KeyVerification) -> FakeChecks {
         writes: AtomicUsize::new(0),
         asked: AtomicUsize::new(0),
         canary: vec![],
+        not_approved: Mutex::default(),
+        down: false,
     }
 }
 
@@ -2034,6 +2060,81 @@ fn formats_71_57_check_rounds() {
         ACTIVE_RECHECK_INTERVAL > KEY_CHECK_INTERVAL
             && MAX_CHECK_BACKOFF >= Duration::from_secs(3600)
     );
+}
+
+/// One round of the checks on the fake's key: the check, then what the rounds do with it.
+fn round(f: &FakeChecks, failures: u32) -> (Result<KeyCheckOutcome, String>, NextCheck) {
+    let key = keys_intake::records::key_ref_of(ARN);
+    let r = block_on(key_check_once(f, &key, now()));
+    let next = next_check(&r, None, failures, false);
+    (r, next)
+}
+
+/// A key whose server is not approved stays in the rounds at the slow rhythm, however long, with nothing asked of the
+/// exchange; once approved, it is checked. Failures from before are neither added to nor forgotten.
+#[test]
+fn a_key_waiting_for_its_servers_approval_never_leaves_the_rounds() {
+    for why in [WAITING_PERIOD, HOST_NOT_APPROVED, RELEASE_LOG_UNREADABLE] {
+        for before in [0, MAX_CHECK_FAILURES - 1] {
+            let f = checks(verification(true, true));
+            *lock(&f.not_approved) = Some(why);
+            let mut failures = before;
+            for _ in 0..30 {
+                let (r, next) = round(&f, failures);
+                assert_eq!(r, Ok(KeyCheckOutcome::ServerNotApproved(why)));
+                assert_eq!(failing_streak(&r, None, false), (None, false));
+                let streak = Some("unavailable".to_string());
+                assert_eq!(
+                    failing_streak(&r, streak.as_deref(), false),
+                    (streak, false)
+                );
+                let NextCheck::Again { after, failures: n } = next else {
+                    panic!("{why}: {next:?}")
+                };
+                assert_eq!((after, n), (ACTIVE_RECHECK_INTERVAL, before), "{why}");
+                failures = n;
+            }
+            assert_eq!(f.asked.load(Ordering::SeqCst), 0, "{why}");
+            assert!(f.ledger.records().is_empty(), "{why}");
+            *lock(&f.not_approved) = None;
+            let (r, next) = round(&f, failures);
+            assert!(
+                matches!(
+                    r,
+                    Ok(KeyCheckOutcome::Written {
+                        status: KeyStatus::Active,
+                        ..
+                    })
+                ),
+                "{why}: {r:?}"
+            );
+            assert_eq!(f.asked.load(Ordering::SeqCst), 1, "{why}");
+            let active = NextCheck::Again {
+                after: ACTIVE_RECHECK_INTERVAL,
+                failures: 0,
+            };
+            assert_eq!(next, active, "{why}");
+        }
+    }
+}
+
+/// An exchange that fails 24 checks in a row still takes the key out of the rounds, with an alarm.
+#[test]
+fn a_key_whose_checks_really_fail_leaves_after_24() {
+    let mut f = checks(verification(true, true));
+    f.down = true;
+    let mut failures = 0;
+    for n in 1..MAX_CHECK_FAILURES {
+        let (r, next) = round(&f, failures);
+        assert!(r.is_err(), "{r:?}");
+        let NextCheck::Again { failures: got, .. } = next else {
+            panic!("left after {n}")
+        };
+        assert_eq!(got, n);
+        failures = got;
+    }
+    assert_eq!(round(&f, failures).1, NextCheck::Drop { alarm: true });
+    assert_eq!(f.asked.load(Ordering::SeqCst), 24);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2577,4 +2678,496 @@ fn formats_71_138_source_ip_refusal_is_recorded_and_not_sticky() {
             ..
         }
     ));
+}
+
+/// Rule books by tenant; logs each read.
+struct FakeBooks(
+    HashMap<TenantId, pb_formats::rulebook::RuleBook>,
+    Option<box_rulebook::RuleBookError>,
+);
+impl TenantBooks for FakeBooks {
+    fn newest_book(&self, tenant: &TenantId, _: TrustedNow) -> BookFuture<'_> {
+        let r = match (&self.1, self.0.get(tenant)) {
+            (Some(e), _) => Err(e.clone()),
+            (None, Some(b)) => Ok(b.clone()),
+            (None, None) => Err(box_rulebook::RuleBookError::NoRuleBook(tenant.clone())),
+        };
+        Box::pin(async move { r })
+    }
+}
+
+fn fund_book(approver: &IdentityId) -> pb_formats::rulebook::RuleBook {
+    let v: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../pb-formats/vectors/rulebook.v1_no_limits.json"
+    ))
+    .unwrap();
+    let mut rb: pb_formats::rulebook::RuleBook =
+        serde_json::from_value(v["object"].clone()).unwrap();
+    rb.approvers.identities = vec![approver.clone()];
+    rb
+}
+
+const GOOD: &str = "api.bybit.example";
+
+/// The release log's answer about an exchange's servers; logs the `accept_fast_lane` it was asked with.
+struct FakeLog(
+    Result<box_ex_core::host::Approval, RefusalReason>,
+    Mutex<Vec<bool>>,
+);
+impl OffSwitches for FakeLog {
+    async fn check(
+        &self,
+        _: &pb_formats::order::OrderRequest,
+        _: &IdentityId,
+        _: bool,
+    ) -> Result<box_ex_core::host::Approval, RefusalReason> {
+        unreachable!("off switches are the order path's")
+    }
+    fn approval(
+        &self,
+        _: pb_formats::Exchange,
+        accept_fast_lane: bool,
+    ) -> crate::adapters::order_ports::ApprovalFuture<'_> {
+        lock(&self.1).push(accept_fast_lane);
+        let r = self.0.clone();
+        Box::pin(async move { r })
+    }
+}
+
+/// The development log before its first integration: the key's own server counts.
+fn any_server() -> FakeLog {
+    FakeLog(
+        Ok(box_ex_core::host::Approval::ConfigRoots),
+        Mutex::default(),
+    )
+}
+
+/// An integration of Bybit that lists `host` only.
+fn lists(host: &str) -> box_ex_core::host::Entry {
+    let integration = serde_json::from_value(serde_json::json!({
+        "exchange": "bybit",
+        "hosts": [{ "api": host, "private_stream": null, "tls_roots": ["MAA"] }],
+        "settle_window_ms": 20000,
+        "recv_window_ms": null,
+        "not_definite": [],
+        "refuse_permissions": []
+    }))
+    .unwrap();
+    box_ex_core::host::Entry::load(&integration, |_| Ok(())).unwrap()
+}
+
+/// A connect and a re-check use a server only while the integration in force for the tenant lists it, asked with the
+/// tenant's own fast-lane rule. An unreadable log is an answer to retry, never an approval or a decided refusal.
+#[tokio::test]
+async fn a_connect_and_a_recheck_need_a_listed_server() {
+    use box_ex_core::host::Approval;
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::{KeyIntake, StatementBody as B};
+    let (me, fund) = (h("me"), h("fund"));
+    let st = connect_statement(
+        &me,
+        B::ConnectKey {
+            exchange: pb_formats::Exchange::Bybit,
+            intake: KeyIntake::Pasted,
+            key_spec: pb_formats::KeySpec::HmacSha256,
+            exchange_key_id: Some("id".into()),
+            label: None,
+            canary_role: None,
+            tenant: Some(fund.clone()),
+            exchange_host: Some(GOOD.into()),
+        },
+    );
+    let mut key = pending_key();
+    (key.tenant, key.host_tenant) = (Some(fund.clone()), Some(fund.clone()));
+    key.exchange_host = Some(GOOD.into());
+    let named = recheck_server(&key).unwrap();
+    let other = "api.eu.bybit.example";
+    let entry = |in_force: Option<&str>, newest| {
+        Ok(Approval::Entry {
+            in_force: in_force.map(lists),
+            newest: lists(newest),
+        })
+    };
+    for accept in [false, true] {
+        let mut rb = fund_book(&me);
+        rb.accept_fast_lane = accept;
+        let books = FakeBooks([(fund.clone(), rb)].into(), None);
+        for (why, says, refused) in [
+            ("listed", entry(Some(GOOD), GOOD), None),
+            (
+                "not listed",
+                entry(Some(other), other),
+                Some("exchange_host_not_approved"),
+            ),
+            (
+                "no entry",
+                Ok(Approval::Nothing),
+                Some("exchange_host_not_approved"),
+            ),
+            (
+                "held back",
+                entry(Some(other), GOOD),
+                Some("waiting_period"),
+            ),
+            (
+                "the first, held back",
+                entry(None, GOOD),
+                Some("waiting_period"),
+            ),
+        ] {
+            let log = FakeLog(says, Mutex::default());
+            let connected = connect_server(&books, &log, &st, None, now()).await;
+            let checked = approved_for_recheck(&books, &log, &key, &named, now()).await;
+            assert_eq!(*lock(&log.1), [accept, accept], "{why}");
+            let Some(want) = refused else {
+                assert_eq!(connected.unwrap().host(), GOOD, "{why}");
+                assert_eq!(checked.unwrap().host(), GOOD, "{why}");
+                continue;
+            };
+            match connected {
+                Err(E::Statement(StatementRefusal::KeyCheckFailed { detail })) => {
+                    assert_eq!(detail, want, "{why}")
+                }
+                r => panic!("{why}: {r:?}"),
+            }
+            assert_eq!(checked.err(), Some(want), "{why}");
+        }
+        let down = FakeLog(Err(RefusalReason::S3Unavailable), Mutex::default());
+        let r = connect_server(&books, &down, &st, None, now()).await;
+        assert!(matches!(r, Err(E::S3Unavailable(_))), "{r:?}");
+        let r = approved_for_recheck(&books, &down, &key, &named, now()).await;
+        assert_eq!(r.err(), Some("release log"));
+    }
+    // No readable rule book: the stricter rule.
+    let broken = FakeBooks(HashMap::new(), Some(E::InvalidRuleBook("signature".into())));
+    let log = FakeLog(entry(Some(GOOD), GOOD), Mutex::default());
+    let r = approved_for_recheck(&broken, &log, &key, &named, now()).await;
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(*lock(&log.1), [false]);
+}
+
+fn connect_statement(
+    signer: &IdentityId,
+    body: pb_formats::statement::StatementBody,
+) -> pb_formats::statement::Statement {
+    pb_formats::statement::Statement {
+        v: pb_formats::FORMAT_VERSION,
+        identity: signer.clone(),
+        keys_host: "keys.example.com".into(),
+        issued_at: 1,
+        nonce: pb_formats::B64u::encode(&[1; 16]),
+        body,
+    }
+}
+
+/// A connect uses only the server its own statement names, and only an approver of the tenant it names may sign it.
+#[tokio::test]
+async fn a_connect_needs_its_server_and_an_approver_of_the_tenant() {
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::{KeyIntake, StatementBody as B};
+    let (me, other) = (h("me"), h("other"));
+    let (mine, theirs) = (h("my fund"), h("their fund"));
+    let books = FakeBooks(
+        [
+            (mine.clone(), fund_book(&me)),
+            (theirs.clone(), fund_book(&other)),
+        ]
+        .into(),
+        None,
+    );
+    let st = |tenant: Option<&TenantId>, host: Option<&str>| {
+        connect_statement(
+            &me,
+            B::ConnectKey {
+                exchange: pb_formats::Exchange::Bybit,
+                intake: KeyIntake::Pasted,
+                key_spec: pb_formats::KeySpec::HmacSha256,
+                exchange_key_id: Some("id".into()),
+                label: None,
+                canary_role: None,
+                tenant: tenant.cloned(),
+                exchange_host: host.map(Into::into),
+            },
+        )
+    };
+    let good = st(Some(&mine), Some(GOOD));
+    let ok = connect_server(&books, &any_server(), &good, None, now_at(1)).await;
+    let ok = ok.unwrap();
+    assert_eq!(
+        (ok.exchange(), ok.host()),
+        (pb_formats::Exchange::Bybit, GOOD)
+    );
+    let check = |d: &str| StatementRefusal::KeyCheckFailed { detail: d.into() };
+    let no_server = check("exchange_host_not_approved");
+    let gone = h("no such fund");
+    for (why, s, want) in [
+        ("no fund", st(None, Some(GOOD)), check("no_rule_book")),
+        (
+            "unknown fund",
+            st(Some(&gone), Some(GOOD)),
+            check("no_rule_book"),
+        ),
+        ("no server", st(Some(&mine), None), no_server.clone()),
+        (
+            "a port",
+            st(Some(&mine), Some("api.bybit.example:443")),
+            no_server.clone(),
+        ),
+        (
+            "a scheme",
+            st(Some(&mine), Some("https://api.bybit.example")),
+            no_server.clone(),
+        ),
+        ("an address", st(Some(&mine), Some("127.0.0.1")), no_server),
+        (
+            "someone else's fund",
+            st(Some(&theirs), Some(GOOD)),
+            StatementRefusal::NotAllowedForIdentity,
+        ),
+    ] {
+        match connect_server(&books, &any_server(), &s, None, now_at(1)).await {
+            Err(E::Statement(got)) => assert_eq!(got, want, "{why}"),
+            r => panic!("{why}: {r:?}"),
+        }
+    }
+    // A rule book that does not verify is that error, never approval.
+    let broken = FakeBooks(HashMap::new(), Some(E::InvalidRuleBook("signature".into())));
+    let r = connect_server(&broken, &any_server(), &good, None, now_at(1)).await;
+    assert!(matches!(r, Err(E::InvalidRuleBook(_))), "{r:?}");
+}
+
+/// A first key: the version 1 its statement signs names the approver; once that tenant exists, its newest version does.
+#[tokio::test]
+async fn a_first_key_names_its_server_and_the_newest_rule_book_its_approvers() {
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::{KeyIntake, StatementBody as B};
+    let me = h("me");
+    let v1 = fund_book(&me);
+    let tenant = v1.hash().unwrap();
+    let st = |host: Option<&str>| {
+        connect_statement(
+            &me,
+            B::ConnectKeyNewTenant {
+                exchange: pb_formats::Exchange::Bybit,
+                intake: KeyIntake::Pasted,
+                key_spec: pb_formats::KeySpec::HmacSha256,
+                exchange_key_id: Some("id".into()),
+                label: None,
+                rulebook_hash: tenant.clone(),
+                exchange_host: host.map(Into::into),
+            },
+        )
+    };
+    let new = FakeBooks(HashMap::new(), None);
+    let r = connect_server(&new, &any_server(), &st(Some(GOOD)), Some(&v1), now_at(1)).await;
+    assert_eq!(r.unwrap().host(), GOOD);
+    for bad in [None, Some("127.0.0.1")] {
+        let r = connect_server(&new, &any_server(), &st(bad), Some(&v1), now_at(1)).await;
+        assert!(
+            matches!(&r, Err(E::Statement(StatementRefusal::KeyCheckFailed { detail }))
+                if detail == "exchange_host_not_approved"),
+            "{r:?}"
+        );
+    }
+    // The tenant has since replaced its approver.
+    let newer = FakeBooks(
+        [(tenant.clone(), fund_book(&h("someone new")))].into(),
+        None,
+    );
+    let r = connect_server(&newer, &any_server(), &st(Some(GOOD)), Some(&v1), now_at(1)).await;
+    assert!(
+        matches!(
+            r,
+            Err(E::Statement(StatementRefusal::NotAllowedForIdentity))
+        ),
+        "{r:?}"
+    );
+    // The tenant's stored rule book does not verify: that error, never the version 1 sent along.
+    let broken = FakeBooks(HashMap::new(), Some(E::InvalidRuleBook("signature".into())));
+    let r = connect_server(
+        &broken,
+        &any_server(),
+        &st(Some(GOOD)),
+        Some(&v1),
+        now_at(1),
+    )
+    .await;
+    assert!(matches!(r, Err(E::InvalidRuleBook(_))), "{r:?}");
+}
+
+/// A re-check goes to the key's own server, only while the key serves the tenant it was connected for.
+#[test]
+fn a_key_is_rechecked_only_at_its_own_server() {
+    let key = |tenant: Option<&str>, via: Option<&str>, host: Option<&str>| {
+        let mut k = pending_key();
+        (k.tenant, k.host_tenant) = (tenant.map(h), via.map(h));
+        k.exchange_host = host.map(Into::into);
+        k
+    };
+    for (k, ok) in [
+        (key(None, Some("fund"), Some(GOOD)), true),
+        (key(Some("fund"), Some("fund"), Some(GOOD)), true),
+        (key(Some("other"), Some("fund"), Some(GOOD)), false),
+        (key(Some("fund"), None, Some(GOOD)), false),
+        (key(Some("fund"), Some("fund"), None), false),
+        (key(None, None, Some(GOOD)), false),
+    ] {
+        match recheck_server(&k) {
+            Ok(s) => assert!(ok && s.host() == GOOD, "{k:?}"),
+            Err(IntakeError::Refused(StatementRefusal::ExchangeRejected { code })) => {
+                assert!(!ok && code == "exchange_host_not_approved", "{k:?}")
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+}
+
+/// A key record written before records named a server, byte for byte: it still reads the same, its key is never
+/// checked anywhere, and its owner can remove it.
+#[test]
+fn an_old_key_record_without_a_server_is_refused_and_can_be_removed() {
+    use pb_formats::canonical::{canonical_bytes, from_slice_checked};
+    use pb_formats::statement::{SignedStatement, Statement, StatementBody as B};
+    let bytes = include_bytes!("../../../tests/fixtures/key-record.without-host.json");
+    let old: pb_formats::keys::KeyRecord = from_slice_checked(bytes).unwrap();
+    assert_eq!(
+        canonical_bytes(&old).unwrap(),
+        bytes,
+        "its hash is unchanged"
+    );
+    assert_eq!(old.status, KeyStatus::Active);
+    match recheck_server(&old) {
+        Err(IntakeError::Refused(StatementRefusal::ExchangeRejected { code })) => {
+            assert_eq!(code, "exchange_host_not_approved")
+        }
+        r => panic!("{r:?}"),
+    }
+    let mut signed: SignedStatement = serde_json::from_value(serde_json::json!({
+        "statement": Statement {
+            v: pb_formats::FORMAT_VERSION,
+            identity: old.owner.clone(),
+            keys_host: "keys.example.com".into(),
+            issued_at: old.at,
+            nonce: pb_formats::B64u::encode(&[1; 16]),
+            body: B::RemoveKey { key_ref: old.key_ref.clone() },
+        },
+        "assertion": {
+            "credential_id": "AA", "authenticator_data": "AA", "client_data_json": "AA", "signature": "AA"
+        }
+    }))
+    .unwrap();
+    let now = now_at(old.at + 1);
+    let (file, _) = keys_intake::records::next_record(&old, &signed, None, now).unwrap();
+    assert_eq!(file.record.status, KeyStatus::Removed);
+    assert_eq!(
+        (file.record.seq, file.record.exchange_host),
+        (old.seq + 1, None)
+    );
+    signed.statement.identity = h("someone else");
+    assert!(keys_intake::records::next_record(&old, &signed, None, now).is_err());
+}
+
+/// An older key is re-checked at the pinned server only while its owner is an approver in the newest rule book and the
+/// integration entry lists that server. A rule book or chain that can't be read is unavailable, never a server.
+#[tokio::test]
+async fn an_old_key_is_rechecked_at_the_pinned_server_only_under_every_condition() {
+    use super::super::old_keys::{OldBoxes, OldKeyRule};
+    use box_ex_core::host::{Approval, KeyServer, OldKeys, OldServer};
+    struct Log;
+    impl OldBoxes for Log {
+        fn in_force(&self, _: &str, at: UnixMillis) -> Option<bool> {
+            Some(at < 100)
+        }
+    }
+    struct Signed(Result<UnixMillis, StoreError>);
+    impl KeyRecords for Signed {
+        async fn newest(
+            &self,
+            _: &KeyRef,
+        ) -> Result<Option<pb_formats::keys::KeyRecord>, StoreError> {
+            unreachable!()
+        }
+        async fn last_statement_at(&self, _: &KeyRef) -> Result<Option<UnixMillis>, StoreError> {
+            self.0.clone().map(Some)
+        }
+    }
+    let rule = {
+        let pinned = OldKeys {
+            boxes: vec![PCR0.into()],
+            servers: vec![OldServer {
+                exchange: pb_formats::Exchange::Bybit,
+                host: GOOD.into(),
+            }],
+        };
+        OldKeyRule::new(Some(pinned), Arc::new(Log))
+    };
+    // As a re-check asks: the pinned server, then whether the entry in force lists it.
+    async fn recheck(
+        books: &FakeBooks,
+        records: &Signed,
+        rule: &OldKeyRule,
+        says: Approval,
+        key: &pb_formats::keys::KeyRecord,
+    ) -> Result<KeyServer, IntakeError> {
+        let named = old_recheck_server(books, records, rule, key, now()).await?;
+        let log = FakeLog(Ok(says), Mutex::default());
+        let to = approved_for_recheck(books, &log, key, &named, now()).await;
+        to.map_err(|why| {
+            IntakeError::Refused(StatementRefusal::ExchangeRejected { code: why.into() })
+        })
+    }
+    let entry = |host: &str| Approval::Entry {
+        in_force: Some(lists(host)),
+        newest: lists(host),
+    };
+    let bytes = include_bytes!("../../../tests/fixtures/key-record.without-host.json");
+    let old: pb_formats::keys::KeyRecord = serde_json::from_slice(bytes).unwrap();
+    let fund = old.tenant.clone().unwrap();
+    let books =
+        |approver: &IdentityId| FakeBooks([(fund.clone(), fund_book(approver))].into(), None);
+    let mine = books(&old.owner);
+    let got = recheck(&mine, &Signed(Ok(99)), &rule, entry(GOOD), &old).await;
+    assert_eq!(got.unwrap().host(), GOOD);
+
+    let unattached = pb_formats::keys::KeyRecord {
+        tenant: None,
+        ..old.clone()
+    };
+    let (other, me) = (entry("api.eu.bybit.example"), &old.owner);
+    let good = || entry(GOOD);
+    for (why, books, at, says, key) in [
+        ("no entry", books(me), 99, Approval::Nothing, &old),
+        (
+            "the development log without an entry",
+            books(me),
+            99,
+            Approval::ConfigRoots,
+            &old,
+        ),
+        ("not listed", books(me), 99, other, &old),
+        (
+            "not an approver",
+            books(&h("someone new")),
+            99,
+            good(),
+            &old,
+        ),
+        ("signed later", books(me), 100, good(), &old),
+        ("not attached", books(me), 99, good(), &unattached),
+    ] {
+        match recheck(&books, &Signed(Ok(at)), &rule, says, key).await {
+            Err(IntakeError::Refused(StatementRefusal::ExchangeRejected { code })) => {
+                assert_eq!(code, "exchange_host_not_approved", "{why}")
+            }
+            r => panic!("{why}: {r:?}"),
+        }
+    }
+    let no_book = FakeBooks(HashMap::new(), None);
+    let down = Signed(Err(StoreError::Unavailable("down".into())));
+    for r in [
+        recheck(&no_book, &Signed(Ok(99)), &rule, good(), &old).await,
+        recheck(&mine, &down, &rule, good(), &old).await,
+    ] {
+        assert!(matches!(r, Err(IntakeError::Unavailable(..))), "{r:?}");
+    }
 }

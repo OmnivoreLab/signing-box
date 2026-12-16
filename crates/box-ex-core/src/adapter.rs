@@ -1,11 +1,14 @@
 //! The adapter contract and the order planning every adapter shares.
 
-use crate::decimal::{self, check_lot, mul_exact, on_tick, round_into_band};
+use crate::decimal::{self, check_lot, mul_exact, on_tick};
 use crate::error::{malformed, AdapterError};
 use crate::ports::{Account, HttpRequest, KmsReceipt};
 use crate::symbol::Instrument;
 use pb_formats::keys::KeyVerification;
-use pb_formats::order::{OrderRequest, OrderType, Side};
+use pb_formats::order::{
+    ChangeAction, MarginMode, OrderChange, OrderRequest, OrderType, Side, TimeInForce,
+    TriggerDirection,
+};
 use pb_formats::{Exchange, UnixMillis};
 use rust_decimal::Decimal as D;
 use std::future::Future;
@@ -20,23 +23,97 @@ pub struct OrderPlan {
     pub buy: bool,
     /// Exactly the requested quantity (never changed).
     pub qty: D,
-    /// The price sent: a market order's band edge rounded inside the band onto the tick, or the
-    /// limit order's own price (which must already be on the tick). `None`: a market order with no band in the rule
-    /// book, sent as the exchange's own market order with no box-chosen price (FORMATS §71.151).
+    /// The limit order's own price (which must already be on the tick). `None`: a market order, sent as the
+    /// exchange's own market order. The box never chooses a price.
     pub limit_price: Option<D>,
-    /// Market orders go out as immediate-or-cancel limits.
-    pub ioc: bool,
     /// Sent with the exchange's native reduce-only flag (FORMATS §56.4).
     pub reduce_only: bool,
     /// The leverage set on the instrument before the order (FORMATS §61.2): the order's, or 1 when it
     /// has none. `None` where the exchange has no per-instrument setting (spot, cross-margin accounts)
-    /// and for reduce-only orders, which can only shrink a position.
+    /// and when the order names none.
     pub set_leverage: Option<D>,
-    /// The counted notional (FORMATS §52.8, §56.5, §61.5): for USD-quoted linear instruments qty × the
-    /// UPPER band edge rounded onto the tick away from the reference, for buys and sells and limit
-    /// orders alike (a sell can fill above its limit); for inverse ones the contracts' USD value.
-    /// Always positive.
+    /// The order's value: quantity × the price it is judged at (its limit price, a triggered market order's trigger
+    /// price, else the exchange's current price), the quote currency read as USD; for inverse instruments the contracts'
+    /// USD value. An amended order has its full new value. Positive for an order, 0 for a cancel.
+    /// This is what counts as daily turnover and what is recorded; for a sold option, the underlying's value.
     pub notional_usd: D,
+    /// What the order size limit is held against: `notional_usd`, except for a sold option, whose size is its margin
+    /// ([`value_option`]).
+    pub size_usd: D,
+    /// What else PB's order says. An adapter sends each of these as it is or refuses the order
+    /// ([`OrderPlan::plain`]); it never drops one.
+    pub terms: OrderTerms,
+    /// Set: not a new order but a cancel or an amend of this one. An amend sends `qty` and `limit_price`.
+    pub change: Option<OrderChange>,
+}
+
+/// The order's optional parts, exactly as PB sent them; None: not part of the order, and the exchange's default applies.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OrderTerms {
+    pub time_in_force: Option<TimeInForce>,
+    pub margin_mode: Option<MarginMode>,
+    /// The price that sets the order off, on the tick, and from which side it is reached.
+    pub trigger: Option<(D, Option<TriggerDirection>)>,
+    /// On the tick.
+    pub take_profit: Option<D>,
+    /// On the tick.
+    pub stop_loss: Option<D>,
+}
+
+impl OrderPlan {
+    /// Refuses everything beyond a new plain market or limit order: for an adapter, or a product, that does not support
+    /// more. Dropping a trigger would send a waiting order out at once.
+    pub fn plain(&self) -> Result<(), AdapterError> {
+        if self.change.is_some() || self.terms != OrderTerms::default() {
+            return Err(malformed("not supported on this exchange"));
+        }
+        Ok(())
+    }
+}
+
+/// One fill the exchange reports for the account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fill {
+    /// The client order id the exchange holds for the filled order; empty when it has none.
+    pub client_order_id: String,
+    pub at: UnixMillis,
+}
+
+/// An exchange's order id goes into signed requests: plain characters only.
+pub fn check_exchange_order_id(id: &str) -> Result<(), AdapterError> {
+    let ok = (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    ok.then_some(())
+        .ok_or_else(|| malformed("exchange order id is not plain"))
+}
+
+/// The plan of a cancel: no price, size or limit is involved, so nothing is read from the exchange for it.
+pub fn plan_cancel(
+    order: &OrderRequest,
+    instrument: Instrument,
+    client_order_id: String,
+) -> Result<OrderPlan, AdapterError> {
+    let change = order
+        .change
+        .clone()
+        .filter(|c| c.action == ChangeAction::Cancel)
+        .ok_or_else(|| malformed("not a cancel"))?;
+    check_exchange_order_id(&change.exchange_order_id)?;
+    Ok(OrderPlan {
+        instrument,
+        client_order_id,
+        buy: true,
+        qty: D::ZERO,
+        limit_price: None,
+        reduce_only: false,
+        set_leverage: None,
+        notional_usd: D::ZERO,
+        size_usd: D::ZERO,
+        terms: OrderTerms::default(),
+        change: Some(change),
+    })
 }
 
 /// The exact requests, signed, ready to send in order: preconditions first (set-leverage, FORMATS §61),
@@ -98,14 +175,15 @@ pub enum OrderStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContractKind {
     /// Quantity in the base asset (spot, linear perpetuals and futures): qty × price, in the quote
-    /// currency, which must be USD or a USD stablecoin ([`USD_QUOTES`]).
+    /// currency, which is read as USD.
     Linear { quote: String },
+    /// Quantity in contracts worth a fixed amount of the base asset each: qty × coins × price, in the quote currency.
+    LinearContracts { quote: String, coins: D },
     /// Quantity in contracts worth a fixed USD amount each (inverse): qty × contract_usd.
     Inverse { contract_usd: D },
 }
 
-/// Quote currencies counted as USD for the notional. Anything else (BTC-quoted pairs, …) is refused
-/// rather than converted.
+/// Currencies an option's price counts as USD in. Any other is the underlying coin, or not understood.
 pub const USD_QUOTES: &[&str] = &["USD", "USDT", "USDC"];
 
 /// Whether the exchange holds a leverage setting the order would trade at (FORMATS §61).
@@ -130,8 +208,7 @@ pub struct InstrumentRules {
 }
 
 impl InstrumentRules {
-    /// Rules that are not all positive (or a linear instrument not quoted in USD) are refused: a misread
-    /// field must never switch a check off.
+    /// Rules that are not all positive are refused: a misread field must never switch a check off.
     pub fn validate(&self) -> Result<(), AdapterError> {
         if self.tick <= D::ZERO || self.lot_step <= D::ZERO || self.min_qty <= D::ZERO {
             return Err(malformed(format!(
@@ -140,10 +217,8 @@ impl InstrumentRules {
             )));
         }
         match &self.kind {
-            ContractKind::Linear { quote } if !USD_QUOTES.contains(&quote.as_str()) => {
-                Err(malformed(format!(
-                    "quote currency {quote:?} is not USD: the notional cannot be counted"
-                )))
+            ContractKind::LinearContracts { coins, .. } if *coins <= D::ZERO => {
+                Err(malformed(format!("contract size {coins} is not positive")))
             }
             ContractKind::Inverse { contract_usd } if *contract_usd <= D::ZERO => Err(malformed(
                 format!("contract value {contract_usd} is not positive"),
@@ -153,58 +228,208 @@ impl InstrumentRules {
     }
 }
 
-/// The USD notional of `qty` at `price` (FORMATS §52.8), exact and positive, or refused.
-pub fn notional(rules: &InstrumentRules, qty: D, price: D) -> Result<D, AdapterError> {
+/// The value of `qty` at `price`, exact and positive, or refused. The quote currency is read as USD.
+pub fn counted_notional(rules: &InstrumentRules, qty: D, price: D) -> Result<D, AdapterError> {
     rules.validate()?;
-    let n = match &rules.kind {
-        ContractKind::Linear { .. } => mul_exact(qty, price)?,
-        ContractKind::Inverse { contract_usd } => mul_exact(qty, *contract_usd)?,
-    };
-    if n <= D::ZERO {
-        return Err(malformed(format!("notional {n} is not positive")));
+    if qty <= D::ZERO || price <= D::ZERO {
+        return Err(malformed(format!(
+            "quantity {qty} at price {price} is not positive"
+        )));
     }
-    Ok(n)
+    match &rules.kind {
+        ContractKind::Linear { .. } => mul_exact(qty, price),
+        ContractKind::LinearContracts { coins, .. } => mul_exact(mul_exact(qty, *coins)?, price),
+        ContractKind::Inverse { contract_usd } => mul_exact(qty, *contract_usd),
+    }
 }
 
-/// The counted notional (FORMATS §61.5): `upper_edge` (reference × (1 + band), as box-limits computes
-/// it) rounded onto the tick away from the reference, then [`notional`]. `plan_order` uses it too.
-pub fn counted_notional(rules: &InstrumentRules, qty: D, upper_edge: D) -> Result<D, AdapterError> {
-    rules.validate()?;
-    notional(rules, qty, round_into_band(upper_edge, rules.tick, false)?)
+/// What an adapter reads from the exchange to value an option order ([`option_value`]). Nothing here comes from the
+/// order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptionMarket {
+    /// Coins of the underlying that one unit of the order's quantity stands for: 1 where the exchange takes the
+    /// quantity in coins, the contract size (with its multiplier) where it takes contracts.
+    pub coins: D,
+    pub call: bool,
+    pub strike: D,
+    /// The underlying's current price in USD.
+    pub underlying: D,
+    /// The option's current price per coin, in the currency its orders are priced in.
+    pub mark: D,
+    /// Whether the option is priced in the underlying coin (coin-settled options) and not in USD or a USD stablecoin.
+    pub priced_in_coin: bool,
 }
 
-/// Plans an order with the instrument's rules: market → IOC limit at the band edge rounded inside the
-/// band; limit → its own price, which must be on the tick (whether it lies inside the band is
-/// box-limits' `PriceOutsideBand` check, FORMATS §35.5); quantity on the lot step and at least the
-/// minimum, never changed; leverage per [`LeverageMode`] (reduce-only orders set none, §61.2); the
-/// notional counted at the upper band edge (§61.5).
+/// An option order's USD values. They differ for a sold option only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OptionValue {
+    /// For the order size limit: the premium of a bought option, the margin of a sold one.
+    pub size: D,
+    /// For the daily turnover: the premium of a bought option, the underlying's value of a sold one.
+    pub notional: D,
+}
+
+/// The USD values of an option order for `qty`, as PB computes them: bought, quantity × the option's price; sold,
+/// quantity × the underlying's price, and for the size limit quantity × [`short_option_margin`]. The option's price is
+/// the order's own limit price, else the exchange's mark. Exact, or refused.
+pub fn option_value(
+    market: &OptionMarket,
+    buy: bool,
+    qty: D,
+    limit_price: Option<D>,
+) -> Result<OptionValue, AdapterError> {
+    let price = limit_price.unwrap_or(market.mark);
+    for (v, what) in [
+        (qty, "quantity"),
+        (price, "option price"),
+        (market.coins, "contract size"),
+        (market.strike, "strike"),
+        (market.underlying, "underlying price"),
+    ] {
+        if v <= D::ZERO {
+            return Err(malformed(format!("{what} {v} is not positive")));
+        }
+    }
+    let coins = mul_exact(qty, market.coins)?;
+    let price = if market.priced_in_coin {
+        mul_exact(price, market.underlying)?
+    } else {
+        price
+    };
+    if buy {
+        let premium = mul_exact(coins, price)?;
+        return Ok(OptionValue {
+            size: premium,
+            notional: premium,
+        });
+    }
+    let margin = short_option_margin(market.underlying, market.strike, market.call, price)?;
+    Ok(OptionValue {
+        size: mul_exact(coins, margin)?,
+        notional: mul_exact(coins, market.underlying)?,
+    })
+}
+
+/// Puts an option order's two values into its plan, in place of the ones [`try_plan`] gives, which are no USD value for an
+/// option. The price is the one the order is judged at, as for every order: its limit price, else its trigger price,
+/// else the mark. An amend names no side, so each of its values is the larger of a purchase's and a sale's; `change` must
+/// be set before this is called.
+pub fn value_option(plan: &mut OrderPlan, market: &OptionMarket) -> Result<(), AdapterError> {
+    let price = plan.limit_price.or(plan.terms.trigger.map(|(p, _)| p));
+    let value = |buy| option_value(market, buy, plan.qty, price);
+    let v = if plan.change.is_some() {
+        let (bought, sold) = (value(true)?, value(false)?);
+        OptionValue {
+            size: bought.size.max(sold.size),
+            notional: bought.notional.max(sold.notional),
+        }
+    } else {
+        value(plan.buy)?
+    };
+    plan.size_usd = v.size;
+    plan.notional_usd = v.notional;
+    Ok(())
+}
+
+/// The initial margin of one coin of a sold option, in USD:
+/// max(10 % × underlying − out-of-the-money amount, 7 % × underlying) + option price.
+pub fn short_option_margin(
+    underlying: D,
+    strike: D,
+    call: bool,
+    price: D,
+) -> Result<D, AdapterError> {
+    let otm = if call {
+        sub_exact(strike, underlying)?
+    } else {
+        sub_exact(underlying, strike)?
+    }
+    .max(D::ZERO);
+    let tenth = mul_exact(underlying, D::new(10, 2))?;
+    let floor = mul_exact(underlying, D::new(7, 2))?;
+    // a + b as a − (−b).
+    sub_exact(sub_exact(tenth, otm)?.max(floor), -price)
+}
+
+/// a − b, refused unless exact: rust_decimal drops decimal places when the digits do not fit.
+fn sub_exact(a: D, b: D) -> Result<D, AdapterError> {
+    let r = a
+        .checked_sub(b)
+        .ok_or_else(|| malformed(format!("{a} - {b} overflows")))?;
+    if !a.is_zero() && !b.is_zero() && !r.is_zero() && r.scale() != a.scale().max(b.scale()) {
+        return Err(malformed(format!("{a} - {b} would need rounding")));
+    }
+    Ok(r)
+}
+
+/// Why an order was not planned. Both carry the error the caller sees.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanRefusal {
+    /// The price is off the tick, or the quantity is off the lot step or below the minimum: newer rules from the
+    /// exchange could allow the order.
+    StepMismatch(AdapterError),
+    /// Anything else.
+    Other(AdapterError),
+}
+
+impl From<AdapterError> for PlanRefusal {
+    fn from(e: AdapterError) -> Self {
+        PlanRefusal::Other(e)
+    }
+}
+
+impl From<PlanRefusal> for AdapterError {
+    fn from(r: PlanRefusal) -> Self {
+        match r {
+            PlanRefusal::StepMismatch(e) | PlanRefusal::Other(e) => e,
+        }
+    }
+}
+
+/// Plans an order with the instrument's rules: market → the exchange's own market order; limit → its own price, which
+/// must be on the tick; quantity on the lot step and at least the minimum, never changed; leverage per
+/// [`LeverageMode`]; the value as [`OrderPlan::notional_usd`] says, `reference` being the exchange's current price. An
+/// amend is planned as an order of its whole new size and price. `_band_bps` changes nothing: holding the price against
+/// the band is box-limits' check.
 pub fn plan_order(
     order: &OrderRequest,
     instrument: Instrument,
     client_order_id: String,
     rules: &InstrumentRules,
     reference: D,
-    band_bps: Option<u32>,
+    _band_bps: Option<u32>,
 ) -> Result<OrderPlan, AdapterError> {
+    try_plan(
+        order,
+        instrument,
+        client_order_id,
+        rules,
+        reference,
+        _band_bps,
+    )
+    .map_err(AdapterError::from)
+}
+
+/// [`plan_order`], saying whether a refusal is about the instrument's steps.
+pub fn try_plan(
+    order: &OrderRequest,
+    instrument: Instrument,
+    client_order_id: String,
+    rules: &InstrumentRules,
+    reference: D,
+    _band_bps: Option<u32>,
+) -> Result<OrderPlan, PlanRefusal> {
     rules.validate()?;
     let buy = order.side == Side::Buy;
     let qty = decimal::positive(&order.qty, "quantity")?;
-    check_lot(qty, rules.lot_step, rules.min_qty)?;
-    let (limit_price, ioc) = match order.order_type {
+    // The rules are valid here, so a refusal is about the quantity.
+    check_lot(qty, rules.lot_step, rules.min_qty).map_err(PlanRefusal::StepMismatch)?;
+    let limit_price = match order.order_type {
         OrderType::Market => {
             if order.price.is_some() {
-                return Err(malformed("a market order carries no price"));
+                return Err(malformed("a market order carries no price").into());
             }
-            // §71.151: no band in the rule book → the exchange's own market order, no box-chosen price.
-            let price = match band_bps {
-                Some(bps) => Some(round_into_band(
-                    decimal::band_edge(reference, bps, buy)?,
-                    rules.tick,
-                    buy,
-                )?),
-                None => None,
-            };
-            (price, true)
+            None
         }
         OrderType::Limit => {
             let p = order
@@ -213,14 +438,46 @@ pub fn plan_order(
                 .ok_or_else(|| malformed("a limit order needs a price"))?;
             let p = decimal::positive(p, "price")?;
             if !on_tick(p, rules.tick) {
-                return Err(malformed(format!(
+                return Err(PlanRefusal::StepMismatch(malformed(format!(
                     "price {p} is not on the tick {}",
                     rules.tick
-                )));
+                ))));
             }
-            (Some(p), false)
+            Some(p)
         }
     };
+    let price_on_tick = |p: &pb_formats::Decimal, what: &str| -> Result<D, AdapterError> {
+        let p = decimal::positive(p, what)?;
+        on_tick(p, rules.tick)
+            .then_some(p)
+            .ok_or_else(|| malformed(format!("{what} {p} is not on the tick {}", rules.tick)))
+    };
+    let terms = OrderTerms {
+        time_in_force: order.time_in_force,
+        margin_mode: order.margin_mode,
+        trigger: order
+            .trigger
+            .as_ref()
+            .map(|t| price_on_tick(&t.price, "trigger price").map(|p| (p, t.direction)))
+            .transpose()?,
+        take_profit: order
+            .take_profit
+            .as_ref()
+            .map(|p| price_on_tick(p, "take-profit price"))
+            .transpose()?,
+        stop_loss: order
+            .stop_loss
+            .as_ref()
+            .map(|p| price_on_tick(p, "stop-loss price"))
+            .transpose()?,
+    };
+    if let Some(c) = &order.change {
+        // Planned like a new limit order of the amended size and price. A cancel never comes here ([`plan_cancel`]).
+        if c.action != ChangeAction::Amend || limit_price.is_none() {
+            return Err(malformed("an amended order needs its size and limit price").into());
+        }
+        check_exchange_order_id(&c.exchange_order_id)?;
+    }
     let leverage = match &order.leverage {
         Some(l) => Some(decimal::positive(l, "leverage")?),
         None => None,
@@ -228,32 +485,41 @@ pub fn plan_order(
     let set_leverage = match rules.leverage {
         LeverageMode::Spot => {
             if leverage.is_some_and(|l| l != D::ONE) {
-                return Err(malformed("leverage on a spot order"));
+                return Err(malformed("leverage on a spot order").into());
             }
             if order.reduce_only {
-                return Err(malformed("reduce-only is not available on spot"));
+                return Err(malformed("reduce-only is not available on spot").into());
             }
             None
         }
+        // A closing order must always get out: setting leverage first could be refused, or change the margin of the very
+        // position being closed. The leverage it names is still held to the rule book's limit.
         LeverageMode::PerInstrument if order.reduce_only => None,
         // FORMATS §71.152: only the order's own leverage is set; none in the order → no set-leverage (the
         // exchange's current setting stands).
         LeverageMode::PerInstrument => leverage,
         LeverageMode::Account => None,
     };
-    let notional_usd =
-        // §71.151: with no band the notional is counted at the reference itself (a zero-width edge), never a constant.
-        counted_notional(rules, qty, decimal::band_edge(reference, band_bps.unwrap_or(0), true)?)?;
+    if reference <= D::ZERO {
+        return Err(malformed("reference price must be positive").into());
+    }
+    // The same price box-limits holds against the band (its `risk_price`).
+    let price = limit_price
+        .or(terms.trigger.map(|(p, _)| p))
+        .unwrap_or(reference);
+    let notional_usd = counted_notional(rules, qty, price)?;
     Ok(OrderPlan {
         instrument,
         client_order_id,
         buy,
         qty,
         limit_price,
-        ioc,
         reduce_only: order.reduce_only,
         set_leverage,
         notional_usd,
+        size_usd: notional_usd,
+        terms,
+        change: order.change.clone(),
     })
 }
 
@@ -304,6 +570,53 @@ pub trait ExchangeAdapter: Send + Sync {
         client_order_id: &str,
         receipts: &mut Vec<KmsReceipt>,
     ) -> impl Future<Output = Result<OrderStatus, AdapterError>> + Send;
+
+    /// The whole size of the order that `plan` amends, filled part included, as the exchange holds it now. Err = not
+    /// known, and the amend is refused.
+    fn order_size(
+        &self,
+        _account: &Account,
+        _plan: &OrderPlan,
+        _receipts: &mut Vec<KmsReceipt>,
+    ) -> impl Future<Output = Result<D, AdapterError>> + Send {
+        std::future::ready(Err(malformed("not supported on this exchange")))
+    }
+
+    /// Whether `plan`'s cancel or amend is in force, looked up by the exchange's order id. `Found`: it is (a cancelled or
+    /// already finished order for a cancel; exactly the new size and price for an amend). `NotFound`: the order is there,
+    /// unchanged, or the exchange says there is no such order. Err = could not ask.
+    fn change_status(
+        &self,
+        _account: &Account,
+        _plan: &OrderPlan,
+        _receipts: &mut Vec<KmsReceipt>,
+    ) -> impl Future<Output = Result<OrderStatus, AdapterError>> + Send {
+        std::future::ready(Err(malformed("not supported on this exchange")))
+    }
+
+    /// Every fill of the account since `since`, all pages, all categories this adapter trades. Err = the list is not
+    /// complete.
+    fn fills_since(
+        &self,
+        _account: &Account,
+        _since: UnixMillis,
+        _receipts: &mut Vec<KmsReceipt>,
+    ) -> impl Future<Output = Result<Vec<Fill>, AdapterError>> + Send {
+        std::future::ready(Err(malformed("not supported on this exchange")))
+    }
+
+    /// As [`Self::fills_since`], at least for `symbols`: the ones the key has orders in. An exchange that lists the whole
+    /// account's fills needs no symbols and answers with all of them. One that lists fills only symbol by symbol answers
+    /// for these alone: a fill in any other symbol stays unseen.
+    fn fills_of(
+        &self,
+        account: &Account,
+        _symbols: &[String],
+        since: UnixMillis,
+        receipts: &mut Vec<KmsReceipt>,
+    ) -> impl Future<Output = Result<Vec<Fill>, AdapterError>> + Send {
+        self.fills_since(account, since, receipts)
+    }
 
     /// What the exchange reports about the key (FORMATS §52.7, §55.3): trade-only, withdrawals off, and
     /// the IP lock exactly as reported. With `SigningKey::Plaintext`, no KMS call is made (§52.2).
@@ -376,10 +689,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(
-            (m.limit_price, m.ioc, m.notional_usd),
-            (None, true, D::from(64))
-        );
+        assert_eq!((m.limit_price, m.notional_usd), (None, D::from(64)));
         let l = plan_order(
             &order(Side::Sell, OrderType::Limit, "0.001", Some("70000")),
             inst(),
@@ -388,59 +698,63 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!((l.limit_price, l.ioc), (Some(D::from(70_000)), false));
+        assert_eq!(l.limit_price, Some(D::from(70_000)));
     }
 
-    /// FORMATS §35.5 + §52.8 (spec-tests' numbers): a market order is an IOC limit at the band edge,
-    /// its notional qty × that price; a limit order counts at its own price.
+    /// A band changes nothing in the plan: a market order stays one, for both sides and whatever the band's width.
+    #[test]
+    fn a_price_band_leaves_market_orders_as_they_are() {
+        let lin = rules(ContractKind::Linear {
+            quote: "USDT".into(),
+        });
+        for side in [Side::Buy, Side::Sell] {
+            let o = order(side, OrderType::Market, "0.001", None);
+            for bps in [None, Some(0), Some(150), Some(10_000), Some(u32::MAX)] {
+                let p = plan_order(&o, inst(), &lin, D::from(64_000), bps).unwrap();
+                assert_eq!(
+                    (p.buy, p.limit_price, p.notional_usd),
+                    (side == Side::Buy, None, D::from(64)),
+                    "{side:?} {bps:?}"
+                );
+            }
+        }
+    }
+
+    /// FORMATS §35.5 + §52.8: a market order goes out with no price, its notional qty × the reference; a limit order
+    /// goes out at its own price and is worth qty × that price, whatever the band.
     #[test]
     fn market_and_limit_plans() {
         let r = D::from(64_000);
-        let p = plan_order(
-            &order(Side::Buy, OrderType::Market, "0.001", None),
-            inst(),
-            &rules(ContractKind::Linear {
-                quote: "USDT".into(),
-            }),
-            r,
-            Some(150),
-        )
-        .unwrap();
-        assert!(p.ioc && p.buy);
-        assert_eq!(
-            (p.limit_price.unwrap(), p.notional_usd),
-            (D::from(64_960), D::new(6496, 2))
-        );
-        let p = plan_order(
-            &order(Side::Sell, OrderType::Market, "0.001", None),
-            inst(),
-            &rules(ContractKind::Linear {
-                quote: "USDT".into(),
-            }),
-            r,
-            Some(150),
-        )
-        .unwrap();
-        assert_eq!(
-            (p.limit_price.unwrap(), p.notional_usd),
-            (D::from(63_040), D::new(6496, 2))
-        );
-        let p = plan_order(
-            &order(Side::Sell, OrderType::Limit, "0.001", Some("64500")),
-            inst(),
-            &rules(ContractKind::Linear {
-                quote: "USDT".into(),
-            }),
-            r,
-            Some(150),
-        )
-        .unwrap();
-        assert!(!p.ioc);
-        assert_eq!(
-            p.notional_usd,
-            D::new(6496, 2),
-            "§61.5: every order counts at the upper edge"
-        );
+        let lin = rules(ContractKind::Linear {
+            quote: "USDT".into(),
+        });
+        for side in [Side::Buy, Side::Sell] {
+            let p = plan_order(
+                &order(side, OrderType::Market, "0.001", None),
+                inst(),
+                &lin,
+                r,
+                None,
+            )
+            .unwrap();
+            assert_eq!(p.buy, side == Side::Buy);
+            assert_eq!((p.limit_price, p.notional_usd), (None, D::from(64)));
+        }
+        for side in [Side::Buy, Side::Sell] {
+            let p = plan_order(
+                &order(side, OrderType::Limit, "0.001", Some("64500")),
+                inst(),
+                &lin,
+                r,
+                Some(150),
+            )
+            .unwrap();
+            assert_eq!(
+                (p.buy, p.limit_price),
+                (side == Side::Buy, Some(D::from(64_500)))
+            );
+            assert_eq!(p.notional_usd, dd("64.5"), "{side:?}");
+        }
     }
 
     /// FORMATS §52.8: inverse contracts count their USD amount, not qty × price.
@@ -454,7 +768,7 @@ mod tests {
                 contract_usd: D::ONE,
             }),
             D::from(64_000),
-            Some(150),
+            None,
         )
         .unwrap();
         assert_eq!(p.notional_usd, D::from(10));
@@ -477,7 +791,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    plan_order(&o, inst(), &lin, r, Some(150)),
+                    plan_order(&o, inst(), &lin, r, None),
                     Err(AdapterError::Malformed(_))
                 ),
                 "{o:?}"
@@ -499,49 +813,36 @@ mod tests {
         }
     }
 
-    /// FORMATS §57.5, §61.5: an off-tick band edge is rounded inside the band (buy down, sell up); the
-    /// counted notional is qty × the upper edge rounded up onto the tick, for both sides.
+    /// A market order gets no price on any tick; its value is qty × the reference as the exchange gave it, for both
+    /// sides.
     #[test]
-    fn market_price_is_rounded_inside_the_band_and_notional_follows() {
-        let plan = |side, rules: &InstrumentRules, reference: D| {
-            plan_order(
-                &order(side, OrderType::Market, "0.001", None),
-                inst(),
-                rules,
-                reference,
-                Some(150),
-            )
-            .unwrap()
-        };
-        // 64 000 ± 150 bps = 64 960 / 63 040, on a tick of 25 → 64 950 / 63 050.
-        let coarse = with_tick(D::from(25));
-        let b = plan(Side::Buy, &coarse, D::from(64_000));
-        assert_eq!(
-            (b.limit_price.unwrap(), b.notional_usd),
-            (dd("64950"), dd("64.975"))
-        );
-        let s = plan(Side::Sell, &coarse, D::from(64_000));
-        assert_eq!(
-            (s.limit_price.unwrap(), s.notional_usd),
-            (dd("63050"), dd("64.975"))
-        );
-        // 64 000.3 ± 150 bps = 64 960.3045 / 63 040.2955, on a tick of 0.5 → 64 960 / 63 040.5.
-        let half = with_tick(dd("0.5"));
-        let b = plan(Side::Buy, &half, dd("64000.3"));
-        assert_eq!(
-            (b.limit_price.unwrap(), b.notional_usd),
-            (dd("64960"), dd("64.9605"))
-        );
-        let s = plan(Side::Sell, &half, dd("64000.3"));
-        assert_eq!(
-            (s.limit_price.unwrap(), s.notional_usd),
-            (dd("63040.5"), dd("64.9605"))
-        );
-        assert!(b.ioc && s.ioc && b.buy && !s.buy);
+    fn a_market_order_has_no_price_and_counts_at_the_reference() {
+        for (tick, reference, notional) in [
+            ("25", "64000", "64"),
+            ("25", "64000.3", "64.0003"),
+            ("0.5", "64000.3", "64.0003"),
+            ("0.5", "64000.5", "64.0005"),
+        ] {
+            for side in [Side::Buy, Side::Sell] {
+                let p = plan_order(
+                    &order(side, OrderType::Market, "0.001", None),
+                    inst(),
+                    &with_tick(dd(tick)),
+                    dd(reference),
+                    None,
+                )
+                .unwrap();
+                assert_eq!(
+                    (p.buy, p.limit_price, p.notional_usd),
+                    (side == Side::Buy, None, dd(notional)),
+                    "{side:?} {reference} on {tick}"
+                );
+            }
+        }
     }
 
-    /// A buy limit keeps its own price as given (never rounded) and counts at the upper edge (§61.5);
-    /// reduce_only and the instrument pass through untouched, and reduce-only sets no leverage (§61.2), for limits and for band-limited market orders (FORMATS §56.4).
+    /// A buy limit keeps its own price as given (never rounded) and counts at it;
+    /// reduce_only and the instrument pass through untouched, and reduce-only sets no leverage (§61.2), for limit and for market orders (FORMATS §56.4).
     #[test]
     fn limit_buys_and_flags_pass_through() {
         let eth = Instrument {
@@ -554,51 +855,56 @@ mod tests {
         let mut o = order(Side::Buy, OrderType::Limit, "0.002", Some("64500.10"));
         o.reduce_only = true;
         let p = plan_order(&o, eth.clone(), &lin, D::from(64_000), Some(150)).unwrap();
-        assert!(p.buy && !p.ioc && p.reduce_only);
+        assert!(p.buy && p.reduce_only);
         assert_eq!(p.set_leverage, None);
         assert_eq!(p.instrument, eth);
         assert_eq!(
             (p.qty, p.limit_price.unwrap(), p.notional_usd),
-            (dd("0.002"), dd("64500.1"), dd("129.92"))
+            (dd("0.002"), dd("64500.1"), dd("129.0002"))
         );
         let mut o = order(Side::Sell, OrderType::Market, "0.001", None);
         o.reduce_only = true;
-        let p = plan_order(&o, inst(), &lin, D::from(64_000), Some(150)).unwrap();
-        assert!(p.reduce_only && p.ioc && !p.buy);
-        assert_eq!(p.limit_price.unwrap(), dd("63040"));
+        let p = plan_order(&o, inst(), &lin, D::from(64_000), None).unwrap();
+        assert!(p.reduce_only && !p.buy);
+        assert_eq!((p.limit_price, p.set_leverage), (None, None));
+        // Also when it names one.
+        o.leverage = Some(pb_formats::Decimal("3".into()));
+        let p = plan_order(&o, inst(), &lin, D::from(64_000), None).unwrap();
+        assert_eq!(p.set_leverage, None);
+        o.reduce_only = false;
+        let p = plan_order(&o, inst(), &lin, D::from(64_000), None).unwrap();
+        assert_eq!(p.set_leverage, Some(D::from(3)));
         let o = order(Side::Sell, OrderType::Market, "0.001", None);
         assert!(
-            !plan_order(&o, inst(), &lin, D::from(64_000), Some(150))
+            !plan_order(&o, inst(), &lin, D::from(64_000), None)
                 .unwrap()
                 .reduce_only
         );
     }
 
     /// FORMATS §52.8: inverse notional is qty × the contract's USD size for every side and order type,
-    /// independent of the price; the price sent is still the band edge (market) or the own limit price.
+    /// independent of the price; the price sent is the limit order's own, or none (market).
     #[test]
     fn inverse_notional_scales_with_the_contract_size_not_the_price() {
         let ten = rules(ContractKind::Inverse {
             contract_usd: D::from(10),
         });
-        for o in [
-            order(Side::Buy, OrderType::Market, "7", None),
-            order(Side::Sell, OrderType::Market, "7", None),
-            order(Side::Sell, OrderType::Limit, "7", Some("64500")),
-            order(Side::Buy, OrderType::Limit, "7", Some("1")),
+        for (o, band) in [
+            (order(Side::Buy, OrderType::Market, "7", None), None),
+            (order(Side::Sell, OrderType::Market, "7", None), None),
+            (
+                order(Side::Sell, OrderType::Limit, "7", Some("64500")),
+                Some(150),
+            ),
+            (
+                order(Side::Buy, OrderType::Limit, "7", Some("1")),
+                Some(150),
+            ),
         ] {
-            let p = plan_order(&o, inst(), &ten, D::from(64_000), Some(150)).unwrap();
+            let p = plan_order(&o, inst(), &ten, D::from(64_000), band).unwrap();
             assert_eq!(p.notional_usd, D::from(70), "{o:?}");
+            assert_eq!(p.limit_price, o.price.as_ref().map(|p| dd(&p.0)), "{o:?}");
         }
-        let p = plan_order(
-            &order(Side::Buy, OrderType::Market, "7", None),
-            inst(),
-            &ten,
-            D::from(64_000),
-            Some(150),
-        )
-        .unwrap();
-        assert_eq!((p.limit_price.unwrap(), p.ioc), (dd("64960"), true));
         let tenth = rules(ContractKind::Inverse {
             contract_usd: dd("0.1"),
         });
@@ -607,15 +913,14 @@ mod tests {
             inst(),
             &tenth,
             D::from(64_000),
-            Some(150),
+            None,
         )
         .unwrap();
         assert_eq!(p.notional_usd, dd("0.3"));
     }
 
-    /// Zero and non-plain quantities, non-positive or non-plain limit prices, a 100 % band, a
-    /// non-positive reference and a buy edge below one tick are Malformed; a sell edge below one tick
-    /// rounds up to one tick.
+    /// Zero and non-plain quantities, non-positive or non-plain limit prices and a non-positive reference are
+    /// Malformed; a reference below one tick is counted as it is.
     #[test]
     fn more_refusals_are_malformed() {
         let r = D::from(64_000);
@@ -632,47 +937,29 @@ mod tests {
             order(Side::Buy, OrderType::Limit, "0.001", Some("-64000")),
             order(Side::Buy, OrderType::Limit, "0.001", Some("6.4e4")),
         ] {
-            assert!(
-                malformed(plan_order(&o, inst(), &lin, r, Some(150))),
-                "{o:?}"
-            );
+            assert!(malformed(plan_order(&o, inst(), &lin, r, None)), "{o:?}");
         }
         let sell = order(Side::Sell, OrderType::Market, "0.001", None);
         let buy = order(Side::Buy, OrderType::Market, "0.001", None);
-        assert!(malformed(plan_order(&sell, inst(), &lin, r, Some(10_000))));
-        assert!(malformed(plan_order(
-            &buy,
-            inst(),
-            &lin,
-            D::ZERO,
-            Some(150)
-        )));
-        assert!(malformed(plan_order(
-            &sell,
-            inst(),
-            &lin,
-            D::from(-1),
-            Some(150)
-        )));
-        // 0.05 ± 150 bps on a tick of 0.1: buy 0.05075 → 0 (refused), sell 0.04925 → 0.1.
-        assert!(malformed(plan_order(
-            &buy,
-            inst(),
-            &lin,
-            dd("0.05"),
-            Some(150)
-        )));
-        let p = plan_order(&sell, inst(), &lin, dd("0.05"), Some(150)).unwrap();
-        assert_eq!(
-            (p.limit_price.unwrap(), p.notional_usd),
-            (dd("0.1"), dd("0.0001"))
-        );
+        for reference in [D::ZERO, D::from(-1)] {
+            for o in [&buy, &sell] {
+                assert!(
+                    malformed(plan_order(o, inst(), &lin, reference, None)),
+                    "{reference} {o:?}"
+                );
+            }
+        }
+        // 0.05 on a tick of 0.1.
+        for o in [&buy, &sell] {
+            let p = plan_order(o, inst(), &lin, dd("0.05"), None).unwrap();
+            assert_eq!((p.limit_price, p.notional_usd), (None, dd("0.00005")));
+        }
     }
 
-    /// Security review: rules that are not positive, or a linear instrument not quoted in USD, refuse
-    /// the order instead of switching a check off or counting a BTC amount as dollars.
+    /// Rules that are not positive refuse the order instead of switching a check off. A quote currency never does: its
+    /// amount is read as USD.
     #[test]
-    fn invalid_rules_and_non_usd_quotes_are_refused() {
+    fn invalid_rules_are_refused_and_every_quote_counts_as_usd() {
         let o = order(Side::Buy, OrderType::Market, "0.001", None);
         let base = rules(ContractKind::Linear {
             quote: "USDT".into(),
@@ -694,8 +981,9 @@ mod tests {
                 min_qty: D::from(-1),
                 ..base.clone()
             },
-            rules(ContractKind::Linear {
-                quote: "BTC".into(),
+            rules(ContractKind::LinearContracts {
+                quote: "USDT".into(),
+                coins: D::ZERO,
             }),
             rules(ContractKind::Inverse {
                 contract_usd: D::ZERO,
@@ -707,62 +995,121 @@ mod tests {
         for r in bad {
             assert!(
                 matches!(
-                    plan_order(&o, inst(), &r, D::from(64_000), Some(150)),
+                    plan_order(&o, inst(), &r, D::from(64_000), None),
                     Err(AdapterError::Malformed(_))
                 ),
                 "{r:?}"
             );
         }
-        for q in USD_QUOTES {
-            let r = rules(ContractKind::Linear { quote: (*q).into() });
-            assert!(
-                plan_order(&o, inst(), &r, D::from(64_000), Some(150)).is_ok(),
-                "{q}"
-            );
+        for q in ["USD", "USDT", "USDC", "BTC", "EUR"] {
+            let r = rules(ContractKind::Linear { quote: q.into() });
+            let p = plan_order(&o, inst(), &r, D::from(64_000), None).unwrap();
+            assert_eq!(p.notional_usd, D::from(64), "{q}");
         }
     }
 
-    /// FORMATS §61.5 (contracts 9f93b3a, amends §35.5, §52.8, §56.5, §57.5): a sell IOC limit at the
-    /// lower edge fills at or above it, so the notional counted for limits and turnover is qty × the
-    /// UPPER band edge, rounded onto the tick away from the reference, for both sides. The price sent
-    /// is unchanged (buy: upper edge rounded down, sell: lower edge rounded up). Inverse notional is
-    /// the contracts' USD value either way.
+    fn amend(qty: &str, price: Option<&str>) -> OrderRequest {
+        OrderRequest {
+            change: Some(OrderChange {
+                action: ChangeAction::Amend,
+                exchange_order_id: "ex-1".into(),
+                kind: pb_formats::order::OrderIdKind::Order,
+            }),
+            ..order(Side::Buy, OrderType::Limit, qty, price)
+        }
+    }
+
+    /// An amend is planned and valued as a new order of its whole new size and price, never by the difference.
     #[test]
-    fn counted_notional_is_the_upper_band_edge_for_both_sides() {
+    fn an_amended_order_has_its_full_new_value() {
+        let lin = rules(ContractKind::Linear {
+            quote: "USDT".into(),
+        });
+        let r = D::from(64_000);
+        let o = amend("0.003", Some("63000"));
+        let p = plan_order(&o, inst(), &lin, r, Some(150)).unwrap();
+        assert_eq!(p.notional_usd, D::from(189));
+        assert_eq!((p.qty, p.limit_price), (dd("0.003"), Some(dd("63000"))));
+        assert_eq!(p.change, o.change);
+
+        let mut market = order(Side::Buy, OrderType::Market, "0.003", None);
+        market.change = o.change.clone();
+        let mut cancel = o.clone();
+        if let Some(c) = &mut cancel.change {
+            c.action = ChangeAction::Cancel;
+        }
+        let mut bad_id = o.clone();
+        if let Some(c) = &mut bad_id.change {
+            c.exchange_order_id = "ex 1".into();
+        }
+        for bad in [market, cancel.clone(), bad_id, amend("0.003", None)] {
+            assert!(
+                matches!(
+                    plan_order(&bad, inst(), &lin, r, None),
+                    Err(AdapterError::Malformed(_))
+                ),
+                "{bad:?}"
+            );
+        }
+        let c = plan_cancel(&cancel, inst(), CID.into()).unwrap();
+        assert_eq!(c.notional_usd, D::ZERO);
+    }
+
+    /// A limit order is worth qty × its own price, for both sides, whatever the reference and the band.
+    #[test]
+    fn a_limit_order_counts_at_its_own_price() {
         let half = with_tick(dd("0.5"));
-        // 64 000.3 × 1.015 = 64 960.3045 → up onto 0.5 → 64 960.5; × 0.985 = 63 040.2955.
-        let plan = |side| {
-            plan_order(
-                &order(side, OrderType::Market, "0.001", None),
-                inst(),
-                &half,
-                dd("64000.3"),
-                Some(150),
-            )
-            .unwrap()
+        for (side, price, value) in [
+            (Side::Sell, "63040.5", "63.0405"),
+            (Side::Buy, "64960", "64.96"),
+            (Side::Sell, "128000", "128"),
+        ] {
+            for band in [None, Some(150)] {
+                let p = plan_order(
+                    &order(side, OrderType::Limit, "0.001", Some(price)),
+                    inst(),
+                    &half,
+                    dd("64000.3"),
+                    band,
+                )
+                .unwrap();
+                assert_eq!(
+                    (p.limit_price, p.notional_usd),
+                    (Some(dd(price)), dd(value)),
+                    "{side:?} {band:?}"
+                );
+            }
+        }
+    }
+
+    /// The trigger price values a market order that waits for it. With a limit price the trigger has no say, and neither
+    /// have take-profit and stop-loss.
+    #[test]
+    fn a_trigger_values_only_an_order_without_a_limit_price() {
+        let lin = rules(ContractKind::Linear {
+            quote: "USDT".into(),
+        });
+        let value = |price: Option<&str>, trigger: Option<&str>| {
+            let t = if price.is_some() {
+                OrderType::Limit
+            } else {
+                OrderType::Market
+            };
+            let mut o = order(Side::Buy, t, "0.001", price);
+            o.trigger = trigger.map(|p| pb_formats::order::Trigger {
+                price: Decimal(p.into()),
+                direction: None,
+            });
+            o.take_profit = Some(Decimal("90000".into()));
+            o.stop_loss = Some(Decimal("10000".into()));
+            plan_order(&o, inst(), &lin, D::from(64_000), None)
+                .unwrap()
+                .notional_usd
         };
-        let sell = plan(Side::Sell);
-        assert_eq!(
-            sell.limit_price.unwrap(),
-            dd("63040.5"),
-            "the sell still goes out at the lower edge"
-        );
-        assert_eq!(
-            sell.notional_usd,
-            dd("64.9605"),
-            "counted at the upper edge 64 960.5"
-        );
-        let buy = plan(Side::Buy);
-        assert_eq!(
-            buy.limit_price.unwrap(),
-            dd("64960"),
-            "the buy still goes out inside the band"
-        );
-        assert_eq!(
-            buy.notional_usd,
-            dd("64.9605"),
-            "counted at the upper edge 64 960.5"
-        );
+        assert_eq!(value(None, None), dd("64"));
+        assert_eq!(value(None, Some("70000")), dd("70"));
+        assert_eq!(value(Some("65000"), None), dd("65"));
+        assert_eq!(value(Some("65000"), Some("70000")), dd("65"));
     }
 
     /// FORMATS §61, §71.152: per-instrument leverage is set to the order's (none in the order: no set-leverage); spot refuses leverage > 1 and
@@ -773,11 +1120,11 @@ mod tests {
         let lin = rules(ContractKind::Linear {
             quote: "USDT".into(),
         });
-        let p = plan_order(&o, inst(), &lin, D::from(64_000), Some(150)).unwrap();
+        let p = plan_order(&o, inst(), &lin, D::from(64_000), None).unwrap();
         assert_eq!((p.set_leverage, p.client_order_id.as_str()), (None, CID));
         o.leverage = Some(Decimal("3".into()));
         assert_eq!(
-            plan_order(&o, inst(), &lin, D::from(64_000), Some(150))
+            plan_order(&o, inst(), &lin, D::from(64_000), None)
                 .unwrap()
                 .set_leverage,
             Some(D::from(3))
@@ -787,7 +1134,7 @@ mod tests {
             ..lin.clone()
         };
         assert_eq!(
-            plan_order(&o, inst(), &account, D::from(64_000), Some(150))
+            plan_order(&o, inst(), &account, D::from(64_000), None)
                 .unwrap()
                 .set_leverage,
             None
@@ -797,12 +1144,12 @@ mod tests {
             ..lin.clone()
         };
         assert!(matches!(
-            plan_order(&o, inst(), &spot, D::from(64_000), Some(150)),
+            plan_order(&o, inst(), &spot, D::from(64_000), None),
             Err(AdapterError::Malformed(_))
         ));
         o.leverage = Some(Decimal("1".into()));
         assert_eq!(
-            plan_order(&o, inst(), &spot, D::from(64_000), Some(150))
+            plan_order(&o, inst(), &spot, D::from(64_000), None)
                 .unwrap()
                 .set_leverage,
             None
@@ -810,80 +1157,238 @@ mod tests {
         o.leverage = None;
         o.reduce_only = true;
         assert!(matches!(
-            plan_order(&o, inst(), &spot, D::from(64_000), Some(150)),
+            plan_order(&o, inst(), &spot, D::from(64_000), None),
             Err(AdapterError::Malformed(_))
         ));
         o.leverage = Some(Decimal("0".into()));
         o.reduce_only = false;
         assert!(matches!(
-            plan_order(&o, inst(), &lin, D::from(64_000), Some(150)),
+            plan_order(&o, inst(), &lin, D::from(64_000), None),
             Err(AdapterError::Malformed(_))
         ));
     }
 
-    /// FORMATS §61.5 (563c9bb): `counted_notional`, which box-limits calls with the upper edge it
-    /// computed itself, rounds that edge UP onto the tick (away from the reference, never down), applies
-    /// the instrument's notional rule, refuses inputs that would switch the count off, and is exactly
-    /// what `plan_order` counts for every side and order type (one function, no drift).
+    /// `counted_notional` is qty × the price given, exactly, and refuses inputs that would switch the count off.
     #[test]
-    fn counted_notional_is_the_shared_upper_edge_count() {
+    fn counted_notional_is_the_quantity_at_the_price() {
         let half = with_tick(dd("0.5"));
-        let q = dd("0.001");
-        for (edge, why) in [
-            ("64960.3045", "off the tick: up"),
-            ("64960.0001", "just above a tick: up, never down"),
-            ("64960.5", "on the tick: unchanged"),
-        ] {
-            assert_eq!(
-                counted_notional(&half, q, dd(edge)).unwrap(),
-                dd("64.9605"),
-                "{why}"
-            );
-        }
-        let reference = dd("64000.3");
-        let edge = crate::decimal::band_edge(reference, 150, true).unwrap();
-        for side in [Side::Buy, Side::Sell] {
-            for (t, price) in [(OrderType::Market, None), (OrderType::Limit, Some("64000"))] {
-                let p = plan_order(
-                    &order(side, t, "0.001", price),
-                    inst(),
-                    &half,
-                    reference,
-                    Some(150),
-                )
-                .unwrap();
-                assert_eq!(
-                    p.notional_usd,
-                    counted_notional(&half, q, edge).unwrap(),
-                    "{side:?} {t:?}"
-                );
-            }
-        }
+        let contracts = rules(ContractKind::LinearContracts {
+            quote: "USDT".into(),
+            coins: dd("0.01"),
+        });
         let inverse = rules(ContractKind::Inverse {
             contract_usd: D::from(10),
         });
-        assert_eq!(
-            counted_notional(&inverse, D::from(25), dd("64960.3")).unwrap(),
-            D::from(250),
-            "inverse: the contracts' USD value"
-        );
-        let btc = rules(ContractKind::Linear {
-            quote: "BTC".into(),
-        });
-        for (r, qty, edge) in [
+        for (r, qty, price, want) in [
+            (&half, "0.001", "64960.3045", "64.9603045"),
+            (&contracts, "5", "64000", "3200"),
+            (&inverse, "25", "64960.3", "250"),
+        ] {
+            assert_eq!(counted_notional(r, dd(qty), dd(price)), Ok(dd(want)));
+        }
+        let q = dd("0.001");
+        for (r, qty, price) in [
             (with_tick(D::ZERO), q, dd("64960")),
-            (btc, q, dd("64960")),
             (half.clone(), q, D::ZERO),
             (half.clone(), q, dd("-64960")),
             (half.clone(), D::ZERO, dd("64960")),
+            (inverse.clone(), D::ONE, D::ZERO),
+            (half.clone(), D::new(1, 20), D::new(1, 20)),
         ] {
             assert!(
                 matches!(
-                    counted_notional(&r, qty, edge),
+                    counted_notional(&r, qty, price),
                     Err(AdapterError::Malformed(_))
                 ),
-                "{r:?} {qty} {edge}"
+                "{r:?} {qty} {price}"
             );
+        }
+    }
+
+    fn call(strike: &str) -> OptionMarket {
+        OptionMarket {
+            coins: D::ONE,
+            call: true,
+            strike: dd(strike),
+            underlying: D::from(64_000),
+            mark: D::from(600),
+            priced_in_coin: false,
+        }
+    }
+
+    /// Bought: the premium, for both limits. Sold: the underlying for turnover, the margin for the order size.
+    #[test]
+    fn option_values() {
+        let half = dd("0.5");
+        let buy = option_value(&call("65000"), true, half, None).unwrap();
+        assert_eq!((buy.size, buy.notional), (dd("300"), dd("300")));
+        // 6400 − 1000 out of the money + 600 = 6000 a coin.
+        let sell = option_value(&call("65000"), false, half, None).unwrap();
+        assert_eq!((sell.size, sell.notional), (dd("3000"), dd("32000")));
+        // The order's own limit price stands in for the mark.
+        let buy = option_value(&call("65000"), true, half, Some(dd("700"))).unwrap();
+        assert_eq!((buy.size, buy.notional), (dd("350"), dd("350")));
+        let sell = option_value(&call("65000"), false, half, Some(dd("700"))).unwrap();
+        assert_eq!((sell.size, sell.notional), (dd("3050"), dd("32000")));
+        // 50 contracts of 0.01 coin, priced in the coin: 0.01 × 64 000 = 640 a coin.
+        let coin = OptionMarket {
+            coins: dd("0.01"),
+            mark: dd("0.01"),
+            priced_in_coin: true,
+            ..call("65000")
+        };
+        let buy = option_value(&coin, true, D::from(50), None).unwrap();
+        assert_eq!((buy.size, buy.notional), (dd("320"), dd("320")));
+        let sell = option_value(&coin, false, D::from(50), None).unwrap();
+        assert_eq!((sell.size, sell.notional), (dd("3020"), dd("32000")));
+    }
+
+    #[test]
+    fn short_option_margins() {
+        for (strike, is_call, want, why) in [
+            ("64000", true, "7000", "at the money: 10 %"),
+            ("60000", true, "7000", "call in the money: 10 %"),
+            ("65000", true, "6000", "call 1000 out of the money"),
+            ("65920", true, "5080", "call exactly at the 7 % floor"),
+            ("70000", true, "5080", "call far out of the money: 7 %"),
+            ("68000", false, "7000", "put in the money: 10 %"),
+            ("63000", false, "6000", "put 1000 out of the money"),
+            ("50000", false, "5080", "put far out of the money: 7 %"),
+        ] {
+            assert_eq!(
+                short_option_margin(D::from(64_000), dd(strike), is_call, D::from(600)),
+                Ok(dd(want)),
+                "{why}"
+            );
+        }
+    }
+
+    /// A missing (zero) or negative input, or one that cannot be computed exactly, refuses: no value is made up.
+    #[test]
+    fn options_that_cannot_be_valued_are_refused() {
+        let good = call("65000");
+        for bad in [D::ZERO, D::from(-1)] {
+            for buy in [true, false] {
+                for (m, qty, price) in [
+                    (good.clone(), bad, None),
+                    (good.clone(), D::ONE, Some(bad)),
+                    (
+                        OptionMarket {
+                            mark: bad,
+                            ..good.clone()
+                        },
+                        D::ONE,
+                        None,
+                    ),
+                    (
+                        OptionMarket {
+                            coins: bad,
+                            ..good.clone()
+                        },
+                        D::ONE,
+                        None,
+                    ),
+                    (
+                        OptionMarket {
+                            strike: bad,
+                            ..good.clone()
+                        },
+                        D::ONE,
+                        None,
+                    ),
+                    (
+                        OptionMarket {
+                            underlying: bad,
+                            ..good.clone()
+                        },
+                        D::ONE,
+                        None,
+                    ),
+                ] {
+                    assert!(
+                        matches!(
+                            option_value(&m, buy, qty, price),
+                            Err(AdapterError::Malformed(_))
+                        ),
+                        "{m:?} {qty} {price:?}"
+                    );
+                }
+            }
+        }
+        let tiny = D::new(1, 28);
+        assert!(option_value(&good, true, tiny, Some(dd("0.1"))).is_err());
+        assert!(short_option_margin(D::from(64_000), tiny, false, D::ONE).is_err());
+    }
+
+    /// The plan gets both values: they differ for a sold option only, and an amend has the larger of each.
+    #[test]
+    fn an_option_plan_holds_its_size_and_its_turnover() {
+        let planned = |o: &OrderRequest, m: &OptionMarket| {
+            let opt = InstrumentRules {
+                leverage: LeverageMode::Account,
+                ..rules(ContractKind::Linear {
+                    quote: "USDT".into(),
+                })
+            };
+            let mut p = plan_order(o, inst(), &opt, m.mark, None).unwrap();
+            assert_eq!(p.size_usd, p.notional_usd);
+            value_option(&mut p, m).unwrap();
+            (p.size_usd, p.notional_usd)
+        };
+        let m = call("65000");
+        let limit = |side| order(side, OrderType::Limit, "0.5", Some("700"));
+        let market = |side| order(side, OrderType::Market, "0.5", None);
+        assert_eq!(planned(&market(Side::Buy), &m), (dd("300"), dd("300")));
+        assert_eq!(planned(&limit(Side::Buy), &m), (dd("350"), dd("350")));
+        assert_eq!(planned(&market(Side::Sell), &m), (dd("3000"), dd("32000")));
+        assert_eq!(planned(&limit(Side::Sell), &m), (dd("3050"), dd("32000")));
+        let mut stop = market(Side::Buy);
+        stop.trigger = Some(pb_formats::order::Trigger {
+            price: Decimal("800".into()),
+            direction: None,
+        });
+        assert_eq!(planned(&stop, &m), (dd("400"), dd("400")));
+
+        assert_eq!(
+            planned(&amend("0.5", Some("700")), &m),
+            (dd("3050"), dd("32000")),
+            "a sale is the larger of both"
+        );
+        assert_eq!(
+            planned(&amend("0.5", Some("70000")), &m),
+            (dd("37700"), dd("35000")),
+            "dearer than its underlying: the sale's margin, the purchase's premium"
+        );
+
+        let mut p =
+            plan_order(&limit(Side::Sell), inst(), &with_tick(D::ONE), m.mark, None).unwrap();
+        let bad = OptionMarket {
+            strike: D::ZERO,
+            ..m
+        };
+        assert!(matches!(
+            value_option(&mut p, &bad),
+            Err(AdapterError::Malformed(_))
+        ));
+    }
+
+    /// Every order but a sold option has one value for both limits.
+    #[test]
+    fn size_and_turnover_are_the_same_for_other_orders() {
+        for kind in [
+            ContractKind::Linear {
+                quote: "USDT".into(),
+            },
+            ContractKind::Inverse {
+                contract_usd: D::from(10),
+            },
+        ] {
+            for side in [Side::Buy, Side::Sell] {
+                let o = order(side, OrderType::Limit, "2", Some("63000"));
+                let p =
+                    plan_order(&o, inst(), &rules(kind.clone()), D::from(64_000), None).unwrap();
+                assert_eq!(p.size_usd, p.notional_usd, "{kind:?} {side:?}");
+            }
         }
     }
 }

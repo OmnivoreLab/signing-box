@@ -10,7 +10,10 @@ pub mod index;
 pub mod request_id;
 pub mod symbol;
 
-pub use check::{band, band_bps_for, band_for, check, rules_for, Band, Input};
+pub use check::{
+    band, band_bps_for, band_for, check, daily_cap, rules_for, Band, Input, LEVERAGE_NOT_SET,
+    NO_BAND_BPS,
+};
 pub use index::{
     query_since, rebuild, Account, AccountIndex, ExchangeOrder, IndexEntry, Lookup, NoHistory,
     PageVerifier, Switches, VerifiedPage,

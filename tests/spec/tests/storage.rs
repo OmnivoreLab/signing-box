@@ -13,7 +13,7 @@ fn s3() -> (S3, String) {
     let Some(s3) = S3::from_env() else {
         pending(
             "local-stack",
-            "AWS_* not set: eval \"$(local/stack.sh env caphub-spec-tests)\"",
+            "AWS_* not set: eval \"$(local/stack.sh env spec-tests)\"",
         )
     };
     let Ok(bucket) = std::env::var("PB_S3_SIGNING_BUCKET") else {

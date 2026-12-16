@@ -4,13 +4,14 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The box's I/O: vsock listener and outbound connector (TCP only in the local stand-in build), TLS 1.3 servers and clients restricted to X25519MLKEM768."
+description = "The box's I/O: vsock listener and outbound connector (TCP for tests only), TLS 1.3 servers and clients restricted to X25519MLKEM768."
 
 [features]
 default = []
-# Local build only: TCP listener and TCP outbound routes instead of vsock. Release (EIF) builds never enable it;
-# caphub-ci-repro fails CI if it appears in one. `LOCAL_STANDIN` exposes the flag to the attestation response.
-local-standin = []
+# TCP listeners, routes and streams on loopback, for tests only (BindAddr::Tcp, Via::Tcp, BoxStream::Tcp). Enabled
+# only from [dev-dependencies] (box-main) and by the test targets below; resolver 2 keeps it out of every normal
+# build, so a shipped box-main has no TCP code (FORMATS §71.192). Without it the crate is vsock only.
+loopback-tests = []
 
 [dependencies]
 pb-formats = { workspace = true }
@@ -32,11 +33,10 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 sha2.workspace = true
 serde_json.workspace = true
 
-# These targets bind TCP (local stand-in build). Named explicitly so a missing feature is a hard error, not an empty
-# test binary: `cargo test -p box-transport --features local-standin`.
+# These integration tests bind and dial TCP on loopback (tests/common).
 [[test]]
 name = "transport"
-required-features = ["local-standin"]
+required-features = ["loopback-tests"]
 
 [lints]
 workspace = true

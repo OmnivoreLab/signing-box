@@ -7,6 +7,7 @@ pub mod canonical;
 pub mod common;
 pub mod envelope;
 pub mod identity;
+pub mod integration;
 pub mod keys;
 pub mod ledger;
 pub mod order;

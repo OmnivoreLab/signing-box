@@ -65,6 +65,8 @@ pub struct AttestSource {
     pub attester: Arc<dyn box_attest_seal::Attester + Send + Sync>,
     pub tls_spki_der: Vec<u8>,
     pub record_public_key: Vec<u8>,
+    /// SHA-256 of the attestation root the config pins (FORMATS §71.192).
+    pub attestation_root_sha256: pb_formats::Hash32,
 }
 
 /// The attester and the sealed login CA's exact bytes (§37.3).
@@ -205,6 +207,7 @@ where
             &pb_formats::B64u::encode(&n).0,
             &a.tls_spki_der,
             &a.record_public_key,
+            &a.attestation_root_sha256,
         )
         .map_err(|e| {
             crate::ports::api_error(
@@ -365,6 +368,15 @@ where
         match self.rulebooks.get() {
             Some(r) => r.enforced(t).await.map_err(generic_503),
             None => NotWired.enforced(t).await,
+        }
+    }
+    async fn integrations(
+        &self,
+        t: Option<Hash32>,
+    ) -> ApiResult<pb_formats::api::IntegrationsResponse> {
+        match self.rulebooks.get() {
+            Some(r) => r.integrations(t).await.map_err(generic_503),
+            None => NotWired.integrations(t).await,
         }
     }
     /// §64.2 (A-5): the caller's certificate validity travels with the order.
