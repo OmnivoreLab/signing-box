@@ -1,6 +1,8 @@
 /* Colours come from brand.css (loaded first); --bad is the page's own error red, readable on the brand background. */
 :root { color-scheme: dark; --fg: var(--brand-text); --bg: var(--brand-bg); --surface: var(--brand-surface); --muted: var(--brand-muted); --line: var(--brand-border); --accent: var(--brand-accent); --accent-light: var(--brand-accent-light); --ink: var(--brand-ink); --bad: #f0806e; }
 * { box-sizing: border-box; }
+/* hidden always wins: a layout rule (display: block, grid, flex) must never show what the page has hidden. */
+[hidden] { display: none !important; }
 body { margin: 0 auto; max-width: 44rem; padding: 1.5rem 1rem 3rem; font: 15px/1.55 var(--brand-font); color: var(--fg); background: var(--bg); }
 h1 { font-size: 1.4rem; margin: 0 0 .25rem; color: var(--ink); display: flex; align-items: center; gap: .5rem; }
 a, a:visited { color: var(--accent-light); }
@@ -32,3 +34,63 @@ pre { white-space: pre-wrap; word-break: break-all; font-size: .85rem; }
 .msg.bad { color: var(--bad); }
 code { word-break: break-all; }
 .warn { color: var(--bad); font-weight: 600; }
+/* Setup progress: three numbered circles joined by a line; done = filled with a check, current = highlighted, next = outline. */
+.steps { display: flex; list-style: none; padding: 0; margin: 1rem 0; counter-reset: step; }
+.steps li { flex: 1; position: relative; text-align: center; font-size: .8rem; color: var(--muted); counter-increment: step; }
+.steps li::before { content: counter(step); display: block; width: 2rem; height: 2rem; margin: 0 auto .35rem; border-radius: 50%; border: 2px solid var(--line); background: var(--bg); line-height: 1.75rem; font-weight: 700; color: var(--muted); position: relative; z-index: 1; }
+.steps li + li::after { content: ""; position: absolute; top: 1rem; right: 50%; width: 100%; border-top: 2px solid var(--line); }
+.steps li.done::before { content: "✓"; background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.steps li.done + li::after, .steps li.current::after { border-top-color: var(--accent); }
+.steps li.current { color: var(--ink); font-weight: 700; }
+.steps li.current::before { border-color: var(--accent); color: var(--accent); outline: 3px solid var(--accent-light); outline-offset: 1px; }
+.substep { color: var(--muted); margin: 0 0 .75rem; }
+/* The page's note on who serves it, at the very bottom, below every action. */
+footer { margin-top: .5rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+/* Icon buttons next to the recovery code (inline SVG drawn in the text colour); a visible ring for the keyboard. */
+button.icon { display: inline-flex; align-items: center; justify-content: center; width: 2.4rem; height: 2.4rem; padding: 0; }
+button.icon.done { background: var(--accent); color: var(--bg); }
+button:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+/* Compact layout, as steps 1 and 2 (PB's card: max-w-md, p-6, rounded border on the surface colour): the page is one centred
+   card. Screens with long hashes (connect, review, rule book) get more width; the rest stays the card's. */
+html { background: var(--bg); }
+body { max-width: 28rem; margin: 1.5rem auto; padding: 1.5rem; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; }
+body:has(section.wide:not([hidden])) { max-width: 44rem; }
+@media (max-width: 30rem) { body { margin: 0; border: 0; border-radius: 0; min-height: 100vh; } }
+header { margin-bottom: 1rem; }
+h1 { font-size: 15px; font-weight: 600; letter-spacing: .02em; margin: 0; }
+h2 { font-size: 1.25rem; font-weight: 600; margin: 0 0 .25rem; }
+.steps { margin: 0 0 1.25rem; }
+.substep { font-size: .875rem; margin: 0 0 1rem; }
+section p { margin: 0 0 .75rem; }
+/* The recovery code and its two icon buttons on one row, the icons on the LEFT, centred with the code; the code takes the
+   rest of the width, on narrow screens too. */
+.code-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 .5rem; align-items: center; }
+.code-row > * { grid-column: 1 / -1; }
+.code-row > .icons { grid-column: 1; grid-row: 2; display: flex; gap: .25rem; margin: 0; }
+.code-row > .code { grid-column: 2; grid-row: 2; margin: 0; }
+.code-row > label.check { margin-top: .75rem; }
+/* One filled primary button, the card's full width; quiet and icon buttons keep their size. */
+main button:not(.quiet):not(.icon) { display: block; width: 100%; margin: .25rem 0; }
+/* The note on who serves the page: the card's small print. */
+footer .note { font-size: .75rem; margin: 0; }
+/* 3b: the saved recovery code, confirmed above the button: small, muted, with a check mark. */
+.kept { font-size: .875rem; color: var(--muted); }
+.kept::before { content: "✓ "; color: var(--accent); font-weight: 700; }
+/* The recovery code (always 31 characters) on ONE line beside its icons, at any width: its size follows the room the row
+   leaves it (a container query), between 10px and 16px; it is never cut. */
+.code-row { container-type: inline-size; }
+.code-row > .code { white-space: nowrap; letter-spacing: 0; padding: .5rem .6rem; font-size: clamp(10px, calc(5.6cqi - 7.5px), 16px); line-height: 1.4; }
+/* No empty room under the main button: an empty status line takes no space; the footer follows closely. */
+.msg:empty { min-height: 0; margin: 0; }
+/* The card fits a laptop screen (about 680 px of page) at every sub-step: less room around and above it. */
+body { margin-top: .75rem; margin-bottom: .75rem; }
+header { margin-bottom: .5rem; }
+header > p:first-child { margin: 0 0 .5rem; }
+.steps { margin-bottom: .75rem; }
+/* Narrow phones: smaller icon buttons and padding leave the code its one line down to 360 px wide screens; on even narrower
+   ones it wraps rather than ever sticking out of its box. */
+@container (max-width: 21rem) {
+  .code-row > .icons > button.icon { width: 2.1rem; height: 2.1rem; }
+  .code-row > .code { padding: .4rem .45rem; }
+}
+@container (max-width: 17.5rem) { .code-row > .code { white-space: normal; overflow-wrap: anywhere; } }

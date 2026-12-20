@@ -84,7 +84,8 @@ pub trait Accounts: Send + Sync + 'static {
     /// Whether the fund has, or had, this key, from the key's verified record alone. Nothing is kept for the question.
     fn belongs(&self, tenant: &TenantId, key_ref: &KeyRef) -> impl Future<Output = Belongs> + Send;
     /// The fund's other keys at `exchange`, detached and removed ones included, among `known` and the keys of
-    /// `owners`. A key that can't be told to be one is left out.
+    /// `owners`, each sent to `found` AS SOON AS it is told to be one (the caller checks it at once; a search cut off by
+    /// time keeps what it sent). The keys of `owners` are looked at first. A key that can't be told to be one is left out.
     fn other_keys(
         &self,
         _tenant: &TenantId,
@@ -92,8 +93,9 @@ pub trait Accounts: Send + Sync + 'static {
         _exchange: Exchange,
         _owners: Vec<IdentityId>,
         _known: Vec<KeyRef>,
-    ) -> impl Future<Output = BTreeSet<KeyRef>> + Send {
-        async { BTreeSet::new() }
+        _found: tokio::sync::mpsc::UnboundedSender<KeyRef>,
+    ) -> impl Future<Output = ()> + Send {
+        async {}
     }
 }
 
@@ -720,17 +722,37 @@ where
                 .approved_under(&a.tenant, &others, &left, &off, now, until)
                 .await;
             if found.len() < left.len() {
-                let named = self.other_keys(a, to.exchange(), &ka.owner);
-                let named = tokio::time::timeout_at(until, named).await;
-                complete &= named.is_ok();
-                let mut new = named.unwrap_or_default();
-                new.retain(|k| !others.contains(k));
-                let rest = left.difference(&found).cloned().collect();
-                let (more, all) = self
-                    .approved_under(&a.tenant, &new, &rest, &off, now, until)
-                    .await;
-                found.extend(more);
-                complete &= all;
+                // Each candidate is checked the moment the search names it, not after the search has looked at every
+                // key the box knows (190 keys took longer than the whole budget). The owner's and the
+                // approvers' keys come first. What was found before the time ran out is kept.
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                let search = self.other_keys(a, to.exchange(), &ka.owner, tx);
+                tokio::pin!(search);
+                let mut searching = true;
+                let mut new = BTreeSet::new();
+                while found.len() < left.len() {
+                    tokio::select! {
+                        biased;
+                        k = rx.recv() => {
+                            let Some(k) = k else { break };
+                            if others.contains(&k) || !new.insert(k.clone()) {
+                                continue;
+                            }
+                            let rest = left.difference(&found).cloned().collect();
+                            let one = BTreeSet::from([k]);
+                            let (more, all) = self
+                                .approved_under(&a.tenant, &one, &rest, &off, now, until)
+                                .await;
+                            found.extend(more);
+                            complete &= all;
+                        }
+                        _ = &mut search, if searching => searching = false,
+                        _ = tokio::time::sleep_until(until) => {
+                            complete = false;
+                            break;
+                        }
+                    }
+                }
                 others.extend(new);
             }
             if !complete {
@@ -789,20 +811,22 @@ where
         Ok(())
     }
 
-    /// The fund's other keys at `exchange`: from the box's own list, the owner's and those of the fund's approvers.
+    /// The fund's other keys at `exchange`, sent to `found` one by one: the owner's and those of the fund's approvers
+    /// first, then the box's own list.
     async fn other_keys(
         &self,
         a: &box_limits::index::Account,
         exchange: Exchange,
         owner: &IdentityId,
-    ) -> BTreeSet<KeyRef> {
+        found: tokio::sync::mpsc::UnboundedSender<KeyRef>,
+    ) {
         let mut owners = vec![owner.clone()];
         if let Ok(book) = self.rulebooks.fund_book(&a.tenant).await {
             owners.extend(book.approvers.identities);
         }
         let known = self.known.get().map(|k| k()).unwrap_or_default();
         self.accounts
-            .other_keys(&a.tenant, &a.key_ref, exchange, owners, known)
+            .other_keys(&a.tenant, &a.key_ref, exchange, owners, known, found)
             .await
     }
 
@@ -1987,16 +2011,24 @@ where
         exchange: Exchange,
         owners: Vec<IdentityId>,
         known: Vec<KeyRef>,
-    ) -> BTreeSet<KeyRef> {
-        let mut named: BTreeSet<KeyRef> = known.into_iter().collect();
+        found: tokio::sync::mpsc::UnboundedSender<KeyRef>,
+    ) {
+        // The owner's and the approvers' keys first: the fund's other key is almost always among them. Then every
+        // other key the box knows. Each key is sent the moment its record shows it is the fund's at this exchange.
+        let mut first: BTreeSet<KeyRef> = BTreeSet::new();
         for o in owners.into_iter().collect::<BTreeSet<_>>() {
             // Without a list the keys known otherwise remain.
-            named.extend(self.owner_keys.keys_of(&o).await.unwrap_or_default());
+            first.extend(self.owner_keys.keys_of(&o).await.unwrap_or_default());
         }
-        named.remove(key_ref);
-        let mut named = named.into_iter();
+        first.remove(key_ref);
+        let rest: Vec<KeyRef> = known
+            .into_iter()
+            .filter(|k| k != key_ref && !first.contains(k))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut named = first.into_iter().chain(rest);
         let mut reads = tokio::task::JoinSet::new();
-        let mut found = BTreeSet::new();
         loop {
             while reads.len() < KEY_READS {
                 let Some(k) = named.next() else { break };
@@ -2009,10 +2041,13 @@ where
                         && r.exchange == exchange
                         && belongs_to(&r, tenant) == Belongs::ToFund =>
                 {
-                    found.insert(k);
+                    if found.send(k).is_err() {
+                        // Nobody listens any more (the check ended): stop reading.
+                        return;
+                    }
                 }
                 Some(_) => {}
-                None => return found,
+                None => return,
             }
         }
     }
@@ -4633,6 +4668,9 @@ mod tests {
     // ---- several keys of one exchange account
 
     /// Key records by key; `None`: can't be read now.
+    /// Keys whose record takes 2 s to read (a store under load), for the test with many known keys.
+    static SLOW_KEYS: std::sync::LazyLock<Mutex<BTreeSet<KeyRef>>> =
+        std::sync::LazyLock::new(Mutex::default);
     #[derive(Clone, Default)]
     struct Records(Arc<Mutex<HashMap<KeyRef, Option<pb_formats::keys::KeyRecord>>>>);
     impl super::super::intake::KeyRecords for Records {
@@ -4640,6 +4678,9 @@ mod tests {
             &self,
             k: &KeyRef,
         ) -> Result<Option<pb_formats::keys::KeyRecord>, super::super::intake::StoreError> {
+            if SLOW_KEYS.lock().unwrap().contains(k) {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
             match self.0.lock().unwrap().get(k) {
                 None => Ok(None),
                 Some(Some(r)) => Ok(Some(r.clone())),
@@ -4674,9 +4715,10 @@ mod tests {
             exchange: Exchange,
             owners: Vec<IdentityId>,
             known: Vec<KeyRef>,
-        ) -> BTreeSet<KeyRef> {
+            found: tokio::sync::mpsc::UnboundedSender<KeyRef>,
+        ) {
             self.real
-                .other_keys(tenant, key_ref, exchange, owners, known)
+                .other_keys(tenant, key_ref, exchange, owners, known, found)
                 .await
         }
     }
@@ -4855,6 +4897,37 @@ mod tests {
             p.check_key_fills(&order(1).key_ref).await;
             assert_eq!(p.try_order(&order(2)).await, stopped, "{why}");
             assert_eq!(p.alarms(), [fill_alarm(&before.request_id)], "{why}");
+            known.abort();
+        }
+    }
+
+    /// The fund's other key answers even when the box knows hundreds of keys whose records are slow to read: it is
+    /// checked the moment the owner's list names it, not after every known key was looked at (190
+    /// known keys took longer than the whole budget, and the main account stopped).
+    #[tokio::test(start_paused = true)]
+    async fn the_funds_other_key_answers_among_many_slow_known_keys() {
+        let slow: Vec<KeyRef> = (0..300u32)
+            .map(|i| Hash32::of(format!("a slow known key {i}").as_bytes()))
+            .collect();
+        SLOW_KEYS.lock().unwrap().extend(slow.iter().cloned());
+        for cap in CAPS {
+            let before = under(&old_key(), order(7));
+            let rows = vec![approved_row(&before).await];
+            let p = two_keys(cap, rows, vec![cid(&before.request_id)], |r| {
+                r.status = pb_formats::keys::KeyStatus::Active;
+            });
+            let all = slow.clone();
+            let known = p.spawn_fill_checks(Duration::from_secs(3600), move || all.clone());
+            let started = tokio::time::Instant::now();
+            assert_eq!(p.try_order(&order(1)).await, Ok(()), "{cap:?}");
+            p.check_key_fills(&order(1).key_ref).await;
+            assert_eq!(p.try_order(&order(2)).await, Ok(()), "{cap:?}");
+            assert_eq!(p.alarms(), Vec::<String>::new(), "{cap:?}");
+            assert!(
+                started.elapsed() < OTHER_KEYS_TIME,
+                "{cap:?}: took {:?}",
+                started.elapsed()
+            );
             known.abort();
         }
     }

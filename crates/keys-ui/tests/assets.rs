@@ -135,6 +135,12 @@ fn webauthn_ceremonies_start_synchronously_in_their_click_handlers() {
             "navigator.credentials.get(",
         ),
         ("function usePasskey() {", "navigator.credentials.get("),
+        ("function sign() {", "promptGet("),
+        ("function approveRuleBook() {", "promptGet("),
+        (
+            "function promptGet(options) {",
+            "navigator.credentials.get(",
+        ),
     ] {
         let start = app.find(handler).unwrap_or_else(|| panic!("{handler}"));
         assert!(
@@ -156,18 +162,34 @@ fn webauthn_ceremonies_start_synchronously_in_their_click_handlers() {
     );
 }
 
-/// The recovery code can be copied or downloaded (it is shown once).
+/// The recovery code can be copied (it is shown once); there is no download. Copy and another code are icon buttons with
+/// an inline SVG (nothing loaded), an accessible name and a tooltip.
 #[test]
-fn the_recovery_code_can_be_copied_or_downloaded() {
+fn the_recovery_code_can_be_copied_with_icon_buttons() {
     let html = text("/");
-    for id in ["copy-code", "download-code", "register-confirm"] {
-        assert!(html.contains(&format!(r#"id="{id}""#)), "{id}");
+    for (id, name) in [("copy-code", "Copy"), ("new-code", "Another code")] {
+        let tag = format!(
+            r#"<button type="button" id="{id}" class="quiet icon" aria-label="{name}" title="{name}"><svg "#
+        );
+        assert!(html.contains(&tag), "{id}");
     }
+    assert!(html.contains(r#"id="register-confirm""#));
+    assert!(!html.contains("<svg") || html.matches("<svg ").count() == 2);
+    assert!(!html.contains("xlink:href") && !html.contains("<use") && !html.contains("<image"));
     let app = text("/app.js");
     assert!(app.contains("navigator.clipboard.writeText(pendingCode)"));
-    assert!(app.contains(r#"a.download = "caphub-recovery-code.txt";"#));
     assert!(app.contains(r#"$("copy-code").addEventListener("click", copyCode);"#));
-    assert!(app.contains(r#"$("download-code").addEventListener("click", downloadCode);"#));
+    assert!(app.contains(r#"b.setAttribute("aria-label", "Copied");"#));
+    for gone in [
+        "download-code",
+        "downloadCode",
+        "a.download",
+        "createObjectURL",
+        "Blob(",
+    ] {
+        assert!(!html.contains(gone) && !app.contains(gone), "{gone}");
+    }
+    assert!(text("/style.css").contains("button:focus-visible {"));
 }
 
 /// FORMATS 71.41: the page loads PB's callback URLs only from the box (/.well-known/keys-page), before it reads a
@@ -209,7 +231,10 @@ fn a_stored_identity_is_never_preselected() {
     // created; statements and rule books go through core.provenGet (the passkey proved in this visit).
     assert_eq!(app.matches("allowCredentials").count(), 1);
     assert!(app.contains("allowCredentials: [{ type: \"public-key\", id: cred.rawId }]"));
-    assert_eq!(app.matches("core.provenGet(").count(), 2); // a statement and a rule book (My events is gone)
+    // A statement and a rule book, both prepared through one function before their click (My events is gone).
+    assert_eq!(app.matches("core.provenGet(").count(), 1);
+    assert!(app.contains("prepareSign(statement, pending, \"sign\");"));
+    assert!(app.contains("prepareSign(ruleBookApproval.statement, ruleBookApproval, \"rb-sign\");"));
     assert!(app.contains("core.discoverableGet("));
     // Every identity use reads `proven`, set only after an assertion in this visit.
     assert_eq!(app.matches("proven = {").count(), 2);
@@ -338,9 +363,8 @@ fn caphub_keys_naming_and_rp_id_unchanged() {
     let app = text("/app.js");
     let core = text("/core.js");
     assert!(index.contains("<title>Caphub keys</title>"));
-    assert!(index.contains("<h1><img src=\"/logo.png\" alt=\"\" width=\"24\" height=\"24\" class=\"logo\"> Caphub keys</h1>"));
+    assert!(index.contains("<h1><img src=\"/logo.png\" alt=\"\" width=\"24\" height=\"24\" class=\"logo\"> Caphub</h1>"));
     assert!(app.contains(r#"rp: { id: KEYS_HOST, name: "Caphub keys" },"#));
-    assert!(app.contains(r#""Caphub keys recovery code\n\n""#));
     assert!(core.contains(r#"displayName: "Caphub trading key, " + tag"#));
     for (name, body) in [("index.html", &index), ("app.js", &app), ("core.js", &core)] {
         assert!(!body.contains("CapHub"), "{name} still says CapHub");
@@ -348,29 +372,47 @@ fn caphub_keys_naming_and_rp_id_unchanged() {
     assert_eq!(app.matches("rp: {").count(), 1);
 }
 
-/// Registration shows which of three steps the person is on, in exactly these words; the confirm button is the one
+/// Registration is step 3 of the account's three, shown in one static bar; its own parts are 3a-3c, not a second numbering; the confirm button is the one
 /// primary action at step 3 and gets the focus.
 #[test]
-fn registration_steps_are_labelled_one_to_three() {
+fn registration_is_step_three_with_parts_a_to_c() {
     let index = text("/");
     let app = text("/app.js");
+    assert!(index
+        .contains(r#"<p class="substep" id="register-title">3a · Save your recovery code</p>"#));
+    assert!(!index.contains("Three steps to secure your account."));
+    for (state, label) in [("done", "Governance key"), ("done", "Trading key")] {
+        assert!(index.contains(&format!(r#"<li class="{state}"><span>{label}</span></li>"#)));
+    }
     assert!(index.contains(
-        r#"<h2 id="register-title">Trading key: step 1 of 3 – Save your recovery code</h2>"#
+        r#"<li class="current" aria-current="step"><span>Recovery &amp; passkey</span></li>"#
     ));
+    // Static: nothing in the bar links anywhere or skips a step.
+    let bar = &index[index.find(r#"<div id="progress""#).expect("bar")..];
+    let bar = &bar[..bar.find("</div>").expect("/bar")];
+    assert!(!bar.contains("<a") && !bar.contains("<button") && !bar.contains("href"));
+    assert!(
+        !index.contains("of 3") && !app.contains("of 3"),
+        "a second numbering"
+    );
     assert!(app.contains(
-        r#"const STEPS = ["Save your recovery code", "Create it", "Confirm it once more"];"#
+        r#"const STEPS = ["Save your recovery code", "Issue the trading key", "Confirm it once more"];"#
     ));
-    assert!(app.contains(r#""Trading key: step " + n + " of 3 – " + STEPS[n - 1]"#));
+    assert!(app.contains(r#""3" + "abc"[n - 1] + " · " + STEPS[n - 1]"#));
     assert!(app.contains("    setStep(3);\n    // The only primary action now: the second passkey touch.\n    $(\"register-confirm\").focus();"));
     assert!(app.contains("setStep(e.target.checked ? 2 : 1);"));
+    // Registration has no two-step label any more ("of 2" is only the connect's Step 1/2 of 2, review-step).
+    let set_step = &app[app.find("function setStep(n) {").expect("setStep")..];
+    let set_step = &set_step[..set_step.find("\n}").expect("end")];
     assert!(
-        !index.contains("of 2") && !app.contains("of 2"),
+        !index.contains("of 2") && !set_step.contains("of 2"),
         "an old two-step label"
     );
+    assert_eq!(app.matches("of 2").count(), 1, "only review-step says of 2");
     // At step 3 every other button of the step is quiet (or hidden/disabled): one primary action.
-    for id in ["copy-code", "download-code", "new-code"] {
+    for id in ["copy-code", "new-code"] {
         assert!(
-            index.contains(&format!(r#"id="{id}" class="quiet""#)),
+            index.contains(&format!(r#"id="{id}" class="quiet icon""#)),
             "{id}"
         );
     }
@@ -498,7 +540,7 @@ fn jetbrains_mono_is_the_release_files_under_their_own_licence() {
 #[test]
 fn the_recovery_sentence_sits_above_create_passkey() {
     let index = text("/");
-    let want = "<p id=\"never-stored\">Next, your device asks to save your trading key (a passkey). Caphub never stores your recovery code while it can be used: only you have it.</p>";
+    let want = "<p id=\"never-stored\">Caphub never stores your recovery code while it can be used: only you have it.</p>";
     assert_eq!(index.matches(want).count(), 1);
     assert_eq!(index.matches("never stores").count(), 1);
     let at = index.find(want).unwrap();
@@ -714,4 +756,55 @@ fn the_entry_page_is_empty_and_loads_only_its_script() {
     for p in ["/enter", "/enter.js", "/enter.html"] {
         assert_eq!(asset(p), None, "{p}");
     }
+}
+
+/// The note on who serves the page stands once, unchanged, at the very bottom: after every screen, below every action.
+#[test]
+fn the_served_by_note_is_at_the_bottom() {
+    let index = text("/");
+    let note = "<p class=\"note\">This page is served by the attested box. Your trading key signs exactly what you review; secrets go only to the box.</p>";
+    assert_eq!(index.matches(note).count(), 1);
+    let at = index.find(note).expect("note");
+    assert!(at > index.rfind("</main>").expect("main"));
+    assert!(index[..at].ends_with("<footer>\n  "));
+    assert!(
+        index[at..].starts_with(note)
+            && index[at + note.len()..].starts_with("\n</footer>\n</body>")
+    );
+}
+
+/// 3b confirms the saved recovery code ABOVE the issue button, as a small line; the page shows no other words there.
+#[test]
+fn the_saved_code_line_stands_above_the_issue_button() {
+    let index = text("/");
+    let line = r#"<p id="code-kept" class="kept" hidden>Your recovery code is saved. Now issue your trading key.</p>"#;
+    assert_eq!(index.matches(line).count(), 1);
+    assert!(index.find(line).expect("line") < index.find(r#"id="register""#).expect("button"));
+    let app = text("/app.js");
+    assert!(app.contains("  if (n !== 2) $(\"code-kept\").hidden = true;\n"));
+    assert!(!app.contains("Your recovery code is saved"));
+    let hint = r#"<p id="confirm-hint" class="kept" hidden>Created. Press "Confirm once more": your device asks for the same trading key one more time.</p>"#;
+    assert_eq!(index.matches(hint).count(), 1);
+    assert!(
+        index.find(hint).expect("hint") < index.find(r#"id="register-confirm""#).expect("confirm")
+    );
+    assert!(!app.contains("Created. Press"));
+}
+
+/// A hidden element stays hidden whatever layout rule matches it (the confirm button on 3a, the code row on 3b and 3c).
+#[test]
+fn hidden_always_wins_over_layout_rules() {
+    assert!(text("/style.css").contains("[hidden] { display: none !important; }"));
+}
+
+/// The recovery code sits on one line beside its icons (down to 360 px screens; wraps only below that, never cut; never
+/// below 10px), and the wording has its comma.
+#[test]
+fn the_recovery_code_fits_one_line() {
+    let css = text("/style.css");
+    assert!(css.contains(".code-row { container-type: inline-size; }"));
+    assert!(css.contains("white-space: nowrap;") && css.contains("font-size: clamp(10px, "));
+    assert!(text("/").contains(
+        "It is the only way back in, if you lose your trading key, and it is shown once."
+    ));
 }

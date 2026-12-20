@@ -357,6 +357,16 @@ export function parseLink(hash, callbacks) {
   return { op, state, returnTo, tenant, keyRef, ...named, ...pk };
 }
 
+/**
+ * Connecting a key through a link that names none takes two statements: connect_key, then attach_to_tenant for the key the
+ * box just made. The page labels them "Step 1 of 2" and "Step 2 of 2" (and nothing on every one-statement path).
+ */
+export function twoStepConnect(link, kind) {
+  return kind === "connect_key" && Boolean(link) && link.op === "link" && link.keyRef === null && link.rulebook == null;
+}
+/** Shown above the second statement of a two-step connect. */
+export const ATTACH_NEXT = "Key connected. Now attach it to your fund: approve once more.";
+
 /** The statement body a link asks for once its key is known: attach (link) or detach (unlink). */
 export function linkBody(link, keyRef) {
   if (!HEX64.test(keyRef)) throw new Error("bad key ref");
@@ -1228,7 +1238,7 @@ const API_ERROR_TEXT = {
   exchange_unavailable: "The exchange can't be reached right now. Try again later.",
   recovery_in_flight: "A recovery is already in progress for this trading key.",
   registration_in_flight: "Another registration is already in progress. Finish it, or start again from PB.",
-  busy: "The box is busy. Try again in a moment.",
+  busy: "The box couldn't finish a check just now (for example it couldn't reach the ledger). Nothing was changed by this attempt. Try again in a minute.",
 };
 
 /** A refusal ({ reason, detail?, code? }) in plain words; never the raw reason or code. */

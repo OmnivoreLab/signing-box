@@ -37,7 +37,8 @@ async function assertion(p, publicKey, withHandle) {
   return { rawId: p.rawId, response: { authenticatorData, clientDataJSON, signature: new Uint8Array([0x30, der.length, ...der]), userHandle: withHandle ? p.handle : null } };
 }
 const list = (...rows) => Buffer.from(JSON.stringify(rows)).toString("base64url");
-const tick = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 2)); };
+// Lets the page's promise chains settle; generous, so a loaded machine never cuts it short.
+const tick = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 5)); };
 
 let n = 0;
 /** Opens the page at `hash`. `device(publicKey)` answers get(); create() fails with `createError`. */
@@ -72,7 +73,11 @@ async function open(hash, { device = null, hints = {}, createError = "NotAllowed
     localStorage: store({ "caphub-keys-known": JSON.stringify(hints) }), sessionStorage: store(session),
     navigator: { credentials: {
       get: async ({ publicKey }) => { calls.get.push(publicKey); if (!device) throw fail("NotAllowedError"); return device(publicKey); },
-      create: async ({ publicKey }) => { calls.create.push(publicKey); throw fail(createError); },
+      create: async ({ publicKey }) => {
+        calls.create.push(publicKey);
+        if (createError) throw fail(createError);
+        return { rawId: utf8.encode("made-here".padEnd(24, "-")), response: { attestationObject: new Uint8Array(8), clientDataJSON: new Uint8Array(8) } };
+      },
     }, clipboard: {} },
     CSS: { supports: () => true }, addEventListener() {},
     fetch: async (u, o) => { if (o && o.method === "POST") calls.posts.push(u); return { ok: true, status: 200, json: async () => ({ link_callbacks: [CB], door_ips: [] }) }; },
@@ -92,6 +97,49 @@ test("a new account only creates: the device is never asked for an existing key"
   const p = await open(link({ op: "identity" }));
   assert.deepEqual(p.shown(), ["register-step"]);
   assert.equal(p.calls.get.length, 0);
+  // Step 3 of the account's setup: the three-step bar, and its own part 3a.
+  assert.equal(p.el("progress").hidden, false);
+  // No banner over creating it (the user: "this should be removed").
+  assert.equal(p.el("link-bar").hidden, true);
+  assert.equal(p.el("register-title").textContent, "3a · Save your recovery code");
+});
+
+test("3b, back from PB with the challenge: the same card, the bar, no banner, the saved-code line above the button", async () => {
+  const p = await open(link({ op: "identity", challenge: "c".repeat(43) }), {
+    session: { "caphub-keys-hop": JSON.stringify({ state: S, code_hash: "a".repeat(64) }) },
+  });
+  assert.deepEqual(p.shown(), ["register-step"]);
+  assert.deepEqual([p.el("progress").hidden, p.el("link-bar").hidden, p.el("code-block").hidden], [false, true, true]);
+  assert.equal(p.el("register-title").textContent, "3b · Issue the trading key");
+  assert.equal(p.el("code-kept").hidden, false);
+  assert.equal(p.el("register-msg").textContent, "");
+  assert.equal(p.el("register").disabled, false);
+  assert.equal(p.el("never-stored").hidden, true, "the never-stored sentence only beside a shown code");
+});
+
+test("3c, after the device made the key: the same card, its line above the confirm button, no never-stored sentence", async () => {
+  const p = await open(link({ op: "identity", challenge: "c".repeat(43) }), {
+    createError: null,
+    session: { "caphub-keys-hop": JSON.stringify({ state: S, code_hash: "a".repeat(64) }) },
+  });
+  await p.press("register");
+  assert.equal(p.el("register-title").textContent, "3c · Confirm it once more");
+  assert.deepEqual([p.el("confirm-hint").hidden, p.el("code-kept").hidden, p.el("never-stored").hidden], [false, true, true]);
+  assert.deepEqual([p.el("register-confirm").hidden, p.el("register").hidden], [false, true]);
+  assert.equal(p.el("register-msg").textContent, "");
+  assert.deepEqual([p.el("progress").hidden, p.el("link-bar").hidden], [false, true]);
+});
+
+test("an expired hop offers only Start again, with no sentence about a code", async () => {
+  const p = await open(link({ op: "identity", challenge: "c".repeat(43) }));
+  assert.equal(p.el("register-msg").textContent, core.LINK_EXPIRED);
+  assert.deepEqual([p.el("start-again-bar").hidden, p.el("never-stored").hidden, p.el("code-block").hidden], [false, true, true]);
+});
+
+test("3a keeps the never-stored sentence beside the code", async () => {
+  const p = await open(link({ op: "identity" }));
+  assert.equal(p.el("never-stored").hidden, false);
+  assert.equal(p.el("code-block").hidden, false);
 });
 
 test("a known account only uses its key, in a browser that has never seen it, on every way", async () => {
@@ -99,6 +147,10 @@ test("a known account only uses its key, in a browser that has never seen it, on
   for (const hash of [link({ tenant: T, passkeys: list(a.row) }), link({ op: "unlink", tenant: T, key_ref: T, passkeys: list(a.row) })]) {
     const p = await open(hash, { device: (o) => assertion(a, o, true) });
     assert.deepEqual(p.shown(), ["choose"]);
+    assert.equal(p.el("progress").hidden, true, "no setup bar for a known account");
+    // Connecting or removing a key keeps the banner naming the tenant and key, and where the page returns.
+    assert.equal(p.el("link-bar").hidden, false);
+    assert.match(p.el("link-what").textContent, /^PB asks to (link|unlink) .* You go back to https:\/\/pb\.example\.com afterwards\.$/);
     await p.press("use-passkey");
     assert.deepEqual(p.calls.get[0].allowCredentials.map((c) => b64u(c.id)), [a.id]);
     assert.equal(p.el("identity").textContent, a.identity, p.el("choose-msg").textContent);

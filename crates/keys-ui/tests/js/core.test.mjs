@@ -328,7 +328,9 @@ test("app.js: a new person goes straight to creating; the passkey picker is only
   assert.equal(app.match(/core\.discoverableGet\(/g).length, 1);
   assert.ok(/function usePasskey\(\) \{[\s\S]*?core\.discoverableGet\(/.test(app));
   // A new person's only get() is the registration's possession proof of the passkey just created (FORMATS 20.1).
-  assert.equal(app.match(/navigator\.credentials\.get\(/g).length, 4);
+  // get() itself: the possession proof, the key in use, and promptGet (statements and rule books, prepared before the click).
+  assert.equal(app.match(/navigator\.credentials\.get\(/g).length, 3);
+  assert.equal(app.match(/promptGet\(/g).length, 3); // its definition and the two signing clicks
 });
 
 test("formats_71_52_recovery_link_names_the_identity_and_its_challenge", () => {
@@ -844,4 +846,31 @@ test("my_events_a_pending_record_is_PENDING_never_checked_and_said", () => {
   assert.equal(core.eventsSummary({ items: [{ ok: "false", pending: true }] }).failed, true);
   assert.match(core.eventLines(rec(false, true)).find(([f]) => f === "Check")[1], /^PENDING/);
   assert.match(core.eventLines({ ok: false, pending: "yes", record: null }).find(([f]) => f === "Check")[1], /^FAILED/);
+});
+
+test("connecting through a link that names no key is two statements, labelled as such; every other path is one", () => {
+  const L = { op: "link", keyRef: null, rulebook: undefined };
+  assert.equal(core.twoStepConnect(L, "connect_key"), true);
+  assert.equal(core.twoStepConnect({ ...L, keyRef: "a".repeat(64) }, "connect_key"), false);
+  assert.equal(core.twoStepConnect({ ...L, rulebook: "x" }, "connect_key"), false);
+  assert.equal(core.twoStepConnect(L, "connect_key_new_tenant"), false);
+  assert.equal(core.twoStepConnect({ ...L, op: "unlink" }, "connect_key"), false);
+  assert.equal(core.twoStepConnect(null, "connect_key"), false);
+  assert.equal(core.ATTACH_NEXT, "Key connected. Now attach it to your fund: approve once more.");
+  const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
+  assert.ok(app.includes("core.twoStepConnect(link, body.kind) ? 1 : null"));
+  assert.ok(app.includes("return linkStep(out.key_ref, true);"));
+  assert.ok(app.includes("$(\"review-next\").hidden = step !== 2;"));
+  const html = readFileSync(new URL("../../assets/index.html", import.meta.url), "utf8");
+  // Above the statement, right under its step label: the second statement says why it is there.
+  assert.ok(html.includes("<p id=\"review-step\" class=\"substep\" hidden></p>\n    <p id=\"review-next\" class=\"kept\" hidden>" + core.ATTACH_NEXT + "</p>"));
+});
+
+test("a statement this page made can be made again when stale; one PB handed over never is", () => {
+  const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
+  assert.ok(app.includes("review(make(), pasted, Boolean(genesis), core.twoStepConnect(link, body.kind) ? 1 : null, make);"));
+  assert.ok(app.includes("review(make(), null, true, afterConnect ? 2 : null, make);"));
+  // PB's handed statement keeps its own issued_at: no remake, so a stale one is refused by the box, never re-signed here.
+  assert.ok(app.includes("return review(core.checkHandedStatement(handedSt, KEYS_HOST, me.identity), null, true);"));
+  assert.ok(/if \(p\.remake && Date\.now\(\) - p\.statement\.issued_at > FRESH_MS\) \{/.test(app));
 });
