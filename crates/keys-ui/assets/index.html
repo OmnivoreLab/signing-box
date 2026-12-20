@@ -13,8 +13,7 @@
 <body>
 <header>
   <p id="pb-home-bar" hidden><a id="pb-home" rel="noreferrer">← Back to PB</a></p>
-  <h1><img src="/logo.png" alt="" width="24" height="24" class="logo"> Caphub keys</h1>
-  <p class="note">This page is served by the attested box. Your trading key signs exactly what you review; secrets go only to the box.</p>
+  <h1><img src="/logo.png" alt="" width="24" height="24" class="logo"> Caphub</h1>
   <div id="link-bar" class="warn wrap" hidden>
     <p id="link-what"></p>
   </div>
@@ -27,25 +26,35 @@
   </section>
 
   <section id="register-step" hidden>
-    <h2 id="register-title">Trading key: step 1 of 3 – Save your recovery code</h2>
+    <div id="progress" hidden>
+      <ol class="steps" aria-label="Your progress">
+        <li class="done"><span>Governance key</span></li>
+        <li class="done"><span>Trading key</span></li>
+        <li class="current" aria-current="step"><span>Recovery &amp; passkey</span></li>
+      </ol>
+    </div>
+    <h2>Recovery &amp; passkey</h2>
+    <p class="substep" id="register-title">3a · Save your recovery code</p>
     <div id="recover-fields" hidden>
       <p class="warn">Recovering identity <code id="recover-identity"></code>. Your new trading key replaces the old one.</p>
       <label>Your current recovery code <input id="old-code" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
     </div>
-    <div id="code-block">
-      <p>Write down your recovery code. It is the only way back in if you lose your trading key, and it is shown once.</p>
+    <div id="code-block" class="code-row">
+      <p>Write down your recovery code. It is the only way back in, if you lose your trading key, and it is shown once.</p>
       <p class="code" id="recovery-code"></p>
-      <p><button type="button" id="copy-code" class="quiet">Copy</button> <button type="button" id="download-code" class="quiet">Download</button> <button type="button" id="new-code" class="quiet">Another code</button></p>
+      <p class="icons"><button type="button" id="copy-code" class="quiet icon" aria-label="Copy" title="Copy"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg></button> <button type="button" id="new-code" class="quiet icon" aria-label="Another code" title="Another code"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button></p>
       <label class="check"><input type="checkbox" id="code-saved"> I saved the recovery code</label>
     </div>
-    <p id="never-stored">Next, your device asks to save your trading key (a passkey). Caphub never stores your recovery code while it can be used: only you have it.</p>
+    <p id="never-stored">Caphub never stores your recovery code while it can be used: only you have it.</p>
+    <p id="confirm-hint" class="kept" hidden>Created. Press "Confirm once more": your device asks for the same trading key one more time.</p>
+    <p id="code-kept" class="kept" hidden>Your recovery code is saved. Now issue your trading key.</p>
     <p><button type="button" id="register" disabled>Issue the trading key</button> <button type="button" id="register-confirm" hidden>Confirm once more</button></p>
     <p id="register-msg" class="msg" role="status"></p>
     <p id="use-existing-bar" hidden><button type="button" id="use-existing">Use it</button></p>
     <p id="start-again-bar" hidden><button type="button" id="start-again">Start again</button></p>
   </section>
 
-  <section id="connect" class="wrap" hidden>
+  <section id="connect" class="wrap wide" hidden>
     <h2>Connect an exchange key</h2>
     <p class="note">Identity <code id="identity"></code></p>
     <form id="connect-form">
@@ -80,8 +89,10 @@
     <p id="connect-msg" class="msg" role="status"></p>
   </section>
 
-  <section id="review" class="wrap" hidden>
+  <section id="review" class="wrap wide" hidden>
     <h2>Review exactly what you sign</h2>
+    <p id="review-step" class="substep" hidden></p>
+    <p id="review-next" class="kept" hidden>Key connected. Now attach it to your fund: approve once more.</p>
     <p id="review-link" class="warn" hidden>This statement came from a link. Sign it only if you asked PB for exactly this change.</p>
     <p>Your trading key signs this statement and nothing else. Check every field.</p>
     <div id="review-host-block" hidden>
@@ -103,7 +114,7 @@
     <p id="review-msg" class="msg" role="status"></p>
   </section>
 
-  <section id="rulebook" hidden>
+  <section id="rulebook" class="wide" hidden>
     <h2>Approve a rule book</h2>
     <p class="warn">PB asks you to approve this rule book. The box enforces exactly these limits on your accounts. Check every line before you sign.</p>
     <table class="fields"><tbody id="rulebook-fields"></tbody></table>
@@ -120,5 +131,8 @@
     <p><button type="button" id="again" class="quiet">Back</button></p>
   </section>
 </main>
+<footer>
+  <p class="note">This page is served by the attested box. Your trading key signs exactly what you review; secrets go only to the box.</p>
+</footer>
 </body>
 </html>

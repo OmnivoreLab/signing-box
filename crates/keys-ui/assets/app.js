@@ -100,7 +100,9 @@ function codeKept(codeHash) {
   $("register-confirm").hidden = true;
   $("start-again-bar").hidden = true;
   setStep(2);
-  say("register-msg", "Your recovery code is saved. Now issue your trading key.");
+  // 3b: the confirmation stands above the button (setStep shows it only at 3b).
+  $("code-kept").hidden = false;
+  say("register-msg", "");
 }
 
 function newCode() {
@@ -127,10 +129,14 @@ const secrets = {
   passphrase: core.maskedField($("connect-passphrase"), NATIVE_MASK, (t) => say("connect-msg", t, true)),
 };
 
-const STEPS = ["Save your recovery code", "Create it", "Confirm it once more"];
-/** The registration heading: which of the three steps the person is on (keys-page ruling, exact words). */
+const STEPS = ["Save your recovery code", "Issue the trading key", "Confirm it once more"];
+/** Where in step 3 the person is: 3a, 3b or 3c under the one three-step bar (no second numbering). */
 function setStep(n) {
-  $("register-title").textContent = "Trading key: step " + n + " of 3 – " + STEPS[n - 1];
+  // 3b and 3c state themselves above the button; the never-stored sentence stands only beside a shown recovery code (3a).
+  if (n !== 2) $("code-kept").hidden = true;
+  $("confirm-hint").hidden = n !== 3;
+  $("never-stored").hidden = n === 3 || $("code-block").hidden;
+  $("register-title").textContent = "3" + "abc"[n - 1] + " · " + STEPS[n - 1];
 }
 
 // Firefox (and others) only open a passkey prompt from a user gesture: each ceremony is started synchronously in its
@@ -218,7 +224,7 @@ function register() {
     setStep(3);
     // The only primary action now: the second passkey touch.
     $("register-confirm").focus();
-    say("register-msg", "Created. Press \"Confirm once more\": your device asks for the same trading key one more time.");
+    say("register-msg", "");
   })().catch((e) => {
     clearHop();
     if (e.name === "InvalidStateError") {
@@ -327,6 +333,8 @@ function offerStartAgain() {
   clearHop();
   pendingReg = null;
   pendingCode = null;
+  // Nothing is saved or issued from here: no sentence about a code that isn't shown.
+  $("never-stored").hidden = true;
   $("register").hidden = true;
   $("register-confirm").hidden = true;
   $("start-again-bar").hidden = false;
@@ -338,23 +346,29 @@ function startAgain() {
   location.reload();
 }
 
-// The recovery code, copied or saved as a file (it is shown once).
+// The recovery code, copied (it is shown once).
+/** "Copied" on the icon button itself for two seconds (its name and tooltip), then "Copy" again. */
+function copiedFeedback() {
+  const b = $("copy-code");
+  b.setAttribute("aria-label", "Copied");
+  b.title = "Copied";
+  b.classList.add("done");
+  setTimeout(() => {
+    b.setAttribute("aria-label", "Copy");
+    b.title = "Copy";
+    b.classList.remove("done");
+  }, 2000);
+}
+
 function copyCode() {
   if (!pendingCode) return;
   navigator.clipboard.writeText(pendingCode).then(
-    () => say("register-msg", "Recovery code copied. Keep it somewhere safe, offline."),
+    () => {
+      say("register-msg", "Recovery code copied. Keep it somewhere safe, offline.");
+      copiedFeedback();
+    },
     () => say("register-msg", "Couldn't copy: select the code and copy it by hand.", true),
   );
-}
-
-function downloadCode() {
-  if (!pendingCode) return;
-  const blob = new Blob(["Caphub keys recovery code\n\n" + pendingCode + "\n"], { type: "text/plain" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "caphub-recovery-code.txt";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 // ---------------------------------------------------------------- review, then sign (5, 28.2)
@@ -375,8 +389,46 @@ function showHost(el, host) {
   }
 }
 
-function review(statement, pasted, fromLink = false) {
-  pending = { statement, pasted };
+/**
+ * A passkey prompt opens only from a click (Firefox: nothing awaited before `get`), so a statement's challenge is computed
+ * when it is SHOWN, and the click calls `get` at once. Each new prompt cancels one still open; one that gets no answer in
+ * two minutes is cancelled with a plain sentence, never left waiting.
+ */
+// The box takes a statement up to 5 minutes old; one this page made and left open longer than 4 is made again.
+const FRESH_MS = 4 * 60 * 1000;
+let prompt = null; // the AbortController of the open passkey prompt
+function promptGet(options) {
+  if (prompt) prompt.abort();
+  const c = new AbortController();
+  prompt = c;
+  const t = setTimeout(() => c.abort(), 120000);
+  return navigator.credentials.get({ ...options, signal: c.signal }).finally(() => {
+    clearTimeout(t);
+    if (prompt === c) prompt = null;
+  });
+}
+/** The prompt for `statement` with the passkey proved in this visit, ready before the click; `button` waits for it. */
+function prepareSign(statement, holder, button) {
+  holder.get = null;
+  $(button).disabled = true;
+  const me = proven;
+  core.statementChallenge(statement).then(
+    (ch) => {
+      if (proven !== me) return;
+      holder.get = core.provenGet(ch, KEYS_HOST, me);
+      $(button).disabled = false;
+    },
+    () => {},
+  );
+}
+
+/** `remake`: for a statement this page made, a fresh one with the same body (a later press re-makes a stale one). */
+function review(statement, pasted, fromLink = false, step = null, remake = null) {
+  $("review-step").hidden = step === null;
+  $("review-step").textContent = step === null ? "" : "Step " + step + " of 2";
+  $("review-next").hidden = step !== 2;
+  pending = { statement, pasted, get: null, fromLink, step, remake };
+  prepareSign(statement, pending, "sign");
   $("review-link").hidden = !fromLink;
   $("review-time").textContent = "Issued " + new Date(statement.issued_at).toString();
   const table = $("review-fields");
@@ -408,19 +460,32 @@ function review(statement, pasted, fromLink = false) {
   show("review");
 }
 
-async function sign() {
+function sign() {
   const me = proven;
-  if (!me || !pending) return;
-  say("review-msg", "Waiting for your trading key…");
+  const p = pending;
+  if (!me || !p || !p.get) return;
+  // A statement this page made and left open too long is made again (one more press), never sent stale.
+  if (p.remake && Date.now() - p.statement.issued_at > FRESH_MS) {
+    review(p.remake(), p.pasted, p.fromLink, p.step, p.remake);
+    return say("review-msg", "This page was open a while: press the button once more.");
+  }
+  const { statement, pasted } = p;
+  let getting;
+  let first;
   try {
-    const { statement, pasted } = pending;
     // A key is only ever connected to the exchange and host PB's link named, the ones that were shown.
     if (statement.body.kind.startsWith("connect_key")) checkNamed(statement.body.exchange, statement.body.exchange_host);
     // 71.121: the v1 goes with the statement that approves it, and only that v1.
-    const first = statement.body.kind === "connect_key_new_tenant";
+    first = statement.body.kind === "connect_key_new_tenant";
     if (first && (!genesis || statement.body.rulebook_hash !== genesis.hash)) throw new Error("the rule book changed; start again from PB");
-    // 28.2: only the passkey proved in this visit, never a discoverable pick.
-    const cred = await navigator.credentials.get(core.provenGet(await core.statementChallenge(statement), KEYS_HOST, me));
+    // 28.2: only the passkey proved in this visit, never a discoverable pick. Called in the click: nothing is waited on before it.
+    getting = promptGet(p.get);
+  } catch (e) {
+    return say("review-msg", why("Not accepted: ", e), true);
+  }
+  say("review-msg", "Waiting for your trading key…");
+  (async () => {
+    const cred = await getting;
     const submit = {
       v: core.FORMAT_VERSION,
       signed: { statement, assertion: core.assertionOf(cred) },
@@ -434,10 +499,10 @@ async function sign() {
     secrets.passphrase.clear();
     if (out.outcome !== "accepted") throw plain(refusalText(out.refusal));
     accepted(statement, out);
-  } catch (e) {
+  })().catch((e) => {
     // Dismissing the passkey prompt is a cancel, not a failure.
     say("review-msg", why("Not accepted: ", e), true);
-  }
+  });
 }
 
 /** An accepted statement is always reported as accepted, even when the way back to PB can't be built. */
@@ -456,8 +521,8 @@ function accepted(statement, out) {
       return leave(core.linkReturn(link, { done: { kind, tenant: statement.body.rulebook_hash, key_ref: out.key_ref } }));
     }
     // A link that names no key: attach the one just connected.
-    if (kind === "connect_key" && out.key_ref && link.op === "link" && link.keyRef === null && link.rulebook == null) {
-      return linkStep(out.key_ref);
+    if (core.twoStepConnect(link, kind) && out.key_ref) {
+      return linkStep(out.key_ref, true);
     }
   } catch (e) {
     say("done-msg", $("done-msg").textContent + " It is not the change PB asked for: " + e.message, true);
@@ -509,7 +574,8 @@ function connect(ev) {
     const pasted = intake === "pasted" || passphrase
       ? { secret: intake === "pasted" ? secret : "", passphrase: passphrase || null }
       : null;
-    review(core.statement(me.identity, KEYS_HOST, body, Date.now(), random(16)), pasted, Boolean(genesis));
+    const make = () => core.statement(me.identity, KEYS_HOST, body, Date.now(), random(16));
+    review(make(), pasted, Boolean(genesis), core.twoStepConnect(link, body.kind) ? 1 : null, make);
   } catch (e) {
     say("connect-msg", e.message, true);
   }
@@ -527,10 +593,11 @@ function leave(url) {
 }
 
 /** The attach/detach statement this link asks for, once its key is known. */
-function linkStep(keyRef) {
+function linkStep(keyRef, afterConnect = false) {
   if (link.keyRef !== null && keyRef !== link.keyRef) throw new Error("not the key PB named");
   const me = proven;
-  review(core.statement(me.identity, KEYS_HOST, core.linkBody(link, keyRef), Date.now(), random(16)), null, true);
+  const make = () => core.statement(me.identity, KEYS_HOST, core.linkBody(link, keyRef), Date.now(), random(16));
+  review(make(), null, true, afterConnect ? 2 : null, make);
 }
 
 /** "← Back to PB": a plain link to PB's root, on every screen (it sits in the header); hidden when none is configured. */
@@ -542,10 +609,11 @@ function showPbHome() {
 }
 
 function showLink() {
-  $("link-bar").hidden = !link;
-  if (!link) return;
+  // Creating or using the trading key from PB needs no banner: the page only ever returns to an address of the box's
+  // measured config. Connecting, removing and recovering keep it: it names the tenant, key or identity.
+  $("link-bar").hidden = !link || link.op === "identity";
+  if (!link || link.op === "identity") return;
   const asks = {
-    identity: link.newUser ? "PB asks you to create your trading key" : "PB asks for your trading key",
     recover: "PB asks to replace your trading key with a new one, using your recovery code",
     link: link.rulebook != null
       ? "PB asks to connect your fund's first key, with no limits (tenant " + link.tenant + ")"
@@ -574,6 +642,7 @@ async function showRuleBook(b64) {
   const parsed = core.parseRuleBook(b64, KEYS_HOST, me.identity);
   const body = await core.ruleBookBody(parsed);
   pendingRuleBook = parsed;
+  ruleBookStatement(parsed, body);
   const table = $("rulebook-fields");
   table.replaceChildren();
   for (const [field, value] of core.ruleBookLines(parsed.rulebook)) {
@@ -587,15 +656,28 @@ async function showRuleBook(b64) {
   show("rulebook");
 }
 
-async function approveRuleBook() {
+/** The approval statement, minted when the rule book is shown (a page-minted nonce), and its prompt prepared. */
+let ruleBookApproval = null; // { parsed, body, statement, get }
+function ruleBookStatement(parsed, body) {
+  ruleBookApproval = { parsed, body, statement: core.statement(proven.identity, KEYS_HOST, body, Date.now(), random(16)), get: null };
+  prepareSign(ruleBookApproval.statement, ruleBookApproval, "rb-sign");
+}
+
+function approveRuleBook() {
   const me = proven;
-  if (!me || !pendingRuleBook) return;
+  const a = ruleBookApproval;
+  if (!me || !pendingRuleBook || !a || a.parsed !== pendingRuleBook || !a.get) return;
+  if (Date.now() - a.statement.issued_at > FRESH_MS) {
+    ruleBookStatement(a.parsed, a.body);
+    return say("rulebook-msg", "This page was open a while: press the button once more.");
+  }
+  // Called in the click: nothing is waited on before it.
+  const getting = promptGet(a.get);
   say("rulebook-msg", "Waiting for your trading key…");
-  try {
-    const parsed = pendingRuleBook;
-    // Minted at signing, so issued_at is fresh (FORMATS 5.6), with a page-minted nonce.
-    const statement = core.statement(me.identity, KEYS_HOST, await core.ruleBookBody(parsed), Date.now(), random(16));
-    const cred = await navigator.credentials.get(core.provenGet(await core.statementChallenge(statement), KEYS_HOST, me));
+  (async () => {
+    const parsed = a.parsed;
+    const statement = a.statement;
+    const cred = await getting;
     // §35.4: rule books go to /v1/rulebooks as a RuleBookFile, never /v1/statements.
     const out = await post("/v1/rulebooks", {
       rulebook: parsed.rulebook,
@@ -604,11 +686,12 @@ async function approveRuleBook() {
     });
     if (out.outcome !== "accepted") throw plain(refusalText(out.refusal));
     pendingRuleBook = null;
+    ruleBookApproval = null;
     say("done-msg", "Rule book version " + parsed.rulebook.version + " is in force. You can go back to PB.");
     show("done");
-  } catch (e) {
+  })().catch((e) => {
     say("rulebook-msg", why("Not approved: ", e), true);
-  }
+  });
 }
 
 // ---------------------------------------------------------------- start
@@ -695,7 +778,9 @@ function start() {
     show("register-step");
     return;
   }
-  // A new account (FORMATS 71.44): only "create"; the device's picker is never opened for it.
+  // A new account: only "create"; the device's picker is never opened for it. It is step 3 of the
+  // account's setup, so the three-step bar is shown (static: nothing in it links or skips a step).
+  $("progress").hidden = !(link && link.op === "identity" && link.newUser);
   if (link && link.op === "identity" && link.newUser) {
     if (!link.challenge) {
       // PB's first link (FORMATS 71.43): save the code, then the hop to PB for the challenge.
@@ -864,7 +949,6 @@ $("register").addEventListener("click", register);
 $("register-confirm").addEventListener("click", confirmRegistration);
 $("start-again").addEventListener("click", startAgain);
 $("copy-code").addEventListener("click", copyCode);
-$("download-code").addEventListener("click", downloadCode);
 $("connect-form").addEventListener("submit", connect);
 $("sign").addEventListener("click", sign);
 $("cancel").addEventListener("click", () => {

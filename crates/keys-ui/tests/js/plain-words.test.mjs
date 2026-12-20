@@ -109,3 +109,10 @@ test("an_ended_visit_says_what_to_do_and_never_looks_like_a_refusal_of_the_key",
   assert.equal(core.plainApiError(null, 403), core.VISIT_ENDED);
   assert.match(core.VISIT_ENDED, /Nothing was changed\. Go back to PB/);
 });
+
+test("the box's busy answer says what happened and that nothing changed", () => {
+  assert.equal(
+    core.plainApiError({ code: "busy" }, 503),
+    "The box couldn't finish a check just now (for example it couldn't reach the ledger). Nothing was changed by this attempt. Try again in a minute.",
+  );
+});
