@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
-  "description": "POST /v1/box-intake/query (box mTLS only; contracts-v0.44, FORMATS §71.55): the box's own key-intake records (IntakeStarted, KmsCall CreateKey, KmsCall ScheduleKeyDeletion) from every identity stream, so box-main can seed its one-key-per-statement guard and the deletion re-drive after a restart. Paged like BoxOrdersQuery.",
+  "description": "POST /v1/box-intake/query (box mTLS only; contracts-v0.44): the box's own key-intake records (IntakeStarted, KmsCall CreateKey, KmsCall ScheduleKeyDeletion) from every identity stream, so box-main can seed its one-key-per-statement guard and the deletion re-drive after a restart. Paged like BoxOrdersQuery.",
   "properties": {
     "cursor": {
       "type": [
@@ -10,7 +10,7 @@
       ]
     },
     "since_ms": {
-      "description": "Records whose record time or ledger arrival day is at or after this (as §67.11).",
+      "description": "Records whose record time or ledger arrival day is at or after this, so back-dated records are still returned.",
       "format": "int64",
       "type": "integer"
     },

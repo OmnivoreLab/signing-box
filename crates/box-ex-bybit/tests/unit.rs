@@ -1,5 +1,5 @@
 //! box-ex-bybit against scripted HTTP answers: exact request bytes and signatures, the send mapping
-//! (FORMATS §23.4, §57.3, §61), order status, key checks (§52.7) and instrument rules (§57.5).
+//! of orders, order status, key checks and instrument rules.
 
 #![allow(clippy::type_complexity)] // scripted-reply tables in the review tests
 
@@ -187,7 +187,7 @@ fn expected_sign(api_key: &str, payload: &str) -> String {
     ))
 }
 
-/// FORMATS §35.5, §57.5, §61: a linear limit buy with leverage is set-leverage then Bybit's plain limit at its own
+/// A linear limit buy with leverage is set-leverage then Bybit's plain limit at its own
 /// price, signed over exactly the bytes sent; one KMS receipt each. A market order goes out with no price.
 #[tokio::test]
 async fn linear_orders_are_set_leverage_then_the_order() {
@@ -250,7 +250,7 @@ async fn linear_orders_are_set_leverage_then_the_order() {
         assert_eq!(header(r, "X-BAPI-SIGN-TYPE"), "2");
         assert_eq!(header(r, "X-BAPI-API-KEY"), "test-api-key");
     }
-    // FORMATS §61.2: a reduce-only close sets no leverage and carries the native flag.
+    // A reduce-only close sets no leverage and carries the native flag.
     let ro = order(
         "linear:BTCUSDT",
         "sell",
@@ -266,7 +266,7 @@ async fn linear_orders_are_set_leverage_then_the_order() {
     let [create] = &p.requests[..] else {
         panic!("reduce-only: the order alone")
     };
-    // FORMATS §71.151: no band → Bybit's own market order (no price, no timeInForce); on spot `marketUnit:
+    // No band → Bybit's own market order (no price, no timeInForce); on spot `marketUnit:
     // baseCoin` keeps qty in the base coin.
     let b: Value = serde_json::from_slice(&create.body).unwrap();
     assert_eq!(
@@ -285,7 +285,7 @@ async fn linear_orders_are_set_leverage_then_the_order() {
         json!({"category": "spot", "symbol": "BTCUSDT", "side": "Buy", "orderType": "Market",
         "marketUnit": "baseCoin", "qty": "0.002", "orderLinkId": CID})
     );
-    // FORMATS §71.152: an order with no leverage sends no set-leverage, only the order (the exchange's setting stands).
+    // An order with no leverage sends no set-leverage, only the order (the exchange's setting stands).
     let mut no_lev = o.clone();
     no_lev.leverage = None;
     let plan = a.plan(&no_lev, D::from(64000), Some(150)).await.unwrap();
@@ -298,7 +298,7 @@ async fn linear_orders_are_set_leverage_then_the_order() {
 }
 
 /// Spot: no set-leverage, a limit at its own price, no reduceOnly field; spot reduce-only and
-/// leverage > 1 are Malformed (FORMATS §61); `future` is not a Bybit category.
+/// leverage > 1 are Malformed; `future` is not a Bybit category.
 #[tokio::test]
 async fn spot_limit_and_refusals() {
     let (kms, http) = (
@@ -338,10 +338,7 @@ async fn spot_limit_and_refusals() {
         .prepare(&plain_account(), &plan, &mut receipts)
         .await
         .unwrap();
-    assert!(
-        receipts.is_empty(),
-        "a pasted secret signs without KMS (FORMATS §52.2)"
-    );
+    assert!(receipts.is_empty(), "a pasted secret signs without KMS");
     let [create] = &p.requests[..] else {
         panic!("one request")
     };
@@ -399,7 +396,7 @@ async fn spot_limit_and_refusals() {
     );
 }
 
-/// FORMATS §52.8: inverse contracts count 1 USD each, whatever the price.
+/// Inverse contracts count 1 USD each, whatever the price.
 #[tokio::test]
 async fn inverse_notional_is_contracts() {
     let (kms, http) = (
@@ -452,7 +449,7 @@ async fn prepared(kms: &FakeKms, http: &Script) -> box_ex_core::Prepared {
     a.prepare(&kms_account(), &plan, &mut vec![]).await.unwrap()
 }
 
-/// FORMATS §23.4, §57.3, §61: how answers map. Only listed codes are Rejected; anything after the
+/// How answers map. Only listed codes are Rejected; anything after the
 /// order's bytes may have left is Unknown; a failed set-leverage means the order was never sent.
 #[tokio::test]
 async fn send_mapping() {
@@ -560,7 +557,7 @@ async fn send_mapping() {
     }
 }
 
-/// FORMATS §23.4, §52.6: status by category + orderLinkId + symbol, signed over the query string;
+/// Status by category + orderLinkId + symbol, signed over the query string;
 /// only Bybit's empty list is NotFound, everything else unclear is an error.
 #[tokio::test]
 async fn order_status_mapping() {
@@ -647,7 +644,7 @@ async fn order_status_mapping() {
     );
 }
 
-/// FORMATS §56.6: mark price for derivatives, last trade for spot.
+/// Mark price for derivatives, last trade for spot.
 #[tokio::test]
 async fn reference_price_mark_or_last() {
     let kms = FakeKms::default();
@@ -680,7 +677,7 @@ async fn reference_price_mark_or_last() {
     );
 }
 
-/// FORMATS §52.7, §55.3: trade-only means trade grants and nothing else; withdrawals off; the IP list
+/// Trade-only means trade grants and nothing else; withdrawals off; the IP list
 /// as reported ("*" = not restricted).
 #[test]
 fn key_verification_rules() {
@@ -735,7 +732,7 @@ fn key_verification_rules() {
     assert!(key_verification(&json!({"readOnly": 0, "ips": []}), 7).is_err());
 }
 
-/// A non-zero answer from query-api is an exchange error, unreachable is ExchangeUnavailable (§55.2).
+/// A non-zero answer from query-api is an exchange error, unreachable is ExchangeUnavailable.
 #[tokio::test]
 async fn check_key_errors() {
     let kms = FakeKms::default();
@@ -757,14 +754,11 @@ async fn check_key_errors() {
         a.check_key(&plain_account(), 1, &mut r).await,
         Err(AdapterError::Exchange { .. })
     ));
-    assert!(
-        r.is_empty(),
-        "pasted-secret checks make no KMS call (FORMATS §52.2)"
-    );
+    assert!(r.is_empty(), "pasted-secret checks make no KMS call");
     assert_eq!(http.sent()[0].url, "https://bybit.test/v5/user/query-api");
 }
 
-/// Instrument data that would switch a check off is refused, not used (FORMATS §57.5).
+/// Instrument data that would switch a check off is refused, not used.
 #[tokio::test]
 async fn bad_instrument_data_is_refused() {
     for (reply, why) in [
@@ -980,7 +974,7 @@ mod review_gaps {
         assert!(http.sent().is_empty(), "prepare sends nothing");
     }
 
-    /// FORMATS §52.2: a pasted RSA key signs the key check locally (no KMS call, no receipt); the
+    /// A pasted RSA key signs the key check locally (no KMS call, no receipt); the
     /// base64 signature verifies with the public key over `timestamp + api_key + recv_window` (GET with
     /// an empty query string).
     #[tokio::test]
@@ -1062,7 +1056,7 @@ mod review_gaps {
         assert!(kms.calls().is_empty() && http.sent().is_empty());
     }
 
-    /// FORMATS §57.1, §61: a KMS failure inside `prepare` stops it at that request, and every call that
+    /// A KMS failure inside `prepare` stops it at that request, and every call that
     /// reached (or may have reached) AWS keeps its receipt: a lost answer by nonce with an empty request
     /// id, a refused call with its id; a call that never left records nothing.
     #[tokio::test]
@@ -1225,7 +1219,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §57.3: codes whose outcome is unknown (timeouts, rate limits, duplicates, generic
+    /// Codes whose outcome is unknown (timeouts, rate limits, duplicates, generic
     /// failures) must never be on the definite-refusal list: a duplicate orderLinkId refused as
     /// "Rejected" would record a live order as not placed.
     #[test]
@@ -1242,7 +1236,7 @@ mod review_gaps {
         assert_eq!(sorted.len(), DEFINITE_REFUSALS.len(), "no duplicates");
     }
 
-    /// FORMATS §23.4, §52.6: every Bybit orderStatus maps to a state.
+    /// Every Bybit orderStatus maps to a state.
     #[tokio::test]
     async fn order_status_maps_every_bybit_status() {
         let table = [
@@ -1413,7 +1407,7 @@ mod review_gaps {
         assert!(http.sent().is_empty());
     }
 
-    /// FORMATS §23.4, §23.5 (restart resolution): Bybit's /v5/order/realtime holds only the latest
+    /// Restart resolution: Bybit's /v5/order/realtime holds only the latest
     /// 500 closed orders per category and, on a unified account, loses closed orders when Bybit
     /// restarts ("query them through order history", docs v5/order/open-order). An empty realtime
     /// list is therefore not Bybit's own "no such order": the Go reference (`FindOrder`) asks
@@ -1439,7 +1433,7 @@ mod review_gaps {
         assert!(sent[1].url.contains("/v5/order/history?"), "{:?}", sent[1]);
     }
 
-    /// FORMATS §52.7, §55.3: key-check shapes the first test leaves out.
+    /// Key-check shapes the first test leaves out.
     #[test]
     fn key_verification_shapes() {
         let kv = |v: Value| key_verification(&v, 7);
@@ -1512,7 +1506,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §57.5: instruments-info per category. Spot steps by `basePrecision` (a `qtyStep`, if
+    /// The instruments-info reply per category. Spot steps by `basePrecision` (a `qtyStep`, if
     /// any, is ignored), linear/inverse by `qtyStep`; inverse is 1 USD contracts; leverage mode per
     /// category. Rules are cached per `category:symbol`, read from the public endpoint, unsigned.
     #[tokio::test]
@@ -1725,7 +1719,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §56.6: reference-price errors and the inverse mark; a long retMsg is capped.
+    /// Reference-price errors and the inverse mark; a long retMsg is capped.
     #[tokio::test]
     async fn reference_price_errors() {
         let t = |v: Value| ok(json!({"list": [v]}));
@@ -1888,7 +1882,7 @@ mod slice1_fixes {
         }
     }
 
-    /// FORMATS §52.7: any grant naming withdrawals turns withdrawals on, however Bybit spells it.
+    /// Any grant naming withdrawals turns withdrawals on, however Bybit spells it.
     #[test]
     fn withdrawals_are_detected_however_spelled() {
         for (group, item) in [
@@ -1910,7 +1904,7 @@ mod slice1_fixes {
         }
     }
 
-    /// FORMATS §52.8, §57.5: inverse instruments must be USD contracts; any other or missing quoteCoin
+    /// Inverse instruments must be USD contracts; any other or missing quoteCoin
     /// is refused (and not cached), never counted as 1 USD contracts.
     #[tokio::test]
     async fn inverse_instruments_must_be_usd_contracts() {
@@ -1942,7 +1936,7 @@ mod slice1_fixes {
         assert_eq!(http.sent().len(), 5, "refused reads are not cached");
     }
 
-    /// FORMATS §61.2: an inverse plan without set-leverage is refused unless it is reduce-only (which
+    /// An inverse plan without set-leverage is refused unless it is reduce-only (which
     /// sends the order alone, with the native flag); a spot plan carrying set-leverage is refused. No
     /// KMS call for a refused plan.
     #[tokio::test]
@@ -1964,7 +1958,7 @@ mod slice1_fixes {
         let a = adapter(&kms, &http);
         let o =
             |ro: bool, side: &str| order("inverse:BTCUSD", side, "market", "10", None, None, ro);
-        // FORMATS §71.152: an inverse order with no leverage plans no set-leverage and goes out as the order alone.
+        // An inverse order with no leverage plans no set-leverage and goes out as the order alone.
         let no_lev = a
             .plan(&o(false, "buy"), D::from(64000), None)
             .await
@@ -2003,7 +1997,7 @@ mod slice1_fixes {
         assert_eq!(receipts.len(), 1);
     }
 
-    /// The order-history fallback (FORMATS §23.4): only realtime AND both history reads (the second for orders that
+    /// The order-history fallback: only realtime AND both history reads (the second for orders that
     /// ended unfilled) answering an empty list is NotFound. A history read that fails is an error (never NotFound); a realtime read that
     /// fails is an error without asking history; a realtime hit never asks history.
     #[tokio::test]
@@ -2138,7 +2132,7 @@ mod slice1_fixes {
     }
 }
 
-/// FORMATS 71.138: retCode 10010 (the call came from an IP not in the key's list), with HTTP 200 or 401, is a
+/// A retCode 10010 (the call came from an IP not in the key's list), with HTTP 200 or 401, is a
 /// verification flagged `source_ip_refused` with worst-case placeholders, never an error; a 401 without a retCode
 /// stays an error, and a later good answer is an ordinary verification.
 #[tokio::test]

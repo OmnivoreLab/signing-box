@@ -1,4 +1,4 @@
-//! The box's AWS session: IAM Roles Anywhere credentials for box-aws (`Session`; FORMATS §37, §47).
+//! The box's AWS session: IAM Roles Anywhere credentials for box-aws (`Session`).
 //!
 //! - [`BoxSession::refresh`]: a fresh 1-hour session certificate from the unsealed login authority, `CreateSession`
 //!   through box-aws (whose reply `Date` our `AwsHttp` already fed into trusted time), then the new credentials replace

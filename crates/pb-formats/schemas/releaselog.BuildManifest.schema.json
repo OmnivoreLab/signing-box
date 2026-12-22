@@ -44,10 +44,10 @@
       "type": "object"
     }
   },
-  "description": "`build-<log>.json` written by the reproducible build (CI) and read by `caphub verify rebuild` and the release tooling (contracts-v0.24, FORMATS §46.3).",
+  "description": "`build-<log>.json` written by the reproducible build (CI) and read by `caphub verify rebuild` and the release tooling (contracts-v0.24).",
   "properties": {
     "box_config_sha256": {
-      "description": "SHA-256 of the committed `release/box-config.<log>.json` baked into the image (contracts-v0.29, FORMATS §71.18).",
+      "description": "SHA-256 of the committed `release/box-config.<log>.json` baked into the image (contracts-v0.29).",
       "type": "string"
     },
     "commit": {
@@ -71,7 +71,7 @@
       "$ref": "#/definitions/Pcrs"
     },
     "rulebook_mode_a_kms_arns": {
-      "description": "Every mode A rule-book key ARN, oldest first; the last is the encrypt key (FORMATS §71.17). Check with [`check_mode_a_kms_arns`].",
+      "description": "Every mode A rule-book key ARN, oldest first; the last is the encrypt key. Check with [`check_mode_a_kms_arns`].",
       "items": {
         "type": "string"
       },

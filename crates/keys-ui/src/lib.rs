@@ -1,8 +1,8 @@
-//! The keys page (SPEC "Exchange keys"): one static page the box serves on its keys host, built
+//! The keys page for exchange keys: one static page the box serves on its keys host, built
 //! into the image. No framework and no build step: `index.html`, `style.css`, `app.js` (the DOM)
 //! and `core.js` (the protocol: canonical JSON, challenges, the recovery code). The page creates
-//! the passkey (FORMATS 4, 13.3, 20.1), connects exchange keys (52, 65.1) and shows every
-//! statement field by field before the passkey signs it (5, 28.2). It talks only to the box that
+//! the passkey, connects exchange keys and shows every
+//! statement field by field before the passkey signs it. It talks only to the box that
 //! served it. `core.js` is tested against pb-formats' vectors with `tests/run-js.sh`.
 //!
 //! box-main answers `GET` on its keys surface with [`asset`].
@@ -96,7 +96,7 @@ pub fn asset(path: &str) -> Option<Asset> {
             "text/javascript; charset=utf-8",
             include_bytes!("../assets/core.js"),
         ),
-        // FORMATS 71.146: the My events checks (pb-ledger's code, vendored; built by verify/build.sh).
+        // The My events checks (pb-ledger's code, vendored; built by verify/build.sh).
         "/verify.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../assets/verify.js"),
@@ -127,6 +127,6 @@ pub const CONTENT_SECURITY_POLICY: &str =
     "default-src 'none'; script-src 'self'; style-src 'self'; \
 connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/// FORMATS 71.44: box-main sends `Referrer-Policy` with this value on every asset (the page also sets the meta tag),
+/// box-main sends `Referrer-Policy` with this value on every asset (the page also sets the meta tag),
 /// so a link's fragment-borne challenge and state never leave in a Referer.
 pub const REFERRER_POLICY: &str = "no-referrer";

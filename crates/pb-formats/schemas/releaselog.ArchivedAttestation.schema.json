@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
-  "description": "One activated box version's attestation, archived at `attestations/<pcr0>.json` in the release-log bucket (FORMATS §71.95): public-read, create-only. `document` is the only authority; the rest is checked against it.",
+  "description": "One activated box version's attestation, archived at `attestations/<pcr0>.json` in the release-log bucket (public-read, create-only). `document` is the only authority; the rest is checked against it.",
   "properties": {
     "activation_seq": {
       "description": "The Activation entry naming this pcr0 in the verified log.",
@@ -15,7 +15,7 @@
       "type": "integer"
     },
     "captured_by": {
-      "description": "Informational only (\"activation\" or \"backfill pb-ledger §19.5\"); at most 64 printable ASCII characters.",
+      "description": "Informational only (e.g. \"activation\" or \"backfill\"); at most 64 printable ASCII characters.",
       "type": "string"
     },
     "document": {

@@ -1,7 +1,7 @@
 //! pb-ledger's field-name rules, ported from pb-ledger `event/event.go` (`keyRe`, `secretWords`,
 //! `secretPairs`, `SecretName`, `splitWords`; identical on pb-ledger master, integration and
 //! a working branch on 2026-12-07). The ledger refuses any record with a field name that fails
-//! these rules (F§41), so every field the box writes must pass them.
+//! these rules, so every field the box writes must pass them.
 //! Keep this file in sync with event.go: a diff there changes what the ledger refuses.
 
 const SECRET_WORDS: &[&str] = &[

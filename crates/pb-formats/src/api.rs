@@ -37,7 +37,7 @@ pub struct RegistrationChallengeRequest {
     pub keys_host: String,
     /// PB's opaque, stable user reference (1..=64 of [A-Za-z0-9_-], never an email), taken by PB from its
     /// verified session, never from client input. The box allows one in-flight challenge per (pb_user, kind):
-    /// a second gets 409 RegistrationInFlight (contracts-v0.49, FORMATS §71.72).
+    /// a second gets 409 RegistrationInFlight (contracts-v0.49).
     pub pb_user: String,
 }
 
@@ -96,10 +96,10 @@ pub struct SubmitStatement {
     /// Only with ConnectKey / ReplaceKey / ConnectKeyNewTenant whose intake is `pasted`.
     pub pasted: Option<PastedSecret>,
     /// Required for AddPasskey, refused for every other kind: the NEW credential's assertion over the
-    /// same statement challenge (contracts-v0.8, FORMATS §20.1).
+    /// same statement challenge (contracts-v0.8), proving the new passkey is held.
     pub co_signature: Option<crate::statement::WebAuthnAssertion>,
     /// Required for ConnectKeyNewTenant, refused (Malformed) for every other kind: the genesis rule-book v1
-    /// whose canonical hash must equal the statement's `rulebook_hash` (contracts-v0.52, FORMATS §71.121).
+    /// whose canonical hash must equal the statement's `rulebook_hash` (contracts-v0.52).
     /// Omitted when None, so every existing body encodes unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rulebook: Option<crate::rulebook::RuleBook>,
@@ -137,11 +137,11 @@ pub enum StatementRefusal {
         code: String,
     },
     TenantStopped,
-    /// The identity or key chain this statement touches is stopped (§19, §70.3).
+    /// The identity or key chain this statement touches is stopped until a release-log on_switch clears it.
     ChainStopped,
-    /// The identity already has an unverified bring-your-own key (§52.3).
+    /// The identity already has an unverified bring-your-own key; only one may be pending at a time.
     KeyPending,
-    /// FORMATS §71.125: SetExchangeKeyId for a key that is not an `AwaitingKeyId` bring-your-own key.
+    /// SetExchangeKeyId was sent for a key that is not an `AwaitingKeyId` bring-your-own key.
     KeyNotAwaitingId,
     Malformed {
         detail: String,
@@ -157,7 +157,7 @@ pub enum StatementOutcome {
         statement_hash: Hash32,
         record_hash: Hash32,
         key_ref: Option<KeyRef>,
-        /// FORMATS §71.125: for a bring-your-own connect or replace, the KMS public key (SubjectPublicKeyInfo DER)
+        /// For a bring-your-own connect or replace, the KMS public key (SubjectPublicKeyInfo DER)
         /// the keys page shows for registration at the exchange. Omitted when None.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         public_key: Option<B64u>,
@@ -173,7 +173,7 @@ pub enum RegistrationOutcome {
     Accepted {
         identity: IdentityId,
         record_hash: Hash32,
-        /// For a PB-issued challenge only: 32 random bytes for the return redirect (FORMATS §71.48).
+        /// For a PB-issued challenge only: 32 random bytes for the return redirect, so PB can tell the completing browser.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         completion: Option<B64u>,
     },
@@ -196,10 +196,10 @@ pub struct WellKnownWebauthn {
     pub origins: Vec<String>,
 }
 
-/// FORMATS §5 item 5: "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
+/// `GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
 /// `api::KeysHostsResponse { keys_hosts: [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no other
 /// field (unknown fields are refused, as everywhere). The same path on the keys-host surface answers 404, any other
-/// method 405, and a non-PB client certificate is refused by the listener. There is no write route."
+/// method 405, and a non-PB client certificate is refused by the listener. There is no write route.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeysHostsResponse {
@@ -278,18 +278,18 @@ pub enum ApiErrorCode {
     LedgerUnavailable,
     KmsUnavailable,
     NotFound,
-    /// The order may be live at the exchange; retry with the SAME request_id, never a new one (FORMATS §23.4).
+    /// The order may be live at the exchange; retry with the SAME request_id, never a new one, since the exchange client order id is derived from it.
     OutcomeUnknown,
     /// HTTP 409: (tenant, key_ref, request_id) was already used with a different order body; nothing was done
-    /// (contracts-v0.22, FORMATS §40.1).
+    /// (contracts-v0.22).
     RequestIdConflict,
-    /// HTTP 503: the exchange could not be reached during a key check or a pasted-secret check (FORMATS §55.2).
+    /// HTTP 503: the exchange could not be reached during a key check or a pasted-secret check.
     ExchangeUnavailable,
-    /// HTTP 409: a recovery is already in flight for this identity (FORMATS §71.52).
+    /// HTTP 409: a recovery is already in flight for this identity.
     RecoveryInFlight,
-    /// HTTP 409: a registration or link challenge is already in flight for this PB user (FORMATS §71.72).
+    /// HTTP 409: a registration or link challenge is already in flight for this PB user.
     RegistrationInFlight,
-    /// HTTP 503: the box is still loading what this request needs (e.g. an identity's key state, §54); retry.
+    /// HTTP 503: the box is still loading what this request needs (e.g. an identity's key state after a restart); retry.
     Busy,
 }
 
@@ -309,7 +309,7 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-// ---- pb-ledger read API for the box (contracts-v0.8; FORMATS §19.5) ----
+// ---- pb-ledger read API for the box (contracts-v0.8) ----
 
 /// Whose stream a head lives in. The ledger looks heads up by HMAC(owner's stream tag key, chain || id),
 /// so it never stores tenant or identity ids in plaintext.
@@ -348,7 +348,7 @@ pub struct HeadResult {
     /// The newest TenantStopped / ChainStopped for this id, if any. A result may carry only a stop.
     pub stop: Option<SignedEntry>,
     /// For chain `rulebook`: the newest EnforcingVersion that carries `rulebook_kms_key_arn`, even when `head`
-    /// is a newer StatementAccepted (contracts-v0.35, FORMATS §71.38). Omitted when None.
+    /// is a newer StatementAccepted (contracts-v0.35). Omitted when None.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enforcing: Option<SignedEntry>,
 }
@@ -380,13 +380,13 @@ pub struct BoxBootLatest {
     pub v: u16,
     pub boot_id: B64u,
     pub highest_contiguous_seq: u64,
-    /// That boot's Startup record (contracts-v0.22, FORMATS §39.1); it lives in the `box` stream.
+    /// That boot's Startup record (contracts-v0.22); it lives in the `box` stream.
     pub record: crate::record::BoxRecord,
     pub pinned: crate::record::PinnedRecordKey,
     pub attestation_document: B64u,
 }
 
-/// POST /v1/box-orders/query (box mTLS only; contracts-v0.22, FORMATS §40.3–40.4): the box's own order
+/// POST /v1/box-orders/query (box mTLS only; contracts-v0.22): the box's own order
 /// records for one account, used to rebuild turnover and the request_id index after a restart. Paged.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -416,13 +416,13 @@ pub struct BoxOrdersResponse {
     /// Every signer of a record in `records`, once each.
     pub signers: Vec<RecordSigner>,
     /// OrderDecision records in ledger order (each names its record_key_id and its own seq), each with the day it
-    /// reached the ledger (contracts-v0.29, FORMATS §71.7).
+    /// reached the ledger (contracts-v0.29).
     pub records: Vec<OrderRecord>,
     /// Some = more pages follow; None = this was the last page.
     pub next_cursor: Option<String>,
 }
 
-/// One record in a `BoxOrdersResponse` page (contracts-v0.29, FORMATS §71.7).
+/// One record in a `BoxOrdersResponse` page (contracts-v0.29).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OrderRecord {
@@ -431,7 +431,7 @@ pub struct OrderRecord {
     pub arrived_day_ms: UnixMillis,
 }
 
-/// POST /v1/box-keys/query (box mTLS only; contracts-v0.25, FORMATS §54): the newest head record of each key an
+/// POST /v1/box-keys/query (box mTLS only; contracts-v0.25): the newest head record of each key an
 /// identity owns, so box-main can rebuild its unverified-key state after a restart. Paged like BoxOrdersQuery.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -452,7 +452,7 @@ pub struct BoxKeysResponse {
     pub next_cursor: Option<String>,
 }
 
-/// GET /v1/watch/streams (pb-ledger main mTLS API, role LEDGER_API_BOX_WATCHERS only; contracts-v0.31, FORMATS §71.31).
+/// GET /v1/watch/streams (pb-ledger main mTLS API, role LEDGER_API_BOX_WATCHERS only; contracts-v0.31).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WatchStreamsResponse {
@@ -474,7 +474,7 @@ pub struct WatchStream {
     pub latest_arrival: u64,
 }
 
-/// GET /v1/watch/streams/{stream_ref}/records (FORMATS §71.31).
+/// GET /v1/watch/streams/{stream_ref}/records: one page of a stream's records, for watchers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WatchRecordsResponse {
@@ -516,8 +516,8 @@ pub struct WatchOther {
     pub other: bool,
 }
 
-/// POST /v1/box-pins/query (box mTLS only; contracts-v0.34, FORMATS §71.36): the pinned record keys of earlier
-/// box boots, so chain files signed by an older version can be checked (§29.1).
+/// POST /v1/box-pins/query (box mTLS only; contracts-v0.34): the pinned record keys of earlier
+/// box boots, so chain files signed by an older version can be checked against the key that signed them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoxPinsQuery {
@@ -534,14 +534,14 @@ pub struct BoxPinsResponse {
     pub signers: Vec<Option<RecordSigner>>,
 }
 
-/// POST /v1/registration/challenge/status (PB mTLS listener only; contracts-v0.37, FORMATS §71.44): which
+/// POST /v1/registration/challenge/status (PB mTLS listener only; contracts-v0.37): which
 /// identity, if any, consumed a PB-issued registration challenge.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegistrationChallengeStatusQuery {
     pub v: u16,
     pub challenge: B64u,
-    /// The completion code the box minted when the challenge was consumed (FORMATS §71.48). It reaches PB only
+    /// The completion code the box minted when the challenge was consumed. It reaches PB only
     /// through the keys page return redirect in the completing browser. The box answers consumed only on a match.
     pub completion: B64u,
 }
@@ -553,14 +553,14 @@ pub struct RegistrationChallengeStatus {
     /// None = not (yet) consumed, expired, or not issued on the PB listener.
     pub consumed_by: Option<IdentityId>,
     /// The credential that registered (or, for a link challenge, signed): set together with consumed_by
-    /// (contracts-v0.39, FORMATS §71.47). PB stores these for the docs gate (§71.42).
+    /// (contracts-v0.39). PB stores these for its docs access gate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_id: Option<B64u>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cose_public_key: Option<B64u>,
 }
 
-/// POST /v1/link (keys host; contracts-v0.38, FORMATS §71.45): an existing passkey proves itself against a
+/// POST /v1/link (keys host; contracts-v0.38): an existing passkey proves itself against a
 /// PB-issued link challenge (from POST /v1/link/challenge on the PB mTLS listener). Nothing is stored in S3 or the
 /// ledger; the box only records which identity consumed the challenge, for RegistrationChallengeStatus.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -572,7 +572,7 @@ pub struct LinkAssertion {
     pub assertion: crate::statement::WebAuthnAssertion,
 }
 
-/// Answer to POST /v1/link (contracts-v0.40, FORMATS §71.48).
+/// Answer to POST /v1/link (contracts-v0.40).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinkAccepted {
@@ -582,7 +582,7 @@ pub struct LinkAccepted {
     pub completion: B64u,
 }
 
-/// POST /v1/recovery/challenge (PB mTLS listener only; contracts-v0.42, FORMATS §71.52).
+/// POST /v1/recovery/challenge (PB mTLS listener only; contracts-v0.42).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecoveryChallengeRequest {
@@ -593,14 +593,14 @@ pub struct RecoveryChallengeRequest {
     pub identity: IdentityId,
 }
 
-/// POST /v1/box-intake/query (box mTLS only; contracts-v0.44, FORMATS §71.55): the box's own key-intake records
+/// POST /v1/box-intake/query (box mTLS only; contracts-v0.44): the box's own key-intake records
 /// (IntakeStarted, KmsCall CreateKey, KmsCall ScheduleKeyDeletion) from every identity stream, so box-main can
 /// seed its one-key-per-statement guard and the deletion re-drive after a restart. Paged like BoxOrdersQuery.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoxIntakeQuery {
     pub v: u16,
-    /// Records whose record time or ledger arrival day is at or after this (as §67.11).
+    /// Records whose record time or ledger arrival day is at or after this, so back-dated records are still returned.
     pub since_ms: UnixMillis,
     pub cursor: Option<String>,
 }
@@ -614,20 +614,20 @@ pub struct BoxIntakeResponse {
     /// Only IntakeStarted and KmsCall{CreateKey | ScheduleKeyDeletion} records, in ledger order.
     pub records: Vec<crate::record::BoxRecord>,
     /// Streams in this page's range that were skipped because they are being or have been shredded
-    /// (FORMATS §71.56). Never silent: 0 means none were skipped.
+    /// (their data was erased). Never silent: 0 means none were skipped.
     pub skipped_streams: u32,
     /// A page may be short and still have a cursor; only None ends the listing.
     pub next_cursor: Option<String>,
 }
 
-/// FORMATS §71.146: page → box `POST /v1/my-events/challenge` answer. 32 random bytes, single use, 5 minutes.
+/// Page → box `POST /v1/my-events/challenge` answer. 32 random bytes, single use, 5 minutes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MyEventsChallenge {
     pub challenge: B64u,
 }
 
-/// FORMATS §71.146: page → box `POST /v1/my-events`: a passkey-signed `read_my_events` statement.
+/// Page → box `POST /v1/my-events`: a passkey-signed `read_my_events` statement.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MyEventsRequest {
@@ -635,7 +635,7 @@ pub struct MyEventsRequest {
     pub signed: SignedStatement,
 }
 
-/// FORMATS §71.146: HPKE (RFC 9180 base, X25519/HKDF-SHA256/AES-256-GCM) seal of the bundle to the grant's
+/// HPKE (RFC 9180 base, X25519/HKDF-SHA256/AES-256-GCM) seal of the bundle to the grant's
 /// `reader_pub`; info `"caphub-ledger-my-events-v1"`, aad = the grant nonce. The box never opens it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -645,7 +645,7 @@ pub struct SealedBundle {
     pub ct: B64u,
 }
 
-/// FORMATS §71.146: box → page answer to `POST /v1/my-events`.
+/// Box → page answer to `POST /v1/my-events`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MyEventsResponse {
@@ -655,7 +655,7 @@ pub struct MyEventsResponse {
     pub sealed: SealedBundle,
 }
 
-/// FORMATS §71.146: box → ledger `POST /v1/my-events` body. 200 [`SealedBundle`]; 404 any grant failure; 409 a
+/// Box → ledger `POST /v1/my-events` body. 200 [`SealedBundle`]; 404 any grant failure; 409 a
 /// reused nonce.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

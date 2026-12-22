@@ -1,4 +1,4 @@
-//! FORMATS 24, 34–36, 45.4: the follower reads spec-tests' release-log scenarios (the vectors
+//! Vectors: the follower reads spec-tests' release-log scenarios (the vectors
 //! pb-releaselog tests against) through an in-memory S3, and must reach exactly the state that
 //! pb-releaselog reaches reading the same objects directly: same pause point, same head, same off
 //! switches and activations. This tests box-freshness's S3 translation (listing → oldest version →
@@ -50,7 +50,7 @@ fn direct(s: &Value) -> LogVerifier {
 }
 
 #[tokio::test]
-async fn formats_24_follower_matches_pb_releaselog_on_every_spec_scenario() {
+async fn follower_matches_pb_releaselog_on_every_spec_scenario() {
     let all = scenarios();
     assert!(all.len() >= 40, "found {} scenarios", all.len());
     for (name, s) in all {
@@ -65,7 +65,7 @@ async fn formats_24_follower_matches_pb_releaselog_on_every_spec_scenario() {
                 assert_eq!(Some(*head_seq), want.head().map(|h| h.0), "{name}: head");
             }
             (RefreshState::Paused(r), None) if want.head().is_none() => {
-                // No entry 1 at all: never fresh (FORMATS 24.8).
+                // No entry 1 at all: never fresh.
                 assert!(r.contains("entry 1"), "{name}: {r}");
             }
             (RefreshState::Paused(r), None) if want.unsettled().is_some() => {
@@ -116,7 +116,7 @@ async fn formats_24_follower_matches_pb_releaselog_on_every_spec_scenario() {
 }
 
 #[tokio::test]
-async fn formats_24_a_paused_follower_resumes_when_the_read_succeeds() {
+async fn a_paused_follower_resumes_when_the_read_succeeds() {
     let (_, s) = scenarios()
         .into_iter()
         .find(|(n, _)| n == "checksum_mismatch_pauses.json")
@@ -129,7 +129,7 @@ async fn formats_24_a_paused_follower_resumes_when_the_read_succeeds() {
     ));
     assert!(!follower.is_fresh());
     assert_eq!(follower.head_seq(), None);
-    // The read succeeds later: the pause never latches (FORMATS 24.5).
+    // The read succeeds later: the pause never latches.
     let key = entry_key(3);
     store.objects.get_mut(&key).unwrap().checksum = "ok".into();
     assert!(matches!(
@@ -140,7 +140,7 @@ async fn formats_24_a_paused_follower_resumes_when_the_read_succeeds() {
 }
 
 #[tokio::test]
-async fn formats_24_8_an_unreachable_store_leaves_every_answer_stopped() {
+async fn an_unreachable_store_leaves_every_answer_stopped() {
     struct Down;
     impl ObjectStore for Down {
         fn list_key(

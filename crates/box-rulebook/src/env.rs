@@ -2,7 +2,7 @@
 //! mode C rule-book keys), and the per-process state shared by rule books and identity/key chains
 //! (heads seen, stops).
 //!
-//! Stops (FORMATS §17.3, §19, §27.2, §32.2): a detected stop is enforced in memory at once. The box
+//! Stops: a detected stop is enforced in memory at once. The box
 //! then reads the release log afresh and writes `TenantStopped` / `ChainStopped` carrying that
 //! read's `log_seq`; if the read or the write fails the subject stays refused and both are retried
 //! at the next use. At first use of a subject the box reads its own ledger records; a recorded stop
@@ -24,7 +24,7 @@ use std::sync::Mutex;
 pub enum Subject {
     Tenant(TenantId),
     Identity(Hash32),
-    /// (key_ref, owner identity): key heads and stops live in the owner's ledger stream (§19.7).
+    /// (key_ref, owner identity): key heads and stops live in the owner's ledger stream.
     Key(Hash32, IdentityId),
 }
 
@@ -38,7 +38,7 @@ impl Subject {
         }
     }
 
-    /// Whose ledger stream holds this subject's heads and stops (§19.7).
+    /// Whose ledger stream holds this subject's heads and stops.
     pub fn owner(&self) -> HeadOwner {
         match self {
             Subject::Tenant(t) => HeadOwner::Tenant(t.clone()),
@@ -46,7 +46,7 @@ impl Subject {
         }
     }
 
-    /// The release-log scope whose `on_switch` clears a stop of this subject (§19.2).
+    /// The release-log scope whose `on_switch` clears a stop of this subject.
     pub fn scope(&self) -> SwitchScope {
         match self {
             Subject::Tenant(t) => SwitchScope::Tenant { tenant: t.clone() },
@@ -63,7 +63,7 @@ struct StopState {
     /// Distinguishes successive stops of one subject: a clear removes only the stop it checked.
     generation: u64,
     stop: Stop,
-    /// The release-log seq the stop was taken at (§27.2); None until a fresh read succeeded.
+    /// The release-log seq the stop was taken at; None until a fresh read succeeded.
     log_seq: Option<u64>,
     /// Whether the stop record reached the ledger (or is queued / dropped there; never resent).
     recorded: bool,
@@ -77,12 +77,12 @@ pub struct Env<S, C, V, B, L, W, X> {
     pub ledger: L,
     pub writer: W,
     pub switches: X,
-    /// FORMATS §13.5: the keys hosts this box serves (the mode A host).
+    /// The keys hosts this box serves (the mode A host).
     pub keys_hosts: BTreeSet<String>,
-    /// FORMATS §27.1: mode C keys host → that tenant's rule-book KMS key ARN. Configuration covered
+    /// Mode C keys host → that tenant's rule-book KMS key ARN. Configuration covered
     /// by PCRs; the only mode C keys KMS is ever asked to decrypt under.
     pub mode_c_rulebook_keys: BTreeMap<String, String>,
-    /// FORMATS §52.7: the door's egress IPs (image configuration); a key's reported IP lock must be
+    /// The door's egress IPs (image configuration); a key's reported IP lock must be
     /// exactly this set.
     pub door_ips: BTreeSet<String>,
     pub(crate) seen_heads: Mutex<BTreeMap<(String, Hash32), u64>>,
@@ -137,7 +137,7 @@ where
         })
     }
 
-    /// Configure mode C tenants (§27.1): keys host → rule-book KMS key ARN. Each host must also
+    /// Configure mode C tenants: keys host → rule-book KMS key ARN. Each host must also
     /// be one of `keys_hosts`.
     pub fn with_mode_c_rulebook_keys(
         mut self,
@@ -163,7 +163,7 @@ where
         Ok(self)
     }
 
-    /// Configure the door's egress IPs (§52.7). Each must parse as an IP address.
+    /// Configure the door's egress IPs. Each must parse as an IP address.
     pub fn with_door_ips(mut self, ips: BTreeSet<String>) -> Result<Self, String> {
         for ip in &ips {
             if ip.parse::<std::net::IpAddr>().is_err() {
@@ -178,7 +178,7 @@ where
         self.generations.fetch_add(1, Ordering::SeqCst)
     }
 
-    /// The ledger's view of a subject, read once per process (start / first use, §17.3).
+    /// The ledger's view of a subject, read once per process (start / first use).
     pub(crate) async fn first_view(&self, subject: &Subject) -> Result<LedgerView, RuleBookError> {
         if let Some(v) = self.views.lock().map_err(poisoned)?.get(subject) {
             return Ok(v.clone());
@@ -192,7 +192,7 @@ where
         if let Some(rs) = &view.stop {
             let mut stops = self.stops.lock().map_err(poisoned)?;
             let generation = self.next_generation();
-            // §32.2: a stop record with log_seq 0 is refused as a clearing reference. The stop
+            // A stop record with log_seq 0 is refused as a clearing reference. The stop
             // itself still holds (fail closed); it is re-recorded with a fresh log_seq.
             let valid = rs.log_seq >= 1;
             stops.entry(subject.clone()).or_insert(StopState {
@@ -216,7 +216,7 @@ where
         Ok(view)
     }
 
-    /// Drop the cached ledger view so the next use reads the ledger again (§71.14: a record that
+    /// Drop the cached ledger view so the next use reads the ledger again (a record that
     /// had not landed yet may have since). Stops already taken from the view stay in force: they
     /// live in `stops`, which a fresh view only adds to.
     pub(crate) fn forget_view(&self, subject: &Subject) {
@@ -225,7 +225,7 @@ where
         }
     }
 
-    /// After a head record reached the ledger: raise the cached ledger head (§21).
+    /// After a head record reached the ledger: raise the cached ledger head.
     pub(crate) fn bump_view_head(&self, subject: &Subject, seq: u64) {
         if let Ok(mut m) = self.views.lock() {
             let v = m.entry(subject.clone()).or_default();
@@ -277,7 +277,7 @@ where
         }
     }
 
-    /// §27.2: take `log_seq` from a fresh release-log read (once), then write the stop record.
+    /// Take `log_seq` from a fresh release-log read (once), then write the stop record.
     /// Failures leave the stop in force for a retry at the next use.
     async fn record_stop(&self, subject: &Subject, state: &StopState) {
         let log_seq = match state.log_seq {
@@ -348,7 +348,7 @@ where
         }
     }
 
-    /// Turn a newly detected problem into a stop in force at once, then record it (§19.1, §27.2).
+    /// Turn a newly detected problem into a stop in force at once, then record it.
     pub(crate) async fn stop(&self, subject: &Subject, stop: Stop) -> RuleBookError {
         // The same stop already in force: nothing new to record. Anything else (including a stop
         // that is being cleared concurrently) becomes a new generation and is recorded.
@@ -399,13 +399,13 @@ where
 }
 
 /// A KMS key ARN in its one canonical form, `arn:aws:kms:<region>:<12-digit account>:key/<id>`:
-/// never an alias. The shared definition (pb-formats, §71.17/§71.18), so the box, the release tool
+/// never an alias. The shared definition (pb-formats), so the box, the release tool
 /// and box-eif agree on it.
 pub(crate) fn is_kms_key_arn(s: &str) -> bool {
     pb_formats::releaselog::is_kms_key_arn(s)
 }
 
-/// §71.15 / §71.17, checked when the box is configured, in every build (never a
+/// The mode A key list, checked when the box is configured, in every build (never a
 /// debug_assert): the image's mode A list passes the shared check (non-empty, only KMS key ARNs,
 /// no duplicates), and its last entry is the key new versions are encrypted under.
 pub(crate) fn check_mode_a_keys(list: &[String], newest: &str) -> Result<(), String> {

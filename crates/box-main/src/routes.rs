@@ -20,35 +20,35 @@ pub enum Route {
     /// `GET /` and the keys page's static assets.
     Static(String),
     Attestation,
-    /// §37.3 + §63.6: served from the moment the keys page has its certificate, before the box is ready (first boot
+    /// Served from the moment the keys page has its certificate, before the box is ready (first boot
     /// waits on it for the trust anchor's registration).
     LoginAuthority,
-    /// FORMATS §43.6: the attested read-out of the box's AWS settings.
+    /// The attested read-out of the box's AWS settings.
     AwsSettings,
     /// SPEC-TLS-11 1-lite: the keys host's CSR over the attested TLS key.
     KeysCsr,
     /// SPEC-TLS-11 1-lite: a CA-issued chain for that CSR (checked, then installed as the keys-page certificate).
     KeysCert,
-    /// FORMATS 71.84: a tls-alpn-01 key authorization for the pinned ACME account. (Option B, PB-only: move this route
+    /// A tls-alpn-01 key authorization for the pinned ACME account. (Option B, PB-only: move this route
     /// to the `Surface::Pb` table.)
     AcmeChallenge,
     WellKnownWebauthn,
     /// The keys page's own settings from the image config (PB callback URLs for the link handoff).
     KeysPageConfig,
-    /// PB mTLS listener only (§71.43): a registration challenge issued for a PB user.
+    /// PB mTLS listener only: a registration challenge issued for a PB user.
     RegistrationChallenge,
-    /// PB mTLS listener only (§71.44): which identity consumed a PB-issued challenge.
+    /// PB mTLS listener only: which identity consumed a PB-issued challenge.
     RegistrationChallengeStatus,
-    /// PB mTLS listener only (§71.45): a link challenge.
+    /// PB mTLS listener only: a link challenge.
     LinkChallenge,
-    /// §71.52: PB mTLS listener only, for the PB user's linked identity.
+    /// PB mTLS listener only, for the PB user's linked identity.
     RecoveryChallenge,
-    /// Keys host (§71.45): an existing passkey proves itself against a link challenge.
+    /// Keys host: an existing passkey proves itself against a link challenge.
     Link,
     Registration,
-    /// FORMATS 71.146: keys host, a read challenge.
+    /// Keys host only: a read challenge.
     MyEventsChallenge,
-    /// FORMATS 71.146: keys host, the signed read; only `read_my_events` statements.
+    /// Keys host only: the signed read; only `read_my_events` statements.
     MyEvents,
     Statements,
     RuleBooks,
@@ -61,7 +61,7 @@ pub enum Route {
     OrdersCancel,
     /// PB mTLS listener only, like orders.
     OrdersAmend,
-    /// FORMATS §5 item 5: PB mTLS listener only, `BoxConfig.keys_hosts` in config order.
+    /// PB mTLS listener only, `BoxConfig.keys_hosts` in config order.
     KeysHosts,
     /// PB mTLS listener only: the exchanges a fund can be served at now.
     Integrations,
@@ -142,14 +142,14 @@ pub fn route(surface: Surface, method: &str, path: &str) -> Result<Route, RouteE
             "/v1/orders" => want(method, "POST", Route::Orders),
             "/v1/orders/cancel" => want(method, "POST", Route::OrdersCancel),
             "/v1/orders/amend" => want(method, "POST", Route::OrdersAmend),
-            // §71.43–§71.45: challenges are issued, and their status read, only for a verified PB caller.
+            // Challenges are issued, and their status read, only for a verified PB caller.
             "/v1/registration/challenge" => want(method, "POST", Route::RegistrationChallenge),
             "/v1/registration/challenge/status" => {
                 want(method, "POST", Route::RegistrationChallengeStatus)
             }
             "/v1/link/challenge" => want(method, "POST", Route::LinkChallenge),
             "/v1/recovery/challenge" => want(method, "POST", Route::RecoveryChallenge),
-            // FORMATS §5 item 5: "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
+            // "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
             // `api::KeysHostsResponse { keys_hosts: [string] }`, exactly `BoxConfig.keys_hosts` in config order, with
             // no other field (unknown fields are refused, as everywhere). The same path on the keys-host surface
             // answers 404, any other method 405, and a non-PB client certificate is refused by the listener. There is
@@ -221,7 +221,7 @@ mod tests {
     use super::*;
     const H: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-    // §71.43–§71.45: challenges and their status exist only on the PB mTLS listener; /v1/registration and /v1/link
+    // Challenges and their status exist only on the PB mTLS listener; /v1/registration and /v1/link
     // only on the keys host.
     #[test]
     fn challenges_only_on_the_pb_listener() {
@@ -249,7 +249,7 @@ mod tests {
         use Route::*;
         let k = Surface::KeysHost;
         assert_eq!(route(k, "GET", "/.well-known/attestation"), Ok(Attestation));
-        // §37.3: the login authority's attestation is on the keys host only.
+        // The login authority's attestation is on the keys host only.
         assert_eq!(
             route(k, "GET", "/.well-known/attestation/login-authority"),
             Ok(LoginAuthority)
@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(route(k, "POST", "/v1/registration"), Ok(Registration));
         assert_eq!(route(k, "POST", "/v1/link"), Ok(Link));
         assert_eq!(route(k, "POST", "/v1/statements"), Ok(Statements));
-        // FORMATS 71.146: the read routes live on the keys host only.
+        // The read routes live on the keys host only.
         assert_eq!(
             route(k, "POST", "/v1/my-events/challenge"),
             Ok(MyEventsChallenge)
@@ -507,9 +507,9 @@ mod tests {
         }
     }
 
-    // FORMATS §5 item 5: GET on the PB listener; any other method 405 there; 404 for every method on the keys host.
+    // GET on the PB listener; any other method 405 there; 404 for every method on the keys host.
     #[test]
-    fn formats_5_5_keys_hosts_only_get_on_the_pb_listener() {
+    fn keys_hosts_only_get_on_the_pb_listener() {
         let (pb, k) = (Surface::Pb, Surface::KeysHost);
         assert_eq!(route(pb, "GET", "/v1/keys-hosts"), Ok(Route::KeysHosts));
         for m in ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"] {
@@ -554,7 +554,7 @@ mod tests {
 
     // The keys host answers 404 for every /v1 path it does not serve, whatever the method.
     #[test]
-    fn formats_5_5_keys_host_404s_unknown_v1_paths() {
+    fn keys_host_404s_unknown_v1_paths() {
         let k = Surface::KeysHost;
         for p in [
             "/v1/keys-hosts",

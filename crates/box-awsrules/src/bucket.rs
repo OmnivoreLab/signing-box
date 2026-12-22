@@ -1,8 +1,8 @@
-//! Bucket settings (FORMATS §69.1, §71.8, §71.10, §71.12).
+//! Bucket settings.
 //!
 //! One judgement for two buckets:
 //! - the **signing bucket** (box account), read by the box in [`crate::check::check_box_settings`]: a
-//!   mismatch refuses (§67.6), because a door-planted archive-class object would stop every boot;
+//!   mismatch refuses, because a door-planted archive-class object would stop every boot;
 //! - the **ops bucket** (release log, operations account), read by pb-watch with its own read-only
 //!   principal: a mismatch is an alarm, because every reader must be able to fetch every entry.
 //!
@@ -46,7 +46,7 @@ pub struct BucketSettings {
     pub request_payer: Option<String>,
     /// GetBucketLifecycleConfiguration rules.
     pub lifecycle: Option<Vec<LifecycleRule>>,
-    /// GetObjectLockConfiguration (FORMATS §71.16; `None`: ObjectLockConfigurationNotFoundError).
+    /// GetObjectLockConfiguration (`None`: ObjectLockConfigurationNotFoundError).
     pub object_lock: Option<ObjectLock>,
 }
 
@@ -59,7 +59,7 @@ pub struct ObjectLock {
 
 /// An Object Lock default retention: `COMPLIANCE` or `GOVERNANCE`, for whole days or years
 /// (AWS allows exactly one of the two). Expected values come from the image configuration
-/// (FORMATS §51.1 as amended by §71.115: COMPLIANCE for at least 10 years on the prod log and at least 365 days
+/// (COMPLIANCE for at least 10 years on the prod log and at least 365 days
 /// on other logs; GOVERNANCE is allowed off prod).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LockDefault {
@@ -89,11 +89,11 @@ pub struct BucketRules<'a> {
     pub vars: &'a Vars,
     /// Lifecycle transitions must not reach this prefix (`""`: the whole bucket).
     pub guarded_prefix: &'a str,
-    /// Require the bucket owner to pay for requests (§69.1, the public release log). The signing
+    /// Require the bucket owner to pay for requests (the public release log). The signing
     /// bucket belongs to the box's own account, so its reader skips this read and its permission.
     pub owner_pays: bool,
     /// The Object Lock the bucket must have: enabled, with exactly this default retention
-    /// (FORMATS §71.16; the hard-delete protection the rollback rules rely on, §3).
+    /// (the hard-delete protection the rollback rules rely on).
     pub object_lock: &'a LockDefault,
 }
 
@@ -250,7 +250,7 @@ pub async fn check_bucket(
     }
 }
 
-/// The release-log (ops) bucket's check for pb-watch (FORMATS §69.1, §71.8): its template, the
+/// The release-log (ops) bucket's check for pb-watch: its template, the
 /// `entries/` guard and owner-pays. Findings are alarms for the caller, never a box refusal.
 pub async fn check_ops_bucket(
     port: &impl BucketReadPort,
@@ -268,7 +268,7 @@ pub async fn check_ops_bucket(
     {
         return vec![BucketFinding::Missing("release publisher role ARNs")];
     }
-    // §71.30: the door reads eif/ across accounts; an exact role ARN, never a wildcard.
+    // The door reads eif/ across accounts; an exact role ARN, never a wildcard.
     if !exact_role_arn(door_role_arn) {
         return vec![BucketFinding::Missing("door role ARN")];
     }
@@ -339,7 +339,7 @@ mod tests {
         }
     }
 
-    // §69.1 / §71.8: the ops bucket as deployed passes; each setting is judged on its own.
+    // The ops bucket as deployed passes; each setting is judged on its own.
     #[test]
     fn ops_bucket_settings_judged() {
         let v = ops_vars();
@@ -431,7 +431,7 @@ mod tests {
         assert!(matches!(judge(&junk, &r)[..], [BucketFinding::Policy(_)]));
     }
 
-    // §69.1: no lifecycle transition may reach entries/; rules elsewhere, disabled rules and
+    // No lifecycle transition may reach entries/; rules elsewhere, disabled rules and
     // expiry-only rules are fine; a rule with no prefix restriction reaches everything.
     #[test]
     fn lifecycle_transitions_on_the_guarded_prefix() {
@@ -496,9 +496,9 @@ mod tests {
         ));
     }
 
-    // §71.10 / §71.12: the signing bucket's template refuses archive classes, SSE other than S3 and
+    // The signing bucket's template refuses archive classes, SSE other than S3 and
     // SSE-C on every prefix, and keeps
-    // s3:PutObjectRetention open for the box's retention extension (§67.4).
+    // s3:PutObjectRetention open for the box's retention extension.
     #[test]
     // "Present AND not equal" (StringNotEquals + Null false), never ...IfExists: with a Deny, AWS
     // evaluates a negated IfExists operator on an ABSENT key as true, so it would refuse every
@@ -583,7 +583,7 @@ mod tests {
 
     #[test]
     fn both_bucket_templates_refuse_a_server_side_copy() {
-        // FORMATS §71.12: a CopyObject (or UploadPartCopy) is s3:PutObject with the copy-source header. A copy is an
+        // A CopyObject (or UploadPartCopy) is s3:PutObject with the copy-source header. A copy is an
         // object-creating call that takes If-None-Match, so WritesNeedIfNoneMatch alone lets it through; the box,
         // the door and the publisher never copy. Present-only (Null false), never ...IfExists: a Deny keyed on an
         // absent header must not touch a normal create-only Put.
@@ -614,16 +614,16 @@ mod tests {
         }
     }
 
-    // §67.3: only the publisher may create entries, only under 12-character .json names; the
-    // public may read and list entries/ only, and (§71.95) read attestations/<pcr0>.json by key.
+    // Only the publisher may create entries, only under 12-character .json names; the
+    // public may read and list entries/ only, and read attestations/<pcr0>.json by key.
     #[test]
     fn ops_bucket_template_shape() {
         let p: serde_json::Value = serde_json::from_str(OPS_BUCKET).unwrap();
         let st = p["Statement"].as_array().unwrap();
         let allows: Vec<_> = st.iter().filter(|s| s["Effect"] == "Allow").collect();
-        // §71.95 added PublicReadAttestations.
+        // The five Allow statements include PublicReadAttestations.
         assert_eq!(allows.len(), 5);
-        // §71.30: the door, and only the door, reads eif/ (not public).
+        // The door, and only the door, reads eif/ (not public).
         let eif = st.iter().find(|s| s["Sid"] == "DoorReadsEif").unwrap();
         assert_eq!(
             eif["Principal"],
@@ -652,7 +652,7 @@ mod tests {
                 "arn:aws:s3:::{ops_bucket}/eif/*"
             ])
         );
-        // §71.95: archived attestations, <pcr0>.json (96 hex). Public read by exact key only, no
+        // Archived attestations, <pcr0>.json (96 hex). Public read by exact key only, no
         // listing (verifiers fetch by key); create-only like every write here.
         let att = st
             .iter()
@@ -920,7 +920,7 @@ mod lock_tests {
         }
     }
 
-    // FORMATS §71.16 / §51.1: Object Lock enabled with exactly the expected default retention.
+    // Object Lock enabled with exactly the expected default retention.
     #[test]
     fn object_lock_judged() {
         let want = lock("COMPLIANCE", None, Some(10));
@@ -1021,7 +1021,7 @@ mod lock_tests {
                 "{arns:?}"
             );
         }
-        // §71.30 (qa advisory): the door ARN must be an exact role ARN too, checked before reading.
+        // The door ARN must be an exact role ARN too, checked before reading.
         let pubs = ["arn:aws:iam::444455556666:role/pb-release-publisher".to_string()];
         for door in [
             "",

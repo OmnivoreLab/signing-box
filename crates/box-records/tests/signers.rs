@@ -1,6 +1,6 @@
-//! FORMATS 19.5, 40.4, 52.9, 61.4: ledger read results count only under signers the box verified
+//! Ledger read results count only under signers the box verified
 //! itself, in the stream that was queried, and a whole page fails on any doubt.
-// §71.13: these tests build VersionSnapshot directly (test code; owner: box-records).
+// These tests build VersionSnapshot directly (test code; owner: box-records).
 #![allow(clippy::disallowed_methods)]
 
 use box_records::testing::{
@@ -86,7 +86,7 @@ fn page(signers: &[RecordSigner], records: &[BoxRecord]) -> Result<Vec<VerifiedR
 }
 
 #[test]
-fn formats_52_9_records_from_attested_signers_verify_in_order() {
+fn records_from_attested_signers_verify_in_order() {
     let (a, b) = (decisions(1, PCR0_A), decisions(2, PCR0_B));
     let records: Vec<BoxRecord> = [a[0].clone(), b[0].clone(), a[1].clone(), b[1].clone()].into();
     let signers = [test_signer(&key(1), PCR0_A), test_signer(&key(2), PCR0_B)];
@@ -108,7 +108,7 @@ fn formats_52_9_records_from_attested_signers_verify_in_order() {
 }
 
 #[test]
-fn formats_52_9_a_record_without_a_verified_signer_fails_the_page() {
+fn a_record_without_a_verified_signer_fails_the_page() {
     let a = decisions(1, PCR0_A);
     assert_eq!(
         page(&[], &a),
@@ -124,7 +124,7 @@ fn formats_52_9_a_record_without_a_verified_signer_fails_the_page() {
 }
 
 #[test]
-fn formats_52_9_a_ledger_supplied_key_never_counts() {
+fn a_ledger_supplied_key_never_counts() {
     // The attestation binds only key 1 (by hash): a ledger key with key 1's id but its own bytes,
     // a key nobody attested, or a pin naming another PCR0 is refused, used by a record or not.
     let a = decisions(1, PCR0_A);
@@ -168,7 +168,7 @@ fn formats_52_9_a_ledger_supplied_key_never_counts() {
 }
 
 #[test]
-fn formats_52_9_a_signer_listed_twice_differently_fails_the_page() {
+fn a_signer_listed_twice_differently_fails_the_page() {
     let a = decisions(1, PCR0_A);
     let s = test_signer(&key(1), PCR0_A);
     let mut s2 = s.clone();
@@ -191,7 +191,7 @@ fn formats_52_9_a_signer_listed_twice_differently_fails_the_page() {
 }
 
 #[test]
-fn formats_40_4_a_bad_record_fails_the_whole_page_and_caches_nothing() {
+fn a_bad_record_fails_the_whole_page_and_caches_nothing() {
     let mut a = decisions(1, PCR0_A);
     a[1].at += 1; // edited after signing
     let mut cache = SignerCache::new();
@@ -218,7 +218,7 @@ fn formats_40_4_a_bad_record_fails_the_whole_page_and_caches_nothing() {
 }
 
 #[test]
-fn formats_19_7_records_outside_the_queried_stream_fail_the_page() {
+fn records_outside_the_queried_stream_fail_the_page() {
     let a = decisions(1, PCR0_A);
     let s = [test_signer(&key(1), PCR0_A)];
     let run = |owner: HeadOwner| verify_page(&mut SignerCache::new(), &both_pins(), &owner, &s, &a);
@@ -234,7 +234,7 @@ fn formats_19_7_records_outside_the_queried_stream_fail_the_page() {
 }
 
 #[test]
-fn formats_61_4_a_switched_off_signer_is_answered_against_the_snapshot_given() {
+fn a_switched_off_signer_is_answered_against_the_snapshot_given() {
     let (a, b) = (decisions(1, PCR0_A), decisions(2, PCR0_B));
     let signers = [test_signer(&key(1), PCR0_A), test_signer(&key(2), PCR0_B)];
     let records = [a[0].clone(), b[0].clone()];
@@ -274,7 +274,7 @@ fn formats_61_4_a_switched_off_signer_is_answered_against_the_snapshot_given() {
 }
 
 #[test]
-fn formats_67_12_an_off_switch_after_the_read_applies_at_once() {
+fn an_off_switch_after_the_read_applies_at_once() {
     use std::sync::Mutex;
     /// The release log as box-freshness would report it, movable over time.
     struct Log(Mutex<Option<VersionSnapshot>>);
@@ -314,7 +314,7 @@ fn formats_67_12_an_off_switch_after_the_read_applies_at_once() {
 }
 
 #[test]
-fn formats_52_9_a_relisted_signer_must_carry_the_same_document() {
+fn a_relisted_signer_must_carry_the_same_document() {
     let a = decisions(1, PCR0_A);
     let s = test_signer(&key(1), PCR0_A);
     let mut other_doc = s.clone();
@@ -334,7 +334,7 @@ fn formats_52_9_a_relisted_signer_must_carry_the_same_document() {
 }
 
 #[test]
-fn formats_52_9_too_many_signers_fails_before_any_attestation_is_checked() {
+fn too_many_signers_fails_before_any_attestation_is_checked() {
     struct Panics;
     impl PinVerifier for Panics {
         fn pin_from_attestation(
@@ -358,7 +358,7 @@ fn formats_52_9_too_many_signers_fails_before_any_attestation_is_checked() {
     );
 }
 
-// ---------- order pages carry the ledger arrival day (FORMATS 71.7) ----------
+// ---------- order pages carry the ledger arrival day ----------
 
 fn order_page(records: &[BoxRecord], days: &[i64]) -> Vec<pb_formats::api::OrderRecord> {
     records
@@ -372,7 +372,7 @@ fn order_page(records: &[BoxRecord], days: &[i64]) -> Vec<pb_formats::api::Order
 }
 
 #[test]
-fn formats_71_7_an_order_page_carries_each_records_arrival_day() {
+fn an_order_page_carries_each_records_arrival_day() {
     let a = decisions(1, PCR0_A);
     let signers = [test_signer(&key(1), PCR0_A)];
     let d0 = 20_000 * DAY_MS;
@@ -405,7 +405,7 @@ fn formats_71_7_an_order_page_carries_each_records_arrival_day() {
 }
 
 #[test]
-fn formats_71_7_an_arrival_day_that_is_not_a_utc_midnight_refuses_the_page() {
+fn an_arrival_day_that_is_not_a_utc_midnight_refuses_the_page() {
     let a = decisions(1, PCR0_A);
     let signers = [test_signer(&key(1), PCR0_A)];
     let d0 = 20_000 * DAY_MS;

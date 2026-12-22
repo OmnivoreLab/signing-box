@@ -5,7 +5,7 @@ all-features = true # also check optional deps (the release EIF enables box-atte
 [advisories]
 version = 2
 yanked = "deny"
-# No ignore entries, ever (FORMATS §71.198): an advisory is fixed by a version change or by replacing the crate.
+# No ignore entries, ever: an advisory is fixed by a version change or by replacing the crate.
 
 [licenses]
 version = 2
@@ -16,7 +16,7 @@ unused-allowed-license = "warn"
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# FORMATS §1 (v0.27): pb_formats::canonical::from_slice_checked relies on JSON numbers staying numbers;
+# The canonical parser pb_formats::canonical::from_slice_checked relies on JSON numbers staying numbers;
 # serde_json's arbitrary_precision turns them into strings. Banned in this workspace.
 features = [{ crate = "serde_json", deny = ["arbitrary_precision"] }]
 

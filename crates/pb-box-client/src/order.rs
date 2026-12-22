@@ -1,4 +1,4 @@
-//! What PB may send and how the box's answer is read (FORMATS §9, §23.4, §40).
+//! What PB may send and how the box's answer is read.
 
 use bytes::Bytes;
 use pb_formats::api::{ApiError, ApiErrorCode};
@@ -25,11 +25,11 @@ pub enum RequestError {
     ExplicitNull(String),
     /// `change` in a new order. Cancels and amends have their own routes.
     Change,
-    /// Parses, but the bytes are not its canonical form. PB must send canonical bytes so a retry is byte-identical
-    /// (FORMATS §40.1).
+    /// Parses, but the bytes are not its canonical form. PB must send canonical bytes so a retry is
+    /// byte-identical.
     NotCanonical,
     UnsupportedVersion,
-    /// `request_id` is not a lowercase canonical UUIDv7 (FORMATS §40.2).
+    /// `request_id` is not a lowercase canonical UUIDv7.
     RequestId,
     /// `tenant` or `key_ref` is not 64 lowercase hex.
     Id,
@@ -236,7 +236,7 @@ pub enum BoxAnswer {
     Malformed(ApiError),
     /// HTTP 409 `RequestIdConflict`: this request_id was used with another body. Nothing was done.
     Conflict(ApiError),
-    /// HTTP 503: starting, a dependency is unreachable, or `OutcomeUnknown`. Retry the SAME bytes (FORMATS §23.4).
+    /// HTTP 503: starting, a dependency is unreachable, or `OutcomeUnknown`. Retry the SAME bytes.
     Retry(ApiError),
 }
 
@@ -303,13 +303,13 @@ mod tests {
         check_request(route, Bytes::from(body.to_owned()))
     }
 
-    // FORMATS §1, §9: the cross-language vector is accepted as is.
+    // The cross-language vector is accepted as is.
     #[test]
     fn vector_is_accepted() {
         assert!(check(OrderRoute::New, &canonical()).is_ok());
     }
 
-    // FORMATS §40.2: request_id is a lowercase canonical UUIDv7.
+    // request_id is a lowercase canonical UUIDv7.
     #[test]
     fn request_id_must_be_lowercase_uuid_v7() {
         assert!(is_uuid_v7("019afc3e-0000-7000-8000-000000000001"));
@@ -326,7 +326,7 @@ mod tests {
         }
     }
 
-    // FORMATS §1, §11, §40.1: non-canonical, unknown or duplicate fields, floats and wrong v never leave.
+    // Non-canonical, unknown or duplicate fields, floats and wrong v never leave.
     #[test]
     fn malformed_bodies_are_refused() {
         let c = canonical();
@@ -351,7 +351,7 @@ mod tests {
         );
     }
 
-    // FORMATS §40.1: a 409 must carry RequestIdConflict; anything else is outside the contract.
+    // A 409 must carry RequestIdConflict; anything else is outside the contract.
     #[test]
     fn conflict_needs_its_code() {
         let req = check(OrderRoute::New, &canonical()).unwrap();

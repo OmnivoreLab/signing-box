@@ -4,7 +4,7 @@
   "definitions": {
     "LedgerRootKey": {
       "additionalProperties": false,
-      "description": "One root key of a [`LedgerRootKeyPin`] (FORMATS §71.49).",
+      "description": "One root key of a [`LedgerRootKeyPin`].",
       "properties": {
         "from_epoch": {
           "format": "uint64",
@@ -35,7 +35,7 @@
   "description": "`signing-box/release/ledger-root-key.<env>.json`: the pinned ledger root key for one environment.",
   "properties": {
     "keys": {
-      "description": "Every root key this log has used, oldest first (contracts-v0.41, FORMATS §71.49). The first has `from_epoch` 1; `from_epoch` strictly increases. A root for epoch n verifies only under the key with the largest `from_epoch` ≤ n.",
+      "description": "Every root key this log has used, oldest first (contracts-v0.41). The first has `from_epoch` 1; `from_epoch` strictly increases. A root for epoch n verifies only under the key with the largest `from_epoch` ≤ n.",
       "items": {
         "$ref": "#/definitions/LedgerRootKey"
       },

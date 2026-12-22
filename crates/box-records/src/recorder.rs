@@ -1,7 +1,7 @@
 //! Build, sign and write the box's records. A record "counts" only once the ledger confirmed it
-//! (FORMATS.md sections 8 and 14, SPEC "Proof Ledger").
+//! (the Proof Ledger).
 //!
-//! Sequence (FORMATS 14): every record carries this boot's `boot_id` and a gap-free `seq`. A seq is
+//! Sequence: every record carries this boot's `boot_id` and a gap-free `seq`. A seq is
 //! taken only together with a successful signature, so signing never leaves a gap. A record whose
 //! write fails is kept, in order, in a pending queue and written again (on every later commit and
 //! by [`Recorder::flush_pending`]), so a ledger outage leaves no permanent gap either. The ledger
@@ -20,12 +20,12 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-/// The last valid release-log seq from a fresh read made after a stop decision (FORMATS 27.2;
-/// `>= 1`, 32.2). A newtype so it can never be swapped with a rule-book version or another `u64`.
+/// The last valid release-log seq from a fresh read made after a stop decision
+/// (always `>= 1`). A newtype so it can never be swapped with a rule-book version or another `u64`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LogSeq(pub u64);
 
-/// Length of `boot_id` in bytes (FORMATS 14).
+/// Length of `boot_id` in bytes.
 pub const BOOT_ID_LEN: usize = 16;
 /// Once this many records wait for the ledger, no new optional record (approvals, balances,
 /// statements, refusals before approval, …) is created: the action is refused with
@@ -69,9 +69,9 @@ impl RecordError {
     }
 
     /// The refusal reason for a recording failure: `LedgerUnavailable` when the ledger cannot take
-    /// the record (FORMATS 8, 14), `Internal` for a box fault.
+    /// the record, `Internal` for a box fault.
     ///
-    /// On the order path (FORMATS 23.2) this is only half the answer: if **no** record for the
+    /// On the order path this is only half the answer: if **no** record for the
     /// order exists (neither a check's `refused` nor the `approved` could be written), the box
     /// answers HTTP 503 `ApiError{LedgerUnavailable}` and does nothing; a `refused`
     /// `LedgerUnavailable` answer is given only when `approved` exists and the `KmsCall` write
@@ -146,8 +146,8 @@ fn order_response_for(record: &BoxRecord, record_hash: &Hash32) -> Option<OrderR
 
 /// Records that describe something irreversible that already happened, and so are never refused
 /// for backlog: a KMS call, an order the exchange took or rejected, a tenant or chain stop
-/// (FORMATS 19.1: written before the stop takes effect, retried if it fails), and a chain head
-/// written after its S3 object (FORMATS 21.1: `StatementAccepted { head: Some }`,
+/// (written before the stop takes effect, retried if it fails), and a chain head
+/// written after its S3 object (`StatementAccepted { head: Some }`,
 /// `EnforcingVersion`). Refusals after an approval are kept too; they come through
 /// [`Recorder::order_refused_after_approval`].
 fn must_keep(body: &RecordBody) -> bool {
@@ -220,7 +220,7 @@ pub struct Recorder<W, C> {
 impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
     /// One recorder per box start: a fresh random `boot_id`, `seq` from 1. `box_pcr0` is the running
     /// box's attested PCR0; an all-zero (debug-mode) PCR0 is refused. `clock` is required: there is
-    /// no host-clock default (FORMATS 67.13); box-main passes its trusted clock (FORMATS 47).
+    /// no host-clock default; box-main passes its trusted clock.
     ///
     /// ```compile_fail,E0599
     /// // No constructor without a clock...
@@ -408,7 +408,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
     }
 
     /// Write queued records, oldest first, until one fails. Returns how many were written.
-    /// The box calls this on a timer while `pending_len() > 0` (FORMATS 14.5: retry until it
+    /// The box calls this on a timer while `pending_len() > 0` (retry until it
     /// succeeds). A record the ledger refuses outright is removed from the queue (see
     /// [`LedgerError`]), so it never blocks the records behind it.
     pub async fn flush_pending(&self) -> Result<usize, LedgerError> {
@@ -470,7 +470,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
     ) -> Result<(BoxRecord, Hash32), RecordError> {
         validate::record_shape(&self.box_pcr0, tenant.as_ref(), identity.as_ref(), &body)?;
         // Written records only (older ones without it still verify on read): every new
-        // EnforcingVersion names its rule-book key (FORMATS 71.14).
+        // EnforcingVersion names its rule-book key.
         if matches!(
             body,
             RecordBody::EnforcingVersion {
@@ -576,7 +576,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
     /// `prev_boot` = the previous boot's `boot_id` and last `seq` **exactly as the ledger reported
     /// them** at start (`None` on a 404), and `prev_verified` = whether the box could verify the
     /// ledger's previous-boot record (signature under a pinned key, shape, version). The box
-    /// starts either way; watchers alarm on `false` (FORMATS 16, 30).
+    /// starts either way; watchers alarm on `false`.
     /// Low level, for tests only: production starts go through [`Self::start`], which verifies the
     /// previous boot, guards seq 1 and records the unseal KMS calls atomically.
     #[cfg(feature = "test-util")]
@@ -586,7 +586,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         prev_boot: Option<(B64u, u64)>,
         prev_verified: bool,
     ) -> Result<Committed, RecordError> {
-        // FORMATS 32.1: nothing the ledger returns can stop a start. Unrepresentable values are
+        // Nothing the ledger returns can stop a start. Unrepresentable values are
         // dropped; a "verified" claim that fails the strict check is recorded as unverified.
         let (prev_boot, prev_verified) = validate::normalize_prev_boot(prev_boot, prev_verified);
         let (prev_boot_id, prev_last_seq) = match prev_boot {
@@ -603,13 +603,13 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         self.commit(None, None, body).await
     }
 
-    /// Every KMS call that reached, or may have reached, AWS (FORMATS 14.2, 61.1): with AWS's request
+    /// Every KMS call that reached, or may have reached, AWS: with AWS's request
     /// id when the answer arrived, `""` when it was lost (the watcher then matches by
     /// `client_nonce`, which the call carried in its User-Agent). Never default a missing id to
     /// `""` for a call whose answer arrived. Write it before using the KMS result;
     /// a failed write means: do not send, refuse `LedgerUnavailable`, then record the refusal with
     /// [`Self::order_decision`]. The record stays queued until the ledger takes it.
-    #[allow(clippy::too_many_arguments)] // one per KmsCall field (FORMATS 8, 61.1)
+    #[allow(clippy::too_many_arguments)] // one per KmsCall field
     pub async fn kms_call(
         &self,
         op: KmsOp,
@@ -632,7 +632,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         self.commit(tenant, identity, body).await
     }
 
-    /// Claim a key-intake statement BEFORE the intake's first KMS call (FORMATS 52.1). Returns the
+    /// Claim a key-intake statement BEFORE the intake's first KMS call. Returns the
     /// [`IntakeClaim`] only once the ledger CONFIRMED the claim: any `Err` (even a queued one)
     /// means no KMS call may happen. Refused like any new action while the recorder is halted or
     /// backlogged; once signed, the record is retried until it lands. A resubmission of the same
@@ -655,11 +655,11 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         })
     }
 
-    /// The intake's CreateKey call (FORMATS 52.1, 55.1): records the new key's ARN (not secret)
+    /// The intake's CreateKey call: records the new key's ARN (not secret)
     /// and its `key_ref` = SHA-256 of that ARN, so after a restart box-main rebuilds statement → key
     /// from the claim plus this record, and an abandoned intake's key can always be found and
-    /// deleted (52.4). The only way to record an intake CreateKey. `None` with a request id: AWS
-    /// answered with an error, no key exists. `None` with `""`: the answer was lost (61.1), so a key
+    /// deleted. The only way to record an intake CreateKey. `None` with a request id: AWS
+    /// answered with an error, no key exists. `None` with `""`: the answer was lost, so a key
     /// MAY exist whose ARN the box never saw; it is found through CloudTrail by this record's
     /// `client_nonce` (abandoned-key cleanup must do that lookup), and a resubmission cannot resume
     /// on it.
@@ -685,7 +685,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
     /// A KMS call made for a key intake other than CreateKey (GetPublicKey, GetParametersForImport,
     /// ImportKeyMaterial, ScheduleKeyDeletion, …; CreateKey goes through
     /// [`Self::intake_create_key`]): like [`Self::kms_call`], and names the intake
-    /// statement it serves (FORMATS 52.1). Takes the confirmed claim, so no intake KMS call can be
+    /// statement it serves. Takes the confirmed claim, so no intake KMS call can be
     /// recorded for a statement that was not claimed first, or under another identity.
     pub async fn intake_kms_call(
         &self,
@@ -712,12 +712,12 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         self.commit(None, Some(claim.identity.clone()), body).await
     }
 
-    /// One step of an order's life (FORMATS 14): `approved` before anything irreversible, then
+    /// One step of an order's life: `approved` before anything irreversible, then
     /// `sent` or `refused`. `order_hash` is the canonical hash of the `OrderRequest` as received.
     ///
     /// If an `approved` write fails, the order is refused, and a `refused { ledger_unavailable }`
-    /// record for the same request is queued at once, so turnover (approved minus refused, FORMATS
-    /// 14.7) never counts an order that was never sent, even if the approved write actually landed.
+    /// record for the same request is queued at once, so turnover (approved minus refused)
+    /// never counts an order that was never sent, even if the approved write actually landed.
     pub async fn order_decision(
         &self,
         order: &OrderRequest,
@@ -747,22 +747,22 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
             .commit(Some(order.tenant.clone()), key_owner, body)
             .await;
         match &result {
-            // The approved record may have landed: net it out (FORMATS 14.7).
+            // The approved record may have landed: net it out.
             Err(RecordError::Ledger {
                 error: LedgerError::Unreachable | LedgerError::BadReceipt,
                 ..
             }) => compensation.fire(),
             // Written, or certainly not written (refused, stream closed, backlog, halted, invalid):
-            // a refusal would have no matching approval (FORMATS 23.2).
+            // a refusal would have no matching approval.
             _ => compensation.armed = None,
         }
         result
     }
 
     /// A refusal for an order whose `approved` record was already written: the `KmsCall` record
-    /// could not be written (`LedgerUnavailable`, FORMATS 14.2 / 23.2), KMS failed
-    /// (`KmsUnavailable`, 23.3), or an unknown send outcome resolved as not placed (23.4). Kept
-    /// like a must-keep record: turnover counts approved notional minus these refusals (14.7), so
+    /// could not be written (`LedgerUnavailable`), KMS failed
+    /// (`KmsUnavailable`), or an unknown send outcome resolved as not placed. Kept
+    /// like a must-keep record: turnover counts approved notional minus these refusals, so
     /// it must never be dropped.
     pub async fn order_refused_after_approval(
         &self,
@@ -776,7 +776,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
             .await
     }
 
-    /// Test-account balance, read every few minutes (SPEC "Checks the box runs" 5).
+    /// Test-account balance, read every few minutes (one of the checks the box runs).
     pub async fn balance(
         &self,
         key_ref: KeyRef,
@@ -798,7 +798,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
 
     /// Result of the exchange-side key check (trade-only, withdrawals off, IP lock). `exchange_key_id`
     /// and `checked_seq` name exactly what was checked: the exchange API key id and the KeyRecord
-    /// seq it belonged to when the check started (FORMATS 39.4, 41), so a check that finishes after a
+    /// seq it belonged to when the check started, so a check that finishes after a
     /// ReplaceKey cannot vouch for the new key.
     pub async fn key_check(
         &self,
@@ -821,7 +821,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         .await
     }
 
-    /// FORMATS 71.139: a key check that did not conclude, with its class (see `pb_formats::record::key_check_class_ok`).
+    /// A key check that did not conclude, with its class (see `pb_formats::record::key_check_class_ok`).
     pub async fn key_check_failing(
         &self,
         key_ref: KeyRef,
@@ -845,10 +845,10 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         .await
     }
 
-    /// The acceptance of a statement (FORMATS 5; replay key = `statement_hash`, FORMATS 13.2).
+    /// The acceptance of a statement (replay key = `statement_hash`).
     ///
     /// With `head` (the statement advances an identity / key / rule-book chain): call only **after**
-    /// the chain object is confirmed in S3 (FORMATS 21.1: S3 first, then this record; an ambiguous
+    /// the chain object is confirmed in S3 (S3 first, then this record; an ambiguous
     /// S3 write is settled by re-reading the key). Must-keep: if the write fails it is retried until
     /// it lands; the user is told "accepted" only once this returns `Ok`.
     ///
@@ -874,7 +874,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
     }
 
     /// A `StatementAccepted` written while adopting an S3 head that was ahead of the ledger
-    /// (FORMATS 21.3: a crash between the S3 write and the ledger write), after its proof was
+    /// (a crash between the S3 write and the ledger write), after its proof was
     /// verified. `backfilled = true` tells readers it was not written at live acceptance.
     pub async fn statement_backfilled(
         &self,
@@ -914,7 +914,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         self.commit(tenant, Some(identity), body).await
     }
 
-    /// A tenant stop (FORMATS 19.1, 27.2), written **before** the box acts on it. `log_seq` = the
+    /// A tenant stop, written **before** the box acts on it. `log_seq` = the
     /// last valid release-log seq from a fresh read made after the stop decision; only an
     /// on_switch with a higher seq clears the stop. Must-keep: if the write fails, the box refuses
     /// the tenant's operations anyway and this record stays queued.
@@ -938,7 +938,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         .await
     }
 
-    /// An identity or key chain stop (FORMATS 19.1, 27.2), same rules as [`Self::tenant_stopped`].
+    /// An identity or key chain stop, same rules as [`Self::tenant_stopped`].
     /// `identity` = the identity stream the chain belongs to, when known.
     pub async fn chain_stopped(
         &self,
@@ -958,9 +958,9 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         )
         .await
     }
-    /// "tenant T: enforcing version N" (SPEC "Rule books"). Call only after the rule-book version is
-    /// confirmed in S3 (FORMATS 21.1); must-keep, retried until it lands. `rulebook_kms_key_arn` is
-    /// the KMS key ARN the version is encrypted under (FORMATS 71.14): required here, so every new
+    /// "tenant T: enforcing version N" record. Call only after the rule-book version is
+    /// confirmed in S3; must-keep, retried until it lands. `rulebook_kms_key_arn` is
+    /// the KMS key ARN the version is encrypted under: required here, so every new
     /// record carries it and a later version 1 can be bound to it through the ledger.
     pub async fn enforcing_version(
         &self,
@@ -1031,7 +1031,7 @@ impl Drop for InFlight<'_> {
 }
 
 /// Queues `refused { ledger_unavailable }` for an order whose `approved` write may have landed
-/// (FORMATS 14.7). Fires explicitly after an ambiguous failure, or on drop if the order call was
+/// so turnover is not overcounted. Fires explicitly after an ambiguous failure, or on drop if the order call was
 /// cancelled while the approved write was in flight.
 struct Compensation<'a, W: LedgerWriter, C: Clock> {
     recorder: &'a Recorder<W, C>,
@@ -1056,7 +1056,7 @@ impl<W: LedgerWriter, C: Clock> Drop for Compensation<'_, W, C> {
     }
 }
 
-/// Proof that a key-intake statement was claimed and the ledger confirmed it (FORMATS 52.1).
+/// Proof that a key-intake statement was claimed and the ledger confirmed it.
 /// Obtained only from [`Recorder::intake_started`] (Ok), or from a verified `IntakeStarted` record
 /// of this box when resuming after a restart ([`IntakeClaim::from_verified_record`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1081,13 +1081,13 @@ impl IntakeClaim {
     /// through [`crate::verify_page`] (the type is the proof it verified under an attested,
     /// activated signer, in the identity's stream). None for any other record kind, a record filed
     /// outside its identity's stream, or one signed by a version switched off in `now`, a release
-    /// log snapshot taken at resumption (FORMATS 67.12).
+    /// log snapshot taken at resumption.
     pub fn from_verified_record(
         record: &crate::signers::VerifiedRecord,
         now: &crate::signers::VersionSnapshot,
     ) -> Option<IntakeClaim> {
         // Resuming adopts that intake's KMS key: permissive, so never on a record from a box
-        // version switched off (FORMATS 61.4: such records may only restrict).
+        // version switched off (such records may only restrict).
         if record.signer_switched_off(now) {
             return None;
         }
@@ -1106,7 +1106,7 @@ impl IntakeClaim {
     }
 }
 
-/// A fresh client nonce for one KMS call (FORMATS 61.1): 128 bits from the system CSPRNG as 32
+/// A fresh client nonce for one KMS call: 128 bits from the system CSPRNG as 32
 /// lowercase hex. Put it in the call's User-Agent, then pass it to the call's record. `None` only if
 /// the CSPRNG fails (make no KMS call then).
 pub fn new_client_nonce() -> Option<String> {

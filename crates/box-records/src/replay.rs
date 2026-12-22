@@ -1,4 +1,4 @@
-//! Statement replay claims (FORMATS 5.6, 13.2, 20.3), backing keys-passkeys' `NonceLedger`
+//! Statement replay claims, backing keys-passkeys' `NonceLedger`
 //! (agreed with caphub-keys-passkeys). box-main wraps these calls in its `NonceLedger` impl, so
 //! neither crate depends on the other.
 //!
@@ -13,7 +13,7 @@
 //!   box's own verified `StatementAccepted` records (backfilled ones included) and calls
 //!   [`Recorder::mark_replay_ready_after_seed`]. A genuine first boot calls
 //!   [`Recorder::mark_replay_ready_first_boot`] instead.
-//! - The halted check is best-effort (the recorder can halt right after it): the FORMATS 21.1
+//! - The halted check is best-effort (the recorder can halt right after it): the no-replay
 //!   guarantee comes from the `StatementAccepted` write that must follow, which fails closed.
 //! - Size is capped; at the cap, claims fail closed. Call `claim_statement` only after the
 //!   statement's signature verified, so unauthenticated input cannot fill the set.
@@ -24,9 +24,9 @@ use pb_formats::record::{BoxRecord, RecordBody};
 use pb_formats::{Hash32, IdentityId, UnixMillis};
 use std::collections::{BTreeSet, HashMap};
 
-/// FORMATS 5.6: a statement is fresh while `|now − issued_at| ≤ 5 min`.
+/// A statement is fresh while `|now − issued_at| ≤ 5 min`.
 pub const FRESHNESS_MS: i64 = 5 * 60 * 1000;
-/// How far back a still-valid statement's earlier acceptance can lie (20.3: `not_before =
+/// How far back a still-valid statement's earlier acceptance can lie (`not_before =
 /// issued_at − 5 min`, and every acceptance is within ±5 minutes of `issued_at`).
 pub const REPLAY_WINDOW_MS: i64 = 2 * FRESHNESS_MS;
 /// At most this many live claims; at the cap every new claim fails closed.
@@ -128,7 +128,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
             return Err(ReplayUnavailable);
         }
         state.newest_now = state.newest_now.max(now);
-        // Freshness again, with the clock reading used for pruning (FORMATS 5.6).
+        // Freshness again, with the clock reading used for pruning.
         let issued_at = not_before.saturating_add(FRESHNESS_MS);
         if (i128::from(now) - i128::from(issued_at)).abs() > i128::from(FRESHNESS_MS) {
             return Err(ReplayUnavailable);
@@ -154,7 +154,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
         Ok(true)
     }
 
-    /// Give back a claim whose S3 write was **definitely** refused (after the FORMATS 21.1
+    /// Give back a claim whose S3 write was **definitely** refused (after the S3
     /// re-read), so the user can retry. Never call it once S3 holds the object. Acceptances
     /// seeded from a previous boot are never released.
     pub fn release_statement(&self, identity: &IdentityId, statement_hash: &Hash32) {

@@ -1,6 +1,6 @@
 # PB spec test suite
 
-Every rule in `SPEC.md`, refined by `crates/pb-formats/FORMATS.md`, has an ID in
+Every rule of the PB specification has an ID in
 [`RULES.md`](RULES.md) and at least one test that names it. [`COVERAGE.md`](COVERAGE.md) is the generated
 rule → test → status table. Owner: spec-tests.
 
@@ -27,7 +27,7 @@ The Makefile only calls the script, which also runs without `make`.
 
 ## Layout
 
-- `src/fixtures/`: deterministic test material built only from pb-formats types: a software WebAuthn passkey (ES256 or EdDSA; registrations with possession proofs, assertions, co-signatures, bendable for negatives), ML-DSA-65 key rings and a release-log builder that writes the way the `caphub` tool does (F§24.6), rule-book chains, and recovery codes. RustCrypto `ml-dsa`, `p256` and `ed25519-dalek` are deliberately different implementations from the box's, so the suite cross-checks it.
+- `src/fixtures/`: deterministic test material built only from pb-formats types: a software WebAuthn passkey (ES256 or EdDSA; registrations with possession proofs, assertions, co-signatures, bendable for negatives), ML-DSA-65 key rings and a release-log builder that writes the way the `caphub` tool does, rule-book chains, and recovery codes. RustCrypto `ml-dsa`, `p256` and `ed25519-dalek` are deliberately different implementations from the box's, so the suite cross-checks it.
 - `src/sut/`: ports to the system under test. `boxapi` is the box's HTTP API (pb-formats `api.rs`). `release_log` covers every release-log reader. `limits` is box-limits.
 - `tests/contract.rs`, `tests/suite.rs`: always on and always green.
 - `tests/*.rs` (others): `#[ignore = "spec gate"]`, run by `spec-test.sh`.
@@ -44,8 +44,8 @@ Tests don't change. Ask spec-tests, or follow the existing port signatures.
 
 ## Vectors for other repos
 
-- `vectors/releaselog/*.json`: release-log scenarios (FORMATS §24). Each holds the pinned `trust_root`, the S3 listing (`key`, `versions_b64u` oldest first, `delete_marker`, `s3_stored_at`, `fetchable`), and the expected reading: per key `applied` or `no_op`, plus `paused_at`. Every release-log reader (`caphub verify`, `caphub watch`, the door installer) must reproduce `expected` exactly.
-- `vectors/recovery_code.json`: recovery-code normalisation and hash (FORMATS §13.3) for keys-ui and keys-passkeys.
+- `vectors/releaselog/*.json`: release-log scenarios. Each holds the pinned `trust_root`, the S3 listing (`key`, `versions_b64u` oldest first, `delete_marker`, `s3_stored_at`, `fetchable`), and the expected reading: per key `applied` or `no_op`, plus `paused_at`. Every release-log reader (`caphub verify`, `caphub watch`, the door installer) must reproduce `expected` exactly.
+- `vectors/recovery_code.json`: recovery-code normalisation and hash for keys-ui and keys-passkeys.
 
 ## Writing a test
 

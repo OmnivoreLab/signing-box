@@ -72,7 +72,7 @@ Two clean builds of the same commit must give the same PCR0-2. CI checks this on
 ## Layout
 
 - `crates/`: the box and the keys page, one crate per part.
-  - `pb-formats`: the shared contracts (`FORMATS.md`, schemas).
+  - `pb-formats`: the shared contracts (types, schemas, test vectors).
   - `pb-releaselog`: release-log validation, shared with `caphub verify`.
   - `box-main`, `box-transport`, `box-records`, `box-rulebook`, `box-limits`, `box-freshness`: the box.
   - `box-aws`, `box-awsrules`, `box-attest-seal`: AWS access, key and role rules, attestation and sealing.

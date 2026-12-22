@@ -1,4 +1,4 @@
-//! Exact decimal arithmetic (FORMATS §56.1): every operation either gives the exact result or
+//! Exact decimal arithmetic: every operation either gives the exact result or
 //! refuses the order with `Malformed`. No rounding rule exists to keep aligned across crates.
 
 use pb_formats::order::RefusalReason;
@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn exact_operations_and_refusals() {
-        // FORMATS §56.1: exact or refused
+        // Exact or refused.
         assert_eq!(mul(d("0.78125"), d("64000")).unwrap(), d("50000"));
         assert_eq!(add(d("0.1"), d("0.2")).unwrap(), d("0.3"));
         assert!(

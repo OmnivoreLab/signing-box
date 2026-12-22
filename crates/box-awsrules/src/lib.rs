@@ -1,4 +1,4 @@
-//! The box's AWS settings check (SPEC "Checks the box runs" 2: before signing anything, AWS's key
+//! The box's AWS settings check (before signing anything, AWS's key
 //! rules, grants, IAM roles and login-trust settings must match; any failed read stops it).
 //!
 //! Lean by design (box gate): reads and comparisons only, never remediation.

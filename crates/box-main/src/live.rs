@@ -22,10 +22,10 @@ use crate::adapters::order_ports::AwsSettings;
 use crate::orders::{CallerCert, OrderPorts, Orders};
 use crate::ports::{ApiResult, BoxApi, NotWired, StaticAsset};
 
-/// The box's AWS settings as its last check found them (box-awsrules `check_box_settings`, §53). The boot sets it
-/// after its check passes; until then, or after a failed re-check, orders are refused `AwsRulesMismatch` (§67.6:
+/// The box's AWS settings as its last check found them (box-awsrules `check_box_settings`). The boot sets it
+/// after its check passes; until then, or after a failed re-check, orders are refused `AwsRulesMismatch` (an AWS fault,
 /// never a tenant stop).
-/// It also keeps the last passing report, which `/.well-known/aws-settings` signs (§43.6).
+/// It also keeps the last passing report, which `/.well-known/aws-settings` signs.
 #[derive(Debug, Default)]
 pub struct CheckedSettings {
     ok: AtomicBool,
@@ -59,17 +59,17 @@ impl AwsSettings for CheckedSettings {
 }
 
 /// Orders once wired, `NotWired` for everything else.
-/// What `/.well-known/attestation` signs for each caller's nonce (§10, §43.6): a fresh document from the enclave's
+/// What `/.well-known/attestation` signs for each caller's nonce: a fresh document from the enclave's
 /// attester over the box's TLS SPKI and record public key (the same `user_data` as the boot's own attestation).
 pub struct AttestSource {
     pub attester: Arc<dyn box_attest_seal::Attester + Send + Sync>,
     pub tls_spki_der: Vec<u8>,
     pub record_public_key: Vec<u8>,
-    /// SHA-256 of the attestation root the config pins (FORMATS §71.192).
+    /// SHA-256 of the attestation root the config pins.
     pub attestation_root_sha256: pb_formats::Hash32,
 }
 
-/// The attester and the sealed login CA's exact bytes (§37.3).
+/// The attester and the sealed login CA's exact bytes.
 type LoginSource = (Arc<dyn box_attest_seal::Attester + Send + Sync>, Vec<u8>);
 
 /// Cloning shares the slots: `main` keeps a handle to wire them after the boot.
@@ -77,7 +77,7 @@ pub struct LiveApi<P: OrderPorts, K, X> {
     orders: Arc<OnceLock<Arc<Orders<P>>>>,
     keys: Arc<OnceLock<Arc<K>>>,
     attest: Arc<OnceLock<Arc<AttestSource>>>,
-    /// §37.3: the attester and the sealed login CA, set by the boot as soon as the keys page has its certificate.
+    /// The attester and the sealed login CA, set by the boot as soon as the keys page has its certificate.
     login: Arc<OnceLock<LoginSource>>,
     passkeys: Arc<OnceLock<Arc<crate::adapters::passkeys::PasskeyApi>>>,
     settings: Arc<OnceLock<Arc<CheckedSettings>>>,
@@ -131,11 +131,11 @@ impl<P: OrderPorts, K, X> Default for LiveApi<P, K, X> {
 }
 
 impl<P: OrderPorts, K, X> LiveApi<P, K, X> {
-    /// Wire POST /v1/statements (keys-intake, once). Until the §71.55 seed has loaded, key intake answers Busy.
+    /// Wire POST /v1/statements (keys-intake, once). Until the guard's seed has loaded, key intake answers Busy.
     pub fn wire_intake(&self, i: Arc<crate::adapters::intake::IntakeApi<X>>) {
         let _ = self.intake.set(i);
     }
-    /// Wire FORMATS 71.146 my events (once).
+    /// Wire the my-events read route (once).
     pub fn wire_my_events(&self, m: Arc<crate::adapters::my_events::BoxMyEvents>) {
         let _ = self.my_events.set(m);
     }
@@ -151,11 +151,11 @@ impl<P: OrderPorts, K, X> LiveApi<P, K, X> {
     pub fn wire_rulebooks(&self, r: Arc<crate::adapters::rulebook_api::RuleBookApi>) {
         let _ = self.rulebooks.set(r);
     }
-    /// Wire registration and link (§71.43–§71.48, once).
+    /// Wire registration and link (once).
     pub fn wire_passkeys(&self, p: Arc<crate::adapters::passkeys::PasskeyApi>) {
         let _ = self.passkeys.set(p);
     }
-    /// Wire `/.well-known/attestation/login-authority` (once; the boot calls it during install, §63.6).
+    /// Wire `/.well-known/attestation/login-authority` (once; the boot calls it during install).
     pub fn wire_login_authority(
         &self,
         attester: Arc<dyn box_attest_seal::Attester + Send + Sync>,
@@ -179,7 +179,7 @@ where
     K: crate::adapters::intake::KeyRecords + 'static,
     X: keys_intake::ports::ExchangePort + 'static,
 {
-    /// §37.3: the sealed login CA's exact bytes, attested over the caller's nonce.
+    /// The sealed login CA's exact bytes, attested over the caller's nonce.
     async fn login_authority(&self, n: [u8; 32]) -> ApiResult<LoginAuthorityAttestation> {
         let Some((attester, ca)) = self.login.get() else {
             return NotWired.login_authority(n).await;
@@ -197,7 +197,7 @@ where
         })
         .map_err(generic_503)
     }
-    /// §10 + §43.6: a fresh attestation document over the caller's nonce, binding the box's TLS SPKI and record key.
+    /// A fresh attestation document over the caller's nonce, binding the box's TLS SPKI and record key.
     async fn attestation(&self, n: [u8; 32]) -> ApiResult<AttestationResponse> {
         let Some(a) = self.attest.get() else {
             return NotWired.attestation(n).await;
@@ -217,7 +217,7 @@ where
         })
         .map_err(generic_503)
     }
-    /// §43.6: the last PASSING settings check, attested over the caller's nonce. No passing check yet, or the last
+    /// The last PASSING settings check, attested over the caller's nonce. No passing check yet, or the last
     /// one failed → 503.
     async fn aws_settings(&self, n: [u8; 32]) -> ApiResult<AwsSettingsReadout> {
         let (Some(a), Some(s)) = (self.attest.get(), self.settings.get()) else {
@@ -240,7 +240,7 @@ where
         })
         .map_err(generic_503)
     }
-    // §71.43–§71.48: the routes are mounted on the PB listener only (routes.rs); `c` is the verified caller.
+    // The routes are mounted on the PB listener only (routes.rs); `c` is the verified caller.
     async fn registration_challenge(
         &self,
         c: PeerIdentity,
@@ -340,7 +340,7 @@ where
         }
     }
     /// The newest verified key record (box-rulebook's verified store). PB's identity-link reads it over the box's
-    /// SPKI-pinned keys-host TLS (§27.3) to check owner, tenant and exchange before linking or unlinking a key.
+    /// SPKI-pinned keys-host TLS to check owner, tenant and exchange before linking or unlinking a key.
     async fn key(&self, k: Hash32) -> ApiResult<KeyRecord> {
         use crate::adapters::intake::StoreError;
         use pb_formats::api::ApiErrorCode;
@@ -379,7 +379,7 @@ where
             None => NotWired.integrations(t).await,
         }
     }
-    /// §64.2 (A-5): the caller's certificate validity travels with the order.
+    /// The caller's certificate validity travels with the order, so each order re-checks it against trusted time.
     async fn order(&self, caller: PeerIdentity, req: OrderRequest) -> ApiResult<OrderResponse> {
         match self.orders.get() {
             Some(o) => o.handle(CallerCert::from(&caller), req).await,
@@ -399,7 +399,7 @@ where
 mod tests {
     use super::*;
 
-    // §53 + §67.6: orders are refused AwsRulesMismatch until the boot's settings check has passed, and again after a
+    // Orders are refused AwsRulesMismatch until the boot's settings check has passed, and again after a
     // failed re-check.
     #[test]
     fn settings_gate_orders_until_checked() {
@@ -409,7 +409,7 @@ mod tests {
         s.record(Some((box_awsrules::check::Report::default(), 7)));
         assert_eq!(s.usable(), Ok(()));
         assert_eq!(s.last().map(|l| l.1), Some(7));
-        // §43.6: a failed re-check drops the read-out too (503), not only orders.
+        // A failed re-check drops the read-out too (503), not only orders.
         s.record(None);
         assert_eq!(s.usable(), Err(RefusalReason::AwsRulesMismatch));
         assert!(s.last().is_none());

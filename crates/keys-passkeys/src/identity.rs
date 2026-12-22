@@ -1,5 +1,5 @@
-//! Identity records: how an identity changes and how a stored chain is checked (FORMATS 3, 13.3,
-//! 13.4, 13.7, 17.1, 20, 21).
+//! Identity records: how an identity changes and how a stored chain is checked (recovery codes,
+//! credentials, self-proving chains, proof of possession and write order).
 //!
 //! The passkey is the identity. Each version is stored as an `IdentityRecordFile`: the record plus
 //! the proof that authorised it, at `identities/<identity>/<seq:012>.json` in box-rulebook's
@@ -10,7 +10,7 @@
 //! freshness, replay or box time: it is a read-side primitive, never a write path. New versions
 //! come only from the `Transition`-returning functions.
 //!
-//! Writers return a [`Transition`]. Per FORMATS 21: write `file` to S3 first, then `accepted` to
+//! Writers return a [`Transition`]. To persist it: write `file` to S3 first, then `accepted` to
 //! the ledger, and only then report "accepted".
 //! - first record: [`crate::registration::first_identity_record`];
 //! - add or remove a passkey (signed by a credential of the current record; AddPasskey also
@@ -18,7 +18,7 @@
 //! - recovery with the recovery code and a new passkey: [`verify_recovery`].
 //!
 //! Readers: [`IdentityChain::verify`] for a whole stored chain from seq 1, with every file's box
-//! signature vouched for by a [`BoxSignatureCheck`] (FORMATS 29, 65.3). Writers check the
+//! signature vouched for by a [`BoxSignatureCheck`]. Writers check the
 //! [`Transition`] they produced (unsigned) with [`IdentityChain::first`] (seq 1) or
 //! [`IdentityChain::extend`]; nothing read from S3 can take that path.
 
@@ -44,10 +44,10 @@ use pb_formats::statement::{SignedStatement, Statement, StatementBody, WebAuthnA
 use pb_formats::{Hash32, UnixMillis, FORMAT_VERSION};
 use std::collections::{HashMap, HashSet};
 
-/// FORMATS §71.127: the longest COSE key a box-config canary entry may carry (an RS256 key fits).
+/// The longest COSE key a box-config canary entry may carry (an RS256 key fits).
 const MAX_CONFIG_COSE: usize = 1024;
 
-/// `RecordHead.chain` for identity chains (FORMATS 17.3).
+/// `RecordHead.chain` for identity chains.
 pub const CHAIN_IDENTITY: &str = "identity";
 /// Longest recovery code input accepted before normalising (26 characters plus separators).
 pub const MAX_RECOVERY_CODE_INPUT: usize = 128;
@@ -55,23 +55,23 @@ pub const MAX_RECOVERY_CODE_INPUT: usize = 128;
 pub const KIND_RECOVERY: &str = "identity_recovery";
 
 /// A new identity version, ready to persist:
-/// 1. FORMATS 29: box-rulebook's store signs `file` with the record key right before the S3 put
+/// 1. box-rulebook's store signs `file` with the record key right before the S3 put
 ///    (`box_signature` over `"caphub-box-file-v1\n"` || canonical file with `box_signature` =
 ///    null). This crate leaves `box_signature` as `None`, and nothing else may sign it first. On
 ///    read, the store judges it, and [`IdentityChain::verify`] refuses every file its
-///    [`BoxSignatureCheck`] doesn't vouch for (FORMATS 65.3).
-/// 2. FORMATS 21: write `file` to S3 with `If-None-Match: *`. Then write `accepted` to the ledger,
+///    [`BoxSignatureCheck`] doesn't vouch for.
+/// 2. Write `file` to S3 with `If-None-Match: *`. Then write `accepted` to the ledger,
 ///    retrying until it lands. Report "accepted" only after both.
 ///
 /// If the S3 write is definitely refused, nothing was applied: release the replay claim, if any.
 ///
 /// Only this crate's write path makes one (no public constructor, private fields), so a file read
 /// from S3 can never pass for an accepted change: box-rulebook's `IdentityWrite` relies on that
-/// (FORMATS 29.2, 65.3).
+/// guarantee.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transition {
     pub(crate) file: IdentityRecordFile,
-    /// `StatementAccepted` naming the new head (FORMATS 17.3).
+    /// `StatementAccepted` naming the new head.
     pub(crate) accepted: RecordBody,
 }
 
@@ -80,13 +80,13 @@ impl Transition {
     pub fn file(&self) -> &IdentityRecordFile {
         &self.file
     }
-    /// `StatementAccepted` naming the new head (FORMATS 17.3).
+    /// `StatementAccepted` naming the new head.
     pub fn accepted(&self) -> &RecordBody {
         &self.accepted
     }
 }
 
-/// FORMATS 13.3: remove spaces and `-`, then ASCII-lowercase.
+/// Normalises a recovery code before hashing: remove spaces and `-`, then ASCII-lowercase.
 pub fn normalize_recovery_code(code: &str) -> String {
     code.chars()
         .filter(|c| *c != ' ' && *c != '-')
@@ -94,7 +94,7 @@ pub fn normalize_recovery_code(code: &str) -> String {
         .collect()
 }
 
-/// FORMATS 13.3: `recovery_code_hash = SHA-256(UTF-8 of the normalised code)`.
+/// `recovery_code_hash = SHA-256(UTF-8 of the normalised code)`.
 pub fn recovery_code_hash(code: &str) -> Hash32 {
     Hash32::of(normalize_recovery_code(code).as_bytes())
 }
@@ -143,8 +143,8 @@ fn successor(
 /// The record that `proof` produces on top of `prev` at time `at`. It checks the proof against
 /// `prev` only: signatures, possession, registration purpose, recovery code, credential rules,
 /// the ±5 minute statement window and time order. It does **not** check challenge freshness,
-/// replay, or the chain-wide rules (a proof used twice, a recovery code reused: FORMATS 17.1,
-/// 28.1); those live in [`IdentityChain`] and the submission functions. It is a building block
+/// replay, or the chain-wide rules (a proof used twice, a recovery code reused);
+/// those live in [`IdentityChain`] and the submission functions. It is a building block
 /// for those, and for tests that construct planted versions. Never use it to accept a version.
 #[doc(hidden)]
 pub fn next_record(
@@ -172,7 +172,7 @@ pub fn next_record(
                 co_signature,
             },
         ) => {
-            // 17.1: signed by a credential listed in the previous record, within ±5 minutes of the
+            // Signed by a credential listed in the previous record, within ±5 minutes of the
             // time the box applied it.
             let sig = verify_statement_signature(cfg, signed, current)?;
             check_issued_at(&signed.statement, at)?;
@@ -191,7 +191,7 @@ pub fn next_record(
     }
 }
 
-/// FORMATS 13.7, 20.1, 20.5. `AddPasskey` adds an allowed key in canonical COSE under a new
+/// A passkey change. `AddPasskey` adds an allowed key in canonical COSE under a new
 /// credential id (at most 20), and only with the new credential's co-signature over the same
 /// statement. `RemovePasskey` removes a listed credential but never the last one and carries no
 /// co-signature.
@@ -225,13 +225,13 @@ fn passkey_change(
             if credentials.len() >= crate::MAX_CREDENTIALS {
                 return Err(Refusal::TooManyCredentials);
             }
-            // 20.1: the new credential signs its way in, over the same statement challenge.
+            // The new credential signs its way in, over the same statement challenge.
             let co =
                 co_signature.ok_or(Refusal::ProofOfPossession("add_passkey needs co_signature"))?;
             let host = cfg
                 .served_host(&current.keys_host)
                 .ok_or(Refusal::KeysHostNotServed)?;
-            // 28.2: over the domain-separated co-signature challenge, never the statement challenge.
+            // It signs the domain-separated co-signature challenge, never the statement challenge.
             let challenge = cosign_challenge(statement)?;
             verify_assertion(host, &id, &key, co, &challenge)?;
             credentials.push(Credential {
@@ -267,8 +267,8 @@ fn passkey_change(
     )
 }
 
-/// FORMATS 5 "Recovery", 13.3, 13.4, 20.1, 20.4. The new registration passes section 4 and 20.1
-/// (stored mode), except that the identity already exists. The code must hash to the record's
+/// Recovery with the recovery code and a new passkey. The new registration passes every
+/// registration and proof-of-possession check (stored mode), except that the identity already exists. The code must hash to the record's
 /// `recovery_code_hash`. The new record replaces all credentials, takes the new code's hash,
 /// and has `cause = hash(request with recovery_code = "")`.
 fn recovered(
@@ -288,8 +288,8 @@ fn recovered(
     {
         return Err(Refusal::RecoveryCodeMismatch);
     }
-    // 13.4: the old code is spent. A new registration that keeps the same code hash would leave a
-    // code that is now stored in the proof (20.4) still able to recover.
+    // The old code is spent. A new registration that keeps the same code hash would leave a
+    // code that is now stored in the proof still able to recover.
     if reg.recovery_code_hash == current.recovery_code_hash {
         return Err(Refusal::Malformed(
             "the new recovery code must differ from the spent one",
@@ -320,7 +320,7 @@ fn recovery_prechecks(current: &IdentityRecord, req: &RecoveryRequest) -> Result
     if req.new_registration.keys_host != current.keys_host {
         return Err(Refusal::KeysHostMismatch);
     }
-    // 28.1 (checked again under possession by the stored-mode verifier).
+    // The registration must recover this very identity (checked again under possession by the stored-mode verifier).
     if req.new_registration.recovers.as_ref() != Some(&req.identity) {
         return Err(Refusal::RegistrationPurpose);
     }
@@ -331,9 +331,9 @@ fn recovery_prechecks(current: &IdentityRecord, req: &RecoveryRequest) -> Result
     Ok(())
 }
 
-/// `AddPasskey` / `RemovePasskey` at submission (FORMATS 5, 13.7, 17.1, 20.1). This runs all of
-/// 5.1-5.7 against the newest version of `chain` (verified, with box signatures checked): the
-/// identity change itself is the 5.7
+/// `AddPasskey` / `RemovePasskey` at submission. This runs every signed-statement check
+/// (host, credential, client data, signature, time window, permission) against the newest version of `chain` (verified, with box signatures checked): the
+/// identity change itself is the permission
 /// check, and the replay claim is taken last. It returns the transition to persist.
 /// `co_signature` is `SubmitStatement.co_signature`. Refusals come before any write, so a
 /// refused change never leaves a `StatementAccepted`.
@@ -370,11 +370,11 @@ pub fn submit_passkey_statement(
     })
 }
 
-/// Recovery at submission, when every passkey is lost (FORMATS 5 "Recovery", 13.3, 13.4, 17.1,
-/// 20.1, 20.4). It consumes the new registration's challenge before checking the code, so every
+/// Recovery at submission, when every passkey is lost (recovery code, new passkey and its
+/// proof of possession). It consumes the new registration's challenge before checking the code, so every
 /// guess costs a fresh ceremony. The code is never logged (`RecoveryCode` redacts). It is stored
 /// only once spent, inside this transition's proof. It takes the verified chain because a
-/// recovery may not set any code hash the chain has already used (FORMATS 28.1).
+/// recovery may not set any code hash the chain has already used.
 pub fn verify_recovery(
     cfg: &PasskeyConfig,
     challenges: &ChallengeStore,
@@ -389,7 +389,7 @@ pub fn verify_recovery(
     }
     let current = chain.newest();
     recovery_prechecks(current, req)?;
-    // 71.52: the challenge must have been issued for this very identity (the PB user's linked one).
+    // The challenge must have been issued for this very identity (the PB user's linked one).
     let bound = decode_limited(&req.new_registration.challenge, 32, "challenge")
         .ok()
         .and_then(|ch| challenges.recovery_identity(&ch));
@@ -398,7 +398,7 @@ pub fn verify_recovery(
     if bound.is_some_and(|b| b != req.identity) {
         return Err(Refusal::RecoveryNotForIdentity);
     }
-    // 71.52: only a recovery challenge PB issued for this user (PB login + recovery code: two factors). Verified first
+    // Only a recovery challenge PB issued for this user (PB login + recovery code: two factors). Verified first
     // and spent only once it checks out, except that a wrong recovery code spends it at once, so one challenge never
     // serves for guessing codes. At most one recovery per identity is in flight: box-main ends it with
     // `ChallengeStore::end_recovery` after the write.
@@ -464,7 +464,7 @@ pub fn verify_recovery(
 }
 
 /// A stored identity version that does not verify. The reader stops that identity (and every
-/// tenant it approves for) and raises an alarm (FORMATS 17.1).
+/// tenant it approves for) and raises an alarm.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChainError {
     /// The seq of the first file that failed (or that was expected).
@@ -490,14 +490,14 @@ pub struct IdentityChain {
     newest: IdentityRecord,
     /// Every cause (statement, registration or recovery hash) and the seq of the version it produced.
     causes: HashMap<Hash32, u64>,
-    /// Every recovery code hash the chain has used (FORMATS 28.1: a recovery may not reuse one).
+    /// Every recovery code hash the chain has used (a recovery may not reuse one).
     code_hashes: HashSet<Hash32>,
-    /// FORMATS §71.127: built from the measured box-config, never from S3. It never grows (no passkey change,
+    /// Set for a canary chain built from the measured box-config, never from S3. It never grows (no passkey change,
     /// no recovery, nothing written as seq 2).
     config_only: bool,
 }
 
-/// FORMATS §71.127: a canary identity named in the measured box-config: its id and its one COSE public key.
+/// A canary identity named in the measured box-config: its id and its one COSE public key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigIdentity {
     pub identity: pb_formats::IdentityId,
@@ -511,7 +511,7 @@ pub fn config_identity_recovery_hash(identity: &pb_formats::IdentityId) -> Hash3
     Hash32::of(&b)
 }
 
-/// FORMATS 29, 65.3: whether `signature` is valid over `payload` under a pinned record key whose box
+/// Whether `signature` is valid over `payload` under a pinned record key whose box
 /// version was activated, and not switched off, at the object's S3 time. Judging that needs the
 /// switch history, so box-rulebook's store does it (asynchronously, before it builds a chain) and
 /// answers here from its verdicts. keys-passkeys computes `payload` from the very file it is about
@@ -523,7 +523,7 @@ pub trait BoxSignatureCheck {
 }
 
 /// A stored file must carry a box signature the store vouches for over this file's own bytes
-/// (29.2: a planted file whose proof is genuine, e.g. a statement the box refused or never saw, is
+/// (a planted file whose proof is genuine, e.g. a statement the box refused or never saw, is
 /// still refused).
 fn box_signed(file: &IdentityRecordFile, check: &dyn BoxSignatureCheck) -> Result<(), ChainError> {
     let seq = file.record.seq;
@@ -569,8 +569,8 @@ impl IdentityChain {
         Ok(chain)
     }
 
-    /// Verifies a whole stored chain from seq 1, in order (FORMATS 17.1). Every file must carry a
-    /// box signature `check` vouches for (29, 65.3), so a planted version never counts, however
+    /// Verifies a whole stored chain from seq 1, in order. Every file must carry a
+    /// box signature `check` vouches for, so a planted version never counts, however
     /// genuine its proof.
     pub fn verify(
         cfg: &PasskeyConfig,
@@ -590,7 +590,7 @@ impl IdentityChain {
         Ok(chain)
     }
 
-    /// FORMATS §71.127: the chain of a canary identity named in the measured box-config (`canaries`), with no
+    /// The chain of a canary identity named in the measured box-config (`canaries`), with no
     /// registration and nothing in S3. Built here from (identity, COSE key) only: the identity must be in `canaries`,
     /// equal SHA-256 of the COSE bytes, the key must parse (ES256, EdDSA or RS256), and `keys_host` must be served.
     /// One credential whose id is the identity's 32 bytes; seq 1; no recovery. The chain is config-only: `extend`,
@@ -643,7 +643,7 @@ impl IdentityChain {
         })
     }
 
-    /// FORMATS §71.127: a canary chain from the box-config (never stored, never extended).
+    /// Whether this is a canary chain from the box-config (never stored, never extended).
     pub fn is_config_only(&self) -> bool {
         self.config_only
     }
@@ -722,18 +722,18 @@ impl IdentityChain {
     }
 
     /// Whether a version of this chain was caused by `hash` (a statement, registration or
-    /// recovery hash). FORMATS 21.4: a resubmitted statement already in the chain gets its
+    /// recovery hash). A resubmitted statement already in the chain gets its
     /// original outcome instead of `NonceReused`.
     pub fn contains_cause(&self, hash: &Hash32) -> bool {
         self.causes.contains_key(hash)
     }
 
-    /// The seq of the version `hash` caused, if any (FORMATS 21.4: the original outcome names that version's head).
+    /// The seq of the version `hash` caused, if any (the original outcome names that version's head).
     pub fn seq_of_cause(&self, hash: &Hash32) -> Option<u64> {
         self.causes.get(hash).copied()
     }
 
-    /// The head to compare with the newest head named in the box's own ledger records (FORMATS 17.3).
+    /// The head to compare with the newest head named in the box's own ledger records.
     pub fn head(&self) -> RecordHead {
         head_of(&self.newest)
     }

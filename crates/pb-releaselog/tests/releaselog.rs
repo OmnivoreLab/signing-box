@@ -1,6 +1,6 @@
-//! Release-log validation tests. Each test names the rule it covers ("Release flow" and
-//! "Watchers: Release log" in SPEC.md; FORMATS.md §3, §7, §13.9–§13.10, §18.2–§18.5, §19.2, §24).
-//! Positives and negatives. Under §24 nothing anyone can write stops the log: every object is the
+//! Release-log validation tests. Each test names the rule it covers (release flow and
+//! release-log watchers: entries, signatures, key sets, switches, forks, end of log).
+//! Positives and negatives. Nothing anyone can write stops the log: every object is the
 //! next valid entry or a no-op + alarm, and only a transient read failure (or a caller error)
 //! pauses a reader, without latching.
 
@@ -94,7 +94,7 @@ const DAY: i64 = 24 * 60 * 60 * 1000;
 const T0: i64 = 1_796_600_000_000;
 const PCR_A: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 
-/// The log_id every test world uses (§24.2: chosen at genesis, carried by every entry).
+/// The log_id every test world uses (chosen at genesis, carried by every entry).
 fn log_id() -> Hash32 {
     Hash32::of(b"pb-releaselog tests: this log")
 }
@@ -124,7 +124,7 @@ fn stored(k: u64, bytes: Vec<u8>, stored_at: i64) -> StoredEntry {
     }
 }
 
-/// Key k listed with no versions: the end of the log (§24.1).
+/// Key k listed with no versions: the end of the log.
 fn end_of_log(k: u64) -> StoredEntry {
     StoredEntry {
         full_object_checksum: true,
@@ -139,7 +139,7 @@ fn end_of_log(k: u64) -> StoredEntry {
 /// The no-op reason of an `Ignored` alarm.
 fn reason(a: &Alarm) -> Invalid {
     match &a.kind {
-        // A no-op: unsigned junk, or a signed entry refused on content (§71.20).
+        // A no-op: unsigned junk, or a signed entry refused on content.
         AlarmKind::Ignored { reason } | AlarmKind::SignedRefused { reason, .. } => reason.clone(),
         other => panic!("key {}: expected an ignored object, got {other:?}", a.key),
     }
@@ -209,7 +209,7 @@ impl World {
     fn next_k(&self) -> u64 {
         self.log.len() as u64 + 1
     }
-    /// seq and stored-bytes hash of the last VALID entry (what a writer signs on top of, §24.6).
+    /// The seq and stored-bytes hash of the last VALID entry (what a writer signs on top of).
     fn head(&self) -> (u64, Option<Hash32>) {
         match verify_log(&self.log, &self.root) {
             Ok(rep) => (rep.head_seq, Some(rep.head_hash)),
@@ -315,7 +315,7 @@ fn release_body(pcrs: Option<Pcrs>) -> EntryBody {
 }
 
 fn release_version(version: &str, pcrs: Option<Pcrs>) -> EntryBody {
-    // §71.205: a box release (one with PCRs) carries its signed config hash and box-main past the
+    // A box release (one with PCRs) carries its signed config hash and box-main past the
     // log's ceiling, which is 0 for a test log.
     let boxed = pcrs.is_some();
     EntryBody::Release {
@@ -563,7 +563,7 @@ fn spec_release_flow_reads_unordered_listing() {
     assert_eq!(rep.head_seq, 3);
 }
 
-// ---------- invalid objects are no-ops; the next valid entry chains past them (§24.1–24.2) ----
+// ---------- invalid objects are no-ops; the next valid entry chains past them ----
 
 #[test]
 fn spec_formats_24_bad_signature_is_noop_and_next_valid_entry_chains_past_it() {
@@ -770,7 +770,7 @@ fn spec_formats_13_10_der_encoded_member_key_refused() {
     assert_eq!(w.verify().unwrap().key_set_version, 1);
 }
 
-// ---------- thresholds (FORMATS §7 table): no-op below the threshold ----------
+// ---------- signature thresholds: no-op below the threshold ----------
 
 /// After a valid release at seq 2, the next entry is ignored for too few signers.
 fn expect_threshold(body: EntryBody, signers: &[&str]) {
@@ -1166,7 +1166,7 @@ fn spec_formats_24_1_release_seq_counts_valid_entries_not_keys() {
     assert_eq!(rep.activations[0].seq, 4);
 }
 
-// ---------- §24.1 end of log; §24.4 versions and delete markers: alarms, never stops ----------
+// ---------- end of log; versions and delete markers: alarms, never stops ----------
 
 #[test]
 fn spec_formats_24_1_missing_key_is_end_of_log_and_later_keys_are_beyond_end() {
@@ -1294,7 +1294,7 @@ fn spec_formats_24_4_key_with_only_a_delete_marker_is_end_of_log_with_alarm() {
     assert_eq!(rep.alarms[0].kind, AlarmKind::DeleteMarkers { count: 1 });
 }
 
-// ---------- §24.2 forks: equivocation alarms, still no-ops ----------
+// ---------- forks: equivocation alarms, still no-ops ----------
 
 #[test]
 fn spec_formats_24_2_signed_next_seq_with_wrong_prev_hash_is_equivocation_noop() {
@@ -1416,7 +1416,7 @@ fn spec_formats_24_2_unsigned_or_under_threshold_forks_are_plain_noops() {
 fn spec_formats_24_one_signer_off_switch_fork_cannot_stop_anything() {
     // Anyone holding one engineer key (or the watcher's off key) can validly sign an off_switch.
     // Forked onto the wrong position it changes nothing; signed by one key it is a normal alarm
-    // grouped per signer, not a high-severity equivocation (§69.6).
+    // grouped per signer, not a high-severity equivocation.
     let mut w = World::new();
     w.push(release_body(None), &["engineer-1", "engineer-2"], T0); // seq 2
                                                                    // (a) next seq with a wrong prev_hash
@@ -1513,7 +1513,7 @@ fn spec_formats_24_2_entry_from_another_log_is_foreign_noop() {
 
 #[test]
 fn spec_formats_24_2_checks_run_in_the_listed_order() {
-    // Each object fails several checks; the first failing check in §24.2's order is reported.
+    // Each object fails several checks; the first failing check in the verifier's check order is reported.
     let mut w = World::new();
     let mut e = w.make(release_body(None), &[]);
     e.v = 2;
@@ -1549,7 +1549,7 @@ fn spec_formats_24_2_checks_run_in_the_listed_order() {
     assert_eq!(w.ignored_last(), Invalid::NoSuchRelease { release_seq: 1 });
 }
 
-// ---------- §24.1 junk anywhere costs nothing ----------
+// ---------- junk anywhere costs nothing ----------
 
 #[test]
 fn spec_formats_24_1_junk_between_valid_entries_is_skipped() {
@@ -1576,8 +1576,8 @@ fn spec_formats_24_1_junk_between_valid_entries_is_skipped() {
 #[test]
 fn spec_formats_24_1_junk_at_every_next_key_cannot_stop_a_valid_entry() {
     // The N5 race: an attacker with upload rights writes junk at every next free key before the
-    // tool's PUT lands. The tool keeps the same signed bytes and tries the next free key (§24.6);
-    // the entry applies wherever it lands, and the reader reads each junk key once (§24.7).
+    // tool's PUT lands. The tool keeps the same signed bytes and tries the next free key;
+    // the entry applies wherever it lands, and the reader reads each junk key once.
     let mut w = World::new();
     let e = w.make(off(SwitchScope::All), &["engineer-1"]);
     let bytes = canonical_bytes(&e).unwrap();
@@ -1608,7 +1608,7 @@ fn spec_formats_24_1_junk_at_every_next_key_cannot_stop_a_valid_entry() {
     assert_eq!(Ok(rep), w.verify());
 }
 
-// ---------- §24.3 entry 1 is the first object whose hash is the trust root ----------
+// ---------- entry 1 is the first object whose hash is the trust root ----------
 
 #[test]
 fn spec_formats_24_3_objects_before_entry_1_are_before_genesis_noops() {
@@ -1787,7 +1787,7 @@ fn spec_formats_24_3_trust_root_object_invalid_as_entry_1_is_no_genesis() {
     e.signatures[2].sig = w.by("manager-3").sign(b"x").sig;
     expect(canonical_bytes(&e).unwrap(), "bad signature by manager-3");
 
-    // Two manager ids with one key: the key set itself is malformed (§18.2).
+    // Two manager ids with one key: the key set itself is malformed.
     let mut e = g.clone();
     let EntryBody::KeySet { members, .. } = &mut e.body else {
         unreachable!()
@@ -1819,7 +1819,7 @@ fn spec_formats_24_3_trust_root_object_invalid_as_entry_1_is_no_genesis() {
     assert!(v.head().is_none() && v.report().is_none() && !v.is_fresh());
 }
 
-// ---------- incremental use by the box: pauses never latch (§24, §24.5, §24.8) ----------
+// ---------- incremental use by the box: pauses never latch ----------
 
 #[test]
 fn spec_formats_24_incremental_extra_versions_and_markers_apply_and_never_latch() {
@@ -1970,7 +1970,7 @@ fn with_created_at(w: &World, mut e: LogEntry, created_at: i64, signers: &[&str]
     e
 }
 
-// ---------- §7 thresholds: exact boundaries and roles that never count ----------
+// ---------- signature thresholds: exact boundaries and roles that never count ----------
 
 #[test]
 fn spec_formats_7_key_set_engineer_only_change_needs_two_of_one_role() {
@@ -1990,7 +1990,7 @@ fn spec_formats_7_key_set_engineer_only_change_needs_two_of_one_role() {
         );
         assert!(is_threshold(i.clone()), "{signers:?}: {i:?}");
     }
-    // At: two managers may also make an engineer-only change (§13.10).
+    // At: two managers may also make an engineer-only change.
     let mut w = World::new();
     let members = rotated_engineer_members(&w);
     w.push(
@@ -2912,7 +2912,7 @@ fn spec_formats_24_1_key_numbers_are_exact_and_start_at_1() {
     }
 }
 
-// ---------- §13.10: key shapes and who signs a key set ----------
+// ---------- key shapes and who signs a key set ----------
 
 #[test]
 fn spec_formats_13_10_member_key_shape_edge_cases_are_refused() {
@@ -3187,7 +3187,7 @@ fn spec_formats_7_signature_is_over_signing_bytes_not_stored_bytes() {
     );
 }
 
-// ---------- §18.2 key-set composition, §18.3 scopes, §18.5 size, bounded alarms ----------
+// ---------- key-set composition, scopes, size, bounded alarms ----------
 
 fn reset_with(w: &mut World, members: Vec<KeySetMember>) -> Invalid {
     w.push(
@@ -3353,7 +3353,7 @@ fn spec_formats_24_alarm_cap_still_counts_evicted_equivocations() {
     let mut w = World::new();
     let mut e = w.make(off(SwitchScope::All), &[]);
     e.prev_hash = Some(Hash32::of(b"x"));
-    // Two distinct keys: a high-severity equivocation (§69.6).
+    // Two distinct keys: a high-severity equivocation.
     w.resign(&mut e, &["engineer-1", "manager-1"]);
     w.push_entry(&e, T0); // key 2: equivocation
     for i in 0..MAX_ALARMS_KEPT {
@@ -3365,7 +3365,7 @@ fn spec_formats_24_alarm_cap_still_counts_evicted_equivocations() {
     assert_eq!(rep.equivocations_total, 1);
     // The equivocation itself was evicted from the kept list; the total still reports it.
     assert!(!rep.alarms.iter().any(Alarm::high_severity));
-    // ... and the first one stays pinned in the report (§69.6).
+    // ... and the first one stays pinned in the report.
     assert!(rep
         .first_equivocation
         .as_ref()
@@ -3374,7 +3374,7 @@ fn spec_formats_24_alarm_cap_still_counts_evicted_equivocations() {
     assert!(rep.switched_off.is_empty());
 }
 
-// ---------- §19.2: clearing a stop needs an on_switch stored after the stop ----------
+// ---------- clearing a stop needs an on_switch stored after the stop ----------
 
 #[test]
 fn spec_formats_27_2_on_switch_after_uses_log_seq_and_exact_scope() {
@@ -3560,7 +3560,7 @@ fn spec_formats_27_2_stop_clearing_ignores_clocks() {
     assert!(!v.on_switch_after(&id, 3)); // stop recorded at log seq 3 or later: not cleared
 }
 
-// ---------- §24: equivocation, hostile ids, parked release ----------
+// ---------- equivocation, hostile ids, parked release ----------
 
 #[test]
 fn spec_formats_24_2_reordered_signatures_replay_is_not_equivocation() {
@@ -3645,7 +3645,7 @@ fn spec_formats_24_4_marker_alarm_survives_a_pause_on_the_same_key() {
         .any(|a| matches!(a.kind, pb_releaselog::AlarmKind::DeleteMarkers { .. })));
 }
 
-// ---------- §34 (contracts-v0.17) and §31 (v0.15) ----------
+// ---------- release-log reading details and the PCR0 allow-list ----------
 
 #[test]
 fn spec_formats_34_1_missing_checksum_is_deterministic_noop_and_reupload_applies() {
@@ -3840,7 +3840,7 @@ fn spec_formats_34_2_forked_entry_one_signed_by_rotated_genesis_keys_is_equivoca
 fn spec_formats_36_parked_off_switch_takes_effect_when_visible_not_when_written() {
     // One engineer writes off_switch{BoxVersion A} at T0 but parks it beyond the end (key 3 while
     // key 2 is empty). Key 2 is filled at T1; the off time is T1, so files from [T0, T1) count.
-    // (A is activated first, at `a`: §69.8 counts files only while activated and on.)
+    // (A is activated first, at `a`: box files count only while activated and on.)
     let mut w = World::new();
     let r = w.release_staged(T0 + DAY);
     let a = T0 + DAY + FOURTEEN_DAYS_MS;
@@ -3867,7 +3867,7 @@ fn spliced(w: &World, body: EntryBody, from: &str, to: &str) -> Vec<u8> {
 
 #[test]
 fn spec_formats_62_5_out_of_range_integers_are_unparseable_noops_with_alarm() {
-    // contracts-v0.27, FORMATS §1 / §62.5: every log object is parsed with from_slice_checked, so
+    // Every log object is parsed with from_slice_checked, so
     // an integer beyond ±(2^53−1) anywhere is refused at parse time (a no-op with an alarm that
     // costs no seq), and values read from the verified log need no later range check.
     for (from, to) in [
@@ -3963,7 +3963,7 @@ fn spec_formats_24_alarm_text_drops_display_reordering_characters() {
     );
 }
 
-// ---------- contracts-v0.28 §69.6, §69.8 ----------
+// ---------- single-signer fork grouping; box files only while activated ----------
 
 #[test]
 fn spec_formats_69_6_single_signer_forks_are_grouped_per_signer_not_high_severity() {
@@ -4057,14 +4057,14 @@ fn spec_formats_69_8_box_version_periods_follow_activation_off_and_on() {
     assert!(!w.verify().unwrap().box_version_periods.contains_key(&other));
 }
 
-/// The §69.6 grouping key of a test signer: SHA-256 of its public key, hex.
+/// The fork grouping key of a test signer: SHA-256 of its public key, hex.
 fn key_of(w: &World, id: &str) -> String {
     Hash32::of(&w.by(id).public()).0
 }
 
 #[test]
 fn spec_formats_69_6_forks_are_grouped_by_signing_key_not_member_id() {
-    // One founder key listed as engineer-a and manager-a: its forks are one group (§69.6 "per
+    // One founder key listed as engineer-a and manager-a: its forks are one group ("per
     // signing key"), whichever id signs, and signing under both ids is still one key.
     let a = Signer::ml("a", Role::Engineer);
     let b = Signer::ml("b", Role::Engineer);
@@ -4142,8 +4142,8 @@ fn spec_formats_69_8_off_before_activation_and_activation_while_off() {
 #[test]
 fn spec_formats_71_20_signed_but_refused_first_vs_replays() {
     // An activation signed by 2 managers but too early: the signers' own act the first time its
-    // signing input is seen (§71.20). Later copies of the same signing input, byte-identical,
-    // with signatures reordered, or with a surplus signature added, are replays (§71.22). An
+    // signing input is seen. Later copies of the same signing input, byte-identical,
+    // with signatures reordered, or with a surplus signature added, are replays. An
     // under-threshold copy stays plain unsigned junk.
     let mut w = World::new();
     let r = w.release_staged(T0 + DAY);
@@ -4306,7 +4306,7 @@ fn spec_formats_71_22_qa_edges() {
 
 #[test]
 fn spec_formats_71_20_bad_key_set_signed_by_managers_is_signed_but_refused() {
-    // §71.20 (as amended): a key set signed by enough managers but malformed (here a set_version
+    // A key set signed by enough managers but malformed (here a set_version
     // that does not follow) is the signers' own act the first time, a replay afterwards.
     let mut w = World::new();
     let members = w.members();
@@ -4336,7 +4336,7 @@ fn spec_formats_71_20_bad_key_set_signed_by_managers_is_signed_but_refused() {
     ));
 }
 
-// ---- FORMATS §71.26: the enrolled set ----
+// ---- the enrolled set ----
 
 /// A fresh P-256 SubjectPublicKeyInfo (DER, 91 bytes).
 fn p256_spki() -> Vec<u8> {
@@ -4648,7 +4648,7 @@ fn te_enrol_ip_and_id_edges() {
 
 #[test]
 fn te_ipv4_mapped_ipv6_is_refused() {
-    // FORMATS §71.26: an IPv4 server is enrolled by its IPv4 address. "::ffff:a.b.c.d" round-trips
+    // An IPv4 server is enrolled by its IPv4 address. "::ffff:a.b.c.d" round-trips
     // through IpAddr but would bind the login to a /128 an IPv4 client never matches: refused.
     let mut w = World::new();
     let s = w.push(enroll("m", "::ffff:192.0.2.1", &p256_spki()), ENG, T0);
@@ -4715,7 +4715,7 @@ fn enrol_refuses_non_canonical_ips() {
     assert_eq!(rep.alarms_total, 4);
 }
 
-// ---- Break-glass entries are reported, never acted on (report only; FORMATS §71.24) ----
+// ---- Break-glass entries are reported, never acted on (report only) ----
 
 fn break_glass(server_id: &str, minutes: u32) -> EntryBody {
     EntryBody::BreakGlass {
@@ -4765,7 +4765,7 @@ fn break_glass_unsigned_or_under_threshold_is_not_reported() {
 
 #[test]
 fn break_glass_signed_refused_entry_of_another_kind_adds_nothing() {
-    // A signed-but-refused entry (§71.20) next to a valid break-glass: only the valid one counts.
+    // A signed-but-refused entry next to a valid break-glass: only the valid one counts.
     let mut w = World::new();
     let r = w.release_staged(T0 + DAY);
     let early = w.make(activation(r, false, None), &["manager-1", "manager-3"]);
@@ -4844,7 +4844,7 @@ fn break_glass_text_fields_are_bounded() {
     assert_eq!(rep.break_glass_total, 1);
 }
 
-// ---- FORMATS §71.161 / §71.162 / §71.164: dev_passed, the gate into staging ----
+// ---- dev_passed, the gate into staging ----
 
 fn img(name: &str, d: &str) -> ImageRef {
     ImageRef {
@@ -4915,7 +4915,7 @@ fn pb_images() -> Vec<ImageRef> {
 const KD: &[&str] = &["dev-runner"];
 
 #[test]
-fn spec_71_161_matching_dev_passed_admits_the_release() {
+fn matching_dev_passed_admits_the_release() {
     let mut w = World::new();
     let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
     let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
@@ -4930,8 +4930,8 @@ fn spec_71_161_matching_dev_passed_admits_the_release() {
 }
 
 #[test]
-fn spec_71_164_box_release_compares_all_but_the_standin_images() {
-    // §71.205: past the ceiling (0 on a test log) a pre-`box_main` box release is refused by replay, so a
+fn box_release_compares_all_but_the_standin_images() {
+    // Past the ceiling (0 on a test log) a pre-`box_main` box release is refused by replay, so a
     // pre-`box_main` dev_passed (stand-ins left out) can no longer admit a box release; services still match.
     let mut w = World::new();
     let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
@@ -4963,7 +4963,7 @@ fn spec_71_164_box_release_compares_all_but_the_standin_images() {
 }
 
 #[test]
-fn spec_71_161_reject_no_dev_passed() {
+fn reject_no_dev_passed() {
     let mut w = World::new();
     let r = w.push(svc_release(b"src", pb_images()), ENG, T0);
     assert_eq!(
@@ -4973,7 +4973,7 @@ fn spec_71_161_reject_no_dev_passed() {
 }
 
 #[test]
-fn spec_71_161_reject_dev_passed_signed_by_any_key_but_kd() {
+fn reject_dev_passed_signed_by_any_key_but_kd() {
     for signers in [
         &["staging-runner"][..],
         &["engineer-1", "engineer-2"],
@@ -4997,7 +4997,7 @@ fn spec_71_161_reject_dev_passed_signed_by_any_key_but_kd() {
 }
 
 #[test]
-fn spec_71_161_kd_counts_for_nothing_but_dev_passed() {
+fn kd_counts_for_nothing_but_dev_passed() {
     let mut w = World::new();
     w.push(
         svc_release(b"src", pb_images()),
@@ -5017,7 +5017,7 @@ fn spec_71_161_kd_counts_for_nothing_but_dev_passed() {
 }
 
 #[test]
-fn spec_71_161_reject_source_mismatch() {
+fn reject_source_mismatch() {
     let mut w = World::new();
     w.push(dev_passed(b"other src", pb_images(), green()), KD, T0);
     let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
@@ -5028,7 +5028,7 @@ fn spec_71_161_reject_source_mismatch() {
 }
 
 #[test]
-fn spec_71_161_reject_image_mismatch() {
+fn reject_image_mismatch() {
     let changed_digest = vec![img("pb-api", "api"), img("pb-web", "web-2")];
     let missing = vec![img("pb-api", "api")];
     let extra = vec![img("pb-api", "api"), img("pb-web", "web"), img("pb-x", "x")];
@@ -5047,7 +5047,7 @@ fn spec_71_161_reject_image_mismatch() {
 }
 
 #[test]
-fn spec_71_161_reject_any_non_zero_failed_skipped_or_not_run_and_a_suite_that_did_not_run() {
+fn reject_any_non_zero_failed_skipped_or_not_run_and_a_suite_that_did_not_run() {
     let cases = [
         TestCounts {
             failed: 1,
@@ -5083,7 +5083,7 @@ fn spec_71_161_reject_any_non_zero_failed_skipped_or_not_run_and_a_suite_that_di
 }
 
 #[test]
-fn spec_71_161_reject_off_switch_after_dev_passed() {
+fn reject_off_switch_after_dev_passed() {
     let dev = || {
         dev_passed_v2(
             b"src",
@@ -5132,7 +5132,7 @@ fn spec_71_161_reject_off_switch_after_dev_passed() {
 }
 
 #[test]
-fn spec_71_162_other_off_switch_scopes_or_earlier_ones_do_not_block() {
+fn other_off_switch_scopes_or_earlier_ones_do_not_block() {
     let mut w = World::new();
     w.push(off(SwitchScope::All), &["engineer-1"], T0);
     let d = w.push(dev_passed(b"src", pb_images(), green()), KD, T0 + 1);
@@ -5155,7 +5155,7 @@ fn spec_71_162_other_off_switch_scopes_or_earlier_ones_do_not_block() {
 }
 
 #[test]
-fn spec_71_162_box_release_needs_exactly_one_box_image() {
+fn box_release_needs_exactly_one_box_image() {
     for imgs in [
         pb_images(),
         vec![img("box", "a"), img("box", "b"), img("pb-api", "api")],
@@ -5180,7 +5180,7 @@ fn spec_71_162_box_release_needs_exactly_one_box_image() {
 }
 
 #[test]
-fn spec_71_164_standin_images_never_in_dev_passed_images() {
+fn standin_images_never_in_dev_passed_images() {
     for name in ["box", "pb-box-client"] {
         let mut w = World::new();
         let mut imgs = pb_images();
@@ -5231,7 +5231,7 @@ fn spec_71_164_standin_images_never_in_dev_passed_images() {
 }
 
 #[test]
-fn spec_71_161_malformed_dev_passed_is_refused() {
+fn malformed_dev_passed_is_refused() {
     // Repeated image name.
     let mut w = World::new();
     w.push(
@@ -5276,7 +5276,7 @@ fn spec_71_161_malformed_dev_passed_is_refused() {
 }
 
 #[test]
-fn spec_71_161_unknown_release_seq_is_refused() {
+fn unknown_release_seq_is_refused() {
     let w = World::new();
     assert_eq!(
         w.verify().unwrap().dev_gate(99),
@@ -5284,13 +5284,13 @@ fn spec_71_161_unknown_release_seq_is_refused() {
     );
 }
 
-/// §71.162 rollout order: a reader whose pb-formats does not know an entry kind cannot parse it.
-/// Shown with a kind no build knows; a pre-§71.161 reader meets `dev_passed` (and a key set with
-/// the `dev_runner` role) exactly like this. Under §24 that object is a no-op + alarm, so an old
+/// Rollout order: a reader whose pb-formats does not know an entry kind cannot parse it.
+/// Shown with a kind no build knows; a pre-`dev_passed` reader meets `dev_passed` (and a key set with
+/// the `dev_runner` role) exactly like this. An unparseable object is a no-op + alarm, so an old
 /// reader would skip a key_set that registers Kd and diverge on the key set in force: every
 /// staging-log reader must run this pb-formats before Kd is registered.
 #[test]
-fn spec_71_162_a_reader_that_does_not_know_a_kind_cannot_apply_it() {
+fn a_reader_that_does_not_know_a_kind_cannot_apply_it() {
     let mut w = World::new();
     let e = w.make(dev_passed(b"src", pb_images(), green()), KD);
     let json = String::from_utf8(canonical_bytes(&e).unwrap()).unwrap();
@@ -5305,7 +5305,7 @@ fn spec_71_162_a_reader_that_does_not_know_a_kind_cannot_apply_it() {
 }
 
 #[test]
-fn spec_71_162_release_command_refuses_to_create_a_box_release_without_exactly_one_box_image() {
+fn release_command_refuses_to_create_a_box_release_without_exactly_one_box_image() {
     for imgs in [vec![], pb_images(), vec![img("box", "a"), img("box", "b")]] {
         assert_eq!(
             check_release_box_image(&box_release(b"src", imgs.clone())),
@@ -5316,7 +5316,7 @@ fn spec_71_162_release_command_refuses_to_create_a_box_release_without_exactly_o
     let mut ok = pb_images();
     ok.push(img("box", "real-box"));
     // `box_main`: a new box release also carries box_config_sha256 + box_main (else BoxFields, see
-    // spec_71_187_release_command_requires_the_box_fields_on_new_box_releases).
+    // release_command_requires_the_box_fields_on_new_box_releases).
     assert_eq!(
         check_release_box_image(&box_release_v2(b"src", ok, b"cfg", bm(b"e", AARCH64, b"i"))),
         Ok(())
@@ -5332,10 +5332,10 @@ fn spec_71_162_release_command_refuses_to_create_a_box_release_without_exactly_o
     );
 }
 
-/// §71.164 as ruled: standin_images is a CLOSED set {box, pb-box-client}; any other name (a
+/// The standin_images list is a CLOSED set {box, pb-box-client}; any other name (a
 /// dev test tool such as verify's stand-in build included) is refused.
 #[test]
-fn spec_71_164_standin_images_is_a_closed_set() {
+fn standin_images_is_a_closed_set() {
     for name in ["capdev-verify-standin", "pb-web", "Box", ""] {
         let mut w = World::new();
         let EntryBody::DevPassed {
@@ -5416,7 +5416,7 @@ fn spec_71_164_standin_images_is_a_closed_set() {
 /// QA finding: the stand-in exception is for a measured box. A release without PCRs naming `box`,
 /// or naming `pb-box-client` twice, would let an untested image skip the comparison.
 #[test]
-fn spec_71_164_unmeasured_box_or_repeated_sidecar_never_skips_the_comparison() {
+fn unmeasured_box_or_repeated_sidecar_never_skips_the_comparison() {
     let mut no_pcr_box = pb_images();
     no_pcr_box.push(img("box", "untested"));
     let mut two_sidecars = pb_images();
@@ -5465,7 +5465,7 @@ fn spec_71_164_unmeasured_box_or_repeated_sidecar_never_skips_the_comparison() {
 }
 
 #[test]
-fn spec_71_161_kd_alone_cannot_switch_or_activate() {
+fn kd_alone_cannot_switch_or_activate() {
     for body in [
         off(SwitchScope::All),
         EntryBody::OnSwitch {
@@ -5482,7 +5482,7 @@ fn spec_71_161_kd_alone_cannot_switch_or_activate() {
 }
 
 #[test]
-fn spec_71_162_box_version_off_switch_before_dev_passed_does_not_block() {
+fn box_version_off_switch_before_dev_passed_does_not_block() {
     let dev = || {
         dev_passed_v2(
             b"src",
@@ -5513,7 +5513,7 @@ fn spec_71_162_box_version_off_switch_before_dev_passed_does_not_block() {
 /// (source, images) entries keep only the newest; beyond the cap the oldest go, which can only
 /// make the gate refuse.
 #[test]
-fn spec_71_161_dev_passed_state_is_bounded() {
+fn dev_passed_state_is_bounded() {
     let mut w = World::new();
     for i in 0..3 {
         w.push(dev_passed(b"src", pb_images(), green()), KD, T0 + i);
@@ -5550,10 +5550,10 @@ fn spec_71_161_dev_passed_state_is_bounded() {
     assert_eq!(rep.dev_gate(r), Err(DevGateRefusal::Missing));
 }
 
-/// §71.161 (gap 1): Kd's key may not be reused in any other role, and no other role's key
+/// The dev runner key Kd may not be reused in any other role, and no other role's key may not be reused in any other role, and no other role's key
 /// may be reused as Kd. A key set doing either is refused (check_key_set), even by 2 managers.
 #[test]
-fn spec_71_161_kd_key_reused_in_another_role_is_refused() {
+fn kd_key_reused_in_another_role_is_refused() {
     for other in ["engineer-1", "manager-1", "staging-runner", "watcher-off"] {
         // Kd's key under another role's id.
         let mut w = World::new();
@@ -5603,10 +5603,10 @@ fn spec_71_161_kd_key_reused_in_another_role_is_refused() {
     }
 }
 
-/// §71.161 installer gate: dev_runner_since is the first key set naming Kd and is never cleared, so removing Kd
+/// The installer gate: dev_runner_since is the first key set naming Kd and is never cleared, so removing Kd
 /// later cannot switch the gate off (everything after it is then refused for want of dev_passed).
 #[test]
-fn spec_71_161_dev_runner_since_is_set_once_and_never_cleared() {
+fn dev_runner_since_is_set_once_and_never_cleared() {
     let mut w = World::new();
     assert_eq!(w.verify().unwrap().dev_runner_since, Some(1));
     let members: Vec<KeySetMember> = w
@@ -5628,7 +5628,7 @@ fn spec_71_161_dev_runner_since_is_set_once_and_never_cleared() {
 }
 
 #[test]
-fn spec_71_161_dev_runner_since_is_the_key_set_that_registers_kd() {
+fn dev_runner_since_is_the_key_set_that_registers_kd() {
     // A log whose genesis has no Kd (as staging's today), Kd registered later by 2 managers.
     let mut g = World::new();
     let kd = g.by("dev-runner").member();
@@ -5659,10 +5659,10 @@ fn spec_71_161_dev_runner_since_is_the_key_set_that_registers_kd() {
     assert_eq!(g.verify().unwrap().dev_runner_since, Some(s));
 }
 
-/// §71.169: only an APPLIED key_set counts. A key set naming Kd that is junk (1 manager) or refused (wrong
+/// Only an APPLIED key_set counts. A key set naming Kd that is junk (1 manager) or refused (wrong
 /// set_version) leaves dev_runner_since unset.
 #[test]
-fn spec_71_169_refused_key_set_naming_kd_does_not_set_dev_runner_since() {
+fn refused_key_set_naming_kd_does_not_set_dev_runner_since() {
     let mut g = World::new();
     let kd = g.by("dev-runner").member();
     g.s.retain(|s| s.role != Role::DevRunner);
@@ -5699,7 +5699,7 @@ fn spec_71_169_refused_key_set_naming_kd_does_not_set_dev_runner_since() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// One image per component (FORMATS §71.185, §71.186, §71.187)
+// One image per component
 
 fn bm(sha: &[u8], arch: &str, inputs: &[u8]) -> BoxMain {
     BoxMain {
@@ -5768,7 +5768,7 @@ fn dev13_images(box_digest: &str) -> Vec<ImageRef> {
 }
 
 #[test]
-fn spec_71_187_old_entries_keep_their_exact_bytes() {
+fn old_entries_keep_their_exact_bytes() {
     // An entry without the `box_main` fields serializes without them (no null keys), so every signature
     // over a pre-`box_main` entry still verifies.
     let rel = serde_json::to_value(box_release(b"src", vec![img("box", "b")])).unwrap();
@@ -5788,16 +5788,16 @@ fn spec_71_187_old_entries_keep_their_exact_bytes() {
 }
 
 #[test]
-fn spec_71_187_unknown_fields_are_still_refused() {
+fn unknown_fields_are_still_refused() {
     let mut rel = serde_json::to_value(box_release(b"src", vec![img("box", "b")])).unwrap();
     rel["box_config"] = serde_json::json!("x");
     assert!(serde_json::from_value::<EntryBody>(rel).is_err());
 }
 
 #[test]
-fn spec_71_186_box_main_rule_two_arch_vs_same_binary() {
+fn box_main_rule_two_arch_vs_same_binary() {
     use pb_releaselog::{box_main_matches, BoxMainRule, BOX_MAIN_RULE};
-    // The ruling (arch option 1): one source + one build definition, two arch targets.
+    // The rule in force: one source + one build definition, two arch targets.
     assert_eq!(BOX_MAIN_RULE, BoxMainRule::SameSourceTwoArch);
     let eif = bm(b"exe-aarch64", AARCH64, b"inputs");
     let dev = bm(b"exe-x86", X86_64, b"inputs");
@@ -5817,7 +5817,7 @@ fn spec_71_186_box_main_rule_two_arch_vs_same_binary() {
 }
 
 #[test]
-fn spec_71_186_dev_gate_admits_same_build_definition_on_another_arch() {
+fn dev_gate_admits_same_build_definition_on_another_arch() {
     let mut w = World::new();
     let d = w.push(
         dev_passed_v2(
@@ -5846,7 +5846,7 @@ fn spec_71_186_dev_gate_admits_same_build_definition_on_another_arch() {
 }
 
 #[test]
-fn spec_71_186_dev_gate_refuses_another_box_build() {
+fn dev_gate_refuses_another_box_build() {
     let mut w = World::new();
     w.push(
         dev_passed_v2(
@@ -5874,7 +5874,7 @@ fn spec_71_186_dev_gate_refuses_another_box_build() {
 }
 
 #[test]
-fn spec_71_187_dev_gate_compares_every_non_box_digest_exactly() {
+fn dev_gate_compares_every_non_box_digest_exactly() {
     // pb-box-client is no longer skipped: one build, digest-exact.
     for (name, digest) in [("pb-box-client", "a-standin-sidecar"), ("pb-api", "api-v2")] {
         let mut w = World::new();
@@ -5905,9 +5905,9 @@ fn spec_71_187_dev_gate_compares_every_non_box_digest_exactly() {
 }
 
 #[test]
-fn spec_71_187_dev_gate_never_falls_back_to_the_standin_comparison() {
+fn dev_gate_never_falls_back_to_the_standin_comparison() {
     // A box release WITHOUT the `box_main` fields never reaches dev_gate: past the ceiling (0 here) replay
-    // refuses it (§71.205), even though an older pre-`box_main` dev_passed would have admitted it.
+    // refuses it, even though an older pre-`box_main` dev_passed would have admitted it.
     let mut w = World::new();
     w.push(dev_passed(b"src", pb_images(), green()), KD, T0);
     w.push(
@@ -5934,7 +5934,7 @@ fn spec_71_187_dev_gate_never_falls_back_to_the_standin_comparison() {
 }
 
 #[test]
-fn spec_71_187_services_release_matches_a_dev13_dev_passed_exactly() {
+fn services_release_matches_a_dev13_dev_passed_exactly() {
     let mut w = World::new();
     let d = w.push(dev_passed_v2(b"src", pb_images(), None), KD, T0);
     let r = w.push(svc_release(b"src", pb_images()), ENG, T0 + 1);
@@ -5949,7 +5949,7 @@ fn spec_71_187_services_release_matches_a_dev13_dev_passed_exactly() {
 }
 
 #[test]
-fn spec_71_187_dev13_dev_passed_shape_is_enforced() {
+fn dev13_dev_passed_shape_is_enforced() {
     let bad: Vec<(&str, EntryBody)> = vec![
         (
             "stand-in fields on a box_main entry",
@@ -6000,7 +6000,7 @@ fn spec_71_187_dev13_dev_passed_shape_is_enforced() {
 }
 
 #[test]
-fn spec_71_187_no_pre_dev13_dev_passed_after_a_dev13_one() {
+fn no_pre_dev13_dev_passed_after_a_dev13_one() {
     let mut w = World::new();
     w.push(dev_passed_v2(b"src", pb_images(), None), KD, T0);
     w.push(dev_passed(b"src2", pb_images(), green()), KD, T0 + 1);
@@ -6008,7 +6008,7 @@ fn spec_71_187_no_pre_dev13_dev_passed_after_a_dev13_one() {
 }
 
 #[test]
-fn spec_71_187_release_box_fields_shape_is_enforced_in_replay() {
+fn release_box_fields_shape_is_enforced_in_replay() {
     let ok = box_release_v2(
         b"src",
         vec![img("box", "b")],
@@ -6095,7 +6095,7 @@ fn spec_71_187_release_box_fields_shape_is_enforced_in_replay() {
 }
 
 #[test]
-fn spec_71_187_release_command_requires_the_box_fields_on_new_box_releases() {
+fn release_command_requires_the_box_fields_on_new_box_releases() {
     let imgs = vec![img("box", "b")];
     assert_eq!(
         check_release_box_image(&box_release(b"src", imgs.clone())),
@@ -6133,7 +6133,7 @@ fn other_pem() -> String {
 }
 
 #[test]
-fn spec_71_185_release_tool_refuses_a_standin_config_off_the_capdev_root() {
+fn release_tool_refuses_a_standin_config_off_the_capdev_root() {
     use pb_releaselog::{box_config_refusal, BoxConfigRefusal as R};
     use serde_json::json;
     let fx = |n: &str| {
@@ -6209,7 +6209,7 @@ fn spec_71_185_release_tool_refuses_a_standin_config_off_the_capdev_root() {
         ),
         Ok(())
     );
-    // FORMATS §71.197: capdev values are allowed only in a dev-log build; without the feature the
+    // Capdev values are allowed only in a dev-log build; without the feature the
     // capdev log is just another log, and its own root is a capdev-only root (refused).
     if cfg!(feature = "dev-log") {
         assert_eq!(refuse(&capdev, &dev), Ok(()));
@@ -6574,14 +6574,14 @@ fn user_rule_standin_feature_refused_at_create_replay_and_gate() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// FORMATS §71.205: box_config_sha256 / box_main REQUIRED on every box release past the log's pinned
+// The box_config_sha256 / box_main fields are REQUIRED on every box release past the log's pinned
 // ceiling (staging 44, capdev 24, every other log 0). Each negative with a positive anchor.
 
 #[test]
-fn spec_71_205_ceilings_are_pinned_per_trust_root() {
+fn ceilings_are_pinned_per_trust_root() {
     use pb_releaselog::{box_fields_ceiling, STAGING_TRUST_ROOT};
     assert_eq!(box_fields_ceiling(&Hash32(STAGING_TRUST_ROOT.into())), 44);
-    // The capdev ceiling exists only in a dev-log build (FORMATS §71.197).
+    // The capdev ceiling exists only in a dev-log build.
     let want = if cfg!(feature = "dev-log") { 24 } else { 0 };
     assert_eq!(box_fields_ceiling(&capdev_root()), want);
     // Prod, a test log, any other log: always required.
@@ -6600,7 +6600,7 @@ fn spec_71_205_ceilings_are_pinned_per_trust_root() {
 }
 
 #[test]
-fn spec_71_205_box_release_without_the_fields_past_the_ceiling_is_refused() {
+fn box_release_without_the_fields_past_the_ceiling_is_refused() {
     // Positive anchor: the same release WITH the fields applies.
     let mut w = World::new();
     let r = w.push(release_body(Some(pcrs(PCR_A))), ENG, T0);
@@ -6634,7 +6634,7 @@ fn spec_71_205_box_release_without_the_fields_past_the_ceiling_is_refused() {
 }
 
 #[test]
-fn spec_71_205_wrong_length_config_hash_is_refused() {
+fn wrong_length_config_hash_is_refused() {
     let good = box_release_v2(
         b"src",
         vec![img("box", "b")],
@@ -6664,7 +6664,7 @@ fn spec_71_205_wrong_length_config_hash_is_refused() {
 }
 
 #[test]
-fn spec_71_205_unknown_extra_release_field_is_refused() {
+fn unknown_extra_release_field_is_refused() {
     let good = box_release_v2(
         b"src",
         vec![img("box", "b")],
@@ -6693,7 +6693,7 @@ fn spec_71_205_unknown_extra_release_field_is_refused() {
     assert_eq!(w0.verify().unwrap().head_seq, 2);
 }
 
-/// The capdev release-log root (test code only; no shipped crate holds it, FORMATS §71.197).
+/// The capdev release-log root (test code only; no shipped crate holds it).
 fn capdev_root() -> Hash32 {
     Hash32(
         std::fs::read_to_string(concat!(
@@ -6707,7 +6707,7 @@ fn capdev_root() -> Hash32 {
 }
 
 #[test]
-fn spec_71_197_capdev_roots_are_known_only_by_fingerprint() {
+fn capdev_roots_are_known_only_by_fingerprint() {
     use pb_releaselog::{is_capdev_root, is_dev_log, CAPDEV_ROOT_FINGERPRINTS};
     let c = capdev_root();
     assert_eq!(Hash32::of(c.0.as_bytes()).0, CAPDEV_ROOT_FINGERPRINTS[0]);
@@ -6724,7 +6724,7 @@ fn spec_71_197_capdev_roots_are_known_only_by_fingerprint() {
 }
 
 #[test]
-fn spec_71_197_a_build_without_dev_log_refuses_the_capdev_log() {
+fn a_build_without_dev_log_refuses_the_capdev_log() {
     // The capdev log's real entry 1 (its hash IS the capdev root): no dev-log, nothing is read.
     let e1 = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -6751,7 +6751,7 @@ fn spec_71_197_a_build_without_dev_log_refuses_the_capdev_log() {
 }
 
 #[test]
-fn spec_71_197_a_box_release_listing_dev_log_is_refused_off_the_capdev_log() {
+fn a_box_release_listing_dev_log_is_refused_off_the_capdev_log() {
     // Positive anchor: the nitro build applies.
     let mut w = World::new();
     let ok = w.push(
@@ -6778,7 +6778,7 @@ fn spec_71_197_a_box_release_listing_dev_log_is_refused_off_the_capdev_log() {
     }
 }
 
-// FORMATS §71.205 + §71.160 l.2135: SWITCH needs a field-bearing rollback target, or none (retired by a signed
+// A SWITCH needs a field-bearing rollback target, or none (retired by a signed
 // BoxVersion off_switch).
 fn activate_version(w: &mut World, pcr0: &str, at: i64) -> (u64, u64) {
     let r = w.push(release_body(Some(pcrs(pcr0))), ENG, at);
@@ -6804,7 +6804,7 @@ fn activate_version(w: &mut World, pcr0: &str, at: i64) -> (u64, u64) {
 }
 
 #[test]
-fn spec_71_205_switch_needs_a_signed_config_rollback_target() {
+fn switch_needs_a_signed_config_rollback_target() {
     use pb_releaselog::RollbackRefusal;
     let old = "b2".repeat(48);
     // The old version, then the new one (PCR_A), both activated.

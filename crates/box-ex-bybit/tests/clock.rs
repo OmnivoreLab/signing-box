@@ -1,4 +1,4 @@
-//! FORMATS §47: request time = min(enclave clock, trusted now + 2 s); no
+//! Request time = min(enclave clock, trusted now + 2 s); no
 //! trusted clock → nothing is signed or sent.
 
 use box_ex_core::ports::{

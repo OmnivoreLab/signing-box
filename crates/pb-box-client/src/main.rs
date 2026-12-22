@@ -7,7 +7,7 @@
 //! | `PBBC_KEYS_ADDR` / `PBBC_KEYS_HOST` | Keys host `host:port` and name, for `/.well-known/attestation`. |
 //! | `PBBC_CLIENT_CERT` / `PBBC_CLIENT_KEY` | PB's OpenBao client certificate chain and key (PEM). Re-read when they change. |
 //! | `PBBC_PCR0_ALLOW` | The PCR0 allow-list file, v 2 only and bound to this build's attestation root. Re-read when it changes. |
-//! | `PBBC_ATTESTATION_ROOT_PEM` | `dev-log` (capdev) builds only, and required there: path to ONE PEM certificate: the capdev attestation root, whose DER SHA-256 the build bakes in (`CAPHUB_PBBC_CAPDEV_ATTESTATION_ROOT`); any other root is refused. A default (staging/prod) build trusts the compiled AWS Nitro root only and refuses to start if this is set (FORMATS §71.197). The release-log trust root is baked in at build time (`CAPHUB_PBBC_TRUST_ROOT`). `PBBC_BOX_CONFIG` is refused if set. |
+//! | `PBBC_ATTESTATION_ROOT_PEM` | `dev-log` (capdev) builds only, and required there: path to ONE PEM certificate: the capdev attestation root, whose DER SHA-256 the build bakes in (`CAPHUB_PBBC_CAPDEV_ATTESTATION_ROOT`); any other root is refused. A default (staging/prod) build trusts the compiled AWS Nitro root only and refuses to start if this is set. The release-log trust root is baked in at build time (`CAPHUB_PBBC_TRUST_ROOT`). `PBBC_BOX_CONFIG` is refused if set. |
 //!
 //! The sidecar never logs order bodies, keys or certificates.
 
@@ -60,12 +60,12 @@ fn mtimes(paths: &[&Path]) -> Option<Vec<SystemTime>> {
         .collect()
 }
 
-/// FORMATS §71.197: the release-log trust root baked into this build (ci/pb-box-client/build.sh <prod|dev|capdev>).
+/// The release-log trust root baked into this build (ci/pb-box-client/build.sh <prod|dev|capdev>).
 /// `option_env!` so that `cargo test` builds without it; a binary built without it refuses to start
 /// ([`pb_box_client::root::baked_trust_root`]).
 const BAKED_TRUST_ROOT: Option<&str> = option_env!("CAPHUB_PBBC_TRUST_ROOT");
 
-/// FORMATS §71.197, `dev-log` (capdev) builds only: DER SHA-256 of the one attestation root this build accepts
+/// `dev-log` (capdev) builds only: DER SHA-256 of the one attestation root this build accepts
 /// (release/standin-attestation-root.capdev.sha256, ci/pb-box-client/build.sh capdev). A `dev-log` binary built without
 /// it refuses to start ([`pb_box_client::root::baked_capdev_attestation_root`]); a staging/prod build has no such constant.
 #[cfg(feature = "dev-log")]
@@ -86,7 +86,7 @@ fn attestation_root() -> Result<AttestationRoot, String> {
     if std::env::var_os("PBBC_BOX_CONFIG").is_some() {
         return Err("PBBC_BOX_CONFIG is no longer read (FORMATS §71.197)".into());
     }
-    // FORMATS §71.197: a `dev-log` build says so first (its binary carries the marker the release scan refuses).
+    // A `dev-log` build says so first (its binary carries the marker the release scan refuses).
     #[cfg(feature = "dev-log")]
     eprintln!("{}", root::DEV_LOG_BUILD_MARKER);
     let trust_root = root::baked_trust_root(BAKED_TRUST_ROOT)?;
@@ -129,7 +129,7 @@ async fn serve(
         );
         r
     };
-    // FORMATS §5 item 5: GET only, no body; any other method 405 and nothing is sent.
+    // GET only, no body; any other method 405 and nothing is sent.
     match keys_hosts::route(req.method().as_str(), req.uri().path()) {
         Some(keys_hosts::Routed::Serve) => {
             let answer = keys_hosts::handle(&client).await;

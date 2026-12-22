@@ -16,9 +16,9 @@ pub struct Obj {
     pub stored_at: i64,
 }
 
-/// S3 as a scenario describes it, answering like box-main's client (FORMATS 45.4: full paging).
+/// S3 as a scenario describes it, answering like box-main's client (full paging).
 pub struct VectorStore {
-    /// The S3 `Date` header every listing reports (FORMATS 47); None = each key's stored time.
+    /// The S3 `Date` header every listing reports; None = each key's stored time.
     pub now: Option<i64>,
     pub objects: BTreeMap<String, Obj>,
 }
@@ -89,10 +89,7 @@ impl ObjectStore for VectorStore {
     ) -> impl Future<Output = Result<Fetched, StoreError>> + Send {
         let r = (|| {
             let o = self.objects.get(key).ok_or(StoreError::NotFound)?;
-            assert_eq!(
-                version_id, "v0",
-                "the follower reads the oldest version (FORMATS 24.4)"
-            );
+            assert_eq!(version_id, "v0", "the follower reads the oldest version");
             if !o.fetchable {
                 return Err(StoreError::Unavailable("not fetchable".into()));
             }
@@ -132,7 +129,7 @@ pub fn scenarios() -> Vec<(String, Value)> {
     out
 }
 
-/// Counts list calls, to show every order reads S3 again (FORMATS 45.3).
+/// Counts list calls, to show every order reads S3 again.
 pub struct Counting<'a> {
     pub inner: &'a VectorStore,
     pub lists: std::sync::atomic::AtomicUsize,

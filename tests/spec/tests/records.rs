@@ -1,5 +1,5 @@
 //! level: component
-//! The box's own records (S:The sealed box, S:Proof Ledger; F§8, F§10, F§14, F§16) against box-records,
+//! The box's own records (S:The sealed box, S:Proof Ledger) against box-records,
 //! in process. Component level (spec gate).
 //!
 //! box-records signs with aws-lc-rs; this suite checks it against an independent ML-DSA-65 (RustCrypto).
@@ -23,7 +23,7 @@ fn spec_key() -> Hash32 {
     Hash32::of(b"arn:aws:kms:eu-central-1:111122223333:key/SPEC")
 }
 
-/// A fresh client nonce (F§61.1): 128 bits as 32 lowercase hex, never reused across calls.
+/// A fresh client nonce: 128 bits as 32 lowercase hex, never reused across calls.
 fn nonce(label: &str) -> String {
     hex::encode(&pb_spec_tests::fixtures::seed32(&pb_spec_tests::fixtures::unique(label))[..16])
 }
@@ -198,7 +198,7 @@ fn every_kms_call_is_recorded_with_its_nonce_and_awss_request_id_when_it_arrived
         }
         other => panic!("{other:?}"),
     }
-    // F§61.1: a call whose answer was lost (MaybeReached) is recorded too, with an empty request id
+    // A call whose answer was lost (MaybeReached) is recorded too, with an empty request id
     // and its nonce, so the watcher can match it in CloudTrail by userAgent.
     let lost_nonce = nonce("lost answer");
     let lost = block_on(rec.kms_call(
@@ -339,7 +339,7 @@ fn per_boot_sequence_gaps_repeats_and_the_previous_boot_show_up() {
         ),
         "two records with one seq"
     );
-    // The next boot names the previous one as the ledger reported it (F§16).
+    // The next boot names the previous one as the ledger reported it.
     let (next, _, _) = recorder("seq");
     let c = block_on(next.startup(2, Some((all[0].boot_id.clone(), 4)), true)).unwrap();
     assert_ne!(
@@ -501,13 +501,13 @@ fn stop_records_carry_a_log_seq_of_at_least_one() {
         other => panic!("{other:?}"),
     }
     assert_eq!(verify_record(&c.record, &pin), Ok(()));
-    // F§32.2: log_seq 0 would let any old on_switch clear the stop, so it is never recorded.
+    // log_seq 0 would let any old on_switch clear the stop, so it is never recorded.
     // Writer or reader must refuse it; a box record that every reader accepts would be a hole.
     match block_on(rec.tenant_stopped(tenant, StopReason::Gap, 3, box_records::LogSeq(0))) {
         Err(_) => {}
         Ok(c) => assert!(
             verify_record(&c.record, &pin).is_err(),
-            "a stop record with log_seq 0 was written AND verifies (F§32.2 says it is refused)"
+            "a stop record with log_seq 0 was written AND verifies (the format says it is refused)"
         ),
     }
 }

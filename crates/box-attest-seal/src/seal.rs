@@ -1,11 +1,11 @@
-//! Sealing the box's keys with KMS `Recipient` (SPEC "The sealed box": keys open only for the
+//! Sealing the box's keys with KMS `Recipient` (the sealed box's keys open only for the
 //! activated fingerprint).
 //!
 //! Flow: a one-time RSA-2048 [`RecipientKey`] is made per KMS call; its SPKI goes into a fresh
 //! attestation document's `public_key`; KMS (`GenerateDataKey` / `Decrypt` with `Recipient`)
 //! returns the data key only as `CiphertextForRecipient`, encrypted to that one-time key. The data
 //! key then opens the sealed blob with AES-256-GCM. Every KMS call's AWS request id is returned to
-//! the caller so box-main can write `KmsCall` records once the record key is up (FORMATS §8).
+//! the caller so box-main can write `KmsCall` records once the record key is up.
 
 use crate::attest::{AttestError, AttestRequest, Attester, NONCE_LEN};
 use aws_lc_rs::aead::{Aad, Nonce, RandomizedNonceKey, AES_256_GCM, NONCE_LEN as GCM_NONCE_LEN};
@@ -41,7 +41,7 @@ pub enum SealError {
     },
     /// Local cryptographic failure (bad tag, wrong length, wrong key).
     Crypto(&'static str),
-    /// A sealed file could not be fetched (transient) (FORMATS §67.7):
+    /// A sealed file could not be fetched (transient):
     /// the step stops and is retried later; it never seals anew.
     Fetch(String),
 }
@@ -89,7 +89,7 @@ pub enum KmsOp {
     Decrypt,
 }
 
-/// One KMS call the box made, for box-records' `KmsCall` (FORMATS §8: every KMS call is recorded).
+/// One KMS call the box made, for box-records' `KmsCall` (every KMS call is recorded).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KmsCallMade {
     pub op: KmsOp,
@@ -98,12 +98,12 @@ pub struct KmsCallMade {
     pub request_id: Option<String>,
     pub ok: bool,
     /// The call's fresh 128-bit nonce (32 lowercase hex), sent in its User-Agent so the watcher
-    /// can match the CloudTrail event when there is no request id (FORMATS §61.1).
+    /// can match the CloudTrail event when there is no request id.
     pub client_nonce: String,
     pub reach: KmsReach,
 }
 
-/// Whether a KMS call reached AWS (FORMATS §61.1). Record `Answered` and `MaybeReached` calls;
+/// Whether a KMS call reached AWS. Record `Answered` and `MaybeReached` calls;
 /// a `NotReached` call never left the box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KmsReach {
@@ -116,7 +116,7 @@ pub enum KmsReach {
     NotReached,
 }
 
-/// A fresh 128-bit client nonce as 32 lowercase hex digits (FORMATS §61.1).
+/// A fresh 128-bit client nonce as 32 lowercase hex digits.
 pub fn new_client_nonce() -> Result<String, SealError> {
     let mut n = [0u8; 16];
     aws_lc_rs::rand::fill(&mut n).map_err(|_| SealError::Crypto("rng"))?;
@@ -138,7 +138,7 @@ pub struct DataKeyReply {
     pub ciphertext_for_recipient: Vec<u8>,
     pub request_id: String,
     /// The reply's raw HTTP `Date` (Unix ms) from KMS over TLS, received after the sealed-keys step
-    /// began; dates the login-authority CA (FORMATS §64.5). It is not filtered through the §47 clock's
+    /// began; dates the login-authority CA. It is not filtered through the trusted clock's
     /// checks. `None` if the reply had no usable `Date` (then no keys are made).
     pub server_time_ms: Option<i64>,
 }
@@ -154,7 +154,7 @@ pub struct DecryptReply {
 pub struct KmsFailure {
     pub request_id: Option<String>,
     /// AWS's error code (`__type` without its namespace), when AWS answered. The port must fill
-    /// it: [`crate::boxkeys::unseal_first`] decides skip vs stop on it (FORMATS §53.8).
+    /// it: [`crate::boxkeys::unseal_first`] decides skip vs stop on it.
     pub code: Option<String>,
     pub message: String,
     /// Whether AWS was reached; `Answered` requires `request_id`.
@@ -164,7 +164,7 @@ pub struct KmsFailure {
 /// KMS as the box sees it. Implemented in box-main over box-transport (private endpoint, 1-hour
 /// login). There is deliberately no way to receive a plaintext data key: with `Recipient`, KMS
 /// returns only `CiphertextForRecipient`. Each call carries the box's fresh `client_nonce`, which the
-/// implementation must send in the request's User-Agent (FORMATS §61.1) and never reuse.
+/// implementation must send in the request's User-Agent and never reuse.
 pub trait KmsRecipientPort: Send + Sync {
     fn generate_data_key(
         &self,
@@ -321,7 +321,7 @@ mod tests {
             .to_vec()
     }
 
-    // SPEC sealed box: Recipient key is RSA-2048, OAEP-SHA-256 key transport.
+    // Sealed box: the Recipient key is RSA-2048, OAEP-SHA-256 key transport.
     #[test]
     fn recipient_key_is_rsa2048_and_round_trips() {
         let rk = RecipientKey::generate().unwrap();
@@ -417,7 +417,7 @@ mod recipient_document_tests {
         }
     }
 
-    // FORMATS §26.5: KMS documents carry the one-time key, empty user_data and a fresh nonce.
+    // KMS documents carry the one-time key, empty user_data and a fresh nonce.
     #[test]
     fn recipient_document_shape() {
         let a = Rec(RefCell::new(vec![]));

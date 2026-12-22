@@ -1,12 +1,12 @@
-//! box-records' [`box_records::PinVerifier`] over box-attest-seal's attestation verifier (FORMATS §10, §19.5, §25):
+//! box-records' [`box_records::PinVerifier`] over box-attest-seal's attestation verifier:
 //! derives the previous boot's record-key pin from its attestation document and a candidate record public key.
 //!
 //! The obligations are box-records' trait contract, in order; any failure is `None`, never a panic:
 //! 1. verify the COSE_Sign1 chain to the trust anchor at the document's own time (old boots' certificates may have
-//!    expired; the anchor is the root the measured config pins, `attestation.root_pem`, §71.192);
+//!    expired; the anchor is the root the measured config pins, `attestation.root_pem`);
 //! 2. only then read `user_data`: present and exactly 64 bytes;
 //! 3. PCR0, PCR1 and PCR2 from the signed PCR map equal one activation in THIS deployment's release log, none of them
-//!    all zeros (§10, §28.3, §64.8);
+//!    all zeros;
 //! 4. the candidate decodes to exactly 1952 bytes (ML-DSA-65) and SHA-256 of it equals `user_data[32..64]`;
 //! 5. the pin: `record_key_id` = `user_data[32..64]` as signed, the document's `pcr0`, the verified candidate, and
 //!    `attestation_sha256` = SHA-256 of the document bytes.
@@ -37,7 +37,7 @@ impl AttestPinVerifier {
     }
 }
 
-/// §10 + §64.8: PCR0–2 equal one activation, and none of them is all zeros (a debug-mode enclave).
+/// PCR0–2 equal one activation, and none of them is all zeros (a debug-mode enclave).
 fn activated(pcrs: &Activation, activations: &[Activation]) -> bool {
     !pcrs.iter().any(|p| p.bytes().all(|b| b == b'0')) && activations.contains(pcrs)
 }
@@ -56,7 +56,7 @@ impl box_records::PinVerifier for AttestPinVerifier {
         if user_data.len() != 64 {
             return None;
         }
-        // 3. PCR0–2 from the signed map: one activation of this deployment, none all zeros (§64.8).
+        // 3. PCR0–2 from the signed map: one activation of this deployment, none all zeros.
         let pcrs: Activation = [
             verified.pcrs.hex(0)?,
             verified.pcrs.hex(1)?,
@@ -85,7 +85,7 @@ impl box_records::PinVerifier for AttestPinVerifier {
 }
 
 /// Builds the start's [`AttestPinVerifier`] from the release log at the time of use: every activation's PCR0–2 triple
-/// (§10, §64.8), under this build's trust anchor.
+/// (one per activation), under this build's trust anchor.
 pub struct AttestPinVerifierSource {
     pub anchor: TrustAnchor,
 }
@@ -106,7 +106,7 @@ impl AttestPinVerifierSource {
     }
 }
 
-// §10 + §64.8: an all-zero PCR (a debug-mode enclave) never passes, even if listed as activated; the triple must equal
+// An all-zero PCR (a debug-mode enclave) never passes, even if listed as activated; the triple must equal
 // one activation (box-attest-seal's stand-in refuses to produce zero PCRs, so this is checked on the rule itself).
 #[cfg(test)]
 mod rule_tests {
@@ -238,7 +238,7 @@ mod tests {
             .is_none());
     }
 
-    // §64.8: PCR1 and PCR2 must match the same activation as PCR0.
+    // PCR1 and PCR2 must match the same activation as PCR0.
     #[test]
     fn pcr1_or_pcr2_mismatch_is_refused() {
         let r = root();

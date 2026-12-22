@@ -1,4 +1,4 @@
-//! S3 object names (FORMATS.md section 3). Numbers are zero-padded to 12 digits.
+//! S3 object names. Numbers are zero-padded to 12 digits.
 
 use pb_formats::{IdentityId, TenantId};
 

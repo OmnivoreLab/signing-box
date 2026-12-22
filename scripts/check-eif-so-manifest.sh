@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The EIF shared-object rule (FORMATS §71.192), on the EIF's full root filesystem:
+# The EIF shared-object rule, on the EIF's full root filesystem:
 #   1. our own files carry no .so: scripts/check-rootfs-libs.sh on /rootfs (the EIF Dockerfile runs it separately);
 #   2. /etc/ld.so.preload is absent;
 #   3. no LD_PRELOAD in the EIF's init/env: the rootfs's /etc/environment, /etc/profile, /etc/profile.d/*,

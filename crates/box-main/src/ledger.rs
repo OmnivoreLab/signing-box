@@ -1,5 +1,5 @@
 //! box → pb-ledger over mutual TLS (box-transport `connect_mtls`: TLS 1.3, X25519MLKEM768, pinned OpenBao CA, the
-//! box's attested key as client certificate; the ledger pins its SPKI, FORMATS §27.3).
+//! box's attested key as client certificate; the ledger pins its SPKI).
 //!
 //! box-records' `HttpLedgerWriter` retries 503 and transport errors without a pause, so this transport owns the
 //! pacing (box-records obligation 5): every call has its own deadline, and after a failed call
@@ -133,7 +133,7 @@ impl MtlsLedger {
     ) -> Result<(u16, Vec<u8>), String> {
         let stream = self
             .connector
-            // §71.39: TCP to the configured host, but SNI and verification always name the enrolled identity.
+            // TCP to the configured host, but SNI and verification always name the enrolled identity.
             .connect_mtls_as(
                 &self.cfg.host,
                 self.cfg.port,
@@ -180,12 +180,12 @@ impl LedgerTransport for MtlsLedger {
     }
 }
 
-/// The ledger's enrolled identity (FORMATS §71.39): its certificate's one DNS SAN, whatever host the box dials.
+/// The ledger's enrolled identity: its certificate's one DNS SAN, whatever host the box dials.
 pub const LEDGER_IDENTITY: &str = "ledger.pb.internal";
 
 /// The box's ledger client: the one place box-main builds the ledger's mutual-TLS config, so it
 /// is always the pinned CA (`ledger.ca_pem`), the box's attested key, the ledger's enrolled identity
-/// ([`LEDGER_IDENTITY`], §71.39) and trusted time ([`TrustedTlsTime`], §64.2): never the enclave clock, never
+/// ([`LEDGER_IDENTITY`]) and trusted time ([`TrustedTlsTime`]): never the enclave clock, never
 /// `PublicTlsTime`. A test keeps every other mTLS client constructor out of box-main.
 pub fn connect_ledger(
     connector: Arc<Connector>,

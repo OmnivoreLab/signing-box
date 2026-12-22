@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provision a door AMI (FORMATS §71.24). Runs as root on a fresh Amazon Linux 2023 arm64 builder
+# Provision a door AMI. Runs as root on a fresh Amazon Linux 2023 arm64 builder
 # instance; infra then stops it and runs build-ami.sh. The door changes only by redeploying from a new AMI.
 #
 # Usage: provision.sh <artifact dir> <ami dir>
@@ -76,7 +76,7 @@ systemctl mask serial-getty@.service getty@.service >/dev/null 2>&1 || [ "$TEST"
 usermod -L root
 if id ec2-user >/dev/null 2>&1; then userdel -r ec2-user 2>/dev/null || userdel ec2-user; fi
 install -d -o root -g root -m 0755 /etc/cloud/cloud.cfg.d
-printf '%s\n' '# caphub door: no default user, no SSH, no passwords (FORMATS 71.24).' 'users: []' 'disable_root: true' \
+printf '%s\n' '# caphub door: no default user, no SSH, no passwords.' 'users: []' 'disable_root: true' \
   'ssh_pwauth: false' > /etc/cloud/cloud.cfg.d/99-caphub-door.cfg
 chmod 0644 /etc/cloud/cloud.cfg.d/99-caphub-door.cfg
 getent group ne >/dev/null || { [ "$TEST" = 1 ] && groupadd --system ne; } || die "group ne missing (nitro package)"

@@ -1,6 +1,6 @@
-//! box-main's HTTP layer over real box-transport TLS (loopback TCP, always compiled; FORMATS §71.186), with a fake API behind it.
-//! Rules: pb-formats `api.rs` status codes (FORMATS §12), FORMATS §13.5 (related origins), §14 (an order is never
-//! abandoned half-way), SPEC "The sealed box" (lean surface: order API only on mutual TLS).
+//! box-main's HTTP layer over real box-transport TLS (loopback TCP, always compiled), with a fake API behind it.
+//! Rules: pb-formats `api.rs` status codes, related origins, orders (an order is never
+//! abandoned half-way), and the sealed box's lean surface (order API only on mutual TLS).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const KEYS_HOST: &str = "keys.example.org";
-/// The config's `keys_hosts`, deliberately not sorted (FORMATS §5 item 5: config order is kept).
+/// The config's `keys_hosts`, deliberately not sorted (config order is kept).
 const KEYS_HOSTS: [&str; 3] = [
     "keys.tenant-c.example",
     "keys.example.org",
@@ -366,7 +366,7 @@ async fn serve_api<A: BoxApi>(api: A, limits: Limits, ready: bool) -> (Net, Arc<
     .await
 }
 
-/// As [`serve_api`], with PB callers' certificates judged by `time` (production: `TrustedTlsTime`, FORMATS §64.2).
+/// As [`serve_api`], with PB callers' certificates judged by `time` (production: `TrustedTlsTime`).
 async fn serve_api_at<A: BoxApi>(
     api: A,
     limits: Limits,
@@ -597,7 +597,7 @@ async fn hand_over(h: &Net, cookies: &str, ticket: &str, theme: &str) -> Resp {
     browser(h, "POST", "/enter", cookies, &body).await
 }
 
-/// A request on the PB mTLS listener (§71.43: challenges live there).
+/// A request on the PB mTLS listener (challenges live there).
 async fn pb(h: &Net, method: &str, path: &str, body: &str) -> Resp {
     request(h, true, method, path, Some(BOX), body).await
 }
@@ -608,7 +608,7 @@ fn code(r: &Resp) -> String {
         .unwrap_or_else(|_| format!("<not ApiError: {}>", r.body))
 }
 
-// §12: while starting, every API route answers 503 Starting; the static well-known file is still served.
+// While starting, every API route answers 503 Starting; the static well-known file is still served.
 #[tokio::test]
 async fn starting_box_answers_503_but_serves_well_known() {
     let h = harness(Fake::default(), Limits::default(), false).await;
@@ -635,7 +635,7 @@ async fn starting_box_answers_503_but_serves_well_known() {
     assert_eq!(r.status, 200);
 }
 
-// §12 status mapping: decided outcomes 200; 404 NotFound; 503 for S3/ledger/KMS unavailable.
+// Status mapping: decided outcomes 200; 404 NotFound; 503 for S3/ledger/KMS unavailable.
 #[tokio::test]
 async fn status_codes_follow_the_contract() {
     let h = harness(Fake::default(), Limits::default(), true).await;
@@ -691,7 +691,7 @@ async fn keys_page_headers() {
     assert_eq!(keys(&h, "GET", "/missing.js", "").await.status, 404);
 }
 
-// FORMATS §63.6 + §37.3: the login authority's attestation is answered while the box is still starting (the first
+// The login authority's attestation is answered while the box is still starting (the first
 // boot waits on it for the anchor's registration), with the same nonce rule; other API routes still answer 503.
 #[tokio::test]
 async fn login_authority_is_served_before_ready() {
@@ -726,7 +726,7 @@ async fn login_authority_is_served_before_ready() {
     assert_eq!(r.status, 503);
 }
 
-// FORMATS §10: the attestation endpoint takes exactly one 32-byte base64url nonce.
+// The attestation endpoint takes exactly one 32-byte base64url nonce.
 #[tokio::test]
 async fn attestation_nonce_is_checked() {
     let h = harness(Fake::default(), Limits::default(), true).await;
@@ -755,7 +755,7 @@ async fn attestation_nonce_is_checked() {
     }
 }
 
-// FORMATS §1 (`v` = 1, unknown v → refuse) and contracts-v0.4 (unknown fields refused); duplicates, trailing data
+// Version `v` = 1 (unknown v → refuse) and contracts-v0.4 (unknown fields refused); duplicates, trailing data
 // and oversize bodies are malformed.
 #[tokio::test]
 async fn bodies_are_strict() {
@@ -793,7 +793,7 @@ async fn bodies_are_strict() {
     }
 }
 
-// §12: a pasted secret must never travel back in an error (parse errors would otherwise echo input).
+// A pasted secret must never travel back in an error (parse errors would otherwise echo input).
 #[tokio::test]
 async fn errors_never_echo_input() {
     let h = harness(Fake::default(), Limits::default(), true).await;
@@ -803,7 +803,7 @@ async fn errors_never_echo_input() {
         r#"{"v":1,"keys_host":["SECRET-VALUE-123"]}"#,
     ] {
         for p in ["/v1/statements", "/v1/registration/challenge"] {
-            // §71.43: the challenge lives on the PB listener, statements on the keys host.
+            // The challenge lives on the PB listener, statements on the keys host.
             let r = if p.contains("challenge") {
                 pb(&h, "POST", p, body).await
             } else {
@@ -815,7 +815,7 @@ async fn errors_never_echo_input() {
     }
 }
 
-// SPEC "The sealed box" (lean surface): the order API exists only on the mutual-TLS listener, and keys-host routes
+// The sealed box has a lean surface: the order API exists only on the mutual-TLS listener, and keys-host routes
 // never on it. The verified caller reaches the handler.
 #[tokio::test]
 async fn order_api_only_on_mutual_tls() {
@@ -968,7 +968,7 @@ async fn cancel_and_amend_reach_the_order_api_as_orders() {
     );
 }
 
-// FORMATS §14: an order is never abandoned half-way. PB hanging up mid-request does not cancel the order task.
+// An order is never abandoned half-way. PB hanging up mid-request does not cancel the order task.
 #[tokio::test]
 async fn client_disconnect_does_not_cancel_an_order() {
     let h = harness(
@@ -1008,7 +1008,7 @@ async fn connection_cap_is_enforced() {
     let h = harness(Fake::default(), limits, true).await;
     let _held = connect(&h, false).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
-    // §64.10: the slot is taken after the handshake, so the second connection is closed then, before any answer.
+    // The slot is taken after the handshake, so the second connection is closed then, before any answer.
     let r = browser(&h, "GET", "/", "", "").await;
     assert_eq!(
         r.status, 0,
@@ -1017,7 +1017,7 @@ async fn connection_cap_is_enforced() {
     );
 }
 
-// §64.10: connections stalled in their TLS handshake hold only handshake permits, never connection slots: with one
+// Connections stalled in their TLS handshake hold only handshake permits, never connection slots: with one
 // connection slot and three stalled raw TCP connections on the orders listener, enrolled PB is still served.
 #[tokio::test]
 async fn stalled_handshakes_never_take_pb_slots() {
@@ -1188,7 +1188,7 @@ async fn detached_tasks_are_capped() {
     );
 }
 
-// FORMATS §23.4: an order task that panicked answers OutcomeUnknown (retry with the same
+// An order task that panicked answers OutcomeUnknown (retry with the same
 // request_id), never Starting; so does one still running at the request deadline.
 #[tokio::test]
 async fn lost_or_late_order_is_outcome_unknown() {
@@ -1294,7 +1294,7 @@ async fn keys_host_isolation_headers() {
     );
 }
 
-// FORMATS §12: a dependency the order path cannot reach answers 503 with its code.
+// A dependency the order path cannot reach answers 503 with its code.
 #[tokio::test]
 async fn dependency_errors_are_503_with_their_code() {
     for c in [
@@ -1316,7 +1316,7 @@ async fn dependency_errors_are_503_with_their_code() {
     }
 }
 
-// DOS + §64.10: a handshake permit held by a peer that never handshakes is released at the handshake deadline;
+// DOS: a handshake permit held by a peer that never handshakes is released at the handshake deadline;
 // listeners' pools are independent (the keys page full does not block PB).
 #[tokio::test]
 async fn connection_slots_are_released_and_independent() {
@@ -1419,7 +1419,7 @@ fn submit_statement_with(body: serde_json::Value) -> String {
     .to_string()
 }
 
-// FORMATS §35.4: a rule_book_version statement POSTed to /v1/statements is 400 Malformed before any signature or
+// A rule_book_version statement POSTed to /v1/statements is 400 Malformed before any signature or
 // origin check (the handler is never reached); other kinds are handed to the handler.
 #[tokio::test]
 async fn rulebook_statement_on_statements_route_is_malformed() {
@@ -1447,7 +1447,7 @@ async fn rulebook_statement_on_statements_route_is_malformed() {
     assert_eq!(h.fake.statements.load(Ordering::SeqCst), 1);
 }
 
-// FORMATS §43.6:the AWS settings read-out takes one 32-byte nonce, shares the NSM cap with
+// The AWS settings read-out takes one 32-byte nonce, shares the NSM cap with
 // attestation, and is served only from a passing report (else 503).
 #[tokio::test]
 async fn aws_settings_readout() {
@@ -1495,7 +1495,7 @@ async fn aws_settings_readout() {
     assert_eq!((r.status, code(&r)), (503, "Starting".into()));
 }
 
-// FORMATS §43.6: the AWS settings read-out shares the NSM cap with attestation.
+// The AWS settings read-out shares the NSM cap with attestation.
 #[tokio::test]
 async fn aws_settings_shares_the_attestation_cap() {
     let limits = Limits {
@@ -1522,7 +1522,7 @@ async fn aws_settings_shares_the_attestation_cap() {
     assert_eq!((a.status, b.status), (200, 503));
 }
 
-// FORMATS §1 / §62.1 (contracts-v0.27): an integer beyond ±(2^53 − 1) or a float anywhere in a request is 400 Malformed
+// Strict numbers (contracts-v0.27): an integer beyond ±(2^53 − 1) or a float anywhere in a request is 400 Malformed
 // at parse time; nothing reaches the order port (nothing recorded). 2^53 − 1 itself is accepted.
 #[tokio::test]
 async fn integers_beyond_2_53_and_floats_are_malformed() {
@@ -1675,7 +1675,7 @@ async fn pb_order_status(h: &Net) -> u16 {
         .unwrap_or(0)
 }
 
-// FORMATS §47/§64.2, through box-main's real TrustedTlsTime: trusted time is the last AWS Date, so
+// Checked through box-main's real TrustedTlsTime: trusted time is the last AWS Date, so
 // it lags. An OpenBao PB certificate (notBefore backdated 30 s) issued after that reply is accepted while the lag is
 // within MTLS_TIME_LEAD + 30 s; the lead is bounded (a lag of 100 s is not covered); and a host that winds the enclave
 // clock back cannot revive a certificate that trusted time says has expired. Together these pin the lead to
@@ -1712,7 +1712,7 @@ async fn pb_certificates_are_judged_by_trusted_time_plus_the_lead() {
         let status = pb_order_status(&net).await;
         assert_eq!(status == 200, accepted, "{why}: status {status}");
     }
-    // No trusted time yet: every PB handshake fails (§64.2).
+    // No trusted time yet: every PB handshake fails.
     let (net, _) = serve_api_at(
         FakeApi(Arc::new(Fake::default())),
         Limits::default(),
@@ -1723,7 +1723,7 @@ async fn pb_certificates_are_judged_by_trusted_time_plus_the_lead() {
     assert_eq!(pb_order_status(&net).await, 0);
 }
 
-// §64.10: the handshake permit is returned when the handshake ends; an established connection holds only its
+// The handshake permit is returned when the handshake ends; an established connection holds only its
 // connection slot. With ONE handshake permit and room for four connections, a held connection never blocks the next
 // (stalled_handshakes_never_take_pb_slots cannot see a permit kept for the connection's lifetime).
 #[tokio::test]
@@ -1770,14 +1770,14 @@ async fn keys_page_settings_serve_the_configured_link_callbacks() {
         v["link_callbacks"],
         serde_json::json!(["https://pb.example.com/box-link/callback"])
     );
-    // The door's egress addresses from the measured config (§52.7), for the connect form's IP-lock line.
+    // The door's egress addresses from the measured config, for the connect form's IP-lock line.
     assert_eq!(v["door_ips"], serde_json::json!(["203.0.113.10"]));
-    // FORMATS 71.146: the configured ledger root-key pin, exactly as configured, for the My events checks.
+    // The configured ledger root-key pin, exactly as configured, for the My events checks.
     assert_eq!(
         v["ledger_root_key_pin"],
         serde_json::to_value(&pin).unwrap()
     );
-    // 71.146 (f8a7362): the explorer and anchor-tx link prefixes, as configured.
+    // The explorer and anchor-tx link prefixes, as configured.
     assert_eq!(
         v["ledger_explorer_base"],
         "https://ledger.example.com/explorer/epoch/"
@@ -1792,7 +1792,7 @@ async fn keys_page_settings_serve_the_configured_link_callbacks() {
     );
 }
 
-// FORMATS §71.146: a read_my_events statement POSTed to /v1/statements is 400 Malformed by structure, before any
+// A read_my_events statement POSTed to /v1/statements is 400 Malformed by structure, before any
 // signature check (the handler is never reached). The other direction (a connect_key on /v1/my-events) is refused by
 // keys-passkeys' verify_read_my_events and box-main's verify_read (same answer as any refusal).
 #[tokio::test]
@@ -1813,7 +1813,7 @@ async fn read_statement_on_statements_route_is_malformed() {
     assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
 }
 
-// FORMATS §71.149: a page cursor naming a stream twice is refused by the strict body parse (400 Malformed), before
+// A page cursor naming a stream twice is refused by the strict body parse (400 Malformed), before
 // any signature check: a map in the signed statement can't silently keep one of two values.
 #[tokio::test]
 async fn my_events_cursor_with_a_duplicate_stream_is_malformed() {
@@ -1844,13 +1844,13 @@ async fn my_events_cursor_with_a_duplicate_stream_is_malformed() {
     );
 }
 
-// ---- GET /v1/keys-hosts (FORMATS §5 item 5) ----
+// ---- GET /v1/keys-hosts ----
 
 // "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers `api::KeysHostsResponse { keys_hosts:
 // [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no other field": 200, the exact body, config order
 // kept, and served while the box is still starting (the body comes from the measured config).
 #[tokio::test]
-async fn formats_5_5_pb_get_answers_the_config_keys_hosts_in_order() {
+async fn pb_get_answers_the_config_keys_hosts_in_order() {
     for ready in [false, true] {
         let h = harness(Fake::default(), Limits::default(), ready).await;
         let r = pb(&h, "GET", "/v1/keys-hosts", "").await;
@@ -1874,7 +1874,7 @@ async fn formats_5_5_pb_get_answers_the_config_keys_hosts_in_order() {
 
 // "any other method 405 ... There is no write route."
 #[tokio::test]
-async fn formats_5_5_pb_other_methods_are_405() {
+async fn pb_other_methods_are_405() {
     let h = harness(Fake::default(), Limits::default(), true).await;
     for m in ["POST", "PUT", "DELETE", "PATCH"] {
         let r = pb(
@@ -1894,7 +1894,7 @@ async fn formats_5_5_pb_other_methods_are_405() {
 
 // "The same path on the keys-host surface answers 404" (any method).
 #[tokio::test]
-async fn formats_5_5_keys_host_answers_404() {
+async fn keys_host_answers_404() {
     let h = harness(Fake::default(), Limits::default(), true).await;
     for m in ["GET", "POST"] {
         let r = keys(&h, m, "/v1/keys-hosts", "").await;
@@ -1957,7 +1957,7 @@ async fn as_client(
 // "a non-PB client certificate is refused by the listener": no certificate, a certificate from another CA, and a
 // certificate from the right CA naming another caller never get the list.
 #[tokio::test]
-async fn formats_5_5_non_pb_client_certificate_is_refused() {
+async fn non_pb_client_certificate_is_refused() {
     let h = harness(Fake::default(), Limits::default(), true).await;
     assert_eq!(pb_keys_hosts_with(&h, Some(&h.pb_cert)).await.0, 200);
     let other_ca = Ca::new().leaf(PB, ExtendedKeyUsagePurpose::ClientAuth);

@@ -4,9 +4,9 @@ The box runs as an AWS Nitro Enclave on the door, a c7g.large (Graviton). The EI
 
 | File | Role |
 | --- | --- |
-| `inputs.list` | Pinned inputs: sources, lockfile, base images by digest, toolchain, nitro-cli commit, sha256 of each nitro-cli blob, and the FORMATS §16 trust roots. `scripts/image-inputs.sh box-eif` prints the manifest and fingerprint. |
+| `inputs.list` | Pinned inputs: sources, lockfile, base images by digest, toolchain, nitro-cli commit, sha256 of each nitro-cli blob, and the release-log trust roots. `scripts/image-inputs.sh box-eif` prints the manifest and fingerprint. |
 | `Dockerfile` | Builds `box-main` with its own `nitro` feature and `CAPHUB_BOX_LOG=<log>` (the `local-standin` guard runs with `REQUIRE_EIF=1`) and bakes in the trust root for `LOG=prod` or `LOG=dev`. |
-| `build.sh` | Builds from `git archive HEAD` (committed files only), runs `nitro-cli build-enclave`, and writes `build-<log>.json`, a `releaselog::BuildManifest` (FORMATS §46): log, commit, trust-root hash, input fingerprint, container image config digest, PCR0–2 and pinned tools. |
+| `build.sh` | Builds from `git archive HEAD` (committed files only), runs `nitro-cli build-enclave`, and writes `build-<log>.json`, a `releaselog::BuildManifest`: log, commit, trust-root hash, input fingerprint, container image config digest, PCR0–2 and pinned tools. |
 | `nitro-cli.sh` | Builds the nitro-cli binary from its pinned commit in the pinned Rust image (its bundled blobs are not used). |
 
 ## Where it is built

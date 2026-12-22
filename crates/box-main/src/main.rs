@@ -1,6 +1,6 @@
-//! `caphub-box`: start order (SPEC "Checks the box runs"). Read the config baked into the image; bring up both
+//! `caphub-box`: start order of the box's checks. Read the config baked into the image; bring up both
 //! listeners (TLS handshakes fail closed until the boot installs the box's keys); run the boot (`boot::boot`: heartbeat,
-//! door session, own activation (§71.207), sealing key, sealed keys, install, retention, release log, AWS settings, recorder start); then serve.
+//! door session, own activation, sealing key, sealed keys, install, retention, release log, AWS settings, recorder start); then serve.
 //! Any boot stop exits non-zero, so the door restarts the box and a later boot retries. Order routes stay NotWired
 //! until the order ports are wired.
 
@@ -57,7 +57,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// The enclave's attester: the Nitro Secure Module device, always (FORMATS §71.192). box-attest-seal's `nitro` feature is
+/// The enclave's attester: the Nitro Secure Module device, always. box-attest-seal's `nitro` feature is
 /// always on for box-main (see Cargo.toml). Called right after the config loads, before any unseal or network call.
 fn attester() -> Result<Arc<dyn box_attest_seal::Attester + Send + Sync>, Box<dyn std::error::Error>>
 {
@@ -65,13 +65,13 @@ fn attester() -> Result<Arc<dyn box_attest_seal::Attester + Send + Sync>, Box<dy
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // One fixed path (§71.186 point 4): no override, so the config is always the measured one.
+    // One fixed path: no override, so the config is always the measured one.
     let config_bytes = std::fs::read(CONFIG_PATH)?;
     let cfg = Arc::new(BoxConfig::from_json(&config_bytes)?);
-    // FORMATS §71.197: a `dev-log` build says so first (and its binary carries the marker the release scan refuses).
+    // A `dev-log` build says so first (and its binary carries the marker the release scan refuses).
     #[cfg(feature = "dev-log")]
     eprintln!("{}", box_main::roots::DEV_LOG_BUILD_MARKER);
-    // §71.192: the pinned attestation root and the /dev/nsm attester first, before anything is unsealed or dialled.
+    // The pinned attestation root and the /dev/nsm attester first, before anything is unsealed or dialled.
     let anchor = cfg.attestation_trust_anchor()?;
     let attester = attester()?;
     let openbao = cfg.openbao_cas()?;
@@ -88,8 +88,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let keys_page_cert = CertSlot::new();
     let mtls_cert = CertSlot::new();
 
-    // The box's one trusted clock (FORMATS §47): fed only by AWS replies (BoxAwsHttp), read by every TLS check that
-    // needs trusted time (§64.2) and by the recorder.
+    // The box's one trusted clock: fed only by AWS replies (BoxAwsHttp), read by every TLS check that
+    // needs trusted time and by the recorder.
     let clock = TrustedClock::new();
     let connector =
         Arc::new(Connector::new(cfg.routes()?)?.with_exchange_proxy(cfg.exchange_via()?)?);
@@ -108,7 +108,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         &pb_policy,
         Arc::new(TrustedTlsTime(clock.clone())),
     )?);
-    // SPEC-TLS-11 / FORMATS 71.84: the keys host also answers ACME tls-alpn-01 validations (ALPN exactly acme-tls/1, SNI
+    // SPEC-TLS-11: the keys host also answers ACME tls-alpn-01 validations (ALPN exactly acme-tls/1, SNI
     // = the served keys host, a challenge posted for the pinned ACME account); every other handshake is the PQ-only
     // browser one.
     let acme_challenges = box_main::acme_challenge::AcmeChallenges::new(
@@ -187,7 +187,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         )),
         settings.clone(),
     )
-    // §63.6: the keys host serves LoginAuthorityAttestation as soon as the boot has the login CA.
+    // The keys host serves LoginAuthorityAttestation as soon as the boot has the login CA.
     .with_login_ca_sink({
         let api = api.clone();
         let attester = attester_for_login.clone();
@@ -199,7 +199,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     // The order path: one production composition per boot, then the order API goes live.
     let deps = ports.deps().ok_or("the boot started no recorder")?;
-    // FORMATS §37.4: keep the AWS session alive (the boot logged in once; credentials last duration_seconds).
+    // Keep the AWS session alive (the boot logged in once; credentials last duration_seconds).
     {
         let authority = ports
             .started
@@ -231,19 +231,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         EXCHANGE_CALL_TIMEOUT,
     )?;
     let store = production.store.clone();
-    // Registration and link (§71.43–§71.48): one challenge store, shared with the statement verifier.
+    // Registration and link: one challenge store, shared with the statement verifier.
     let passkeys = Arc::new(box_main::adapters::passkeys::production(
         &deps,
         &production,
     )?);
-    // FORMATS 71.146: my events over the same passkey flows, rule-book chains, record key and ledger link.
+    // My events run over the same passkey flows, rule-book chains, record key and ledger link.
     let my_events = Arc::new(box_main::adapters::my_events::production(
         &deps,
         &production,
         passkeys.clone(),
     ));
     let rulebook_api = box_main::adapters::rulebook_api::RuleBookApi::new(&production, &deps);
-    // FORMATS §71.153: the boot carry-over walk re-attests every tenant's enforcing record under this box's
+    // The boot carry-over walk re-attests every tenant's enforcing record under this box's
     // key while the previous release is still in the release log; repeated with backoff until done. Never blocks
     // serving.
     {
@@ -262,7 +262,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &|line| eprintln!("{line}"),
             )
             .await;
-            // FORMATS §71.158: retention runs here, in the walk's own task (each carry-over pass ran one), then on
+            // Retention runs here, in the walk's own task (each carry-over pass ran one), then on
             // this per-boot timer; never on a reader's refresh.
             box_main::carry_over::retention_timer(
                 || {
@@ -312,7 +312,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // POST /v1/rulebooks, GET /v1/tenants/{t}/enforced, GET /v1/identities/{id} (box-rulebook).
     api.wire_rulebooks(Arc::new(rulebook_api));
     api.wire_intake(intake.clone());
-    // §71.55 + §70.10: seed the one-key-per-statement guard from the box's own intake records (retried with backoff
+    // Seed the one-key-per-statement guard from the box's own intake records (retried with backoff
     // until it loads; ConnectKey answers Busy meanwhile), then re-drive every deletion it knows of. Never blocks
     // serving.
     let alarms = deps.alarms.clone();
@@ -324,11 +324,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             tokio::time::sleep,
         )
         .await;
-        // §39.4: once the seed has queued every key it knows, check pending keys every KEY_CHECK_INTERVAL for the
+        // Once the seed has queued every key it knows, check pending keys every KEY_CHECK_INTERVAL for the
         // life of the box (a key connected before a restart becomes Active here).
         drop(intake.spawn_key_checks(box_main::adapters::intake::KEY_CHECK_INTERVAL));
     });
-    // /.well-known/attestation (§10, §43.6): fresh documents over each caller's nonce.
+    // /.well-known/attestation: fresh documents over each caller's nonce.
     api.wire_attestation(Arc::new(
         ports
             .attest_source()
@@ -353,7 +353,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Duration::from_secs(24 * 60 * 60),
     ));
     app.wire_keys_cert(keys_cert);
-    // /.well-known/aws-settings (§43.6): the last passing check, attested over each caller's nonce.
+    // /.well-known/aws-settings: the last passing check, attested over each caller's nonce.
     api.wire_settings(settings.clone());
     app.set_ready();
 

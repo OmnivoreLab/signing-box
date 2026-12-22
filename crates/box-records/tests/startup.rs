@@ -1,4 +1,4 @@
-//! Box start (FORMATS 16, 19.5, 30, 32.1): boot chaining from the ledger's latest-boot answer,
+//! Box start: boot chaining from the ledger's latest-boot answer,
 //! then the unseal KMS calls, before the box serves. Nothing the ledger returns stops a start; it
 //! only decides `prev_verified`.
 
@@ -49,7 +49,7 @@ impl PinVerifier for Pins {
 }
 
 /// The ledger's answer for a previous boot (key `seed`, PCR0 `pcr0`) whose records are contiguous
-/// up to `n`, as FORMATS 39.1 defines it: `record` is that boot's own Startup record (seq 1).
+/// up to `n`, as the ledger defines it: `record` is that boot's own Startup record (seq 1).
 fn latest_from(seed: [u8; 32], pcr0: &str, n: u64) -> BoxBootLatest {
     let (prev, ledger) = recorder_with(seed, pcr0);
     let pins = Pins(Some(pin_for(seed, pcr0)));
@@ -67,7 +67,7 @@ fn latest_from(seed: [u8; 32], pcr0: &str, n: u64) -> BoxBootLatest {
 }
 
 /// A reply that names the previous boot's LAST record (seq `n`, a KmsCall) instead of its Startup
-/// record: not what FORMATS 39.1 returns.
+/// record: not what the ledger should return.
 fn latest_naming_last_record(n: u64) -> BoxBootLatest {
     let (prev, ledger) = recorder();
     for _ in 0..n {
@@ -136,7 +136,7 @@ fn startup_prev(rec: &BoxRecord) -> (Option<B64u>, Option<u64>, bool) {
     }
 }
 
-/// Start with this ledger answer and pin verifier; the start must succeed (FORMATS 30.2, 32.1).
+/// Start with this ledger answer and pin verifier; the start must succeed.
 fn start_with(
     latest: &BoxBootLatest,
     pins: &impl PinVerifier,
@@ -151,7 +151,7 @@ fn start_with(
 // ---------- positives ----------
 
 #[test]
-fn formats_16_first_boot_writes_startup_then_unseal_kms_calls() {
+fn first_boot_writes_startup_then_unseal_kms_calls() {
     let (r, ledger) = recorder();
     let calls = unseal();
     let report = block_on(r.start(input(None, &calls), &good_pins())).unwrap();
@@ -180,7 +180,7 @@ fn formats_16_first_boot_writes_startup_then_unseal_kms_calls() {
 }
 
 #[test]
-fn formats_30_verified_previous_boot_is_chained_as_verified() {
+fn verified_previous_boot_is_chained_as_verified() {
     let latest = latest_after(5);
     let (report, prev) = start_with(&latest, &good_pins());
     assert_eq!(prev, (Some(latest.boot_id.clone()), Some(5), true));
@@ -191,14 +191,14 @@ fn formats_30_verified_previous_boot_is_chained_as_verified() {
 }
 
 #[test]
-fn formats_30_previous_boot_of_another_box_version_verifies_under_its_own_key() {
+fn previous_boot_of_another_box_version_verifies_under_its_own_key() {
     let other_pcr0 = "c".repeat(96);
     let latest = latest_from([3u8; 32], &other_pcr0, 2);
     let (_, prev) = start_with(&latest, &Pins(Some(pin_for([3u8; 32], &other_pcr0))));
     assert_eq!(prev, (Some(latest.boot_id), Some(2), true));
 }
 
-// ---------- nothing the ledger returns stops a start (FORMATS 30.2, 32.1) ----------
+// ---------- nothing the ledger returns stops a start ----------
 
 /// The answer is recorded as reported, unverified.
 fn starts_unverified(latest: &BoxBootLatest, pins: &impl PinVerifier) {
@@ -219,12 +219,12 @@ fn starts_unverified(latest: &BoxBootLatest, pins: &impl PinVerifier) {
 }
 
 #[test]
-fn formats_30_2_refused_attestation_starts_unverified() {
+fn refused_attestation_starts_unverified() {
     starts_unverified(&latest_after(2), &Pins(None));
 }
 
 #[test]
-fn formats_19_5_ledger_pin_not_backed_by_the_attestation_starts_unverified() {
+fn ledger_pin_not_backed_by_the_attestation_starts_unverified() {
     let l = latest_after(2);
     starts_unverified(&l, &Pins(Some(pin_for([4u8; 32], PCR0))));
     starts_unverified(&l, &Pins(Some(pin_for(SEED, &"d".repeat(96)))));
@@ -237,40 +237,40 @@ fn formats_19_5_ledger_pin_not_backed_by_the_attestation_starts_unverified() {
 }
 
 #[test]
-fn formats_19_5_ledger_pin_pcr0_not_from_the_attestation_starts_unverified() {
+fn ledger_pin_pcr0_not_from_the_attestation_starts_unverified() {
     let mut l = latest_after(2);
     l.pinned.pcr0 = "d".repeat(96);
     starts_unverified(&l, &good_pins());
 }
 
 #[test]
-fn formats_19_5_ledger_pin_key_id_not_from_the_attestation_starts_unverified() {
+fn ledger_pin_key_id_not_from_the_attestation_starts_unverified() {
     let mut l = latest_after(2);
     l.pinned.record_key_id = Hash32::of(b"not the key");
     starts_unverified(&l, &good_pins());
 }
 
 #[test]
-fn formats_19_5_ledger_pin_public_key_not_from_the_attestation_starts_unverified() {
+fn ledger_pin_public_key_not_from_the_attestation_starts_unverified() {
     let mut l = latest_after(2);
     l.pinned.record_public_key = pin_for([4u8; 32], PCR0).record_public_key;
     starts_unverified(&l, &good_pins());
 }
 #[test]
-fn formats_30_2_tampered_record_starts_unverified() {
+fn tampered_record_starts_unverified() {
     let mut l = latest_after(2);
     l.record.at += 1;
     starts_unverified(&l, &good_pins());
 }
 
 #[test]
-fn formats_26_1_previous_boot_of_our_version_with_another_key_starts_unverified() {
+fn previous_boot_of_our_version_with_another_key_starts_unverified() {
     let l = latest_from([5u8; 32], PCR0, 2);
     starts_unverified(&l, &Pins(Some(pin_for([5u8; 32], PCR0))));
 }
 
 #[test]
-fn formats_32_1_contradicting_unsigned_claims_start_unverified_as_reported() {
+fn contradicting_unsigned_claims_start_unverified_as_reported() {
     // A contiguous seq below the Startup record's seq (1): only 0.
     let l = latest_after(0);
     starts_unverified(&l, &good_pins());
@@ -285,8 +285,8 @@ fn formats_32_1_contradicting_unsigned_claims_start_unverified_as_reported() {
 }
 
 #[test]
-fn formats_32_1_a_contiguous_seq_above_the_startup_records_seq_verifies() {
-    // FORMATS 32.1 (corrected), 39.1: the record is the Startup record (seq 1); a boot that went
+fn a_contiguous_seq_above_the_startup_records_seq_verifies() {
+    // The latest-boot answer's record is the Startup record (seq 1); a boot that went
     // on to write 4711 records is no contradiction, on every ordinary restart.
     for n in [1, 3, 4711, validate::MAX_SAFE_INTEGER] {
         let l = latest_after(n);
@@ -300,9 +300,9 @@ fn formats_32_1_a_contiguous_seq_above_the_startup_records_seq_verifies() {
 }
 
 #[test]
-fn formats_39_1_a_reply_naming_a_record_other_than_the_startup_starts_unverified() {
+fn a_reply_naming_a_record_other_than_the_startup_starts_unverified() {
     // A verified record of the right boot, but not its Startup record: whatever the seq, the
-    // ledger did not answer what FORMATS 39.1 defines.
+    // ledger did not answer with the latest boot's Startup record.
     for (n, contiguous) in [(3, 3), (3, 7), (1, 4711)] {
         let mut l = latest_naming_last_record(n);
         l.highest_contiguous_seq = contiguous;
@@ -335,7 +335,7 @@ fn formats_39_1_a_reply_naming_a_record_other_than_the_startup_starts_unverified
 }
 
 #[test]
-fn formats_32_1_seq_zero_and_unknown_version_start_unverified() {
+fn seq_zero_and_unknown_version_start_unverified() {
     let mut l = latest_after(3);
     l.highest_contiguous_seq = 0;
     starts_unverified(&l, &good_pins());
@@ -345,7 +345,7 @@ fn formats_32_1_seq_zero_and_unknown_version_start_unverified() {
 }
 
 #[test]
-fn formats_32_1_unrepresentable_boot_id_starts_with_no_previous_boot() {
+fn unrepresentable_boot_id_starts_with_no_previous_boot() {
     let mut l = latest_after(2);
     l.boot_id = B64u("not base64!".into());
     let (report, prev) = start_with(&l, &good_pins());
@@ -354,7 +354,7 @@ fn formats_32_1_unrepresentable_boot_id_starts_with_no_previous_boot() {
 }
 
 #[test]
-fn formats_30_latest_naming_our_own_boot_is_not_verified() {
+fn latest_naming_our_own_boot_is_not_verified() {
     let l = latest_after(2);
     let key = RecordKey::from_seed(&SEED).unwrap();
     let this = ThisBox {
@@ -370,7 +370,7 @@ fn formats_30_latest_naming_our_own_boot_is_not_verified() {
 // ---------- failure and misuse ----------
 
 #[test]
-fn formats_16_start_is_only_the_first_call() {
+fn start_is_only_the_first_call() {
     let (r, _) = recorder();
     block_on(r.start(input(None, &[]), &good_pins())).unwrap();
     assert!(matches!(
@@ -392,7 +392,7 @@ fn formats_16_start_is_only_the_first_call() {
 }
 
 #[test]
-fn formats_16_concurrent_starts_succeed_once() {
+fn concurrent_starts_succeed_once() {
     let (r, ledger) = recorder();
     let barrier = std::sync::Barrier::new(4);
     let results: Vec<bool> = std::thread::scope(|s| {
@@ -411,7 +411,7 @@ fn formats_16_concurrent_starts_succeed_once() {
 }
 
 #[test]
-fn formats_16_transient_failure_queues_every_start_record_in_order() {
+fn transient_failure_queues_every_start_record_in_order() {
     let (r, ledger) = recorder();
     ledger.refuse_seq(1, LedgerError::Unreachable);
     let calls = unseal();
@@ -432,7 +432,7 @@ fn formats_16_transient_failure_queues_every_start_record_in_order() {
 }
 
 #[test]
-fn formats_16_unseal_write_queued_midway_keeps_the_order() {
+fn unseal_write_queued_midway_keeps_the_order() {
     let (r, ledger) = recorder();
     ledger.refuse_seq(2, LedgerError::Unreachable);
     let calls = unseal();
@@ -447,7 +447,7 @@ fn formats_16_unseal_write_queued_midway_keeps_the_order() {
 }
 
 #[test]
-fn formats_16_ledger_down_at_start_queues_every_start_record() {
+fn ledger_down_at_start_queues_every_start_record() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     let calls = unseal();
@@ -463,7 +463,7 @@ fn formats_16_ledger_down_at_start_queues_every_start_record() {
 }
 
 #[test]
-fn formats_16_final_refusal_of_startup_fails_the_start_and_halts() {
+fn final_refusal_of_startup_fails_the_start_and_halts() {
     let (r, ledger) = recorder();
     ledger.refuse_seq(1, LedgerError::Refused { status: 422 });
     let calls = unseal();
@@ -474,7 +474,7 @@ fn formats_16_final_refusal_of_startup_fails_the_start_and_halts() {
 }
 
 #[test]
-fn formats_16_final_refusal_of_an_unseal_record_fails_the_start_and_halts() {
+fn final_refusal_of_an_unseal_record_fails_the_start_and_halts() {
     let (r, ledger) = recorder();
     ledger.refuse_seq(2, LedgerError::Refused { status: 422 });
     let calls = unseal();
@@ -486,7 +486,7 @@ fn formats_16_final_refusal_of_an_unseal_record_fails_the_start_and_halts() {
 }
 
 #[test]
-fn formats_16_a_closed_stream_fails_the_start() {
+fn a_closed_stream_fails_the_start() {
     let (r, ledger) = recorder();
     ledger.refuse_seq(3, LedgerError::StreamClosed);
     let calls = unseal();
@@ -498,7 +498,7 @@ fn formats_16_a_closed_stream_fails_the_start() {
 }
 
 #[test]
-fn formats_16_queued_then_refused_later_is_visible_as_halted() {
+fn queued_then_refused_later_is_visible_as_halted() {
     // Startup unreachable, the next record refused outright: start says Queued; the later flush
     // halts the recorder, and box-main must not serve (StartError::Queued doc).
     let (r, ledger) = recorder();
@@ -525,7 +525,7 @@ impl LedgerWriter for HungLedger {
 }
 
 #[test]
-fn formats_16_a_cancelled_start_loses_no_start_record() {
+fn a_cancelled_start_loses_no_start_record() {
     // Security review: box-main may time `start` out while a ledger write hangs.
     let r = Recorder::with_clock(
         RecordKey::from_seed(&SEED).unwrap(),
@@ -556,7 +556,7 @@ fn formats_16_a_cancelled_start_loses_no_start_record() {
 /// Compile-time: `start`'s future is Send for any writer, clock and pin verifier (box-main runs
 /// it on tokio multi-thread).
 #[allow(dead_code)]
-fn formats_16_start_future_is_send<W: LedgerWriter, C: Clock, P: PinVerifier>(
+fn start_future_is_send<W: LedgerWriter, C: Clock, P: PinVerifier>(
     r: &Recorder<W, C>,
     i: StartInput<'_>,
     p: &P,
@@ -566,7 +566,7 @@ fn formats_16_start_future_is_send<W: LedgerWriter, C: Clock, P: PinVerifier>(
 }
 
 #[test]
-fn formats_14_2_malformed_unseal_request_id_fails_before_anything_is_written() {
+fn malformed_unseal_request_id_fails_before_anything_is_written() {
     let (r, ledger) = recorder();
     let calls = vec![
         UnsealCall {
@@ -593,7 +593,7 @@ fn formats_14_2_malformed_unseal_request_id_fails_before_anything_is_written() {
 // ---------- tokio (box-main's runtime) ----------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn formats_16_start_runs_as_a_spawned_tokio_task() {
+async fn start_runs_as_a_spawned_tokio_task() {
     let (r, ledger) = recorder();
     let r = Arc::new(r);
     let latest = latest_after(4);
@@ -613,7 +613,7 @@ async fn formats_16_start_runs_as_a_spawned_tokio_task() {
 }
 
 #[test]
-fn formats_14_2_an_unseal_call_with_a_signing_op_is_retryable_not_fatal() {
+fn an_unseal_call_with_a_signing_op_is_retryable_not_fatal() {
     // Sign / GenerateMac need a client key: never an unseal call. Refused before anything is
     // signed, as BadUnsealCall, without halting.
     let (r, ledger) = recorder();
@@ -633,7 +633,7 @@ fn formats_14_2_an_unseal_call_with_a_signing_op_is_retryable_not_fatal() {
 }
 
 #[test]
-fn formats_16_queued_start_then_a_closed_box_stream_halts() {
+fn queued_start_then_a_closed_box_stream_halts() {
     // Review: after Queued, box-main flushes; if a start record's stream turns out closed, the
     // recorder halts, so "never serve if halted" covers it.
     let (r, ledger) = recorder();
@@ -666,7 +666,7 @@ impl PinVerifier for HashCheckingPins {
 }
 
 #[test]
-fn formats_19_5_the_ledgers_candidate_key_counts_only_if_the_attestation_signs_its_hash() {
+fn the_ledgers_candidate_key_counts_only_if_the_attestation_signs_its_hash() {
     let attested = pin_for(SEED, PCR0);
     let pins = HashCheckingPins {
         attested: attested.clone(),
@@ -681,8 +681,8 @@ fn formats_19_5_the_ledgers_candidate_key_counts_only_if_the_attestation_signs_i
 }
 
 #[test]
-fn formats_62_1_a_ledger_reporting_an_unrepresentable_seq_still_starts() {
-    // FORMATS 1 (v0.27), 32.1, 62.1: a seq beyond 2^53 - 1 cannot be canonicalised. Through the
+fn a_ledger_reporting_an_unrepresentable_seq_still_starts() {
+    // A seq beyond 2^53 - 1 cannot be canonicalised. Through the
     // real Recorder::start, the box starts with no previous boot, unverified.
     for seq in [validate::MAX_SAFE_INTEGER + 1, u64::MAX] {
         let mut l = latest_after(2);

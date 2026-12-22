@@ -3,9 +3,9 @@
 //! Owner: caphub-box-rulebook-3b. See [`super`] for the rules.
 //!
 //! Duties (box-main acceptance list, STATUS.md):
-//! - `PageVerifier` over box-records' `verify_page` (`OrderRecord` slices unchanged, §71.7), using one snapshot across an
-//!   account's pages (§61.9). Pages come from [`crate::box_orders::fetch_box_orders`].
-//! - `Switches::off_at` from pb-releaselog `box_version_periods` (§71.7), never `box_limits::NoHistory`.
+//! - `PageVerifier` over box-records' `verify_page` (`OrderRecord` slices unchanged), using one snapshot across an
+//!   account's pages. Pages come from [`crate::box_orders::fetch_box_orders`].
+//! - `Switches::off_at` from pb-releaselog `box_version_periods`, never `box_limits::NoHistory`.
 //! - A fresh snapshot per order. box-limits' `harness` must never reach the image.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -23,10 +23,10 @@ use crate::box_orders::fetch_box_orders;
 
 use super::BoxDeps;
 
-/// One version's on periods, `[from, to)` in release-log visible time (§36); `to` = None while open.
+/// One version's on periods, `[from, to)` in release-log visible time; `to` = None while open.
 type Periods = Vec<(UnixMillis, Option<UnixMillis>)>;
 
-/// box-limits' [`box_limits::Switches`] for ONE order (§67.12, §71.7), taken fresh from the release log at the
+/// box-limits' [`box_limits::Switches`] for ONE order, taken fresh from the release log at the
 /// start of the order and never kept: the switched-off set now, and every version's on periods. Anything the
 /// history does not cover counts as switched off: before a version's first activation, between its periods, and
 /// after `horizon` (trusted now at the time of taking), so an unknown interval never un-restricts a record.
@@ -114,8 +114,8 @@ impl box_limits::Switches for OrderSwitches {
 
 /// box-limits' [`box_limits::PageVerifier`] over box-records' `verify_page`: every record of a page verified
 /// against the pinned record keys of its signers (`pins`: box-main's attestation-backed pin verifier), under one
-/// release-log [`VersionSnapshot`] taken before the first page and checked unchanged after the last (§61.9). The
-/// page's `OrderRecord`s go to box-records as they came, so each keeps its ledger arrival day (§71.7).
+/// release-log [`VersionSnapshot`] taken before the first page and checked unchanged after the last. The
+/// page's `OrderRecord`s go to box-records as they came, so each keeps its ledger arrival day.
 pub struct LedgerPages<'a, P, V> {
     cache: &'a mut SignerCache,
     pins: &'a P,
@@ -140,7 +140,7 @@ impl<'a, P: PinVerifier, V: VersionStatus> LedgerPages<'a, P, V> {
 }
 
 /// The release-log view an account load holds across its pages (box-records' snapshot, wrapped: never re-exported
-/// or renamed, §71.13).
+/// or renamed).
 pub struct PageSnapshot(VersionSnapshot);
 
 impl<P: PinVerifier, V: VersionStatus> box_limits::PageVerifier for LedgerPages<'_, P, V> {
@@ -180,7 +180,7 @@ impl<P: PinVerifier, V: VersionStatus> box_limits::PageVerifier for LedgerPages<
 /// One account's index behind its order lock.
 type SharedIndex = Arc<tokio::sync::Mutex<AccountIndex>>;
 
-/// The per-account indexes, each behind its own lock (§71.6): box-main holds an account's guard from box-limits'
+/// The per-account indexes, each behind its own lock: box-main holds an account's guard from box-limits'
 /// `check()` through the `approved` ledger write to `AccountIndex::apply`, so two orders on one account never
 /// interleave there and both pass the cap. Orders on different accounts run in parallel. Verified signers are kept
 /// for the boot (box-records' cache: only pins that passed verification enter it).
@@ -255,8 +255,8 @@ impl AccountIndexes {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Under the account's guard: rebuild its index from every ledger page if this boot has not yet (§40.4, §56.2).
-    /// `exchange_orders` are the exchange's fills since the window start (§57.7). Any failure leaves the index
+    /// Under the account's guard: rebuild its index from every ledger page if this boot has not yet.
+    /// `exchange_orders` are the exchange's fills since the window start. Any failure leaves the index
     /// un-rebuilt, so `check()` refuses with `TurnoverNotYetCounted` (never a partial index).
     pub async fn ensure_rebuilt<P: PinVerifier, V: VersionStatus>(
         &self,
@@ -451,14 +451,14 @@ mod tests {
         assert_eq!(p.verify(&snap, &empty).unwrap(), vec![]);
     }
 
-    // Audit rank 4 (§40.4, §52.9, §61.9, §54) through box-limits' real rebuild over this adapter: a page that didn't
+    // Audit rank 4 through box-limits' real rebuild over this adapter: a page that didn't
     // answer (p3 503) refuses TurnoverNotYetCounted with no partial index; a release-log change between the first
     // and the last page refuses (the load restarts on the next order); the control, every page read under one
     // unchanged log, counts. (A page whose signer isn't a pinned, activated version fails verify_page: box-records'
-    // formats_52_9_* and pin.rs' pcr0_not_activated_is_refused.)
+    // signer tests (e.g. a_record_without_a_verified_signer_fails_the_page) and pin.rs' pcr0_not_activated_is_refused.)
     #[test]
-    fn formats_40_4_the_index_counts_only_after_every_page_under_one_log() {
-        // An empty page naming the next cursor (§71.56), or the last page (no cursor).
+    fn the_index_counts_only_after_every_page_under_one_log() {
+        // An empty page naming the next cursor, or the last page (no cursor).
         let empty = |next: Option<&str>| {
             Ok(BoxOrdersResponse {
                 v: pb_formats::FORMAT_VERSION,

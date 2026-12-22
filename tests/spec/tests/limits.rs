@@ -1,5 +1,5 @@
 //! level: component
-//! Order limits (S:Rule books; F§13.12, §40, §56, §61) through the port in sut/limits.rs, wired to the
+//! Order limits (S:Rule books) through the port in sut/limits.rs, wired to the
 //! box-limits crate (master 3304939 onwards), and box-records' ledger verifier (sut::ledger_port).
 
 use pb_formats::order::RefusalReason;
@@ -47,7 +47,7 @@ fn decide(
     })
 }
 
-/// What a linear-instrument adapter computes (F§52.8): qty × price, exactly (decimal strings).
+/// What a linear-instrument adapter computes: qty × price, exactly (decimal strings).
 fn linear_notional(qty: &str, price: &str) -> Decimal {
     fn parse(s: &str) -> (i128, u32) {
         let (int, frac) = s.split_once('.').unwrap_or((s, ""));
@@ -342,7 +342,7 @@ fn the_band_applies_to_sells() {
 #[test]
 #[ignore = "spec gate"]
 fn box_limits_uses_the_adapters_notional_never_its_own() {
-    // An inverse perpetual: qty is the contract's USD amount, so the adapter reports 10 USD (F§52.8).
+    // An inverse perpetual: qty is the contract's USD amount, so the adapter reports 10 USD.
     // A box-limits that recomputed qty × reference (10 × 64 000 = 640 000) would refuse it.
     let mut c = case();
     c.rb.defaults.markets = Some(vec!["future:BTC-PERPETUAL".into()]);
@@ -356,7 +356,7 @@ fn box_limits_uses_the_adapters_notional_never_its_own() {
         "0",
         None,
     );
-    // `future:` is a Deribit category (F§61.7); on Bybit it would be Malformed.
+    // `future:` is a Deribit category; on Bybit it would be Malformed.
     o.exchange = pb_formats::Exchange::Deribit;
     o.order_type = pb_formats::order::OrderType::Market;
     o.price = None;
@@ -414,7 +414,7 @@ fn non_positive_quantities_and_prices_are_refused() {
     }
 }
 
-/// box-limits' decision for an already-built order, with the adapter's notional (F§56.5).
+/// box-limits' decision for an already-built order, with the adapter's notional.
 fn check_order(
     c: &Case,
     o: &pb_formats::order::OrderRequest,
@@ -436,7 +436,7 @@ fn check_order(
 #[test]
 #[ignore = "spec gate"]
 fn markets_match_with_their_category() {
-    // Rule-book market lists use `<category>:<native symbol>` (F§57.4); the category is part of the
+    // Rule-book market lists use `<category>:<native symbol>`; the category is part of the
     // name. The defaults list linear:BTCUSDT and linear:ETHUSDT.
     let c = case();
     assert_eq!(
@@ -448,7 +448,7 @@ fn markets_match_with_their_category() {
         let r = decide(&c, bare, "0.1", "64000", None, "64000", "0");
         assert!(
             r.is_err(),
-            "a symbol without its category ({bare}) is refused (Malformed at the adapter, F§57.4), got {r:?}"
+            "a symbol without its category ({bare}) is refused (Malformed at the adapter), got {r:?}"
         );
     }
     assert_eq!(
@@ -468,7 +468,7 @@ fn leverage_none_is_not_checked() {
     assert_eq!(
         decide(&c, "linear:BTCUSDT", "0.1", "64000", None, "64000", "0"),
         Ok(()),
-        "no leverage given is no leverage check, even under a 0.5× limit (F§71.152)"
+        "no leverage given is no leverage check, even under a 0.5× limit"
     );
     // A given leverage is still checked against a set limit.
     assert_eq!(
@@ -573,7 +573,7 @@ fn limits_arithmetic_is_exact_or_malformed() {
         &linear_notional("0.1", "64960"),
         "79228162514264337593543950335",
     );
-    // The check is written notional <= cap - turnover (F§61.6): it can't overflow, and a negative
+    // The check is written notional <= cap - turnover: it can't overflow, and a negative
     // remainder refuses on the cap.
     assert_eq!(
         r,
@@ -590,11 +590,11 @@ fn limits_arithmetic_is_exact_or_malformed() {
     );
     assert!(
         matches!(r, Err(RefusalReason::Malformed { .. })),
-        "a band edge that would need rounding is Malformed, never rounded (F§56.1), got {r:?}"
+        "a band edge that would need rounding is Malformed, never rounded, got {r:?}"
     );
 }
 
-// ---------- turnover recount and the per-account index (F§13.12, §14.7, §40.3–40.4) ----------
+// ---------- turnover recount and the per-account index ----------
 
 mod index_fixtures {
     use pb_formats::api::{BoxOrdersResponse, RecordSigner};
@@ -636,7 +636,7 @@ mod index_fixtures {
         /// How a ledger page lists the key, with the attestation document b"attestation". box-records'
         /// verifier (`sut::ledger_port`) accepts it only where the test's `Attestations` stand-in says
         /// that document binds this PCR0 and key; box-limits' own tests verify through the `PinVerifier`
-        /// double, which accepts listed, pinned keys (F§56.2).
+        /// double, which accepts listed, pinned keys.
         pub fn pin(&self) -> RecordSigner {
             RecordSigner {
                 pinned: self.pinned(),
@@ -697,7 +697,7 @@ mod index_fixtures {
         }
     }
 
-    /// A stand-in for the verifier box-main wires into box-limits (F§56.2, §61.4, §61.9). It accepts a
+    /// A stand-in for the verifier box-main wires into box-limits. It accepts a
     /// page only if every record's key is listed on the page and pinned here and its signature
     /// verifies (box-records' `verify_record`); a record's signer PCR0 is its pin's. `moves` makes freshness change once the first page has been verified (an off switch
     /// landing mid-read), so only a check after the pages notices; `stale` makes taking a snapshot fail.
@@ -806,7 +806,7 @@ fn day_of_records(
     Vec<pb_formats::record::BoxRecord>,
     Vec<pb_formats::order::OrderRequest>,
 ) {
-    // Each request_id carries its own arrival time (UUIDv7, F§40.2): the time of its first record.
+    // Each request_id carries its own arrival time (UUIDv7): the time of its first record.
     let first_at = [
         T0 + 3_600_000,
         T0 + 3_700_000,
@@ -905,7 +905,7 @@ fn the_index_is_used_only_after_every_page_has_been_read() {
     assert_eq!(
         (v.snapshots_taken(), v.verified_under.clone()),
         (1, vec![1, 1]),
-        "one freshness snapshot, taken before the first page, for every page of the read (F§61.9)"
+        "one freshness snapshot, taken before the first page, for every page of the read"
     );
     assert_eq!(idx.turnover_today_usd, d("1900"));
     let entry = |i: usize| {
@@ -948,7 +948,7 @@ fn the_index_is_used_only_after_every_page_has_been_read() {
         assert_eq!(
             e.order_hash,
             pb_formats::canonical::canonical_hash(&orders[i]).unwrap(),
-            "request {i}: the order hash a retry must match (F§40.1)"
+            "request {i}: the order hash a retry must match"
         );
         assert_eq!(
             e.rulebook_version, orders[i].rulebook_version_seen,
@@ -956,7 +956,7 @@ fn the_index_is_used_only_after_every_page_has_been_read() {
         );
         assert_eq!(
             e.symbol, orders[i].symbol,
-            "request {i}: the instrument, for order_status after a restart (F§52.6)"
+            "request {i}: the instrument, for order_status after a restart"
         );
     }
     assert_eq!(idx.requests.len(), 6, "one entry per request_id");
@@ -981,7 +981,7 @@ fn the_index_is_used_only_after_every_page_has_been_read() {
 #[test]
 #[ignore = "spec gate"]
 fn box_limits_counts_only_what_its_page_verifier_accepts() {
-    // box-limits verifies through its PageVerifier port (F§56.2): a page the verifier refuses stops
+    // box-limits verifies through its PageVerifier port: a page the verifier refuses stops
     // the account's count, never silently dropped.
     let c = case();
     let s = Signer::new();
@@ -1033,7 +1033,7 @@ fn box_limits_counts_only_what_its_page_verifier_accepts() {
 #[test]
 #[ignore = "spec gate"]
 fn records_from_a_switched_off_version_may_only_restrict() {
-    // F§61.4: a version switched off later may have been compromised before, and it signs its own
+    // A version switched off later may have been compromised before, and it signs its own
     // times. Its approvals still count, and every approval it signed inside the duplicate window (00:00
     // UTC yesterday onwards) counts toward today whatever date it claims; its request_ids stay
     // indexed; its refusals never reduce.
@@ -1066,7 +1066,7 @@ fn records_from_a_switched_off_version_may_only_restrict() {
 #[test]
 #[ignore = "spec gate"]
 fn a_read_is_one_freshness_snapshot_and_repeats_count_once() {
-    // F§61.9: every page is verified under one freshness snapshot; if it changed by the end (an off
+    // Every page is verified under one freshness snapshot; if it changed by the end (an off
     // switch landing mid-read), nothing is counted and box-main starts over. A ledger repeating a
     // valid record changes nothing.
     let c = case();
@@ -1118,7 +1118,7 @@ fn a_read_is_one_freshness_snapshot_and_repeats_count_once() {
 #[test]
 #[ignore = "spec gate"]
 fn the_ledger_verifier_accepts_attested_signers_and_refuses_the_rest() {
-    // box-records' verify_page (what box-main runs on every ledger page, F§52.9) with an attestation
+    // box-records' verify_page (what box-main runs on every ledger page) with an attestation
     // stand-in: the harness's root "signed" one document binding the limits box's PCR0 to its record
     // key, and that PCR0 is activated.
     use pb_formats::api::HeadOwner;
@@ -1149,7 +1149,7 @@ fn the_ledger_verifier_accepts_attested_signers_and_refuses_the_rest() {
         verified.iter().all(|(_, off)| !off),
         "from an active version"
     );
-    // The same page after the version was switched off: still read, each record marked (F§61.4).
+    // The same page after the version was switched off: still read, each record marked.
     let off = verify_page(&page, &ok, std::slice::from_ref(&s.pcr0), &owner)
         .expect("switched-off records are read");
     assert_eq!(
@@ -1289,7 +1289,7 @@ fn switched_off_records_mixed_with_active_ones_only_restrict() {
         "a switched-off refusal never reduces an active approval (1 900 + B 2 000)"
     );
     // B approved by the switched-off version, then refused by the active one: the switched-off
-    // approval still counts (F§61.4: its approved entries count toward turnover and can't drop out),
+    // approval still counts (its approved entries count toward turnover and can't drop out),
     // the restrictive reading.
     let mut r2 = records.clone();
     r2[2] = old.decision(&orders[1], T0 + 3_700_000, approved("2000"));
@@ -1320,7 +1320,7 @@ fn switched_off_records_mixed_with_active_ones_only_restrict() {
     assert_eq!(
         idx.turnover_today_usd,
         d("2600"),
-        "1 900 + the back-dated 700, inside the window (F§61.4)"
+        "1 900 + the back-dated 700, inside the window"
     );
 }
 
@@ -1373,7 +1373,7 @@ fn categories_outside_the_supported_list_are_malformed_in_box_limits() {
         let r = check_symbol(exchange, symbol);
         assert!(
             matches!(r, Err(RefusalReason::Malformed { .. })),
-            "{exchange:?} {symbol}: outside the supported list (F§61.7), got {r:?}"
+            "{exchange:?} {symbol}: outside the supported list, got {r:?}"
         );
     }
     for (exchange, symbol) in [
@@ -1401,7 +1401,7 @@ fn categories_outside_the_supported_list_are_malformed_in_box_limits() {
 #[test]
 #[ignore = "spec gate"]
 fn a_version_switched_off_after_the_rebuild_restricts_at_once() {
-    // F§67.12: whether a record's signer is switched off is asked at each use, never frozen when the
+    // Whether a record's signer is switched off is asked at each use, never frozen when the
     // account's index was rebuilt. Rebuilt while s's version was active (1 900), the same index read
     // after s's version is switched off counts as records_from_a_switched_off_version_may_only_restrict
     // does (4 200: B's later refusal no longer reduces, E's back-dated approval counts today).

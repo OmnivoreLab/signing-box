@@ -7,7 +7,7 @@ use pb_formats::Hash32;
 use std::future::Future;
 
 /// Why a ledger write failed. Every variant means the action does not take effect
-/// (SPEC "Proof Ledger": "a failed write fails the action"). Only [`LedgerError::Unreachable`] is
+/// (a failed ledger write fails the action). Only [`LedgerError::Unreachable`] is
 /// transient; the others are final answers about this record and are never retried.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LedgerError {
@@ -65,9 +65,9 @@ impl<T: LedgerWriter> LedgerWriter for std::sync::Arc<T> {
     }
 }
 
-/// The box's clock. It yields [`TrustedNow`] (FORMATS 47, 65.2, 67.15), which only box-main's
+/// The box's clock. It yields [`TrustedNow`], which only box-main's
 /// trusted-clock module can construct: the running maximum of authenticated AWS response times.
-/// There is no host-clock default (FORMATS 67.13), so a record's `at` never comes from the
+/// There is no host-clock default, so a record's `at` never comes from the
 /// enclave's own unauthenticated clock.
 pub trait Clock: Send + Sync {
     fn now(&self) -> TrustedNow;

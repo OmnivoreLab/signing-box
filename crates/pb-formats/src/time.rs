@@ -1,8 +1,8 @@
-//! Trusted time (FORMATS §47, §65.2, §67.15).
+//! Trusted time.
 
 /// Milliseconds since the Unix epoch, read from the box's trusted clock: the running maximum of
-/// AWS TLS response `Date` headers received after the request arrived (§47). Never the host
-/// clock and never IMDS (§67.5).
+/// AWS TLS response `Date` headers received after the request arrived. Never the host
+/// clock and never IMDS.
 ///
 /// Every crate that judges time (keys-passkeys, keys-intake, box-records, …) takes a
 /// `TrustedNow`, never a plain integer. Only box-main's trusted-clock module may construct one;
@@ -11,7 +11,7 @@
 pub struct TrustedNow(u64);
 
 impl TrustedNow {
-    /// For box-main's trusted-clock module and tests only (§67.15).
+    /// For box-main's trusted-clock module and tests only.
     #[doc(hidden)]
     pub const fn from_trusted_clock(ms: u64) -> Self {
         Self(ms)

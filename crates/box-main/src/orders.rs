@@ -1,20 +1,20 @@
-//! The order path (FORMATS §14 as refined by §23). box-main owns the sequence; the box crates provide the steps
+//! The order path. box-main owns the sequence; the box crates provide the steps
 //! through [`OrderPorts`].
 //!
-//! 1. Single flight per `(tenant, key_ref, request_id)` (§23.5): a concurrent duplicate joins the running request.
+//! 1. Single flight per `(tenant, key_ref, request_id)`: a concurrent duplicate joins the running request.
 //! 2. Earlier decision in the box's own records → answer from it, if the retry carries the same order (its canonical
 //!    hash equals the recorded `order_hash`; otherwise 400). An `approved` with no outcome is resolved through
-//!    `order_status` with the RECORDED order and version, never sent again (§14.6, §23.5).
-//! 3. Freshness listing, then `rulebook_version_seen` must equal the box's version, else `RuleBookStale` (§9, §23.1).
-//! 4. Checks → `refused` record, or `approved` record **before** anything is signed (§14.1). The checks and the
+//!    `order_status` with the RECORDED order and version, never sent again.
+//! 3. Freshness listing, then `rulebook_version_seen` must equal the box's version, else `RuleBookStale`.
+//! 4. Checks → `refused` record, or `approved` record **before** anything is signed. The checks and the
 //!    approved write run under the tenant's turn (order_queue.rs: one order at a time per tenant, first in, first
 //!    out), so concurrent orders cannot all pass the same turnover. No record →
-//!    HTTP 503 `LedgerUnavailable` and nothing else happens (§23.2).
+//!    HTTP 503 `LedgerUnavailable` and nothing else happens.
 //! 5. KMS → `KmsCall` record (with AWS's request id) before sending; that write failing → refuse `LedgerUnavailable`
-//!    with the approved hash (§14.2, §23.2). KMS failing → `refused{KmsUnavailable}` (§23.3).
+//!    with the approved hash. KMS failing → `refused{KmsUnavailable}`.
 //! 6. Send. Accepted → `sent` record, retried until written; the answer is `sent` even while the write is retried,
-//!    never `refused` (§14.4–5). Rejected → `refused{ExchangeRejected}`. Unknown → `order_status` until known; a
-//!    caller still waiting at the deadline gets 503 `OutcomeUnknown` and the resolution continues (§23.4).
+//!    never `refused`. Rejected → `refused{ExchangeRejected}`. Unknown → `order_status` until known; a
+//!    caller still waiting at the deadline gets 503 `OutcomeUnknown` and the resolution continues.
 //!
 //! Every write after an approval is retried until it lands; turnover stays counted meanwhile.
 
@@ -37,7 +37,7 @@ use crate::trusted_time::TrustedClock;
 /// The answer to one order request: a decided outcome, or an `ApiError` (400 / 503).
 pub type Answer = Result<OrderResponse, ApiError>;
 
-/// Idempotency key (§23.5).
+/// Idempotency key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OrderKey {
     pub tenant: TenantId,
@@ -72,7 +72,7 @@ pub enum Prior {
     },
     /// `approved` exists with no outcome: the order may be live. The ledger keeps only the approved order's canonical
     /// hash (`order_hash`) and enforced `version`: a retry is resolved only if its body hashes to `order_hash`, so the
-    /// body used for `order_status` and the outcome record is exactly the approved order (§23.5).
+    /// body used for `order_status` and the outcome record is exactly the approved order.
     Unresolved {
         approved_hash: Hash32,
         order_hash: Hash32,
@@ -81,7 +81,7 @@ pub enum Prior {
 }
 
 /// The KMS step, with a receipt for EVERY KMS call it made, in order: answered, failed, or lost (reached or may have
-/// reached AWS) (§61.1, §61.13, §64.7). A derivative order is two signatures, set-leverage then the order (§61.2).
+/// reached AWS). A derivative order is two signatures, set-leverage then the order.
 pub enum Sign<P, R> {
     /// The exact exchange request(s) with their signatures attached. At least one receipt: a signed order with none is
     /// refused unsent.
@@ -102,11 +102,11 @@ pub enum Sent {
     /// The bytes may have left; the exchange's answer was lost. An exchange "duplicate client order id" error also
     /// maps here, never to `Rejected` (the first copy may be live).
     Unknown,
-    /// Nothing left the box (box-ex `NotSent`, §55.2): refused as ExchangeUnavailable and un-counted.
+    /// Nothing left the box (box-ex `NotSent`): refused as ExchangeUnavailable and un-counted.
     NotSent,
 }
 
-/// The order's caller certificate validity, Unix seconds, from its mutual-TLS `PeerIdentity` (FORMATS §64.2): every
+/// The order's caller certificate validity, Unix seconds, from its mutual-TLS `PeerIdentity`: every
 /// order re-checks it against its own trusted now, so a connection can't outlive its certificate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallerCert {
@@ -132,7 +132,7 @@ impl CallerCert {
     }
 }
 
-/// `order_status(client_order_id)` (§23.4).
+/// `order_status(client_order_id)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
     Live { exchange_order_id: String },
@@ -141,7 +141,7 @@ pub enum Status {
     Unreachable,
 }
 
-/// One freshness read (§45.4) with the AWS time it brought (§47).
+/// One freshness read with the AWS time it brought.
 #[derive(Clone, Debug)]
 pub struct Refreshed {
     /// The rule-book version the box now enforces, or why the order is refused.
@@ -156,7 +156,7 @@ pub struct Refreshed {
 ///
 /// Contract:
 /// - `refresh` sends at least one new AWS request after it is called (never a cached or coalesced earlier listing)
-///   and reports that response's `Date` (§47 "fresh after arrival": the request_id window and the settle window use
+///   and reports that response's `Date` ("fresh after arrival": the request_id window and the settle window use
 ///   it).
 /// - `prior` comes first and keeps nothing for a (tenant, key_ref) that is not a key of that fund. It is also where an
 ///   order is turned away, with an error, when no more requests can be remembered.
@@ -209,7 +209,7 @@ pub trait OrderPorts: Send + Sync + 'static {
         exchange_order_id: &str,
     ) -> impl Future<Output = Result<Hash32, LedgerDown>> + Send;
     /// How long "not found" must repeat before an unknown send counts as refused: the exchange adapter's own window
-    /// for this order (`ExchangeAdapter::settle_window()`), never one global value (§23.4, §57.6, §64.4).
+    /// for this order (`ExchangeAdapter::settle_window()`), never one global value.
     fn settle_window(&self, req: &OrderRequest) -> Duration;
     /// Every record this boot has signed has landed in the ledger: nothing queued, nothing being written (box-records
     /// `health().drained`). Lets a key marked uncertain go once its record has landed (then `prior` sees it) or never
@@ -219,7 +219,7 @@ pub trait OrderPorts: Send + Sync + 'static {
 
 #[derive(Clone, Debug)]
 pub struct OrderConfig {
-    /// How long a PB request waits for an answer before 503 `OutcomeUnknown` (§23.4). An order still waiting for its
+    /// How long a PB request waits for an answer before 503 `OutcomeUnknown`. An order still waiting for its
     /// tenant's turn by then never starts: 503 `Starting`, nothing was done.
     pub answer_deadline: Duration,
     /// Backoff for `order_status` polling and for retried ledger writes.
@@ -303,7 +303,7 @@ pub fn uuid_v7_millis(s: &str) -> Option<i64> {
     i64::from_str_radix(&hex, 16).ok()
 }
 
-/// FORMATS §40.2: a UUIDv7 whose timestamp lies in [00:00 UTC yesterday, now + 5 minutes] by the box clock.
+/// A UUIDv7 whose timestamp lies in [00:00 UTC yesterday, now + 5 minutes] by the box clock.
 pub fn request_id_in_window(s: &str, now_ms: i64) -> bool {
     const DAY: i64 = 86_400_000;
     let Some(t) = uuid_v7_millis(s) else {
@@ -313,7 +313,7 @@ pub fn request_id_in_window(s: &str, now_ms: i64) -> bool {
     t >= start && t <= now_ms.saturating_add(300_000)
 }
 
-/// `request_id` must be a lowercase canonical UUID (§23.4); §40.2 further requires a UUIDv7 in the window.
+/// `request_id` must be a lowercase canonical UUID; the time-window check further requires a UUIDv7 in the window.
 pub fn is_canonical_request_id(s: &str) -> bool {
     s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| match i {
@@ -322,7 +322,7 @@ pub fn is_canonical_request_id(s: &str) -> bool {
         })
 }
 
-/// The exchange client order id: the request UUID's 32 hex digits without dashes (§23.4; Coinbase takes the UUID).
+/// The exchange client order id: the request UUID's 32 hex digits without dashes (Coinbase takes the UUID).
 pub fn client_order_id(request_id: &str) -> String {
     request_id.replace('-', "")
 }
@@ -374,7 +374,7 @@ fn no_such_key() -> Answer {
 }
 
 fn reused_request_id() -> Answer {
-    // FORMATS §40.1: HTTP 409, nothing is done; PB retries must resend the identical body.
+    // HTTP 409, nothing is done; PB retries must resend the identical body.
     Err(api_error(
         ApiErrorCode::RequestIdConflict,
         "request_id already used for a different order",
@@ -472,7 +472,7 @@ pub struct Orders<P: OrderPorts> {
     ports: Arc<P>,
     cfg: OrderConfig,
     shared: Arc<Shared>,
-    /// The box's trusted time (FORMATS §47): AWS `Date` headers only, never the enclave clock.
+    /// The box's trusted time: AWS `Date` headers only, never the enclave clock.
     clock: Arc<TrustedClock>,
 }
 
@@ -526,8 +526,8 @@ impl<P: OrderPorts> Orders<P> {
 
     /// Handle one `POST /v1/orders`. Never cancels work it started: the pipeline runs in its own task.
     pub async fn handle(&self, caller: CallerCert, req: OrderRequest) -> Answer {
-        // Structural check now; the §40.2 time window is checked with the AWS time of this order's own S3 listing,
-        // which is sent after the request arrived (§47).
+        // Structural check now; the request_id time window is checked with the AWS time of this order's own S3 listing,
+        // which is sent after the request arrived.
         if uuid_v7_millis(&req.request_id).is_none() {
             return Err(api_error(
                 ApiErrorCode::Malformed,
@@ -722,7 +722,7 @@ async fn run<P: OrderPorts>(
     }
 
     let read = p.refresh(req).await;
-    // §40.2 with §47, before anything is decided: the request_id window uses the AWS time of
+    // Before anything is decided: the request_id window uses the AWS time of
     // this order's own listing, which was sent after the request arrived. No time from it → 503, nothing recorded;
     // outside the window → malformed, nothing recorded. Only then may a failed listing become a refusal record.
     match clock.now_with_read(read.server_time_ms) {
@@ -746,7 +746,7 @@ async fn run<P: OrderPorts>(
                 )),
             );
         }
-        // §64.2: the caller's certificate at this order's own trusted now. Nothing is recorded;
+        // Check the caller's certificate at this order's own trusted now. Nothing is recorded;
         // PB reconnects with its renewed certificate and retries with the same request_id.
         Some(now) if !caller.valid_at(now) => {
             drop(held);
@@ -800,10 +800,10 @@ async fn run<P: OrderPorts>(
         Sign::Signed(prepared, receipts) => (Some(prepared), receipts),
         Sign::Failed(receipts) => (None, receipts),
     };
-    // §14.2 + §64.7: every KMS call is recorded before anything is sent (and also when signing failed).
+    // Every KMS call is recorded before anything is sent (and also when signing failed).
     for r in &receipts {
         if p.record_kms_call(req, r).await.is_err() {
-            // §23.2: the approved record exists; nothing is sent. Answer with approved's hash, then make sure the
+            // The approved record exists; nothing is sent. Answer with approved's hash, then make sure the
             // refusal lands so turnover un-counts it.
             return refuse_after_approval(
                 p,
@@ -819,7 +819,7 @@ async fn run<P: OrderPorts>(
         }
     }
     let Some(prepared) = prepared else {
-        // §23.3: nothing was sent; the refused record un-counts the approved notional.
+        // Nothing was sent; the refused record un-counts the approved notional.
         return refuse_after_approval(
             p,
             cfg,
@@ -839,7 +839,7 @@ async fn run<P: OrderPorts>(
         }
         Sent::Rejected { code } => finish_rejected(p, cfg, req, version, code, tx).await,
         Sent::Unknown => resolve(p, cfg, clock, req, version, approved, tx).await,
-        // §55.2: nothing left the box; the refused record un-counts the approved notional.
+        // Nothing left the box; the refused record un-counts the approved notional.
         Sent::NotSent => {
             refuse_after_approval(
                 p,
@@ -906,7 +906,7 @@ async fn refuse_after_approval<P: OrderPorts>(
     }
 }
 
-/// §14.4–5: the order is live. Answer `sent` at once (with the sent record's hash if it is written on the first try,
+/// The order is live. Answer `sent` at once (with the sent record's hash if it is written on the first try,
 /// else the approved hash), and keep writing the `sent` record until it lands.
 async fn finish_sent<P: OrderPorts>(
     p: &P,
@@ -939,7 +939,7 @@ async fn finish_rejected<P: OrderPorts>(
     publish(tx, refused(req, reason, h));
 }
 
-/// §23.4 with §47:the send's outcome is unknown. Ask the exchange (about the approved order) until
+/// The send's outcome is unknown. Ask the exchange (about the approved order) until
 /// it knows. Each "not found" is followed by one AWS read (the tenant's next rule-book listing, `refresh`); T0 is the
 /// trusted time from the read after the first "not found". "Not found" counts as refused only after at least
 /// [`MIN_NOT_FOUND`] in a row AND once the read after one of them shows trusted time ≥ T0 + settle window; even then,
@@ -1003,7 +1003,7 @@ async fn resolve<P: OrderPorts>(
     }
 }
 
-/// The settle window's state for one unknown send (§23.4).
+/// The settle window's state for one unknown send.
 struct Settling {
     /// Trusted time of the read after the first "not found".
     t0: i64,

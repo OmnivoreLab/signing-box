@@ -10,7 +10,7 @@ description = "The box's I/O: vsock listener and outbound connector (TCP for tes
 default = []
 # TCP listeners, routes and streams on loopback, for tests only (BindAddr::Tcp, Via::Tcp, BoxStream::Tcp). Enabled
 # only from [dev-dependencies] (box-main) and by the test targets below; resolver 2 keeps it out of every normal
-# build, so a shipped box-main has no TCP code (FORMATS §71.192). Without it the crate is vsock only.
+# build, so a shipped box-main has no TCP code. Without it the crate is vsock only.
 loopback-tests = []
 
 [dependencies]

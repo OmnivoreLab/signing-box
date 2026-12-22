@@ -1,8 +1,8 @@
-//! box-ex-bybit — Bybit v5 for the box gate (FORMATS §23, §52, §56, §57, §61). Ported from the Go
+//! box-ex-bybit — Bybit v5 for the box gate. Ported from the Go
 //! reference `caphub-exchange-signer/internal/exchange/bybit` (request shapes, signing, permission
 //! reading) and `internal/exchange/exchange.go` (which answers are definite refusals).
 //!
-//! **Categories (FORMATS §57.4):** `spot:`, `linear:`, `inverse:`, `option:` + Bybit's native symbol
+//! **Categories:** `spot:`, `linear:`, `inverse:`, `option:` + Bybit's native symbol
 //! (`linear:BTCUSDT`, `spot:BTCUSDT`, `inverse:BTCUSD`, `option:BTC-27MAR26-70000-P-USDT`).
 //!
 //! **Signing:** `timestamp + api_key + recv_window + payload` (GET: the raw query string, POST: the raw
@@ -25,13 +25,13 @@
 //!
 //! **Endpoints:** only those in [`ENDPOINTS`] can be built.
 //!
-//! **Reference price (FORMATS §56.6):** `/v5/market/tickers` `markPrice` for linear/inverse and
-//! options, `lastPrice` for spot. **Instrument rules (§57.5):** `/v5/market/instruments-info`
+//! **Reference price:** `/v5/market/tickers` `markPrice` for linear/inverse and
+//! options, `lastPrice` for spot. **Instrument rules:** `/v5/market/instruments-info`
 //! (`priceFilter.tickSize`; derivatives and options `lotSizeFilter.qtyStep`/`minOrderQty`, spot
 //! `basePrecision`/`minOrderQty`), cached per boot (for an option read with each order). Inverse contracts
 //! are 1 USD each. An option order is valued by [`value_option`], with the underlying's index price.
 //!
-//! **Order status (§23.4, §52.6):** `GET /v5/order/realtime?category&orderLinkId&symbol`, then the order
+//! **Order status:** `GET /v5/order/realtime?category&orderLinkId&symbol`, then the order
 //! history without and with the orders that ended unfilled; Bybit answers an unknown id with `retCode 0`
 //! and an empty list, and only that from all three is `NotFound`.
 
@@ -60,7 +60,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::Duration;
 
-/// Categories this adapter trades (FORMATS §57.4, §61).
+/// Categories this adapter trades.
 pub const CATEGORIES: &[&str] = &["spot", "linear", "inverse", "option"];
 
 const INSTRUMENTS: &str = "/v5/market/instruments-info";
@@ -135,13 +135,13 @@ const NOT_FILLS: &[&str] = &[
 pub const RECV_WINDOW_MS: u64 = 5_000;
 
 /// `retCode` 10010 "unmatched IP": Bybit refused the call because its source IP is not in the key's list
-/// (FORMATS 71.138).
+/// (a key check then reports the source IP as refused).
 pub const SOURCE_IP_REFUSED: &str = "10010";
 
-/// Settle window (FORMATS §23.4, §57.6). Source: Bybit documents order creation as asynchronous and
+/// Settle window. Source: Bybit documents order creation as asynchronous and
 /// `/v5/order/realtime` as possibly delayed (docs v5/order/open-order), without a figure; the Go
 /// reference has none. A request still in flight can be accepted until `RECV_WINDOW_MS` after its
-/// timestamp, which is at most trusted now + 2 s (FORMATS §47, `TRUSTED_SLACK_MS`): 2 s + 5 s, plus an 8 s
+/// timestamp, which is at most trusted now + 2 s (`TRUSTED_SLACK_MS`): 2 s + 5 s, plus an 8 s
 /// margin for the query delay.
 pub const SETTLE_WINDOW: Duration = Duration::from_secs(15);
 
@@ -202,7 +202,7 @@ pub struct Bybit<K, H> {
     kms: K,
     http: H,
     base_url: String,
-    /// Request time comes from here (FORMATS §47: bounded by the trusted now).
+    /// Request time comes from here (bounded by the trusted now).
     clock: std::sync::Arc<dyn box_ex_core::Clock>,
     /// What the exchange's signed integration makes stricter here.
     tighten: Tighten,
@@ -222,7 +222,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Bybit<K, H> {
         }
     }
 
-    /// The box's clock (box-main: its `TrustedClock`, FORMATS §47). Without one, nothing is sent.
+    /// The box's clock (box-main: its `TrustedClock`). Without one, nothing is sent.
     pub fn with_trusted_clock(mut self, clock: std::sync::Arc<dyn box_ex_core::Clock>) -> Self {
         self.clock = clock;
         self
@@ -311,7 +311,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Bybit<K, H> {
     }
 
     /// [`Self::read`] for the key check only: an HTTP 401 whose body carries a non-zero `retCode` is that code, so
-    /// 10010 is recognised whichever status Bybit pairs it with (FORMATS 71.138); a 401 without one stays
+    /// 10010 is recognised whichever status Bybit pairs it with; a 401 without one stays
     /// `http_401`. Orders keep [`Self::read`]'s mapping.
     async fn read_check(&self, req: &HttpRequest) -> Result<Value, AdapterError> {
         self.read_as(req, true).await
@@ -500,7 +500,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Bybit<K, H> {
         Err(protocol("execution/list has too many pages"))
     }
 
-    /// The instrument's rules from `/v5/market/instruments-info`, cached per boot (FORMATS §57.5).
+    /// The instrument's rules from `/v5/market/instruments-info`, cached per boot.
     pub async fn rules(&self, i: &Instrument) -> Result<InstrumentRules, AdapterError> {
         self.rules
             .get_or_read(&i.qualified(), self.read_rules(i))
@@ -704,7 +704,7 @@ fn create_body(plan: &OrderPlan) -> Result<Value, AdapterError> {
             body["orderType"] = json!("Limit");
             body["price"] = json!(plain(p));
         }
-        // FORMATS §71.151: no band → Bybit's own market order. On spot `marketUnit: baseCoin` keeps `qty` in the
+        // No band → Bybit's own market order. On spot `marketUnit: baseCoin` keeps `qty` in the
         // base coin (a spot market buy is otherwise sized in the quote coin), for orders with a trigger too
         // (https://bybit-exchange.github.io/docs/changelog/v5, 2024-06-20).
         None => {
@@ -911,7 +911,7 @@ fn grants_of(perms: &serde_json::Map<String, Value>) -> Result<Vec<String>, Adap
     Ok(grants)
 }
 
-/// What `/v5/user/query-api` says about a key (FORMATS §52.7, §55.3; Go reference `normalise`).
+/// What `/v5/user/query-api` says about a key (Go reference `normalise`).
 pub fn key_verification(
     result: &Value,
     checked_at: UnixMillis,
@@ -952,7 +952,7 @@ pub fn key_verification(
     Ok(KeyVerification {
         source_ip_refused: false,
         trade_only: !read_only && can_trade && only_trade,
-        // Any grant naming withdrawals, however Bybit spells it (FORMATS §52.7).
+        // Any grant naming withdrawals, however Bybit spells it.
         withdrawals_disabled: !grants
             .iter()
             .any(|g| g.to_ascii_lowercase().contains("withdraw")),
@@ -1291,7 +1291,7 @@ impl<K: KmsSigner, H: ExchangeHttp> ExchangeAdapter for Bybit<K, H> {
             .signed(account, "GET", QUERY_API, "", "", receipts)
             .await?;
         match self.read_check(&req).await {
-            // FORMATS 71.138: Bybit refused the call for its source IP (the door's is not in the key's list).
+            // Bybit refused the call for its source IP (the door's is not in the key's list).
             Err(AdapterError::Exchange { code, .. }) if code == SOURCE_IP_REFUSED => {
                 Ok(KeyVerification::source_ip_refused(checked_at))
             }

@@ -1,4 +1,4 @@
-//! FORMATS §71.146 "my events": the box side.
+//! "My events": the box side.
 //!
 //! - `POST /v1/my-events/challenge` (keys host): a single-use 5-minute read challenge (keys-passkeys' store).
 //! - `POST /v1/my-events` (keys host): the passkey-signed `read_my_events` statement is verified by keys-passkeys
@@ -30,7 +30,7 @@ pub const LEDGER_MY_EVENTS: &str = "/v1/my-events";
 pub struct VerifiedReader {
     pub identity: IdentityId,
     pub reader_pub: [u8; 32],
-    /// FORMATS §71.149: the signed statement's `before`, exactly as signed (None: the newest page).
+    /// The signed statement's `before`, exactly as signed (None: the newest page).
     pub before: Option<std::collections::BTreeMap<String, u64>>,
 }
 
@@ -197,7 +197,7 @@ where
                 "more tenants than one grant holds",
             ));
         }
-        // FORMATS §71.149: `before` may name only the streams this grant carries (each once, values ≥ 1). Refused
+        // `before` may name only the streams this grant carries (each once, values ≥ 1). Refused
         // like any read refusal (the challenge is already spent).
         if !pb_formats::record::before_ok(reader.before.as_ref(), &streams) {
             return Err(api_error(ApiErrorCode::Malformed, "read refused"));
@@ -250,7 +250,7 @@ where
                     sealed,
                 })
             }
-            // Any grant failure, an unknown identity and an empty stream: one answer (71.146).
+            // Any grant failure, an unknown identity and an empty stream: one answer.
             404 => Err(api_error(ApiErrorCode::NotFound, "no events")),
             other => {
                 (self.log)(&format!(
@@ -262,7 +262,7 @@ where
     }
 }
 
-/// pb-ledger's box-only `POST /v1/box-reader-tenants/query` (FORMATS §71.158): the tenants whose `EnforcingVersion`
+/// pb-ledger's box-only `POST /v1/box-reader-tenants/query`: the tenants whose `EnforcingVersion`
 /// copies are filed in `identity:<reader>`.
 pub const BOX_READER_TENANTS_QUERY: &str = "/v1/box-reader-tenants/query";
 /// Page size asked for, and the most pages read before the index refuses (never a silent cut).
@@ -287,7 +287,7 @@ struct ReaderTenantsPage {
     next: Option<TenantId>,
 }
 
-/// The tenants the ledger files under `identity:<reader>` (FORMATS §71.158).
+/// The tenants the ledger files under `identity:<reader>`.
 pub trait ReaderTenants: Send + Sync {
     fn tenants_naming(
         &self,
@@ -305,7 +305,7 @@ pub trait Books: Send + Sync {
     ) -> impl Future<Output = Result<pb_formats::rulebook::RuleBook, box_rulebook::RuleBookError>> + Send;
 }
 
-/// FORMATS §71.158: the reader's tenants are those the ledger files under `identity:<reader>`, plus those verified
+/// The reader's tenants are those the ledger files under `identity:<reader>`, plus those verified
 /// this boot whose approvers name the reader. Only these are refreshed (N+1 adopted and verified, as before an
 /// order): kept when the refreshed rule book names the reader; a stopped one skipped; any other failure → 503 for
 /// THIS reader. No other tenant is ever touched, so another tenant's failure never blocks a reader.
@@ -589,11 +589,11 @@ mod tests {
         box_records::testing::block_on(m.read("keys.example.org", req()))
     }
 
-    /// FORMATS §71.149: the grant's `before` is the signed statement's, byte-for-byte (and absent when it is); a
+    /// The grant's `before` is the signed statement's, byte-for-byte (and absent when it is); a
     /// `before` naming an ungranted stream, a 0, or an empty map is refused like any read (nothing signed or relayed);
     /// a duplicate key never reaches here (the strict request parse refuses it).
     #[test]
-    fn formats_71_149_grant_before_is_the_statements_and_refusals() {
+    fn grant_before_is_the_statements_and_refusals() {
         let own = format!("identity:{ID}");
         let t = format!("tenant:{}", tenant(0x22).0);
         let sent_grant = |relay: &Relay| -> LedgerReadGrant {
@@ -665,11 +665,11 @@ mod tests {
         );
     }
 
-    /// 71.146: the grant carries exactly the verified identity and reader key, the box's streams, a 10-minute TTL and
+    /// The grant carries exactly the verified identity and reader key, the box's streams, a 10-minute TTL and
     /// the record key's signature; the sealed bundle passes through untouched; one log line (identity, nonce, expiry)
     /// and nothing of the bundle.
     #[test]
-    fn formats_71_146_grant_is_the_boxs_own_and_signed() {
+    fn grant_is_the_boxs_own_and_signed() {
         let (m, relay, logs) = me(
             Ok(vec![tenant(0x22), tenant(0x22), tenant(0x33)]),
             Some("pb-ledger-dev"),
@@ -713,10 +713,10 @@ mod tests {
         );
     }
 
-    /// 71.146: an index that can't be built is a 503, never a grant with fewer streams; nothing is signed or relayed.
+    /// An index that can't be built is a 503, never a grant with fewer streams; nothing is signed or relayed.
     /// Too many tenants for one grant is a 503 too.
     #[test]
-    fn formats_71_146_index_failure_is_503_never_fewer_streams() {
+    fn index_failure_is_503_never_fewer_streams() {
         let (m, relay, logs) = me(Err("s3 down".into()), Some("pb-ledger-dev"));
         let e = run(&m).unwrap_err();
         assert_eq!(e.code, ApiErrorCode::S3Unavailable);
@@ -733,10 +733,10 @@ mod tests {
         assert_eq!(relay.calls.load(Ordering::SeqCst), 0);
     }
 
-    /// 71.146: the ledger's 404 (any grant failure, unknown or empty) is one NotFound; anything else non-200 is a 503;
+    /// The ledger's 404 (any grant failure, unknown or empty) is one NotFound; anything else non-200 is a 503;
     /// no ledger log_id in the measured config → both routes 503.
     #[test]
-    fn formats_71_146_ledger_answers_and_unconfigured() {
+    fn ledger_answers_and_unconfigured() {
         for (status, code) in [
             (404, ApiErrorCode::NotFound),
             (409, ApiErrorCode::LedgerUnavailable),
@@ -788,11 +788,11 @@ mod tests {
         }
     }
 
-    /// 71.146 box side: a tenant is listed only while its CURRENT enforced rule book names the identity; an identity
+    /// Box side: a tenant is listed only while its CURRENT enforced rule book names the identity; an identity
     /// removed from the rule book gets no tenant stream in the next grant; a stopped tenant is skipped; any other
     /// read failure fails the index (→ 503).
     #[test]
-    fn formats_71_146_tenant_index_follows_the_current_rule_book() {
+    fn tenant_index_follows_the_current_rule_book() {
         let me_id = pb_formats::Hash32(ID.into());
         let other = pb_formats::Hash32("ab".repeat(32));
         assert_eq!(keep(&me_id, Ok(rb(&[&me_id, &other]))), Ok(true));
@@ -852,9 +852,9 @@ mod tests {
         }
     }
 
-    // covers: FORMATS-71.158
+    // The index touches only the reader's tenants.
     #[test]
-    fn formats_71_158_the_index_touches_only_the_readers_tenants() {
+    fn the_index_touches_only_the_readers_tenants() {
         let me_id = pb_formats::Hash32(ID.into());
         let other = pb_formats::Hash32("ab".repeat(32));
         let (mine, also_mine, removed, stopped, broken_other) =
@@ -927,9 +927,9 @@ mod tests {
         }
     }
 
-    // covers: FORMATS-71.158
+    // Reader tenants are paged until done; bad answers are refused.
     #[test]
-    fn formats_71_158_reader_tenants_pages_until_done_and_refuses_bad_answers() {
+    fn reader_tenants_pages_until_done_and_refuses_bad_answers() {
         let me_id = pb_formats::Hash32(ID.into());
         let page = |ts: &[TenantId], next: Option<&TenantId>| {
             let mut v = serde_json::json!({"v": 1, "tenants": ts});

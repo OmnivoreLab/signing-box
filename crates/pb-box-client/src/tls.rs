@@ -3,9 +3,9 @@
 //!
 //! - [`attestation_config`]: to the keys host, to fetch `/.well-known/attestation`. Any certificate is accepted
 //!   **for this fetch only**, but the handshake still proves possession of its key (`CertificateVerify`), and the
-//!   SPKI it presented is recorded so [`crate::pin::verify_response`] can bind the attestation to it (§33.1, §33.4).
-//! - [`order_config`]: to the order listener. The leaf's SPKI must match a live pin (§27.3, §33.2); name, validity
-//!   and CA chain are not checked (the box's mutual-TLS certificate is self-issued, §27.3). PB presents its OpenBao
+//!   SPKI it presented is recorded so [`crate::pin::verify_response`] can bind the attestation to it.
+//! - [`order_config`]: to the order listener. The leaf's SPKI must match a live pin; name, validity
+//!   and CA chain are not checked (the box's mutual-TLS certificate is self-issued). PB presents its OpenBao
 //!   client certificate from a [`CertSlot`].
 
 use std::sync::{Arc, Mutex};
@@ -134,7 +134,7 @@ impl ServerCertVerifier for PinnedBoxVerifier {
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         let spki = spki_sha256(end_entity).map_err(|_| bad())?;
-        // Pick up an off switch written since the last connection (§33.2); a failed re-read keeps the old list.
+        // Pick up an off switch written since the last connection; a failed re-read keeps the old list.
         self.allow.refresh_or_alarm();
         match self.pins.live_pin(&spki, &self.allow) {
             Some(_) => Ok(ServerCertVerified::assertion()),

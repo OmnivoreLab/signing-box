@@ -1,9 +1,9 @@
-//! Release-log validation (SPEC "Release flow"; FORMATS.md §3, §7, §13.1, §13.9–13.10, §18.2–18.5,
-//! §19.2, §24). The one implementation shared by the box (box-freshness), the watcher and
+//! Release-log validation (entries, signatures, key sets, switches, forks and the end of the
+//! log). The one implementation shared by the box (box-freshness), the watcher and
 //! `caphub verify`. No I/O: callers list S3 object versions and hand each key over as a
 //! `StoredEntry`.
 //!
-//! §24, nothing anyone can write stops the log:
+//! Nothing anyone can write stops the log:
 //! - Objects live at `entries/<k:012>.json`, k = 1, 2, 3, … dense. A reader walks k upward and
 //!   reaches the end of the log at the first key with no versions.
 //! - `seq` counts VALID entries only. An object applies only if it is ≤ 1 MiB, parses, is
@@ -39,7 +39,7 @@ pub mod sig;
 pub const FOURTEEN_DAYS_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1952;
 pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
-/// Objects above this size are unparseable no-ops (§18.5).
+/// Objects above this size are unparseable no-ops (the bucket policy refuses them as well).
 pub const MAX_OBJECT_BYTES: usize = 1 << 20;
 /// Alarms kept in full in the report; the total is always counted (bounds memory under a junk flood).
 pub const MAX_ALARMS_KEPT: usize = 256;
@@ -59,16 +59,16 @@ pub struct StoredEntry {
     pub stored_at: UnixMillis,
     /// Object versions under this key. 0 = no object (end of the log); more than 1 = alarm.
     pub versions: u32,
-    /// Delete markers under this key: ignored, alarm (§24.4).
+    /// Delete markers under this key: ignored, alarm.
     pub delete_markers: u32,
     /// The OLDEST version's bytes exactly as fetched (with checksum mode on), or why they could
     /// not be used: a stored checksum that does not match the bytes, or a failed read, is `Err` (a
     /// transient pause). A MISSING or composite checksum is not an error: give the bytes and set
-    /// `full_object_checksum = false` (a deterministic no-op, §34.1).
+    /// `full_object_checksum = false` (a deterministic no-op).
     pub bytes: Result<Vec<u8>, String>,
     /// The OLDEST version's stored metadata has a full-object `x-amz-checksum-sha256` (and the
     /// fetched bytes matched it). False (none, or a multipart composite checksum) = a deterministic
-    /// no-op + alarm, the same for every reader (§34.1). A mismatch is `bytes: Err` (a pause).
+    /// no-op + alarm, the same for every reader. A mismatch is `bytes: Err` (a pause).
     pub full_object_checksum: bool,
 }
 
@@ -143,7 +143,7 @@ pub enum Invalid {
     Pcr0Mismatch,
     #[error("malformed switch scope")]
     BadScope,
-    /// FORMATS §71.161: all green, no skips, and the suite provably ran.
+    /// A `dev_passed` must be all green, with no skips, and the suite must provably have run.
     #[error("dev_passed is not all green (passed {passed}, failed {failed}, skipped {skipped}, not_run {not_run})")]
     DevNotAllGreen {
         passed: u64,
@@ -176,21 +176,21 @@ pub enum AlarmKind {
     Ignored { reason: Invalid },
     /// HIGH SEVERITY: a validly signed entry for an existing position with other content, or the
     /// next seq with a wrong prev_hash, carrying valid signatures of at least 2 distinct keys
-    /// (§69.6). People investigate. Still a no-op (first written wins).
+    /// (a fork signed by a single key is a normal alarm instead). People investigate. Still a no-op (first written wins).
     Equivocation { seq: u64, what: &'static str },
-    /// The same fork signed by only one key (a 1-signer kind such as `off_switch`, §69.6): a
+    /// The same fork signed by only one key (a 1-signer kind such as `off_switch`): a
     /// normal alarm, grouped per signing key (only the first per signer is kept in `alarms`; the
     /// report counts all). Still a no-op.
     SingleSignerFork {
         seq: u64,
         what: &'static str,
         signer: String,
-        /// SHA-256 of the signing public key: forks are grouped by this (§69.6 "per signing key"),
+        /// SHA-256 of the signing public key: forks are grouped by this (one alarm count per signing key),
         /// whatever member id(s) the key is listed under.
         key_id: Hash32,
     },
     /// An entry signed by enough keys for its kind but refused on its content (too early, no
-    /// staging, PCR0 mismatch, …), FORMATS §71.20/§71.22. `first` is true for the first entry with
+    /// staging, PCR0 mismatch, …). `first` is true for the first entry with
     /// this signing input (what the signatures cover): the signers' own act. Later entries with
     /// the same signing input, however signed or encoded, are replays any uploader can make.
     /// Still a no-op.
@@ -204,12 +204,12 @@ pub enum AlarmKind {
     /// make it. Either a newer format of a 1-signer kind, or a misused key: update this program, or
     /// investigate. Still a no-op: one key must not be able to stop every reader.
     UnreadableSigned { seq: u64, reason: Invalid },
-    /// Delete markers on a key (ignored, §24.4).
+    /// Delete markers on a key (ignored).
     DeleteMarkers { count: u32 },
-    /// More than one version under a key; the oldest is the object (§24.4).
+    /// More than one version under a key; the oldest is the object.
     ExtraVersions { count: u32 },
     /// A valid `server_enroll` or `server_revoke` that changed nothing in the enrolled set
-    /// (FORMATS §71.26). The entry still counts in the log (seq numbering is unchanged); only its
+    /// (a no-op enrolment). The entry still counts in the log (seq numbering is unchanged); only its
     /// effect on enrolment is refused.
     EnrolRefused {
         seq: u64,
@@ -218,7 +218,7 @@ pub enum AlarmKind {
     },
 }
 
-/// Why a `server_enroll` / `server_revoke` had no effect on the enrolled set (FORMATS §71.26).
+/// Why a `server_enroll` / `server_revoke` had no effect on the enrolled set.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum EnrolRefusal {
@@ -330,7 +330,7 @@ pub struct Activation {
     pub seq: u64,
     pub release_seq: u64,
     pub pcr0: String,
-    /// PCR0-2 of the activated release (FORMATS §10 compares all three).
+    /// PCR0-2 of the activated release (attestation checks compare all three).
     pub pcrs: Pcrs,
     pub fast_lane: bool,
     pub stored_at: UnixMillis,
@@ -405,11 +405,11 @@ pub struct LogReport {
     pub alarms: Vec<Alarm>,
     pub alarms_total: u64,
     pub equivocations_total: u64,
-    /// The first high-severity equivocation, kept however many alarms follow (§69.6).
+    /// The first high-severity equivocation, kept however many alarms follow.
     pub first_equivocation: Option<Alarm>,
-    /// Single-signer forks per signing key (SHA-256 of the public key, hex; §69.6).
+    /// Single-signer forks per signing key (SHA-256 of the public key, hex).
     pub single_signer_forks: BTreeMap<String, u64>,
-    /// First occurrences of signed-but-refused entries (§71.20; replays are not counted here).
+    /// First occurrences of signed-but-refused entries (replays are not counted here).
     pub signed_refused_first: u64,
     /// Keys under entries/ that are not entry keys (verify_log only).
     pub stray_keys: Vec<String>,
@@ -417,28 +417,28 @@ pub struct LogReport {
     pub beyond_end: Vec<String>,
     /// True if the reader reached the end of the log and is not paused.
     pub fresh: bool,
-    /// pcr0 -> visible time (§36: latest S3 stored time up to its key) of its effective BoxVersion off_switch (the first one not later
-    /// reversed by an on_switch, §34.3).
+    /// pcr0 -> visible time (latest S3 stored time up to its key) of its effective BoxVersion off_switch (the first one not later
+    /// reversed by an on_switch).
     pub box_versions_off: BTreeMap<String, UnixMillis>,
     /// pcr0 -> visible-time periods `[from, to)` in which the version was activated and not
-    /// switched off (§69.8: box-file signatures count only for objects stored inside one);
+    /// switched off (box-file signatures count only for objects stored inside one);
     /// `to` is None while the period is still open.
     pub box_version_periods: BTreeMap<String, Vec<(UnixMillis, Option<UnixMillis>)>>,
-    /// server_id -> its enrolment in force (FORMATS §71.26): what OpenBao may issue certificates
+    /// server_id -> its enrolment in force: what OpenBao may issue certificates
     /// for (pb-enroll). A `server_revoke` removes it.
     pub enrolled_servers: BTreeMap<String, EnrolledServer>,
     /// The newest [`MAX_BREAK_GLASS_KEPT`] applied `break_glass` entries, oldest first (report only; the door alarms on
-    /// those naming it, §71.24).
+    /// those naming it).
     pub break_glass: Vec<BreakGlassSeen>,
     /// Every applied `break_glass` entry, including those no longer kept in [`LogReport::break_glass`].
     pub break_glass_total: u64,
     /// Valid releases by seq (for [`LogReport::dev_gate`]).
     pub releases: BTreeMap<u64, ReleaseSeen>,
-    /// Applied `dev_passed` entries, oldest first (FORMATS §71.161): only the newest per (source,
+    /// Applied `dev_passed` entries, oldest first: only the newest per (source,
     /// image set), at most [`MAX_DEV_PASSED_KEPT`].
     pub dev_passed: Vec<DevPassedSeen>,
     /// seq of the first key set that registered a dev runner (Kd), kept even if Kd is later removed
-    /// (FORMATS §71.161). An installer requires [`LogReport::dev_gate`] for every activation after it: before
+    /// (the dev gate). An installer requires [`LogReport::dev_gate`] for every activation after it: before
     /// it no dev_passed could exist in this log, and a log that never registers Kd (prod) never requires it.
     pub dev_runner_since: Option<u64>,
     /// seq of the newest applied off_switch with scope All.
@@ -458,11 +458,11 @@ pub struct BreakGlassSeen {
     pub minutes: u32,
     /// Cleaned like alarm text: control and invisible characters dropped, at most [`MAX_ALARM_TEXT`].
     pub reason: String,
-    /// Visible time (§36), as for [`Activation::stored_at`].
+    /// Visible time, as for [`Activation::stored_at`].
     pub stored_at: UnixMillis,
 }
 
-/// One enrolled server (FORMATS §71.26), checked when its `server_enroll` applied.
+/// One enrolled server, checked when its `server_enroll` applied.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct EnrolledServer {
     /// seq of the `server_enroll` entry.
@@ -471,7 +471,7 @@ pub struct EnrolledServer {
     pub ip: std::net::IpAddr,
     /// DER SubjectPublicKeyInfo of the server's mTLS key (P-256, 91 bytes).
     pub spki_der: Vec<u8>,
-    /// Visible time (§36) of the `server_enroll` entry.
+    /// Visible time of the `server_enroll` entry.
     pub enrolled_at: UnixMillis,
 }
 
@@ -482,7 +482,7 @@ const P256_SPKI_PREFIX: [u8; 26] = [
     0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
 ];
 
-/// `server_id` rule of FORMATS §71.26: one DNS label (it becomes `<server_id>.pb.internal`).
+/// The `server_id` rule: one DNS label (it becomes `<server_id>.pb.internal`).
 pub fn server_id_ok(id: &str) -> bool {
     let b = id.as_bytes();
     !b.is_empty()
@@ -506,7 +506,7 @@ pub fn p256_spki_ok(der: &[u8]) -> bool {
 }
 
 impl LogReport {
-    /// FORMATS §31: box versions pb-ledger may accept. A PCR0 is allowed while a valid activation
+    /// The box versions pb-ledger may accept, derived only from this verified log. A PCR0 is allowed while a valid activation
     /// names it and no unreversed BoxVersion off_switch covers it. Entries sorted by pcr0, each
     /// with its latest activation seq.
     pub fn pcr0_allow_list(&self) -> Pcr0AllowList {
@@ -519,7 +519,7 @@ impl LogReport {
         }
     }
 
-    /// FORMATS §31.5: the v2 list, the same entries as [`Self::pcr0_allow_list`] bound to an attestation
+    /// The v2 list, the same entries as [`Self::pcr0_allow_list`] bound to an attestation
     /// root. The caller passes the root (the activated release's signed box config pins it, or the AWS
     /// Nitro root when it pins none); the log does not carry it.
     pub fn pcr0_allow_list_v2(&self, attestation_root_sha256: Hash32) -> Pcr0AllowListV2 {
@@ -549,7 +549,7 @@ impl LogReport {
             .collect()
     }
 
-    /// FORMATS §71.205 + §71.160 l.2135: the box the door rolls back to if the newest activated
+    /// The box the door rolls back to if the newest activated
     /// version `new_pcr0` fails. That is the newest OTHER activated version not switched off, as its newest
     /// activation. `Ok(None)`: there is none, either because the old versions were retired by a
     /// signed BoxVersion off_switch or because none was ever activated. `Ok(Some(seq))` is that
@@ -585,7 +585,7 @@ impl LogReport {
         }
     }
 
-    /// FORMATS §71.161: may this log's release `release_seq` run in staging? Both the signers'
+    /// May this log's release `release_seq` run in staging? Both the signers'
     /// release command (before signing `run_staging`) and staging's installer (before running)
     /// call this on the staging log. Returns the seq of the admitting `dev_passed`.
     ///
@@ -593,14 +593,14 @@ impl LogReport {
     /// newest such entry counts):
     /// - pre-`box_main` entry: its images equal the release's images minus the stand-in ones
     ///   ([`PRE_DEV13_SKIPPED_IMAGES`]), as a set;
-    /// - `box_main` entry (§71.186/187): every non-box image is digest-exact, and for a box release the
+    /// - `box_main` entry: every non-box image is digest-exact, and for a box release the
     ///   box-main matches under [`BOX_MAIN_RULE`] (each env's box image differs by its baked config,
     ///   which the release signs as `box_config_sha256`). A box release without those fields is
     ///   refused once `box_main` entries exist for its source.
     ///
     /// It is
     /// refused if, after it by log position, an off_switch with scope All, or BoxVersion naming
-    /// the release's pcr0, was applied (as §71.108 c; a later on_switch does not undo that: dev
+    /// the release's pcr0, was applied (a later on_switch does not undo that: dev
     /// must pass again).
     pub fn dev_gate(&self, release_seq: u64) -> Result<u64, DevGateRefusal> {
         let rel = self
@@ -611,7 +611,7 @@ impl LogReport {
             return Err(DevGateRefusal::BoxImage);
         }
         let is_box = rel.images.iter().any(|i| i.name == BOX_IMAGE_NAME);
-        // `box_main` (§71.186/187): a box release must carry its signed config hash and box-main.
+        // `box_main`: a box release must carry its signed config hash and box-main.
         if is_box && (rel.box_main.is_some() != rel.box_config_sha256.is_some()) {
             return Err(DevGateRefusal::BoxFields);
         }
@@ -634,7 +634,7 @@ impl LogReport {
             .filter(|(n, _, _)| !is_standin(n))
             .collect();
         // `box_main`: every non-box image digest-exact; the box by box-main (BOX_MAIN_RULE), since each
-        // env's box image differs by its baked config (§71.186).
+        // env's box image differs by its baked config.
         let non_box = |imgs: &[ImageRef]| -> BTreeSet<(String, String, String)> {
             image_set(imgs)
                 .into_iter()
@@ -690,9 +690,9 @@ impl LogReport {
         Ok(dev.seq)
     }
 
-    /// FORMATS §69.8 (refines §34.3): a box file signed by box version `pcr0` counts only if its
+    /// A box file signed by box version `pcr0` counts only if its
     /// S3 LastModified falls inside a period in which that version was activated and not switched
-    /// off (visible times, §36): not before the first activation, and not during any off period,
+    /// off (visible times): not before the first activation, and not during any off period,
     /// even one later reversed by an on_switch. A never-activated version's files never count.
     pub fn box_file_counts(&self, pcr0: &str, file_stored_at: UnixMillis) -> bool {
         self.box_version_periods.get(pcr0).is_some_and(|periods| {
@@ -712,16 +712,16 @@ struct ReleaseInfo {
     box_main: Option<BoxMain>,
 }
 
-/// An applied `dev_passed` (FORMATS §71.161), kept for [`LogReport::dev_gate`].
+/// An applied `dev_passed`, kept for [`LogReport::dev_gate`].
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct DevPassedSeen {
     pub seq: u64,
     pub source_sha256: Hash32,
     pub images: Vec<ImageRef>,
     pub suite_sha256: Hash32,
-    /// `box_main` entries only (§71.187); `None` = a pre-`box_main` entry (stand-ins left out of `images`).
+    /// `box_main` entries only; `None` = a pre-`box_main` entry (stand-ins left out of `images`).
     pub box_main: Option<BoxMain>,
-    /// A `box_main` entry (§71.187): no stand-in fields, `images` = all.
+    /// A `box_main` entry: no stand-in fields, `images` = all.
     pub v2: bool,
 }
 
@@ -731,31 +731,31 @@ pub struct ReleaseSeen {
     pub source_sha256: Hash32,
     pub images: Vec<ImageRef>,
     pub pcr0: Option<String>,
-    /// §71.187, box Releases from `box_main` on.
+    /// Present on box Releases from `box_main` on.
     pub box_config_sha256: Option<Hash32>,
-    /// §71.186, box Releases from `box_main` on.
+    /// Present on box Releases from `box_main` on.
     pub box_main: Option<BoxMain>,
 }
 
 /// How dev_gate compares the box-main binary of a staging Release with the one dev tested
-/// (§71.186). ONE switch.
+/// (one switch, see [`BOX_MAIN_RULE`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoxMainRule {
-    /// The same executable: equal sha256, arch, build inputs and features (§71.186 as written).
+    /// The same executable: equal sha256, arch, build inputs and features (the strictest reading).
     SameBinary,
-    /// Arch ruling (1) + the 2026-12-12 rule ("no stand-in code in any component; every
-    /// env runs identical code, the box differs only by arch"): one source and one build definition
+    /// No stand-in code in any component; every env runs identical code and the box
+    /// differs only by arch: one source and one build definition
     /// built for two arch targets. Equal arch-independent `inputs_sha256` (commit, Cargo.lock,
     /// resolved features, build definition) AND an identical `features` list; sha256 and arch may
     /// differ. `source_sha256` equality is checked by dev_gate for every release anyway.
     SameSourceTwoArch,
 }
 
-/// The rule in force. Change only with a FORMATS line.
+/// The rule in force. Change only together with the format specification.
 pub const BOX_MAIN_RULE: BoxMainRule = BoxMainRule::SameSourceTwoArch;
 
-/// §71.186: does the Release's box-main match the one dev tested, under `rule`? Never when either
-/// side names a stand-in feature (user rule: no stand-in code in any build).
+/// Does the Release's box-main match the one dev tested, under `rule`? Never when either
+/// side names a stand-in feature (no stand-in code ships in any build).
 pub fn box_main_matches(rule: BoxMainRule, release: &BoxMain, dev: &BoxMain) -> bool {
     if has_standin_feature(release) || has_standin_feature(dev) {
         return false;
@@ -796,7 +796,7 @@ fn box_main_ok(b: &BoxMain) -> bool {
         && b.features.windows(2).all(|w| w[0] < w[1])
 }
 
-/// Why [`LogReport::rollback_target`] refuses a SWITCH (FORMATS §71.205 with §71.160 l.2135).
+/// Why [`LogReport::rollback_target`] refuses a SWITCH.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RollbackRefusal {
     #[error("the box version switched to ({pcr0}) is not activated")]
@@ -809,7 +809,7 @@ pub enum RollbackRefusal {
     },
 }
 
-/// Why [`LogReport::dev_gate`] refuses to run a release in staging (FORMATS §71.161).
+/// Why [`LogReport::dev_gate`] refuses to run a release in staging.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum DevGateRefusal {
     #[error("release_seq {release_seq} is not a valid release entry")]
@@ -830,10 +830,10 @@ pub enum DevGateRefusal {
     StandinFeature,
 }
 
-/// The image named exactly this in `Release.images` is the box (FORMATS §71.162).
+/// The image named exactly this in `Release.images` is the box.
 pub const BOX_IMAGE_NAME: &str = "box";
 
-/// PRE-`box_main` only (§71.164, kept so already-signed entries still replay; `box_main` entries compare
+/// PRE-`box_main` only (kept so already-signed entries still replay; `box_main` entries compare
 /// every image): the images a pre-`box_main` dev_passed left out of the comparison (the box and its
 /// verifier sidecar). A fixed list, never taken from the entry, so Kd cannot widen it.
 pub const PRE_DEV13_SKIPPED_IMAGES: [&str; 2] = [BOX_IMAGE_NAME, "pb-box-client"];
@@ -842,7 +842,7 @@ fn is_standin(name: &str) -> bool {
     PRE_DEV13_SKIPPED_IMAGES.contains(&name)
 }
 
-/// §71.162: a release with PCRs names exactly one image `box`, and one without PCRs names none (the
+/// A release with PCRs names exactly one image `box`, and one without PCRs names none (the
 /// stand-in exception is for a measured box; an unmeasured `box` would skip the comparison
 /// untested). At most one `pb-box-client`. Enforced where entries are
 /// created ([`check_release_box_image`]) and in [`LogReport::dev_gate`], never in replay: as a
@@ -853,8 +853,8 @@ fn box_image_ok(has_pcrs: bool, images: &[ImageRef]) -> bool {
     count(BOX_IMAGE_NAME) == usize::from(has_pcrs) && count("pb-box-client") <= 1
 }
 
-/// Why the release tool refuses a box configuration (FORMATS §71.185/187; user rule + FINAL box
-/// design 2026-12-12: no stand-in code in any build; the box differs between envs by config VALUES
+/// Why the release tool refuses a box configuration (box design: no stand-in
+/// code in any build; the box differs between envs by config VALUES
 /// only, so every env's config has the same shape and dev differs only in roots, accounts, buckets).
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum BoxConfigRefusal {
@@ -887,7 +887,7 @@ pub enum BoxConfigRefusal {
     CapdevRootOffCapdev { root: String, path: String },
 }
 
-/// FORMATS §71.197: no staging/prod build holds a capdev constant. The capdev release-log root exists
+/// No staging/prod build holds a capdev constant. The capdev release-log root exists
 /// in a binary only with the `dev-log` feature, as the build input `CAPHUB_BOX_DEV_LOG_ROOT`
 /// (release/trust-root.capdev.sha256; the build fails without it). Without the feature this crate
 /// knows capdev roots only by these fingerprints, SHA-256 of their 64-hex text, which identify a
@@ -945,15 +945,15 @@ pub fn is_dev_log(trust_root: &Hash32) -> bool {
 pub const STAGING_TRUST_ROOT: &str =
     "f1402fc97f2adecbdf446f69bb8ccf0ec60003acd2c45a2d70732ae51b0f59b9";
 
-/// FORMATS §71.205: staging's log is complete at seq 44 with box entries written before
-/// `box_config_sha256`/`box_main` existed (l.2441).
+/// Staging's log is complete at seq 44 with box entries written before
+/// `box_config_sha256`/`box_main` existed.
 pub const STAGING_BOX_FIELDS_CEILING: u64 = 44;
 
-/// FORMATS §71.205: the capdev log's head when `box_main` came in (seq 24, head a2dd3478…, read 2026-12-12 from a
+/// The capdev log's head when `box_main` came in (seq 24, head a2dd3478…, read 2026-12-12 from a
 /// trust-root-verified mirror).
 pub const CAPDEV_BOX_FIELDS_CEILING: u64 = 24;
 
-/// FORMATS §71.205: the last seq of a log at which a box release may lack `box_config_sha256` and
+/// The last seq of a log at which a box release may lack `box_config_sha256` and
 /// `box_main`. Past it every reader refuses such a release. Pinned per log by its trust root, never
 /// a setting; every other log (prod, any new log) is 0, so the fields are always required there.
 pub fn box_fields_ceiling(trust_root: &Hash32) -> u64 {
@@ -1205,9 +1205,9 @@ fn b64_strict(body: &str) -> Option<Vec<u8>> {
 }
 
 /// Create-time check for the release command: refuse to sign a `release` whose stand-in images
-/// break [`box_image_ok`] (§71.162). Any other entry kind passes.
+/// break [`box_image_ok`]. Any other entry kind passes.
 ///
-/// From `box_main` on (§71.186/187) every NEW `release` is also checked here: a box release carries
+/// From `box_main` on every NEW `release` is also checked here: a box release carries
 /// `box_config_sha256` and a well-formed `box_main`, and a non-box release carries neither. Old
 /// entries are never re-checked by this (replay accepts their absence).
 pub fn check_release_box_image(body: &EntryBody) -> Result<(), DevGateRefusal> {
@@ -1256,19 +1256,19 @@ fn image_set(images: &[ImageRef]) -> BTreeSet<(&str, &str, &str)> {
 
 struct State {
     log_id: Hash32,
-    /// FORMATS §71.205: [`box_fields_ceiling`] of the trust root this log was read under.
+    /// The [`box_fields_ceiling`] of the trust root this log was read under.
     box_fields_ceiling: u64,
-    /// FORMATS §71.197: [`is_dev_log`] of that trust root.
+    /// Whether that trust root is a dev log ([`is_dev_log`]).
     dev_log: bool,
     members: Vec<KeySetMember>,
-    /// (first seq it governs, members): every key set, for §34.2.
+    /// (first seq it governs, members): every key set, so equivocation is judged under the set in force at its seq.
     key_sets: Vec<(u64, Vec<KeySetMember>)>,
-    /// pcr0 -> visible time (§36) of its effective BoxVersion off_switch (§34.3).
+    /// pcr0 -> visible time of its effective BoxVersion off_switch.
     box_off: BTreeMap<String, UnixMillis>,
     /// pcr0 -> visible-time periods [from, to) during which the version was activated and not
-    /// switched off (§69.8); `to` is None while still open.
+    /// switched off; `to` is None while still open.
     box_periods: BTreeMap<String, Vec<(UnixMillis, Option<UnixMillis>)>>,
-    /// Signing inputs of entries signed enough but refused on content (§71.22).
+    /// Signing inputs of entries signed enough but refused on content.
     signed_refused_seen: HashMap<Hash32, Invalid>,
     set_version: u64,
     /// Stored-bytes hash of every valid entry, index seq - 1.
@@ -1279,7 +1279,7 @@ struct State {
     releases: BTreeMap<u64, ReleaseInfo>,
     staging_passed: BTreeSet<u64>,
     dev_passed: Vec<DevPassedSeen>,
-    /// A `box_main` dev_passed (with box_main) was applied: pre-`box_main` ones are refused after it (§71.187).
+    /// A `box_main` dev_passed (with box_main) was applied: pre-`box_main` ones are refused after it.
     dev_passed_v2_seen: bool,
     activations: Vec<Activation>,
     /// seq -> (visible time, integration) of every valid integration entry.
@@ -1291,12 +1291,12 @@ struct State {
     switched_off: Vec<SwitchScope>,
     /// seq of the first key set (entry 1 included) that registered a dev runner (Kd); never cleared.
     dev_runner_since: Option<u64>,
-    /// Newest All / BoxVersion off_switch seqs (§71.161: refused when one follows the dev_passed).
+    /// Newest All / BoxVersion off_switch seqs (refused when one follows the dev_passed).
     last_off_all: Option<u64>,
     last_off_box: BTreeMap<String, u64>,
-    /// Every applied on_switch with its seq (FORMATS §27.2: stops clear by log position).
+    /// Every applied on_switch with its seq (stops clear by log position).
     on_switches: Vec<(SwitchScope, u64)>,
-    /// Enrolled servers (FORMATS §71.26).
+    /// Enrolled servers.
     servers: BTreeMap<String, EnrolledServer>,
     /// Set by `apply` when a valid enrol/revoke entry changed nothing; drained into an alarm.
     enrol_refused: Option<(u64, String, EnrolRefusal)>,
@@ -1342,12 +1342,12 @@ fn invisible_format(c: char) -> bool {
 }
 
 /// Parses stored bytes. The bytes must be exactly the entry's canonical encoding
-/// (`canonical(parse(bytes)) == bytes`, §24.2), so nothing is dropped or reinterpreted.
+/// (`canonical(parse(bytes)) == bytes`), so nothing is dropped or reinterpreted.
 pub fn parse_entry(bytes: &[u8]) -> Result<LogEntry, Invalid> {
     if bytes.len() > MAX_OBJECT_BYTES {
         return Err(Invalid::TooLarge);
     }
-    // The one parse of log objects (contracts-v0.27, FORMATS §1, §62.5): integers beyond
+    // The one parse of log objects (contracts-v0.27): integers beyond
     // ±(2^53−1), floats and duplicate keys at any depth are refused here, before the typed parse,
     // so values read from the verified log (seq, activation_seq, ...) need no later range check.
     let entry: LogEntry = from_slice_checked(bytes).map_err(|e| Invalid::Unparseable {
@@ -1372,7 +1372,7 @@ fn pcrs_ok(p: &Pcrs) -> bool {
         .all(|s| is_pcr(s) && !s.bytes().all(|b| b == b'0'))
 }
 
-/// Ed25519 keys must be canonically encoded points of large order (§18.2): a small-order key
+/// Ed25519 keys must be canonically encoded points of large order: a small-order key
 /// (e.g. the identity) verifies forged signatures.
 fn ed25519_key_ok(pk: &[u8]) -> bool {
     let Ok(c) = curve25519_dalek::edwards::CompressedEdwardsY::from_slice(pk) else {
@@ -1384,7 +1384,7 @@ fn ed25519_key_ok(pk: &[u8]) -> bool {
     }
 }
 
-/// Key-set shape (§13.10, §18.2): unique non-empty ids; raw keys of exact length; at least 2
+/// Key-set shape: unique non-empty ids; raw keys of exact length; at least 2
 /// engineers and 2 managers; a key is shared only by one engineer id and one manager id, never
 /// reused for staging_runner / watcher_off and never twice in one role.
 fn check_key_set(members: &[KeySetMember]) -> Result<(), Invalid> {
@@ -1442,7 +1442,7 @@ fn check_key_set(members: &[KeySetMember]) -> Result<(), Invalid> {
     Ok(())
 }
 
-/// Switch scopes must name something that can match (§18.3).
+/// Switch scopes must name something that can match.
 fn check_scope(s: &SwitchScope) -> Result<(), Invalid> {
     let ok = match s {
         SwitchScope::All | SwitchScope::Exchange { .. } => true,
@@ -1465,14 +1465,14 @@ struct Counts {
     staging_runner: usize,
     dev_runner: usize,
     watcher_off: usize,
-    /// Distinct public keys that signed, over all roles (§69.6).
+    /// Distinct public keys that signed, over all roles.
     distinct: usize,
-    /// The watcher's off key validly signed a kind other than off_switch (§71.20).
+    /// The watcher's off key validly signed a kind other than off_switch.
     watcher_misuse: bool,
 }
 
 /// Verifies every signature on `entry` against `members` and counts, per role, the distinct
-/// public keys that signed (§13.10). Any unknown, repeated or invalid signature makes the entry
+/// public keys that signed. Any unknown, repeated or invalid signature makes the entry
 /// invalid. The watcher's off-only key may appear only on `off_switch`.
 fn signer_counts(entry: &LogEntry, members: &[KeySetMember]) -> Result<Counts, Invalid> {
     let msg = entry.signing_bytes().map_err(|_| Invalid::NonCanonical)?;
@@ -1617,7 +1617,7 @@ fn need(ok: bool, rule: &'static str) -> Result<(), Invalid> {
 }
 
 impl State {
-    /// Opens an activated-and-on period for `pcr0` at `at` unless one is open (§69.8).
+    /// Opens an activated-and-on period for `pcr0` at `at` unless one is open.
     fn open_period(&mut self, pcr0: &str, at: UnixMillis) {
         let p = self.box_periods.entry(pcr0.to_string()).or_default();
         if p.last().is_none_or(|l| l.1.is_some()) {
@@ -1642,13 +1642,13 @@ impl State {
         self.release(seq, release_seq).map(|_| ())
     }
 
-    /// Valid signatures from the key set in force, meeting the §7 threshold for the entry's kind.
-    /// Also decides whether a conflicting validly signed entry raises an equivocation alarm (§24.2).
+    /// Valid signatures from the key set in force, meeting the signature threshold for the entry's kind.
+    /// Also decides whether a conflicting validly signed entry raises an equivocation alarm.
     fn signed_enough(&self, e: &LogEntry) -> Result<(), Invalid> {
         signed_enough_under(&self.members, e)
     }
 
-    /// The key set that governed `seq` (§34.2: equivocation is judged under it).
+    /// The key set that governed `seq` (equivocation is judged under it).
     fn members_at(&self, seq: u64) -> &[KeySetMember] {
         self.key_sets
             .iter()
@@ -1659,7 +1659,7 @@ impl State {
     }
 }
 
-/// Valid signatures from `members` meeting the §7 threshold for the entry's kind.
+/// Valid signatures from `members` meeting the signature threshold for the entry's kind.
 fn signed_enough_under(members_in_force: &[KeySetMember], e: &LogEntry) -> Result<(), Invalid> {
     {
         let c = signer_counts(e, members_in_force)?;
@@ -1720,7 +1720,7 @@ fn signed_enough_under(members_in_force: &[KeySetMember], e: &LogEntry) -> Resul
         };
         r?;
         // Signed enough by the others, and the watcher's off key validly signed too: misuse of
-        // that key, the signers' own act (§71.20), not junk.
+        // that key, the signers' own act, not junk.
         if c.watcher_misuse {
             return Err(Invalid::WatcherKeyMisuse);
         }
@@ -1729,7 +1729,7 @@ fn signed_enough_under(members_in_force: &[KeySetMember], e: &LogEntry) -> Resul
 }
 
 impl State {
-    /// FORMATS §71.26. Called only once the entry is otherwise valid: a refusal changes the
+    /// Applies an enrolment entry. Called only once the entry is otherwise valid: a refusal changes the
     /// enrolled set, never the log.
     fn enrol(
         &mut self,
@@ -1815,9 +1815,9 @@ impl State {
                         return Err(Invalid::BadPcrs);
                     }
                 }
-                // §71.186/187 fields: when present they must be well-formed and belong to a box
+                // The box-config hash and box-main fields: when present they must be well-formed and belong to a box
                 // release, and they come together. A box release is one with PCRs or a `box` image
-                // (the door installs by pcr0). §71.205: past this log's pinned ceiling a box release
+                // (the door installs by pcr0). Past this log's pinned ceiling a box release
                 // without them is refused by every reader; at or below it (entries written before
                 // the fields existed) absence stays valid.
                 let is_box = pcrs.is_some() || images.iter().any(|i| i.name == BOX_IMAGE_NAME);
@@ -1829,7 +1829,7 @@ impl State {
                 if malformed {
                     return Err(Invalid::BadReleaseBoxFields);
                 }
-                // §71.197: a staging/prod box is never a dev-log build; only the capdev log may sign one.
+                // A staging/prod box is never a dev-log build; only the capdev log may sign one.
                 if !self.dev_log
                     && box_main
                         .as_ref()
@@ -1895,7 +1895,7 @@ impl State {
                 if !images.iter().all(|i| names.insert(i.name.as_str())) {
                     return bad("repeated image name");
                 }
-                // `box_main` (§71.187) = no stand-in fields: images = ALL (box and pb-box-client
+                // `box_main` = no stand-in fields: images = ALL (box and pb-box-client
                 // included) and box_main names the box-main binary exactly when a box image is
                 // listed. Pre-`box_main` entries always carry both stand-in fields.
                 let v2 = match (standin_images, box_standin_fingerprint) {
@@ -2135,7 +2135,7 @@ impl State {
                 minutes,
                 reason,
             } => {
-                // Report only (§71.24): recorded for consumers, honoured by nothing here.
+                // Report only: recorded for consumers, honoured by nothing here.
                 if self.break_glass.len() == MAX_BREAK_GLASS_KEPT {
                     self.break_glass.pop_front();
                 }
@@ -2160,7 +2160,7 @@ fn signing_hash(e: &LogEntry) -> Hash32 {
     Hash32::of(&e.signing_bytes().unwrap_or_default())
 }
 
-/// Checks an object whose hash is the trust root as entry 1 (§13.9, §18.2).
+/// Checks an object whose hash is the trust root as entry 1.
 fn genesis(bytes: &[u8]) -> Result<State, Invalid> {
     let bad = |reason: String| Err(Invalid::BadGenesis { reason });
     let e = parse_entry(bytes).map_err(|i| Invalid::BadGenesis {
@@ -2310,12 +2310,12 @@ impl LogVerifier {
     }
 
     /// Entry 1 found, the end of the log reached by the newest push, not paused, and not unsettled. Anything
-    /// else means a newer entry (e.g. an off switch) may be unread: act as stopped (§24.8).
+    /// else means a newer entry (e.g. an off switch) may be unread: act as stopped.
     pub fn is_fresh(&self) -> bool {
         self.state.is_some() && self.caught_up && self.paused.is_none() && self.unsettled.is_empty()
     }
 
-    /// FORMATS §27.2: true iff an applied `on_switch` with exactly this scope has seq > `after_seq`
+    /// True iff an applied `on_switch` with exactly this scope has seq > `after_seq`
     /// (the release-log seq a stop record carries). False unless fresh.
     pub fn on_switch_after(&self, scope: &SwitchScope, after_seq: u64) -> bool {
         self.is_fresh()
@@ -2427,7 +2427,7 @@ impl LogVerifier {
         };
         // Before anything is recorded or skipped: an entry that is genuine by its signatures but does not
         // parse here stops the reader (2 engineers or 2 managers), or is never called junk (any other valid
-        // signature). Only with a full-object checksum (without one it is a no-op, §34.1).
+        // signature). Only with a full-object checksum (without one it is a no-op).
         let mut unreadable_signed = None;
         if let (Some(b), Some(st), true) = (bytes, self.state.as_ref(), se.full_object_checksum) {
             let unread = match parse_entry(b) {
@@ -2484,7 +2484,7 @@ impl LogVerifier {
             });
         }
         let stored_hash = Hash32::of(bytes);
-        // §34.1: decided from metadata alone, so every reader gives the same verdict.
+        // A missing checksum is decided from metadata alone, so every reader gives the same verdict.
         if !se.full_object_checksum {
             alarms.push(Alarm {
                 key: k,
@@ -2549,8 +2549,8 @@ impl LogVerifier {
         Ok(Pushed { outcome, alarms })
     }
 
-    /// Applies the object (Ok: the hash it voids, if it is a void_entry) or says why it is a no-op (§24.2, in
-    /// that order).
+    /// Applies the object (Ok: the hash it voids, if it is a void_entry) or says why it is a no-op (checks run in
+    /// a fixed order).
     fn consider(
         &mut self,
         bytes: &[u8],
@@ -2562,7 +2562,7 @@ impl LogVerifier {
             if *stored_hash != self.trust_root {
                 return Err(ignored(Invalid::BeforeGenesis));
             }
-            // FORMATS §71.197: a build without `dev-log` reads no capdev log at all (fail closed).
+            // A build without `dev-log` reads no capdev log at all (fail closed).
             if is_capdev_root(&self.trust_root.0) && !is_dev_log(&self.trust_root) {
                 return Err(ignored(Invalid::BadGenesis {
                     reason: "a capdev log; only a dev-log build reads it (FORMATS §71.197)".into(),
@@ -2594,7 +2594,7 @@ impl LogVerifier {
             if reused {
                 // A replay of an entry already refused on content (its seq since taken by the
                 // next valid entry) is the same replay as at the head, not an equivocation
-                // (§71.22): only the signers wrote it, and they did so once, before.
+                // (no new act): only the signers wrote it, and they did so once, before.
                 let h = signing_hash(&e);
                 // Only a copy that is itself signed enough: junk signatures stay junk (as at the
                 // head).
@@ -2632,7 +2632,7 @@ impl LogVerifier {
             }
             return Err(ignored(Invalid::PrevHashMismatch));
         }
-        // §71.20/§71.22: an entry signed enough but refused on content is the signers' own act
+        // An entry signed enough but refused on content is the signers' own act
         // the first time its signing input is seen; later copies are replays.
         // A verified watcher-key misuse is reported only once the others meet the threshold.
         let signed = matches!(
@@ -2784,7 +2784,7 @@ pub fn verify_log(entries: &[StoredEntry], trust_root: &Hash32) -> Result<LogRep
     Ok(rep)
 }
 
-/// A validly signed fork (§24.2, §69.6): high-severity `Equivocation` when it carries valid
+/// A validly signed fork: high-severity `Equivocation` when it carries valid
 /// signatures of at least 2 distinct keys, otherwise a `SingleSignerFork` of its one signer.
 /// `None` when it is not signed enough under `members` (then a plain no-op).
 fn fork_alarm(members: &[KeySetMember], e: &LogEntry, what: &'static str) -> Option<AlarmKind> {

@@ -1,6 +1,6 @@
-//! The box's trusted "now" (FORMATS §47): the running maximum of the `Date` header of every AWS response received over
-//! TLS (S3, KMS, STS, Roles Anywhere). Every security time decision uses it: the request_id window (§40.2), statement
-//! freshness, the §23.4 outcome deadline, the fast lane. The enclave clock is for timeouts, backoff and logs only.
+//! The box's trusted "now": the running maximum of the `Date` header of every AWS response received over
+//! TLS (S3, KMS, STS, Roles Anywhere). Every security time decision uses it: the request_id window, statement
+//! freshness, the order-outcome deadline, the fast lane. The enclave clock is for timeouts, backoff and logs only.
 //!
 //! There is no extrapolation between responses: `now()` is the newest AWS time seen. Before the first AWS response
 //! there is no trusted time, and callers must refuse (fail closed).
@@ -40,7 +40,7 @@ impl TrustedClock {
         self.max_ms.fetch_max(ms, Ordering::SeqCst);
     }
 
-    /// §47 "fresh after arrival", for one check. `read_date_ms` is the `Date` of the AWS response to a request that
+    /// "Fresh after arrival", for one check. `read_date_ms` is the `Date` of the AWS response to a request that
     /// the check itself sent after the request it judges arrived (an order's own listing, a statement's chain-head
     /// read). Records it and returns the trusted now, which is at least that fresh. `None` (that read brought no time)
     /// → no time for this check: refuse before deciding. Neither a lagging running maximum nor a held response to an
@@ -70,7 +70,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Parse an HTTP IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`, RFC 9110 §5.6.7) to Unix milliseconds. Strict: the
+/// Parse an HTTP IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`, RFC 9110 section 5.6.7) to Unix milliseconds. Strict: the
 /// obsolete RFC 850 and asctime forms are refused (AWS sends IMF-fixdate).
 pub fn parse_http_date(s: &str) -> Option<i64> {
     let b = s.as_bytes();
@@ -159,7 +159,7 @@ mod tests {
         }
     }
 
-    // §47: unknown until the first AWS response; then the running maximum (older responses never move time back).
+    // Unknown until the first AWS response; then the running maximum (older responses never move time back).
     #[test]
     fn running_maximum() {
         let c = TrustedClock::new();
@@ -173,7 +173,7 @@ mod tests {
         assert_eq!(c.now_ms(), Some(1_796_671_200_000));
     }
 
-    // §47 "fresh after arrival": a check needs its own read's Date; the running maximum alone,
+    // "Fresh after arrival": a check needs its own read's Date; the running maximum alone,
     // however recent, is not enough. With the read, the answer is the maximum, which is at least that fresh.
     #[test]
     fn now_with_read_needs_the_checks_own_read() {
@@ -205,7 +205,7 @@ mod tests {
     }
 }
 
-/// box-records' clock: the §47 trusted time, shared with the rest of the box. It
+/// box-records' clock: the trusted time, shared with the rest of the box. It
 /// exists only once trusted time does: box-records reads the clock when the recorder is built
 /// (`booted_at`, the start of the replay window), and a reading of 0 there would be wrong for the whole boot.
 #[derive(Clone, Debug)]
@@ -220,9 +220,9 @@ impl RecorderClock {
 }
 
 impl TrustedClock {
-    /// Trusted now as the `TrustedNow` every crate takes (§67.15); `None` until the first AWS reply. This is the one
+    /// Trusted now as the `TrustedNow` every crate takes; `None` until the first AWS reply. This is the one
     /// place a `TrustedNow` is made: adapters get it through here (or `BoxDeps::trusted_now`), never by building one.
-    // §71.13: box-main's trusted-clock module, listed in scripts/gated-constructors.list (owner: box-transport).
+    // Allowed here only: this is box-main's trusted-clock module, listed in scripts/gated-constructors.list (owner: box-transport).
     #[allow(clippy::disallowed_methods)]
     pub fn trusted_now(&self) -> Option<pb_formats::time::TrustedNow> {
         let ms = u64::try_from(self.now_ms()?).ok()?;
@@ -244,7 +244,7 @@ mod recorder_clock_tests {
     use super::*;
     use box_records::Clock;
 
-    // §67.15: TrustedNow comes only from the trusted clock: none before the first AWS reply, then trusted now.
+    // TrustedNow comes only from the trusted clock: none before the first AWS reply, then trusted now.
     #[test]
     fn trusted_now_needs_trusted_time() {
         let c = TrustedClock::new();
@@ -277,7 +277,7 @@ mod recorder_clock_tests {
 /// while the box waits on the ledger or serves) is the boot driver's.
 pub const MTLS_TIME_LEAD: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// rustls' clock for the box's mutual-TLS links (PB callers, the ledger): trusted time (FORMATS §47, §64.2) plus
+/// rustls' clock for the box's mutual-TLS links (PB callers, the ledger): trusted time plus
 /// [`MTLS_TIME_LEAD`], so a host can't wind the clock back to revive an expired certificate. No trusted time yet →
 /// every handshake fails.
 #[derive(Debug)]
@@ -293,7 +293,7 @@ impl rustls::time_provider::TimeProvider for TrustedTlsTime {
 }
 
 /// rustls' clock for public endpoints (AWS, exchanges): trusted time, or the enclave clock only before the boot's first
-/// AWS response (§64.2: trusted time doesn't exist yet, and forging an AWS endpoint would need an AWS certificate key).
+/// AWS response (trusted time doesn't exist yet, and forging an AWS endpoint would need an AWS certificate key).
 #[derive(Debug)]
 pub struct PublicTlsTime(pub Arc<TrustedClock>);
 
@@ -313,7 +313,7 @@ mod tls_time_tests {
     use super::*;
     use rustls::time_provider::TimeProvider;
 
-    // §64.2: the mTLS clock is trusted time or nothing; the public clock falls back to the enclave clock only before
+    // The mTLS clock is trusted time or nothing; the public clock falls back to the enclave clock only before
     // any AWS time exists. The mTLS clock runs MTLS_TIME_LEAD ahead of trusted time (never behind
     // it), so a certificate issued after the last AWS reply is valid while expiry only gets stricter.
     #[test]

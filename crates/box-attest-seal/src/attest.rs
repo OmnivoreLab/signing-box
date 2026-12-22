@@ -1,4 +1,4 @@
-//! Attestation (FORMATS §10, SPEC "The sealed box" check 1).
+//! Attestation: the first check a client makes on the sealed box.
 //!
 //! `GET https://<keys_host>/.well-known/attestation?nonce=<base64url 32 bytes>` returns an
 //! [`AttestationResponse`] whose `document` is the COSE_Sign1 from the Nitro Secure Module with `user_data = SHA-256(TLS SPKI) || SHA-256(record_public_key)` (64 bytes,
@@ -88,7 +88,7 @@ impl PcrSet {
         Ok(())
     }
 
-    /// PCR as 96 lowercase hex (FORMATS §1).
+    /// PCR as 96 lowercase hex.
     pub fn hex(&self, i: u16) -> Option<String> {
         self.0.get(&i).map(hex::encode)
     }
@@ -120,7 +120,7 @@ pub fn startup_check(attester: &dyn Attester) -> Result<PcrSet, AttestError> {
     Ok(pcrs)
 }
 
-/// `user_data` for the well-known attestation (FORMATS §10, contracts-v0.1):
+/// `user_data` for the well-known attestation (contracts-v0.1):
 /// `SHA-256(TLS SPKI DER) || SHA-256(record_public_key)`, exactly 64 bytes.
 pub fn attestation_user_data(tls_spki_der: &[u8], record_public_key: &[u8]) -> [u8; 64] {
     let mut out = [0u8; 64];
@@ -162,7 +162,7 @@ pub fn attestation_response(
     })
 }
 
-/// `user_data` for the login-authority attestation (FORMATS §37.3):
+/// `user_data` for the login-authority attestation:
 /// SHA-256(`LOGIN_AUTHORITY_PREFIX` || ca_cert_der), 32 bytes.
 pub fn login_authority_user_data(ca_cert_der: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
@@ -171,7 +171,7 @@ pub fn login_authority_user_data(ca_cert_der: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
-/// Build the `/.well-known/attestation/login-authority` response (FORMATS §37.3).
+/// Build the `/.well-known/attestation/login-authority` response.
 /// `ca_cert_der` is the sealed CA certificate, exactly as registered as the trust anchor.
 pub fn login_authority_attestation(
     attester: &dyn Attester,
@@ -199,7 +199,7 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    // FORMATS §37.3: domain-separated 32-byte user_data, never confusable with §10's 64 bytes.
+    // Domain-separated 32-byte user_data, never confusable with the well-known attestation's 64 bytes.
     #[test]
     fn login_authority_response() {
         let f = Fake::new(9);
@@ -271,13 +271,13 @@ mod tests {
         B64u::encode(&[7u8; 32]).0
     }
 
-    // FORMATS §10: nonce is base64url of 32 bytes.
+    // The nonce is base64url of 32 bytes.
     #[test]
     fn nonce_accepts_32_bytes_base64url() {
         assert_eq!(parse_nonce(&nonce_str()).unwrap(), [7u8; 32]);
     }
 
-    // FORMATS §10 negative: wrong length, padding, std alphabet, junk, non-canonical trailing bits.
+    // Negative: wrong length, padding, std alphabet, junk, non-canonical trailing bits.
     #[test]
     fn nonce_refuses_malformed() {
         let cases = [
@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(parse_nonce(&s), Err(AttestError::BadNonce));
     }
 
-    // SPEC sealed box check 1: debug-mode (all-zero PCR) box gets nothing.
+    // Sealed-box check: a debug-mode (all-zero PCR) box gets nothing.
     #[test]
     fn zero_pcrs_refused() {
         let f = Fake::new(0);
@@ -318,7 +318,7 @@ mod tests {
         );
     }
 
-    // SPEC sealed box check 1: any single zero release PCR is refused, not just PCR0.
+    // Sealed-box check: any single zero release PCR is refused, not just PCR0.
     #[test]
     fn single_zero_pcr_refused() {
         for i in RELEASE_PCRS {
@@ -337,7 +337,7 @@ mod tests {
         assert_eq!(startup_check(&f), Err(AttestError::BadPcrLength(2)));
     }
 
-    // FORMATS §10 (v0.1): user_data = SHA-256(TLS SPKI) || SHA-256(record pk), 64 bytes; nonce echoed.
+    // The user_data is SHA-256(TLS SPKI) || SHA-256(record pk), 64 bytes; the nonce is echoed.
     #[test]
     fn response_binds_nonce_and_tls_key() {
         let f = Fake::new(9);
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(seen[0].2, None);
     }
 
-    // FORMATS §10 (v0.1) negative: a different TLS key or record key changes user_data.
+    // Negative: a different TLS key or record key changes user_data.
     #[test]
     fn user_data_depends_on_both_keys() {
         let base = attestation_user_data(b"spki", b"rk");
@@ -372,7 +372,7 @@ mod tests {
         );
     }
 
-    // FORMATS §17.4: shared SPKI vector (pb-formats/vectors, from box-transport).
+    // The shared SPKI vector (pb-formats/vectors, from box-transport).
     #[test]
     fn shared_spki_vector() {
         let v: serde_json::Value = serde_json::from_slice(
@@ -409,7 +409,7 @@ mod tests {
         assert_eq!(c.tbs_certificate.subject_pki.raw, &spki[..]);
     }
 
-    // FORMATS §10 negative: bad nonce refused before the module is asked.
+    // Negative: a bad nonce is refused before the module is asked.
     #[test]
     fn bad_nonce_never_reaches_module() {
         let f = Fake::new(9);

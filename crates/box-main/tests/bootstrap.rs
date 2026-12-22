@@ -1,4 +1,4 @@
-//! Bootstrap credentials for the sealed-keys step (box-main `bootstrap.rs`; FORMATS §63): box-aws's IMDSv2 protocol and
+//! Bootstrap credentials for the sealed-keys step (box-main `bootstrap.rs`): box-aws's IMDSv2 protocol and
 //! BootstrapSession over box-main's ImdsHttp, through box-transport's dedicated door route (a real plain-HTTP server).
 
 use std::collections::VecDeque;
@@ -54,7 +54,7 @@ async fn imds(replies: Vec<(u16, String)>) -> Imds {
                     .unwrap()
                     .push(String::from_utf8_lossy(&buf).to_lowercase());
                 let (status, body) = replies.lock().unwrap().pop_front().unwrap();
-                // The host controls IMDS, so every reply carries a Date far ahead of NOW (§67.5: never trusted time).
+                // The host controls IMDS, so every reply carries a Date far ahead of NOW (never trusted time).
                 let out = format!(
                     "HTTP/1.1 {status} X\r\ndate: {IMDS_DATE}\r\ncontent-length: {}\r\n\r\n{body}",
                     body.len()
@@ -96,7 +96,7 @@ fn ok(body: &str) -> (u16, String) {
     (200, body.to_string())
 }
 
-// §63: the door's credentials through the door route: a token PUT, the role list pinned to the configured door role,
+// The door's credentials through the door route: a token PUT, the role list pinned to the configured door role,
 // then the credentials; the session signs until finish() and never after.
 #[tokio::test]
 async fn door_session_through_the_door_route() {
@@ -121,7 +121,7 @@ async fn door_session_through_the_door_route() {
     assert!(s.credentials().is_none());
 }
 
-// §63 + box-aws: an instance role other than the configured door role is refused.
+// box-aws refuses an instance role other than the configured door role.
 #[tokio::test]
 async fn another_instance_role_is_refused() {
     let m = imds(vec![ok("tok"), ok("other-role\n")]).await;
@@ -130,7 +130,7 @@ async fn another_instance_role_is_refused() {
         .is_err());
 }
 
-// §63: the IMDS transport reaches IMDS only; any other host is refused before anything is dialled.
+// The IMDS transport reaches IMDS only; any other host is refused before anything is dialled.
 #[tokio::test]
 async fn imds_transport_reaches_imds_only() {
     let m = imds(vec![ok("x")]).await;
@@ -165,7 +165,7 @@ async fn imds_body_is_capped() {
     assert!(matches!(r, Err(TransportError::TooLarge { .. })), "{r:?}");
 }
 
-// §67.5 + §63.2: IMDS never sets trusted time. Every IMDS reply here carries a Date a year ahead; after a full door
+// IMDS never sets trusted time. Every IMDS reply here carries a Date a year ahead; after a full door
 // session the trusted clock has not moved and the session still signs at NOW. (A runtime guard against an ImdsHttp
 // that is ever given, or built around, the clock-feeding client.)
 #[tokio::test]
@@ -175,11 +175,15 @@ async fn imds_replies_never_move_trusted_time() {
     let s = door_session(&door(m.addr), "pb-door", c.clone())
         .await
         .unwrap();
-    assert_eq!(c.now_ms(), Some(NOW), "an IMDS Date never feeds §47 time");
+    assert_eq!(
+        c.now_ms(),
+        Some(NOW),
+        "an IMDS Date never feeds the trusted time"
+    );
     assert_eq!(s.signing_time_ms(), NOW);
 }
 
-// §67.5 (compile time): box-main's IMDS transport implements box-aws's IMDS port and is NOT an AwsHttp, and the
+// Checked at compile time: box-main's IMDS transport implements box-aws's IMDS port and is NOT an AwsHttp, and the
 // clock-feeding AWS client is NOT an IMDS port. If either impl is ever added, `<_ as NotA<_>>::check` becomes ambiguous
 // and this file stops compiling.
 const _: fn() = || {

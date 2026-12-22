@@ -32,7 +32,7 @@
       ]
     }
   },
-  "description": "POST /v1/box-keys/query (box mTLS only; contracts-v0.25, FORMATS §54): the newest head record of each key an identity owns, so box-main can rebuild its unverified-key state after a restart. Paged like BoxOrdersQuery.",
+  "description": "POST /v1/box-keys/query (box mTLS only; contracts-v0.25): the newest head record of each key an identity owns, so box-main can rebuild its unverified-key state after a restart. Paged like BoxOrdersQuery.",
   "properties": {
     "cursor": {
       "type": [

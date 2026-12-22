@@ -1,4 +1,4 @@
-//! FORMATS §71.127: canary identities from the measured box-config (`IdentityChain::from_config`).
+//! Canary identities from the measured box-config (`IdentityChain::from_config`).
 
 mod common;
 
@@ -24,7 +24,7 @@ fn chain(list: &[ConfigIdentity]) -> Result<IdentityChain, Refusal> {
 }
 
 #[test]
-fn formats_71_127_canary_statement_verifies_with_the_config_key() {
+fn canary_statement_verifies_with_the_config_key() {
     let (key, list) = canary();
     let ch = chain(&list).unwrap();
     assert!(ch.is_config_only());
@@ -42,7 +42,7 @@ fn formats_71_127_canary_statement_verifies_with_the_config_key() {
 }
 
 #[test]
-fn formats_71_127_another_key_cannot_sign_for_the_canary() {
+fn another_key_cannot_sign_for_the_canary() {
     let (_, list) = canary();
     let ch = chain(&list).unwrap();
     let (other, _) = canary();
@@ -53,7 +53,7 @@ fn formats_71_127_another_key_cannot_sign_for_the_canary() {
 }
 
 #[test]
-fn formats_71_127_identity_not_in_the_config_is_unknown() {
+fn identity_not_in_the_config_is_unknown() {
     let (_, list) = canary();
     let other = SoftKey::new(Alg::Es256).identity();
     assert_eq!(
@@ -63,14 +63,14 @@ fn formats_71_127_identity_not_in_the_config_is_unknown() {
 }
 
 #[test]
-fn formats_71_127_identity_must_be_the_hash_of_its_cose_key() {
+fn identity_must_be_the_hash_of_its_cose_key() {
     let (_, mut list) = canary();
     list[0].cose_public_key = B64u::encode(&SoftKey::new(Alg::Es256).cose());
     assert!(matches!(chain(&list), Err(Refusal::NotAllowed(_))));
 }
 
 #[test]
-fn formats_71_127_cose_key_must_parse() {
+fn cose_key_must_parse() {
     let (_, mut list) = canary();
     let junk = b"not a cose key".to_vec();
     list[0].identity = pb_formats::Hash32::of(&junk);
@@ -79,7 +79,7 @@ fn formats_71_127_cose_key_must_parse() {
 }
 
 #[test]
-fn formats_71_127_keys_host_must_be_served() {
+fn keys_host_must_be_served() {
     let (_, list) = canary();
     assert_eq!(
         IdentityChain::from_config(&cfg(), &list, &list[0].identity, "keys.elsewhere.example")
@@ -89,7 +89,7 @@ fn formats_71_127_keys_host_must_be_served() {
 }
 
 #[test]
-fn formats_71_127_config_chain_is_never_extended() {
+fn config_chain_is_never_extended() {
     let (_, list) = canary();
     let mut ch = chain(&list).unwrap();
     let t = register_transition(&SoftKey::new(Alg::Es256));
@@ -97,7 +97,7 @@ fn formats_71_127_config_chain_is_never_extended() {
 }
 
 #[test]
-fn formats_71_127_canary_takes_no_passkey_statement() {
+fn canary_takes_no_passkey_statement() {
     let (key, list) = canary();
     let ch = chain(&list).unwrap();
     let st = statement(&list[0].identity, remove_key_body(), 2);
@@ -109,7 +109,7 @@ fn formats_71_127_canary_takes_no_passkey_statement() {
 }
 
 #[test]
-fn formats_71_127_canary_has_no_recovery() {
+fn canary_has_no_recovery() {
     let (_, list) = canary();
     let ch = chain(&list).unwrap();
     let store = ChallengeStore::default();

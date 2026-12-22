@@ -1,4 +1,4 @@
-//! Request time (FORMATS §47). Exchanges enforce deadlines derived from the time a request carries
+//! Request time. Exchanges enforce deadlines derived from the time a request carries
 //! (Bybit/Binance recv windows, OKX's ±30 s timestamp window, Deribit `valid_until`, Coinbase JWT `exp`).
 //! The host controls the enclave clock: a clock set fast would stretch how long an exchange keeps
 //! accepting a request past the settle window, so a request held back and released later could place
@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// Slack over the trusted now: AWS `Date` headers have second precision.
 pub const TRUSTED_SLACK_MS: i64 = 2_000;
 
-/// The box's clocks. box-main implements it with its `TrustedClock` (FORMATS §47).
+/// The box's clocks. box-main implements it with its `TrustedClock`.
 pub trait Clock: Send + Sync {
     /// The trusted now (newest AWS `Date` seen), `None` before the first AWS response.
     fn trusted_now_ms(&self) -> Option<i64>;
@@ -54,7 +54,7 @@ impl Clock for NoClock {
 
 /// Both clocks read the same function. For tests (a fixed instant). Always compiled: it gives nothing
 /// box-main's own `TrustedNowClock::from_fn` does not. Never hand it the system clock in the box: that
-/// trusts the enclave clock (FORMATS §47). The mock-exchange tests' host clock
+/// trusts the enclave clock. The mock-exchange tests' host clock
 /// is test-only code (`tests/support/mock_http.rs`), outside the library.
 pub struct FnClock(pub fn() -> i64);
 
@@ -81,7 +81,7 @@ mod tests {
         }
     }
 
-    /// FORMATS §47: a fast enclave clock is capped at trusted now + slack; a slow one is used as is
+    /// A fast enclave clock is capped at trusted now + slack; a slow one is used as is
     /// (requests look old, the exchange refuses them); no trusted time → refused.
     #[test]
     fn request_time_is_bounded_by_trusted_time() {

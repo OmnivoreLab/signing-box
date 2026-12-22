@@ -9,14 +9,14 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;
 use serde::Deserialize;
 
-/// FORMATS 71.75: most canary identities a config may name.
+/// The largest number of canary identities a config may name.
 pub const MAX_CANARY_IDENTITIES: usize = 16;
 
-/// FORMATS §71.41, §71.168: the capdev services' domain. A staging or production config never carries a link callback on it (the
-/// domain itself or any name under it, dot-anchored), §71.197 rule 4.
+/// The capdev services' domain. A staging or production config never carries a link callback on it (the
+/// domain itself or any name under it, dot-anchored).
 pub const DEV_DOMAIN: &str = "capcore.dev";
 
-/// Whether `name` is [`DEV_DOMAIN`] or a name under it (`x.capcore.dev`, not `xcapcore.dev`).
+/// Whether `name` is [`DEV_DOMAIN`] or a name under it (dot-anchored: a name that merely ends with it does not count).
 pub fn is_dev_domain(name: &str) -> bool {
     name == DEV_DOMAIN
         || name
@@ -24,7 +24,7 @@ pub fn is_dev_domain(name: &str) -> bool {
             .is_some_and(|p| p.ends_with('.'))
 }
 
-/// FORMATS §71.127: a canary identity named in the measured box-config.
+/// A canary identity named in the measured box-config.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CanaryIdentity {
@@ -36,36 +36,36 @@ pub struct CanaryIdentity {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoxConfig {
-    /// Which release log this image belongs to (§71.27): its configuration is `release/box-config.<log>.json`, baked
+    /// Which release log this image belongs to: its configuration is `release/box-config.<log>.json`, baked
     /// into the image and measured in PCR0. In `prod` the signing bucket must be locked in COMPLIANCE mode.
     pub log: ReleaseLog,
-    /// The keys host this box serves (mode A), e.g. `keys.capcore.dev` or `keys.caphub.app`.
+    /// The keys host this box serves (mode A), e.g. `keys.caphub.app`.
     pub served_keys_host: String,
-    /// Every keys host the box accepts in registrations and statements (FORMATS §13.5): the served host plus
+    /// Every keys host the box accepts in registrations and statements: the served host plus
     /// mode C tenant hosts. Must contain `served_keys_host`.
     pub keys_hosts: Vec<String>,
-    /// Related origins listed in `/.well-known/webauthn`, e.g. `https://docs.capcore.dev`. Never a keys host.
+    /// Related origins listed in `/.well-known/webauthn`, e.g. a docs site's origin. Never a keys host.
     pub related_origins: Vec<String>,
     /// PB's link-handoff callback URLs the keys page may return to (served at `/.well-known/keys-page`). Empty: the
     /// page's built-in list. Each is `https://host/path` (http only for localhost), no userinfo, query or fragment.
     #[serde(default)]
     pub link_callbacks: Vec<String>,
-    /// FORMATS 71.75 live canary: box identity ids whose connected keys are EXPECTED to be refused (W/X/N cases).
+    /// Live canary: box identity ids whose connected keys are EXPECTED to be refused (W/X/N cases).
     /// Their pasted keys are sealed even when the check refuses them, re-checked every 15 minutes, and never usable for
     /// orders. Absent or empty: no canary (fails closed: every identity is an ordinary one).
     /// Taking an identity OFF this list: remove its keys first (RemoveKey). A canary key the exchange reported acceptable
     /// is kept unwritten, so once its owner is ordinary its next check could make it Active.
-    /// FORMATS §71.127: each entry is a box identity with NO PB registration: its id and its one COSE public key
+    /// Each entry is a box identity with NO PB registration: its id and its one COSE public key
     /// (id = SHA-256 of the COSE bytes). The box verifies its statements with that key, never reads or writes its
     /// identity in S3, and lets it only connect, re-check and remove keys (never orders, rule books or tenants).
     #[serde(default)]
     pub canary_identities: Vec<CanaryIdentity>,
-    /// SPEC-TLS-11, FORMATS 71.84: the RFC 7638 JWK thumbprint (base64url, 43 chars) of the operator's ACME account
+    /// The RFC 7638 JWK thumbprint (base64url, 43 chars) of the operator's ACME account
     /// key. The keys host answers a tls-alpn-01 validation only for this account; absent, never.
     #[serde(default)]
     pub acme_account_thumbprint: Option<String>,
     pub listeners: Listeners,
-    /// DNS SANs of enrolled PB servers allowed to call the order API (FORMATS §13.14).
+    /// DNS SANs of enrolled PB servers allowed to call the order API.
     pub pb_callers: Vec<String>,
     /// DNS SAN of the canary client's own certificate on the mutual-TLS listener (same pinned CA and lifetime rule as
     /// `pb_callers`, never one of them). It reaches only the canary's routes, only for `canary_identities`. Absent: no
@@ -83,7 +83,7 @@ pub struct BoxConfig {
     /// AWS accounts, endpoints and ARNs (from infra). Required: no field has a default and every one is checked
     /// for shape, so a missing, empty or malformed value refuses the whole config.
     pub aws: AwsConfig,
-    /// The mode A rule-book KMS key ARNs (§71.17, §71.18), oldest first; the last one encrypts. Key ARNs only, never
+    /// The mode A rule-book KMS key ARNs, oldest first; the last one encrypts. Key ARNs only, never
     /// aliases, lowercase. They go to box-rulebook's TenantKms (`mode_a_arns()`); the build checks the release
     /// manifest carries the same list.
     pub rulebook_mode_a_kms_arns: Vec<String>,
@@ -96,36 +96,36 @@ pub struct BoxConfig {
     /// The servers of keys connected before connect statements named one. Absent: such a key has none.
     #[serde(default)]
     pub old_keys: Option<box_ex_core::host::OldKeys>,
-    /// The ledger's box listener (FORMATS §71.39).
+    /// The ledger's box listener.
     pub ledger: LedgerConfig,
-    /// The door's egress IP addresses (§52.7): an exchange key's reported IP lock must equal this set.
+    /// The door's egress IP addresses: an exchange key's reported IP lock must equal this set.
     pub door_egress_ips: Vec<String>,
-    /// Mode C rule-book keys per tenant keys host (§71.37), handed to box-rulebook as its mode C map. This version ships it
+    /// Mode C rule-book keys per tenant keys host, handed to box-rulebook as its mode C map. This version ships it
     /// empty (absent means empty): a mode C envelope is then RuleBookUnavailable + alarm, and never a KMS call.
     #[serde(default)]
     pub rulebook_mode_c_keys: Vec<ModeCKeys>,
-    /// FORMATS §71.192, §71.197: the attestation root its documents must chain to (config-supplied on the `capdev` log
+    /// The attestation root its documents must chain to (config-supplied on the `capdev` log
     /// only; see [`BoxConfig::attestation_trust_anchor`]).
     pub attestation: AttestationConfig,
-    /// FORMATS §9, §16, §71.192: the release log's trust root (the canonical hash of the log's entry 1), 64 lowercase
-    /// hex. Measured via PCR0 with the rest of this file. §71.197: in a `dev-log` build it also selects the
+    /// The release log's trust root (the canonical hash of the log's entry 1), 64 lowercase
+    /// hex. Measured via PCR0 with the rest of this file. In a `dev-log` build it also selects the
     /// `dev-log` path: only the build's `capdev` log root (`crate::roots::DEV_LOG_TRUST_ROOTS`) lets the config supply AWS and
     /// attestation roots. A build without `dev-log` (staging/prod) has no `dev-log` path.
     pub release_log_trust_root_sha256: String,
 }
 
-/// FORMATS §71.192, §71.197: the attestation root (public). The box always attests with the `/dev/nsm` device.
+/// The attestation root (public). The box always attests with the `/dev/nsm` device.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AttestationConfig {
     /// Exactly one PEM certificate: the root attestation documents must chain to. Required on the `capdev` log (its
     /// own root). Off the `dev-log` path (staging, prod, any unknown log) the box pins the compiled AWS Nitro root; this field
-    /// is then absent or that same root (same DER), anything else is refused (§71.197).
+    /// is then absent or that same root (same DER), anything else is refused.
     #[serde(default)]
     pub root_pem: Option<String>,
 }
 
-/// One mode C keys host's rule-book key (§71.37): one key ARN (rotation comes with tenant-kit), by §71.18's rules.
+/// One mode C keys host's rule-book key: one lowercase key ARN, never an alias (rotation comes with tenant-kit).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ModeCKeys {
@@ -133,7 +133,7 @@ pub struct ModeCKeys {
     pub kms_key_arn: String,
 }
 
-/// The ledger's box listener (FORMATS §71.39): dialled at `host:port` through an outbound route. Its certificate is
+/// The ledger's box listener: dialled at `host:port` through an outbound route. Its certificate is
 /// checked against `ca_pem` (the pinned pki_int) and the enrolled identity `ledger.pb.internal`, never `host`.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -141,29 +141,29 @@ pub struct LedgerConfig {
     pub host: String,
     pub port: u16,
     pub ca_pem: String,
-    /// FORMATS 71.146: the ledger's root-key pin, exactly the JSON of
+    /// The ledger's root-key pin, exactly the JSON of
     /// `release/ledger-root-key.<channel>.json`, served on `/.well-known/keys-page` so the keys page checks the
     /// ML-DSA-65 epoch-root signatures of the user's records. Absent: the page offers no "My events".
     #[serde(default)]
     pub root_key_pin: Option<pb_formats::ledger::LedgerRootKeyPin>,
-    /// FORMATS 71.146: the ledger explorer's epoch page prefix, e.g.
+    /// The ledger explorer's epoch page prefix, e.g.
     /// `https://ledger.example.com/explorer/epoch/` (the page links `<prefix><n>.html`). Absent: text only.
     #[serde(default)]
     pub explorer_base: Option<String>,
-    /// FORMATS 71.146: the anchor chain's tx page prefix, e.g. `https://amoy.polygonscan.com/tx/` (the page
+    /// The anchor chain's tx page prefix, e.g. `https://amoy.polygonscan.com/tx/` (the page
     /// links `<prefix><tx>`). Absent: text only.
     #[serde(default)]
     pub anchor_tx_base: Option<String>,
-    /// FORMATS 71.146: the ledger's `log_id` (`pb-ledger-<env>`), named in every my-events read grant. Absent: the
+    /// The ledger's `log_id` (`pb-ledger-<env>`), named in every my-events read grant. Absent: the
     /// my-events routes answer 503 (older configs stay valid).
     #[serde(default)]
     pub log_id: Option<String>,
 }
 
 impl LedgerConfig {
-    /// The pin's shape (FORMATS 71.49), as the page and pb-ledger check it: v 1, a pb-ledger log id, keys from epoch 1
+    /// The pin's shape, as the page and pb-ledger check it: v 1, a pb-ledger log id, keys from epoch 1
     /// with strictly increasing from_epoch, each a 1952-byte ML-DSA-65 key whose root_key_id is its SHA-256, distinct.
-    /// The link prefixes (71.146): `https://host/…/` with no userinfo, port, query or fragment, ending in `/`, at most
+    /// The link prefixes: `https://host/…/` with no userinfo, port, query or fragment, ending in `/`, at most
     /// 200 characters of plain URL text; the page checks the same.
     pub fn check_link_bases(&self) -> Result<(), ConfigError> {
         for (name, base) in [
@@ -307,7 +307,7 @@ impl ExchangeConfig {
     }
 }
 
-/// The release log an image's configuration belongs to (§71.18, §71.27).
+/// The release log an image's configuration belongs to.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ReleaseLog {
@@ -315,16 +315,16 @@ pub enum ReleaseLog {
     Dev,
 }
 
-/// The box's AWS settings (FORMATS §26.3, §37, §45, §53.8, §57.2). Measured: part of the image config, so covered by
+/// The box's AWS settings. Measured: part of the image config, so covered by
 /// PCR0. TLS profiles follow from each endpoint's purpose, never from config: KMS requires X25519MLKEM768, the others
-/// prefer it (SPEC "Connections").
+/// prefer it.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AwsConfig {
     /// e.g. `eu-central-1`.
     pub region: String,
     /// The box's own account (12 digits): its KMS keys, its role, the sealed-files bucket. It is the signing bucket's
-    /// expected owner, sent on every request to it (§71.16: box-aws `S3.expected_bucket_owner`).
+    /// expected owner, sent on every request to it (box-aws `S3.expected_bucket_owner`).
     pub account_id: String,
     /// The operations account (12 digits) that owns the public release-log bucket; S3 checks it as the expected bucket
     /// owner on every anonymous read.
@@ -335,7 +335,7 @@ pub struct AwsConfig {
     pub iam_host: String,
     /// The signing bucket's host (sealed files, rule books, identity and key records): `<signing_bucket>.s3.<region>
     /// .amazonaws.com`. The sealing key is never configured: the box finds it
-    /// from its own PCR0 (§71.32).
+    /// from its own PCR0.
     pub sealed_bucket_host: String,
     /// The public release-log bucket's host, built the same way from `release_log_bucket`.
     pub release_log_bucket_host: String,
@@ -343,31 +343,31 @@ pub struct AwsConfig {
     pub signing_bucket: String,
     /// The release-log bucket's name (in the operations account).
     pub release_log_bucket: String,
-    /// IAM Roles Anywhere (§37), in the box's account and region.
+    /// IAM Roles Anywhere, in the box's account and region.
     pub trust_anchor_arn: String,
     pub profile_arn: String,
     pub role_arn: String,
-    /// The inline policy name the box role's permission template is deployed under (box-awsrules checks it, §53).
+    /// The inline policy name the box role's permission template is deployed under (box-awsrules checks it).
     pub role_policy_name: String,
     /// CreateSession duration: 900..=3600 seconds.
     pub session_duration_seconds: u32,
-    /// The door EC2 instance role (§63): its name (pinned in the IMDS role list), ARN, inline policy name, and the
-    /// door's VPC (§63.8). Passed to box-awsrules' settings check.
+    /// The door EC2 instance role: its name (pinned in the IMDS role list), ARN, inline policy name, and the
+    /// door's VPC. Passed to box-awsrules' settings check.
     pub door_role_name: String,
     pub door_role_arn: String,
     pub door_role_policy_name: String,
     pub door_vpc_id: String,
-    /// The signing bucket's expected Object Lock default retention (§51.1, §71.16). It goes to box-awsrules' settings
+    /// The signing bucket's expected Object Lock default retention. It goes to box-awsrules' settings
     /// check as `Expectations.signing_bucket_lock`, which refuses a bucket that differs.
     pub signing_bucket_lock: BucketLock,
-    /// The §42.1 passphrase KMS key: a key ARN in the box's account and region.
+    /// The passphrase KMS key: a key ARN in the box's account and region.
     pub passphrase_key_arn: String,
-    /// The key-admin role (§61.12, §67.8): an IAM role ARN in the box's account. Rendered into the exchange-key
+    /// The key-admin role: an IAM role ARN in the box's account. Rendered into the exchange-key
     /// policy (box-awsrules' compiled-in template) and checked by box-awsrules.
     pub key_admin_role_arn: String,
-    /// The door's VPC endpoint ids for KMS and S3 (§67.2): the door role's statements are pinned to them.
+    /// The door's VPC endpoint ids for KMS and S3: the door role's statements are pinned to them.
     pub door_vpce_ids: Vec<String>,
-    /// FORMATS §71.192, §71.197: the TLS roots for every AWS endpoint, a PEM bundle. Required on the `capdev` log and
+    /// The TLS roots for every AWS endpoint, a PEM bundle. Required on the `capdev` log and
     /// trusted exactly there. Off the `dev-log` path the box trusts the compiled Amazon Root CA 1–4 ([`crate::roots`]); this
     /// field is then absent or byte-equal to the compiled bundle, anything else is refused.
     #[serde(default)]
@@ -375,9 +375,9 @@ pub struct AwsConfig {
 }
 
 /// An Object Lock default retention (box-awsrules' `LockDefault`): `COMPLIANCE` or `GOVERNANCE`, for whole days or
-/// years, exactly one of the two, as AWS allows. COMPLIANCE keeps objects at least 10 years, §51.1's production value.
+/// years, exactly one of the two, as AWS allows. COMPLIANCE keeps objects at least 10 years, the minimum production requires.
 /// Which mode a deployment uses is its measured release config's choice: the `prod` log requires COMPLIANCE for 10 years,
-/// other logs may use a short GOVERNANCE period (§71.18).
+/// other logs may use a short GOVERNANCE period.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BucketLock {
@@ -403,9 +403,9 @@ impl BucketLock {
         }
     }
 
-    /// FORMATS §71.115 (amends §51.1): a COMPLIANCE lock keeps objects at least 10 years (3650 days) on the prod log and
+    /// A COMPLIANCE lock keeps objects at least 10 years (3650 days) on the prod log and
     /// at least 365 days on any other log. A year counts as 365 days. GOVERNANCE has no
-    /// minimum and stays allowed on non-prod logs; the prod log refuses it (§71.27, [`BoxConfig::validate`]).
+    /// minimum and stays allowed on non-prod logs; the prod log refuses it ([`BoxConfig::validate`]).
     fn compliance_long_enough(&self, log: ReleaseLog) -> bool {
         let min_days: u64 = match log {
             ReleaseLog::Prod => 3650,
@@ -421,7 +421,7 @@ impl BucketLock {
 }
 
 impl AwsConfig {
-    /// Every host must be the exact `*.amazonaws.com` one box-aws pins (§64.9), with an outbound route on 443.
+    /// Every host must be the exact `*.amazonaws.com` one box-aws pins, with an outbound route on 443.
     pub fn validate(&self, outbound: &[OutboundRoute]) -> Result<(), ConfigError> {
         let (region, account) = (self.region.as_str(), self.account_id.as_str());
         if region.is_empty()
@@ -445,7 +445,7 @@ impl AwsConfig {
             if !is_dns_name(host) {
                 return err(format!("aws.{name} must be a lowercase DNS name"));
             }
-            // §64.9: only AWS endpoints feed trusted time.
+            // Only AWS endpoints feed trusted time.
             if !host.ends_with(".amazonaws.com") {
                 return err(format!("aws.{name} must end in .amazonaws.com"));
             }
@@ -542,7 +542,7 @@ impl AwsConfig {
                 ));
             }
         }
-        // §63: the sealed-keys step needs the door's IMDS for its bootstrap credentials.
+        // The sealed-keys step needs the door's IMDS for its bootstrap credentials.
         if !outbound
             .iter()
             .any(|r| r.host == IMDS_HOST && r.port == IMDS_PORT)
@@ -580,7 +580,7 @@ impl AwsConfig {
             return err("aws.session_duration_seconds must be 900..=3600");
         }
         self.signing_bucket_lock.validate()?;
-        // §67.2: the KMS and S3 endpoints, as vpce-<8 or 17 lowercase hex>, no repeats.
+        // The KMS and S3 endpoints, as vpce-<8 or 17 lowercase hex>, no repeats.
         let mut vpces = BTreeSet::new();
         for id in &self.door_vpce_ids {
             let hex = id.strip_prefix("vpce-").unwrap_or("");
@@ -600,7 +600,7 @@ impl AwsConfig {
     }
 
     /// `roots_pem`'s certificates: present, at least one, every one a parsable certificate. Which roots the box
-    /// actually trusts is [`crate::roots::aws_roots_for_config`] (§71.197).
+    /// actually trusts is [`crate::roots::aws_roots_for_config`].
     pub fn roots(&self) -> Result<Vec<CertificateDer<'static>>, ConfigError> {
         let pem = self
             .roots_pem
@@ -702,7 +702,7 @@ pub struct Listeners {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ListenAddr {
-    /// The only kind (FORMATS §71.192): the box listens and dials over vsock only.
+    /// The only kind: the box listens and dials over vsock only.
     Vsock { port: u32 },
 }
 
@@ -725,7 +725,7 @@ pub struct Limits {
     pub max_connections_keys_page: usize,
     pub max_connections_orders: usize,
     /// Connections still in their TLS handshake (unauthenticated), per surface. Their own pool, so stalled handshakes
-    /// never take the slots of established connections (§64.10).
+    /// never take the slots of established connections.
     pub max_handshakes_keys_page: usize,
     pub max_handshakes_orders: usize,
     /// State-changing requests still running per surface. They outlive a closed connection, so they get their own
@@ -817,7 +817,7 @@ impl ListenAddr {
 }
 
 impl BoxConfig {
-    /// FORMATS 71.75/71.127: the canary identity ids.
+    /// The canary identity ids.
     pub fn canary_ids(&self) -> Vec<pb_formats::IdentityId> {
         self.canary_identities
             .iter()
@@ -832,7 +832,7 @@ impl BoxConfig {
         Ok(cfg)
     }
 
-    /// FORMATS §71.197: no `dev-log` config can change what staging/prod trust. Off the `dev-log` path (every config in a build
+    /// No `dev-log` config can change what staging/prod trust. Off the `dev-log` path (every config in a build
     /// without the `dev-log` feature, i.e. every staging/prod build; in a `dev-log` build every config whose trust root
     /// is not the build's `capdev` log root) `attestation.root_pem` and `aws.roots_pem` are each absent or equal to the
     /// compiled root (attestation: same DER as the AWS Nitro root; AWS: byte-equal to Amazon Root CA 1–4), else the
@@ -865,7 +865,7 @@ impl BoxConfig {
         Ok(())
     }
 
-    /// FORMATS §71.197, `dev-log` builds only: on the `capdev` log both roots come from the config, so both are required.
+    /// Only in `dev-log` builds: on the `capdev` log both roots come from the config, so both are required.
     #[cfg(feature = "dev-log")]
     fn check_dev_log_roots(&self) -> Result<(), ConfigError> {
         let Some(pem) = self.attestation.root_pem.as_deref() else {
@@ -880,7 +880,7 @@ impl BoxConfig {
         Ok(())
     }
 
-    /// The attestation root documents must chain to (§71.192, §71.197): the compiled AWS Nitro root off the `dev-log` path,
+    /// The attestation root documents must chain to: the compiled AWS Nitro root off the `dev-log` path,
     /// the config's `attestation.root_pem` on the `capdev` log (`dev-log` builds only).
     pub fn attestation_trust_anchor(
         &self,
@@ -900,7 +900,7 @@ impl BoxConfig {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
-        // FORMATS §71.192: the release log's trust root, then (§71.197) the AWS and attestation roots it selects.
+        // The release log's trust root, then the AWS and attestation roots it selects.
         crate::trust_root::trust_root(self).map_err(ConfigError)?;
         self.check_trust_anchors()?;
         let mut hosts = BTreeSet::new();
@@ -920,8 +920,8 @@ impl BoxConfig {
         if self.link_callbacks.len() > 16 {
             return err("at most 16 link_callbacks");
         }
-        // FORMATS §71.41: the only source of the keys page's PB return addresses. https only, at most 16; a staging or
-        // production config (every config off the `dev-log` path, §71.197) refuses localhost, IP literals and `DEV_DOMAIN` origins.
+        // The only source of the keys page's PB return addresses. https only, at most 16; a staging or
+        // production config (every config off the `dev-log` path) refuses localhost, IP literals and `DEV_DOMAIN` origins.
         let dev_side = crate::roots::is_dev_log(self);
         for u in &self.link_callbacks {
             let host = u
@@ -965,7 +965,7 @@ impl BoxConfig {
                     id.0
                 ));
             }
-            // §71.127: the id is the hash of a COSE key the box can verify with.
+            // The id is the hash of a COSE key the box can verify with.
             let cose = c.cose_public_key.decode().unwrap_or_default();
             if cose.is_empty()
                 || cose.len() > 1024
@@ -997,7 +997,7 @@ impl BoxConfig {
                     "related origin {o:?} must be https://<lowercase host> with no path or port"
                 ));
             }
-            // FORMATS §13.5: no overlap between keys hosts and related origins.
+            // No overlap between keys hosts and related origins.
             if hosts.contains(host) {
                 return err(format!("related origin {o} overlaps a keys host"));
             }
@@ -1054,7 +1054,7 @@ impl BoxConfig {
             return err("challenge rate x 5 min + burst must stay below the challenge store cap");
         }
         self.openbao_cas()?;
-        // §71.39: the ledger's host is a DNS name with an outbound route on its port; its CA is a pinned pki_int.
+        // The ledger's host is a DNS name with an outbound route on its port; its CA is a pinned pki_int.
         if !is_dns_name(&self.ledger.host)
             || !self
                 .outbound
@@ -1067,7 +1067,7 @@ impl BoxConfig {
         }
         self.ledger.cas()?;
         self.aws.validate(&self.outbound)?;
-        // §71.37: each mode C entry is one of keys_hosts (not the served host), once, with valid key ARNs.
+        // Each mode C entry is one of keys_hosts (not the served host), once, with valid key ARNs.
         let mut mode_c = BTreeSet::new();
         for m in &self.rulebook_mode_c_keys {
             if !hosts.contains(m.keys_host.as_str())
@@ -1090,7 +1090,7 @@ impl BoxConfig {
                 ))
             })?;
         }
-        // §52.7: the door's egress addresses, distinct IP literals, at least one.
+        // The door's egress addresses, distinct IP literals, at least one.
         let mut ips = BTreeSet::new();
         for ip in &self.door_egress_ips {
             match ip.parse::<std::net::IpAddr>() {
@@ -1131,10 +1131,10 @@ impl BoxConfig {
                 ));
             }
         }
-        // §71.17: the shared check (pb-formats), so the box, the build and pb-cli-release agree on one rule.
+        // The shared check (pb-formats), so the box, the build and pb-cli-release agree on one rule.
         pb_formats::releaselog::check_mode_a_kms_arns(&self.rulebook_mode_a_kms_arns, None)
             .map_err(|e| ConfigError(format!("rulebook_mode_a_kms_arns: {e:?} (§71.17)")))?;
-        // §71.27: a production box refuses a signing bucket that isn't locked in COMPLIANCE mode (≥ 10 years, checked
+        // A production box refuses a signing bucket that isn't locked in COMPLIANCE mode (≥ 10 years, checked
         // above); GOVERNANCE can be bypassed by the account, which could delete the sealed file and force a reseal.
         if self.log == ReleaseLog::Prod && self.aws.signing_bucket_lock.mode != "COMPLIANCE" {
             return err("log prod requires aws.signing_bucket_lock in COMPLIANCE mode (§71.27)");
@@ -1171,7 +1171,7 @@ impl BoxConfig {
         self.outbound
             .iter()
             .map(|r| {
-                // The one non-DNS route: the door's IMDS, at its fixed address and port (FORMATS §63).
+                // The one non-DNS route: the door's IMDS, at its fixed address and port.
                 let imds = r.host == IMDS_HOST && r.port == IMDS_PORT;
                 if !imds && !is_dns_name(&r.host) {
                     return err(format!(
@@ -1389,10 +1389,10 @@ pub(crate) mod tests {
         assert!(with(|v| v["link_callbacks"] = serde_json::json!(many)).is_err());
     }
 
-    // FORMATS §71.41: a staging or production config (here the sample's log and the staging log, `dev` and `prod`)
+    // A staging or production config (here the sample's log and the staging log, `dev` and `prod`)
     // refuses http, localhost, IP and `DEV_DOMAIN` origins, in every build.
     #[test]
-    fn formats_71_41_staging_and_prod_refuse_local_and_dev_callbacks() {
+    fn staging_and_prod_refuse_local_and_dev_callbacks() {
         for root in [TEST_LOG_ROOT, STAGING_LOG_ROOT] {
             for log in ["dev", "prod"] {
                 for bad in [
@@ -1451,10 +1451,10 @@ pub(crate) mod tests {
         assert!(!is_dev_domain("xcapcore.dev") && !is_dev_domain("capcore.dev.example.com"));
     }
 
-    // FORMATS §71.41, `dev-log` builds: the capdev log's own config may name its `capcore.dev` PB; http stays refused.
+    // In `dev-log` builds, the capdev log's own config may name its dev-domain PB; http stays refused.
     #[cfg(feature = "dev-log")]
     #[test]
-    fn formats_71_41_capdev_config_may_name_its_dev_pb() {
+    fn capdev_config_may_name_its_dev_pb() {
         let mut v: serde_json::Value =
             serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json"))
                 .unwrap();
@@ -1464,14 +1464,14 @@ pub(crate) mod tests {
         assert!(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()).is_err());
     }
 
-    // covers: FORMATS-71.75
+    // Canary identities are optional, distinct and bounded.
     #[test]
     fn canary_identities_are_optional_distinct_and_bounded() {
         assert!(
             with(|_| {}).unwrap().canary_identities.is_empty(),
             "absent: off"
         );
-        // §71.127: an Ed25519 COSE_Key (kty OKP, alg EdDSA, crv Ed25519, x) and the id that is its SHA-256.
+        // An Ed25519 COSE_Key (kty OKP, alg EdDSA, crv Ed25519, x) and the id that is its SHA-256.
         let cose = |n: u8| {
             let mut c = vec![0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21, 0x58, 0x20];
             c.extend([n; 32]);
@@ -1494,7 +1494,7 @@ pub(crate) mod tests {
             "duplicate"
         );
         assert!(with(|v| v["canary_identities"] = serde_json::json!(["not-an-id"])).is_err());
-        // §71.127: the id must be the hash of a parseable COSE key, and a bare id (the old form) is refused.
+        // The id must be the hash of a parseable COSE key, and a bare id (the old form) is refused.
         let mut wrong = id(1);
         wrong["identity"] = serde_json::json!(pb_formats::Hash32::of(&cose(2)).0);
         assert!(
@@ -1554,7 +1554,7 @@ pub(crate) mod tests {
         );
     }
 
-    // covers: FORMATS-71.84
+    // The ACME account thumbprint is optional and checked.
     #[test]
     fn acme_account_thumbprint_is_optional_and_checked() {
         assert!(with(|_| {}).unwrap().acme_account_thumbprint.is_none());
@@ -1579,9 +1579,9 @@ pub(crate) mod tests {
         BoxConfig::from_json(v.to_string().as_bytes())
     }
 
-    // §71.18: a box config written by caphub-release's writer (`caphub sign pin box-config --log dev`, verify
+    // A box config written by caphub-release's writer (`caphub sign pin box-config --log dev`, verify
     // release tool v0.29b) loads as-is: the measured file and BoxConfig agree on every field,
-    // including `log` and `rulebook_mode_a_kms_arns`. The fixture's bytes are pinned. FORMATS §71.192 added `attestation`,
+    // including `log` and `rulebook_mode_a_kms_arns`. The fixture's bytes are pinned. The fixture also carries `attestation`,
     // `release_log_trust_root_sha256` and `aws.roots_pem` (canonical JSON, keys sorted).
     /// The committed `dev` log box-config (the one the `LOG=dev` EIF bakes) loads and validates as box-main reads it.
     #[test]
@@ -1590,7 +1590,7 @@ pub(crate) mod tests {
             .expect("release/box-config.dev.json loads");
         c.validate().expect("release/box-config.dev.json validates");
         assert_eq!(c.log, ReleaseLog::Dev);
-        // FORMATS 71.146: without the ledger's log_id the my-events routes answer 503. The `dev-log` config names the
+        // Without the ledger's log_id the my-events routes answer 503. The `dev-log` config names the
         // `pb-ledger-staging` ledger (pb-ledger's config/ledger.yaml.tmpl log_id).
         assert_eq!(c.ledger.log_id.as_deref(), Some("pb-ledger-staging"));
         // The keys page checks records under the staging ledger's pinned root key and links the explorer
@@ -1610,7 +1610,7 @@ pub(crate) mod tests {
         );
     }
 
-    // FORMATS §71.192, §71.197: the `dev` log (EIF; staging) config repeats the compiled AWS Nitro root and Amazon Root CA 1–4.
+    // The `dev` log (EIF; staging) config repeats the compiled AWS Nitro root and Amazon Root CA 1–4.
     #[test]
     fn committed_release_box_configs_follow_71_192() {
         let dev =
@@ -1626,9 +1626,9 @@ pub(crate) mod tests {
         );
     }
 
-    // FORMATS §71.192, §71.197 (`dev-log` builds): the capdev config pins its own attestation root and the gate's CA, with
+    // In `dev-log` builds, the capdev config pins its own attestation root and the gate's CA, with
     // the same vsock ports and real AWS host names. A build without `dev-log` refuses it
-    // (formats_71_197_capdev_root_refused_without_dev_log).
+    // (capdev_root_refused_without_dev_log).
     #[cfg(feature = "dev-log")]
     #[test]
     fn committed_capdev_box_config_loads_in_a_dev_log_build() {
@@ -1692,8 +1692,8 @@ pub(crate) mod tests {
         assert_eq!(c.exchanges[0].roots().unwrap().len(), 1);
     }
 
-    // §71.37: mode C keys are absent (empty); an entry names a mode C keys host (not the served one), once,
-    // with §71.18-valid key ARNs.
+    // Mode C keys are absent (empty); an entry names a mode C keys host (not the served one), once,
+    // with valid key ARNs.
     #[test]
     fn mode_c_keys_follow_71_37() {
         assert!(with(|_| {}).unwrap().rulebook_mode_c_keys.is_empty());
@@ -1719,7 +1719,7 @@ pub(crate) mod tests {
         }
     }
 
-    // §71.39: the ledger needs a DNS host with an outbound route on its port and a pinned issuing CA (no root, no
+    // The ledger needs a DNS host with an outbound route on its port and a pinned issuing CA (no root, no
     // leaf); unknown fields are refused.
     #[test]
     fn ledger_follows_71_39() {
@@ -1747,7 +1747,7 @@ pub(crate) mod tests {
         .is_err());
     }
 
-    // FORMATS 71.146:ledger.root_key_pin is optional, exactly a release/ledger-root-key.*.json,
+    // The ledger.root_key_pin field is optional, exactly a release/ledger-root-key.*.json,
     // checked strictly.
     #[test]
     fn ledger_root_key_pin_is_optional_and_checked() {
@@ -1799,7 +1799,7 @@ pub(crate) mod tests {
         }
     }
 
-    // FORMATS 71.146: the explorer and anchor-tx link prefixes are optional https prefixes, checked strictly.
+    // The explorer and anchor-tx link prefixes are optional https prefixes, checked strictly.
     #[test]
     fn ledger_link_bases_are_optional_https_prefixes() {
         let c = with(|_| {}).unwrap();
@@ -1839,7 +1839,7 @@ pub(crate) mod tests {
         }
     }
 
-    // §52.7: door_egress_ips is required, non-empty, distinct canonical IP literals.
+    // The door_egress_ips field is required, non-empty, distinct canonical IP literals.
     #[test]
     fn door_egress_ips_follow_52_7() {
         let c = with(|v| v["door_egress_ips"] = serde_json::json!(["203.0.113.10", "2001:db8::1"]))
@@ -1863,7 +1863,7 @@ pub(crate) mod tests {
         .is_err());
     }
 
-    // §71.16 + §71.32: buckets are named; on AWS their hosts are exactly <bucket>.s3.<region>.amazonaws.com and
+    // Buckets are named; on AWS their hosts are exactly <bucket>.s3.<region>.amazonaws.com and
     // virtual-hosted; the stand-in's one host is path-style with the bucket's name.
     #[test]
     fn buckets_are_named_and_hosted() {
@@ -1958,7 +1958,7 @@ pub(crate) mod tests {
         }
     }
 
-    // §71.17 + §71.18: the mode A key list is required and checked by pb-formats' shared rule: non-empty, key ARNs
+    // The mode A key list is required and checked by pb-formats' shared rule: non-empty, key ARNs
     // only (no alias, lowercase), no duplicates.
     #[test]
     fn mode_a_key_list_follows_71_17() {
@@ -1986,7 +1986,7 @@ pub(crate) mod tests {
         assert_eq!(c.rulebook_mode_a_kms_arns, [k]);
     }
 
-    // §71.27: the config names its release log (`prod` or `dev`; nothing else, and required). In prod the signing bucket's
+    // The config names its release log (`prod` or `dev`; nothing else, and required). In prod the signing bucket's
     // lock must be COMPLIANCE: GOVERNANCE is refused there and accepted with log `dev`.
     #[test]
     fn prod_requires_a_compliance_signing_bucket() {
@@ -2013,7 +2013,7 @@ pub(crate) mod tests {
     }
 
     // The AWS settings are typed and measured; every field but roots_pem is required (absent roots_pem = the compiled
-    // Amazon roots off the `dev-log` path, §71.197), and a missing or empty one refuses the config.
+    // Amazon roots off the `dev-log` path), and a missing or empty one refuses the config.
     #[test]
     fn aws_fields_are_required_and_non_empty() {
         let fields: Vec<String> = aws_sample().as_object().unwrap().keys().cloned().collect();
@@ -2127,8 +2127,8 @@ pub(crate) mod tests {
                 "door_vpce_ids",
                 serde_json::json!(["vpce-0123456789abcdef0", "vpce-0123456789abcdef0"]),
             ),
-            // §51.1 + §71.16: COMPLIANCE or GOVERNANCE (exact spelling), exactly one positive period. The minimum
-            // COMPLIANCE length per log (§71.115) is in formats_71_115_compliance_length_depends_on_the_log.
+            // COMPLIANCE or GOVERNANCE (exact spelling), exactly one positive period. The minimum
+            // COMPLIANCE length per log is in compliance_length_depends_on_the_log.
             (
                 "signing_bucket_lock",
                 serde_json::json!({ "mode": "compliance", "years": 10 }),
@@ -2160,7 +2160,7 @@ pub(crate) mod tests {
                 "{field} = {value}"
             );
         }
-        // §71.16: a short GOVERNANCE period and COMPLIANCE in days are accepted.
+        // A short GOVERNANCE period and COMPLIANCE in days are accepted.
         for lock in [
             serde_json::json!({ "mode": "GOVERNANCE", "days": 1 }),
             serde_json::json!({ "mode": "COMPLIANCE", "days": 3653 }),
@@ -2195,7 +2195,7 @@ pub(crate) mod tests {
         }
     }
 
-    // §63: the door's IMDS route is required, and it is the only IP host allowed, at exactly 169.254.169.254:80.
+    // The door's IMDS route is required, and it is the only IP host allowed, at exactly 169.254.169.254:80.
     #[test]
     fn imds_route_is_required_and_exact() {
         let without = |v: &mut serde_json::Value| {
@@ -2223,7 +2223,7 @@ pub(crate) mod tests {
         }
     }
 
-    // §64.9/§71.192: every AWS host is the exact *.amazonaws.com one, even with a route; no other host is accepted.
+    // Every AWS host is the exact *.amazonaws.com one, even with a route; no other host is accepted.
     #[test]
     fn aws_hosts_are_aws() {
         fn routed(v: &mut serde_json::Value, host: &str) {
@@ -2261,7 +2261,7 @@ pub(crate) mod tests {
         assert_eq!(c.aws.release_log_bucket().path_style_bucket, None);
     }
 
-    // FORMATS §71.192, §71.197: the attestation block is exactly { root_pem }, one PEM certificate. Off the `dev-log` path the
+    // The attestation block is exactly { root_pem }, one PEM certificate. Off the `dev-log` path the
     // root is the compiled AWS Nitro root (the config may repeat it; another root is refused); in a `dev-log` build, on the
     // `capdev` log, the root comes from it.
     #[test]
@@ -2324,7 +2324,7 @@ pub(crate) mod tests {
         }
     }
 
-    // FORMATS §71.192: the release log's trust root comes from the config: required, 64 lowercase hex.
+    // The release log's trust root comes from the config: required, 64 lowercase hex.
     #[test]
     fn release_log_trust_root_from_config() {
         let c = with(|_| {}).unwrap();
@@ -2351,7 +2351,7 @@ pub(crate) mod tests {
         .is_err());
     }
 
-    // FORMATS §71.192, §71.197: off the `dev-log` path aws.roots_pem is absent or the compiled bundle, byte for byte; in a
+    // Off the `dev-log` path aws.roots_pem is absent or the compiled bundle, byte for byte; in a
     // `dev-log` build, on the `capdev` log, it is required and trusted exactly (every certificate in it, nothing else).
     #[test]
     fn aws_roots_pem_is_required_and_checked() {
@@ -2392,7 +2392,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The capdev log's trust root (release/trust-root.capdev.sha256): the one log a `dev-log` build trusts config roots for (§71.197).
+    /// The capdev log's trust root (release/trust-root.capdev.sha256): the one log a `dev-log` build trusts config roots for.
     pub(crate) const CAPDEV_LOG_ROOT: &str =
         "37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4";
 
@@ -2428,11 +2428,11 @@ pub(crate) mod tests {
         }
     }
 
-    // ---- FORMATS §71.197 PERMANENT negatives: no `dev-log` config can change what staging/prod trust ----
+    // ---- PERMANENT negatives: no `dev-log` config can change what staging/prod trust ----
 
     // A staging-log config naming a non-Amazon CA in aws.roots_pem (alone or added to Amazon's) is refused.
     #[test]
-    fn formats_71_197_staging_refuses_non_amazon_aws_roots() {
+    fn staging_refuses_non_amazon_aws_roots() {
         for roots in [pki().0, format!("{AMAZON_ROOTS_PEM}{}", pki().0)] {
             let m = refusal(with(|v| {
                 v["release_log_trust_root_sha256"] = STAGING_LOG_ROOT.into();
@@ -2444,7 +2444,7 @@ pub(crate) mod tests {
 
     // A staging-log config naming a non-Nitro attestation root is refused.
     #[test]
-    fn formats_71_197_staging_refuses_non_nitro_attestation_root() {
+    fn staging_refuses_non_nitro_attestation_root() {
         let m = refusal(with(|v| {
             v["release_log_trust_root_sha256"] = STAGING_LOG_ROOT.into();
             v["attestation"]["root_pem"] = pki().0.into();
@@ -2457,7 +2457,7 @@ pub(crate) mod tests {
 
     // Fail closed: a trust root that is not on the `dev-log` path, even one nobody knows, cannot bring its own roots.
     #[test]
-    fn formats_71_197_unknown_log_refuses_config_roots() {
+    fn unknown_log_refuses_config_roots() {
         let unknown = "ab".repeat(32);
         let m = refusal(with(|v| {
             v["release_log_trust_root_sha256"] = unknown.clone().into();
@@ -2483,7 +2483,7 @@ pub(crate) mod tests {
     // In every build (with or without `dev-log`): the capdev config's own roots and values, put under any log that is not
     // on the `dev-log` path (the staging log, or any other trust root), are refused whatever the rest of the config says.
     #[test]
-    fn formats_71_197_capdev_values_refused_off_the_dev_side() {
+    fn capdev_values_refused_off_the_dev_side() {
         let capdev: serde_json::Value =
             serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json"))
                 .unwrap();
@@ -2513,7 +2513,7 @@ pub(crate) mod tests {
 
     // A staging-log config without roots gets the compiled Amazon roots and the compiled Nitro root.
     #[test]
-    fn formats_71_197_staging_without_roots_uses_compiled() {
+    fn staging_without_roots_uses_compiled() {
         let c = staging_without_roots();
         assert_eq!(c.aws.roots_pem, None);
         assert_eq!(c.attestation.root_pem, None);
@@ -2528,7 +2528,7 @@ pub(crate) mod tests {
     // refused like any other, and so is the committed capdev config.
     #[cfg(not(feature = "dev-log"))]
     #[test]
-    fn formats_71_197_capdev_root_refused_without_dev_log() {
+    fn capdev_root_refused_without_dev_log() {
         assert!(!crate::roots::is_dev_log_root(CAPDEV_LOG_ROOT));
         let m = refusal(with(|v| {
             v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
@@ -2564,7 +2564,7 @@ pub(crate) mod tests {
     // `dev-log` builds: a capdev-log config uses its own roots.
     #[cfg(feature = "dev-log")]
     #[test]
-    fn formats_71_197_capdev_uses_config_roots() {
+    fn capdev_uses_config_roots() {
         let own = pki().0;
         let c = with(|v| {
             v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
@@ -2582,7 +2582,7 @@ pub(crate) mod tests {
     // `dev-log` builds: a capdev-log config without its roots is refused (no silent fallback either way).
     #[cfg(feature = "dev-log")]
     #[test]
-    fn formats_71_197_capdev_without_roots_is_refused() {
+    fn capdev_without_roots_is_refused() {
         let m = refusal(with(|v| {
             v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
             v["aws"].as_object_mut().unwrap().remove("roots_pem");
@@ -2608,7 +2608,7 @@ pub(crate) mod tests {
         assert_eq!(c.routes().unwrap().len(), 7, "with the ledger's route");
     }
 
-    // FORMATS §13.5: config refuses any overlap between keys hosts and related origins.
+    // The config refuses any overlap between keys hosts and related origins.
     #[test]
     fn related_origin_overlapping_a_keys_host_is_refused() {
         assert!(
@@ -2661,7 +2661,7 @@ pub(crate) mod tests {
         assert!(with(|v| v["listeners"]["orders"] = v["listeners"]["keys_page"].clone()).is_err());
     }
 
-    // FORMATS §71.192: vsock only; a TCP listener or route is refused.
+    // Vsock only: a TCP listener or route is refused.
     #[test]
     fn tcp_is_refused() {
         assert!(with(|v| v["listeners"]["orders"] =
@@ -2709,10 +2709,10 @@ pub(crate) mod tests {
         }
         assert!(with(|v| v["aws"]["session_duration_seconds"] = 900.into()).is_ok());
     }
-    // FORMATS §71.115 (amends §51.1): COMPLIANCE keeps objects ≥ 10 years (3650 days) on the prod log, ≥ 365 days on any
+    // COMPLIANCE keeps objects ≥ 10 years (3650 days) on the prod log, ≥ 365 days on any
     // other log.
     #[test]
-    fn formats_71_115_compliance_length_depends_on_the_log() {
+    fn compliance_length_depends_on_the_log() {
         let lock = |log: &str, l: serde_json::Value| {
             with(|v| {
                 v["log"] = log.into();
@@ -2730,7 +2730,7 @@ pub(crate) mod tests {
         assert!(lock("dev", c("days", 365)).is_ok(), "dev 365 days");
         assert!(lock("dev", c("years", 1)).is_ok(), "dev 1 year");
         assert!(lock("dev", c("days", 364)).is_err(), "dev 364 days");
-        // GOVERNANCE has no minimum; prod still refuses it (§71.27).
+        // GOVERNANCE has no minimum; prod still refuses it.
         let g = serde_json::json!({ "mode": "GOVERNANCE", "days": 1 });
         assert!(lock("dev", g.clone()).is_ok());
         assert!(lock("prod", g).is_err());

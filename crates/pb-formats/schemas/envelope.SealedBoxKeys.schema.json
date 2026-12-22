@@ -4,7 +4,7 @@
   "definitions": {
     "SealContext": {
       "additionalProperties": false,
-      "description": "AAD and KMS EncryptionContext for the sealed box keys (contracts-v0.10, FORMATS §26): `{\"pb:kind\":\"box-seal\",\"pb:pcr0\":<hex96>}`; AAD = canonical bytes of this struct.",
+      "description": "AAD and KMS EncryptionContext for the sealed box keys (contracts-v0.10): `{\"pb:kind\":\"box-seal\",\"pb:pcr0\":<hex96>}`; AAD = canonical bytes of this struct.",
       "properties": {
         "kind": {
           "description": "`box-seal`.",
@@ -22,7 +22,7 @@
       "type": "object"
     }
   },
-  "description": "Stored at `sealed/<pcr0 hex96>/box-keys-<n:04>.json` (signing account; Object Lock; If-None-Match; FORMATS §53.8), one valid file per box version. The plaintext layout is private to box-attest-seal.",
+  "description": "Stored at `sealed/<pcr0 hex96>/box-keys-<n:04>.json` (signing account; Object Lock; If-None-Match), one valid file per box version. The plaintext layout is private to box-attest-seal.",
   "properties": {
     "alg": {
       "description": "`AES-256-GCM`.",

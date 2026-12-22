@@ -1,4 +1,4 @@
-//! The flush driver (FORMATS 14.5, 23.2): box-main spawns [`run_flush_driver`] once after
+//! The flush driver: box-main spawns [`run_flush_driver`] once after
 //! [`crate::Recorder::start`] and keeps it running for the whole boot. It writes the records that
 //! are queued in memory (signed, not yet confirmed by the ledger) oldest first, retries with a
 //! bounded exponential backoff while the ledger is unreachable, and never gives up: queued records
@@ -7,7 +7,7 @@
 //! Generic over the async runtime: the only thing it needs from one is a [`Timer`] (sleep plus a
 //! monotonic clock). box-main passes tokio's; tests use the same.
 //!
-//! Stopping (swap or shutdown, FORMATS 14.5): box-main stops serving, sets the [`StopSignal`], and
+//! Stopping (swap or shutdown): box-main stops serving, sets the [`StopSignal`], and
 //! awaits the driver. The signal wakes the driver at once, even mid-backoff or mid-write (an
 //! interrupted write's record goes back to the queue; resending identical bytes is safe, the
 //! ledger answers a duplicate as written). From then on it keeps

@@ -1,6 +1,6 @@
 //! level: stack
-//! Exchange adapters (box-ex-*) against this session's mock exchange (S:Exchange keys; F§14, §23.4,
-//! §35.5, §52.7, §56.6, §57, §61). Run against the real box-ex adapters (sut::exchange::adapter).
+//! Exchange adapters (box-ex-*) against this session's mock exchange (S:Exchange keys).
+//! Run against the real box-ex adapters (sut::exchange::adapter).
 //! Each behaviour runs once per exchange; the helpers below hold the actual checks.
 
 use base64::Engine;
@@ -19,7 +19,7 @@ use serde_json::json;
 const REFERENCE: &str = "64000";
 const BAND_BPS: Option<u32> = Some(150); // [63 040, 64 960]
 
-/// The order's symbol, `<category>:<native symbol>` (F§57.4): spot where the mock funds balances, the
+/// The order's symbol, `<category>:<native symbol>`: spot where the mock funds balances, the
 /// Deribit perpetual (inverse) otherwise.
 fn symbol(e: Exchange) -> &'static str {
     match e {
@@ -370,11 +370,11 @@ fn key_checks_report_trade_only_and_withdrawals_off(e: Exchange) {
     let r = down.a.check_key();
     assert!(
         matches!(&r, Err(why) if why.starts_with("ExchangeUnavailable")),
-        "{e:?}: an exchange that cannot answer gives no verification, as ExchangeUnavailable (F§55.2), not a key problem; got {r:?}"
+        "{e:?}: an exchange that cannot answer gives no verification, as ExchangeUnavailable, not a key problem; got {r:?}"
     );
 }
 
-/// The activation decision is the one shared rule (F§52.7, §55.3: `pb_formats::keys::ip_lock_acceptable`,
+/// The activation decision is the one shared rule (`pb_formats::keys::ip_lock_acceptable`,
 /// pinned in contract.rs); here the door is this container's address.
 fn activation_allows_ip(v: &KeyVerification, door_ip: &str) -> bool {
     pb_formats::keys::ip_lock_acceptable(v, &[door_ip.to_string()])
@@ -494,7 +494,7 @@ fn notional_is_instrument_aware(e: Exchange) {
     );
 }
 
-/// A category the exchange doesn't support (F§61.3, §61.7), with that exchange's native
+/// A category the exchange doesn't support, with that exchange's native
 /// symbol shape.
 fn unsupported_symbol(e: Exchange) -> &'static str {
     match e {
@@ -528,7 +528,7 @@ fn an_unsupported_category_is_malformed_and_never_sent(e: Exchange) {
 }
 
 fn the_band_reference_is_the_exchanges_own_price(e: Exchange) {
-    // The adapter supplies one reference (F§56.6): mark for derivatives, last trade for spot. No mark is
+    // The adapter supplies one reference: mark for derivatives, last trade for spot. No mark is
     // set for this symbol, so both read as REFERENCE here (mark != last: see
     // the_reference_is_the_mark_for_derivatives_and_the_last_trade_for_spot).
     let c = ctx(e, "success", true);
@@ -551,7 +551,7 @@ fn the_band_reference_is_the_exchanges_own_price(e: Exchange) {
 }
 
 fn limit_prices_are_kept_and_must_be_on_the_tick(e: Exchange) {
-    // F§57.5: a price is never changed: on the instrument's tick it goes out as given, as a plain limit;
+    // A price is never changed: on the instrument's tick it goes out as given, as a plain limit;
     // off it the order is Malformed and nothing is sent. Reference 3000.3, tick 0.5.
     let c = ctx(e, "success", true);
     let (sym, native) = instrument(e, "AVAX");
@@ -604,7 +604,7 @@ fn limit_prices_are_kept_and_must_be_on_the_tick(e: Exchange) {
 }
 
 fn quantities_off_the_lot_or_below_the_minimum_are_malformed_and_never_sent(e: Exchange) {
-    // F§57.5: quantity is never changed; off the lot step or below the minimum is Malformed, refused
+    // Quantity is never changed; off the lot step or below the minimum is Malformed, refused
     // before any order reaches the exchange.
     let c = ctx(e, "success", true);
     let (sym, native) = instrument(e, "DOT");
@@ -656,7 +656,7 @@ fn quantities_off_the_lot_or_below_the_minimum_are_malformed_and_never_sent(e: E
 }
 
 fn the_reference_is_the_mark_for_derivatives_and_the_last_trade_for_spot(e: Exchange) {
-    // F§56.6: one reference per instrument: the exchange's mark price where it has one (derivatives),
+    // One reference per instrument: the exchange's mark price where it has one (derivatives),
     // otherwise the last trade (spot). Last 100, mark 101.
     let c = ctx(e, "success", true);
     let (sym, native) = instrument(e, "ADA");
@@ -694,7 +694,7 @@ fn bybit_posts(c: &Ctx) -> Vec<(String, serde_json::Value)> {
 }
 
 fn an_unreachable_exchange_is_not_sent(e: Exchange) {
-    // Nothing can leave the box when the exchange can't be reached at all (F§57.3): NotSent, which
+    // Nothing can leave the box when the exchange can't be reached at all: NotSent, which
     // the caller answers as ExchangeUnavailable, never Unknown (no order can be live) nor Rejected.
     let mut key = test_key(e);
     key.base_url = format!("http://{}.unreachable.invalid:8080", exchange_name(e));
@@ -733,13 +733,13 @@ fn order_status_finds_orders_by_client_order_id(e: Exchange) {
     let down = ctx(e, "unavailable", true);
     assert!(
         down.a.order_status(symbol(e), &cid).is_err(),
-        "{e:?}: an exchange that cannot answer is an error, never NotFound (F§23.4)"
+        "{e:?}: an exchange that cannot answer is an error, never NotFound"
     );
 }
 
 fn a_dropped_send_is_unknown_and_resolves_through_order_status(e: Exchange) {
     needs_slice_3();
-    // The mock records (and fills) the order, then closes the connection with no answer (F§23.4).
+    // The mock records (and fills) the order, then closes the connection with no answer.
     let c = ctx(e, "drop_after_send", true);
     let o = test_order(e, Side::Buy, OrderType::Limit, Some("64960"));
     let out = c.a.place(&o, &Decimal(REFERENCE.into()), BAND_BPS);
@@ -1233,8 +1233,8 @@ fn coinbase_the_reference_is_the_mark_for_derivatives_and_the_last_trade_for_spo
 #[test]
 #[ignore = "spec gate"]
 fn bybit_sets_leverage_before_a_derivatives_order_and_skips_it_when_reducing() {
-    // F§61.2 on Bybit (one-way mode): a linear order is [set-leverage(order.leverage), order], and the order
-    // alone when it names no leverage (F§71.152).
+    // On Bybit (one-way mode): a linear order is [set-leverage(order.leverage), order], and the order
+    // alone when it names no leverage.
     // "Not modified" (110043) is success; any other set-leverage failure means the order is never sent
     // (Rejected{code}). Reduce-only orders and spot orders send no set-leverage.
     const SET: &str = "/v5/position/set-leverage";
@@ -1292,7 +1292,7 @@ fn bybit_sets_leverage_before_a_derivatives_order_and_skips_it_when_reducing() {
         );
         assert_eq!(lev(&posts[0].1), want("3"), "leverage 3, {round}");
     }
-    // No leverage on the order: no set-leverage, the exchange's own setting stands (F§71.152 amends F§61.2).
+    // No leverage on the order: no set-leverage, the exchange's own setting stands.
     let n = bybit_posts(&c).len();
     let out = place(&linear(None, false, Side::Buy));
     assert!(
@@ -1390,7 +1390,7 @@ fn bybit_sets_leverage_before_a_derivatives_order_and_skips_it_when_reducing() {
 #[test]
 #[ignore = "spec gate"]
 fn deribit_sends_no_set_leverage_on_its_cross_margin_account() {
-    // F§61.2: Deribit's cross margin has no per-instrument leverage setting, so a futures order with
+    // Deribit's cross margin has no per-instrument leverage setting, so a futures order with
     // leverage goes out alone (box-limits still checks the leverage against the rule book).
     let e = Exchange::Deribit;
     let c = ctx(e, "success", true);

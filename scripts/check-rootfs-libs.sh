@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FORMATS §71.192: the LD_PRELOAD test shim (a stand-in tool outside the box crates) is never in an image. The box image's own files may
+# The LD_PRELOAD test shim (a stand-in tool outside the box crates) is never in an image. The box image's own files may
 # hold no shared object but glibc's runtime (libc.so.6, libm.so.6, libgcc_s.so.1, ld-linux*), and no preload hook.
 # Usage: scripts/check-rootfs-libs.sh <rootfs dir | file list>
 #   <rootfs dir>  a directory tree (e.g. the EIF build's /rootfs, the files the box image adds);
@@ -35,7 +35,7 @@ done <<<"$list"
 
 if [ -n "$bad" ]; then
   printf '%s' "$bad"
-  echo "FAIL: $src holds shared objects beyond glibc's runtime (libc.so.6, libm.so.6, libgcc_s.so.1, ld-linux*) or a preload hook (FORMATS §71.192: the dev shim is never in an image)" >&2
+  echo "FAIL: $src holds shared objects beyond glibc's runtime (libc.so.6, libm.so.6, libgcc_s.so.1, ld-linux*) or a preload hook (the dev shim is never in an image)" >&2
   exit 1
 fi
 echo "OK: $src holds no shared object beyond glibc's runtime and no preload hook"

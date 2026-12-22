@@ -1,4 +1,4 @@
-// Hardware security keys must work (SPEC: no platform-only passkeys): the page never sets authenticatorAttachment, and
+// Hardware security keys must work (no platform-only passkeys): the page never sets authenticatorAttachment, and
 // every ceremony requires user verification (the box refuses a response without the UV flag: keys-passkeys
 // authdata.rs check_rp_and_flags, Refusal::UserNotVerified).
 import { test } from "node:test";

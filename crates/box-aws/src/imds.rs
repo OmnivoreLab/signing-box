@@ -1,4 +1,4 @@
-//! The sealed-keys step's credentials (FORMATS §63): the door EC2 instance role's IMDSv2 credentials,
+//! The sealed-keys step's credentials: the door EC2 instance role's IMDSv2 credentials,
 //! fetched through box-main's IMDS vsock-proxy route, used ONLY for the sealing key's
 //! GenerateDataKey/Decrypt with Recipient, then dropped. They never become the box session (the Roles
 //! Anywhere session, which needs the login authority inside the sealed keys).
@@ -10,7 +10,7 @@
 //! "Token","Expiration",...}`.
 //!
 //! The door can feed false values. The impact is a failed unseal (availability), never wrong keys:
-//! the data key is confirmed by a KMS Decrypt round-trip (FORMATS §26), and KMS only answers an
+//! the data key is confirmed by a KMS Decrypt round-trip, and KMS only answers an
 //! attested Recipient call for this enclave.
 
 use crate::client::Session;
@@ -22,9 +22,9 @@ use std::future::Future;
 use std::sync::Mutex;
 use zeroize::Zeroizing;
 
-/// The IMDS transport (FORMATS §67.5): a port of its own, separate from [`crate::http::AwsHttp`].
+/// The IMDS transport: a port of its own, separate from [`crate::http::AwsHttp`].
 /// IMDS is plain HTTP served over the door's route, so the host controls its replies. An
-/// implementation must therefore **never** feed a reply's `Date` (or anything else) into the §47
+/// implementation must therefore **never** feed a reply's `Date` (or anything else) into the
 /// trusted clock, and must dial only the fixed IMDS route. Keeping it a different trait means
 /// box-main's clock-feeding AWS client can't be passed here by accident.
 pub trait ImdsHttp: Send + Sync {
@@ -219,7 +219,7 @@ pub struct BootstrapSession<C: Fn() -> i64 + Send + Sync> {
 
 impl<C: Fn() -> i64 + Send + Sync> BootstrapSession<C> {
     /// `clock` gives the signing time (box-main's trusted clock, or the enclave clock before it has
-    /// a value, FORMATS §47).
+    /// a value).
     pub fn new(creds: Credentials, expires_ms: i64, clock: C) -> Self {
         BootstrapSession {
             creds: Mutex::new(Some((creds, expires_ms))),

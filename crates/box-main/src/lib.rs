@@ -1,4 +1,4 @@
-//! box-main — the sealed box's binary (SPEC "The sealed box"). Wires box-transport's listeners to the box HTTP API
+//! box-main — the sealed box's binary. Wires box-transport's listeners to the box HTTP API
 //! of pb-formats `api.rs` and to the box crates. Owner: caphub-box-transport.
 
 pub mod acme_challenge;

@@ -20,14 +20,14 @@ pub struct Approvers {
 pub struct AccountRules {
     /// None = every market the exchange offers.
     pub markets: Option<Vec<String>>,
-    /// None = no box cap (FORMATS §71.121). `Some(x)` encodes exactly as the former plain field.
+    /// None = no box cap. `Some(x)` encodes exactly as the former plain field.
     pub max_order_notional_usd: Option<Decimal>,
-    /// None = no box cap (§71.121).
+    /// None = no box cap.
     pub max_leverage: Option<Decimal>,
-    /// None = no box cap (§71.121).
+    /// None = no box cap.
     pub daily_turnover_usd: Option<Decimal>,
     /// Allowed distance from the exchange's own price, in basis points. None = a limit order is never refused
-    /// for its price; market orders are still priced as IOC limits at the reference ±500 bps (§71.111/§71.121).
+    /// for its price; market orders are still priced as IOC limits at the reference ±500 bps.
     pub price_band_bps: Option<u32>,
 }
 
@@ -64,7 +64,7 @@ pub struct RuleBook {
 pub struct RuleBookFile {
     pub rulebook: RuleBook,
     pub approvals: Vec<SignedStatement>,
-    /// The box's signature over this file (contracts-v0.13, FORMATS §29). `None` only while computing it.
+    /// The box's signature over this file (contracts-v0.13). `None` only while computing it.
     pub box_signature: Option<crate::record::BoxFileSignature>,
 }
 

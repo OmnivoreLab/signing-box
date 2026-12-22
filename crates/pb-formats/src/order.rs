@@ -24,15 +24,15 @@ pub enum OrderType {
 #[serde(deny_unknown_fields)]
 pub struct OrderRequest {
     pub v: u16,
-    /// Lowercase canonical UUIDv7 chosen by PB (anything else is `Malformed`; FORMATS §40.2). The exchange client order id is
-    /// derived from it (FORMATS §23.4).
+    /// Lowercase canonical UUIDv7 chosen by PB (anything else is `Malformed`). The exchange client order id is
+    /// derived from it, so a retry with the same request_id cannot place a second order.
     pub request_id: String,
     pub tenant: TenantId,
     pub key_ref: KeyRef,
     /// The rule-book version PB believes is current. Newer than the box's → box fetches first; older → refused.
     pub rulebook_version_seen: u64,
     pub exchange: Exchange,
-    /// `<category>:<native symbol>` (contracts-v0.26, FORMATS §57.4), e.g. `linear:BTCUSDT`, `spot:BTC-USDT`.
+    /// `<category>:<native symbol>` (contracts-v0.26), e.g. `linear:BTCUSDT`, `spot:BTC-USDT`.
     pub symbol: String,
     pub side: Side,
     pub order_type: OrderType,
@@ -245,9 +245,9 @@ pub enum RefusalReason {
     UnrecordedFill,
     LedgerUnavailable,
     S3Unavailable,
-    /// KMS failed after `approved` and `KmsCall` were written (contracts-v0.9, FORMATS §23.3).
+    /// KMS failed after `approved` and `KmsCall` were written (contracts-v0.9).
     KmsUnavailable,
-    /// The exchange could not be reached and the order was certainly not sent (FORMATS §70.2).
+    /// The exchange could not be reached and the order was certainly not sent; its approval no longer counts.
     ExchangeUnavailable,
     /// The rule book in force does not list the key's exchange server.
     ExchangeHostNotApproved,

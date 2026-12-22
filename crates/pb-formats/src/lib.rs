@@ -1,5 +1,5 @@
 //! PB shared contracts. Do not redefine these types elsewhere.
-//! Rules for encoding, hashing and signing are in FORMATS.md next to this crate.
+//! Encoding, hashing and signing rules are defined by the modules of this crate.
 
 pub mod api;
 pub mod attestation;

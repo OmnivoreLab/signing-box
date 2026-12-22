@@ -1,5 +1,5 @@
-//! The per-order checks against the tenant's rule book (SPEC "Rule books"; FORMATS §13, §35.5,
-//! §56, §57.4–57.5, §61.5–61.7). Pure: every input, including trusted now (§47), is a parameter.
+//! The per-order checks against the tenant's rule book: symbols, markets, caps and prices.
+//! Pure: every input, including the trusted current time, is a parameter.
 
 use crate::exact::{self, malformed, parse};
 use crate::index::{AccountIndex, Switches};
@@ -28,7 +28,7 @@ pub fn daily_cap(rules: &AccountRules) -> Result<Option<D>, RefusalReason> {
     cap("daily_turnover_usd", &rules.daily_turnover_usd, NO_USD_CAP)
 }
 
-/// The band around the reference price (§56.6: the exchange's mark price, else its last price):
+/// The band around the reference price (the exchange's mark price, else its last price):
 /// `[reference × (1 − bps/10 000), reference × (1 + bps/10 000)]`, exact and inclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Band {
@@ -54,7 +54,7 @@ impl Band {
     }
 }
 
-/// FORMATS §71.150/§71.151: the box holds no rule values, and a rule the rule book doesn't set is not applied. The
+/// The box holds no rule values, and a rule the rule book doesn't set is not applied. The
 /// band width for `order` is its account's `price_band_bps`; `None`: no band (a market order goes out as the
 /// exchange's own market order, a limit order at its own price unchecked).
 pub fn band_bps_for(rulebook: &RuleBook, order: &OrderRequest) -> Option<u32> {
@@ -76,7 +76,7 @@ pub fn band_for(
     )
 }
 
-/// A cap, parsed; `None`: no box cap (§71.121), also for the old `no_limit` value.
+/// A cap, parsed; `None`: no box cap, also for the old `no_limit` value.
 fn cap(
     field: &str,
     value: &Option<pb_formats::Decimal>,
@@ -148,7 +148,7 @@ pub fn daily_cap_for(
 pub struct Input<'a> {
     pub rulebook: &'a RuleBook,
     pub order: &'a OrderRequest,
-    /// The adapter's single reference price (§56.6).
+    /// The adapter's single reference price.
     pub reference_price: &'a pb_formats::Decimal,
     /// The band from [`band_for`] at `reference_price`: the same one this check computes, or the order is refused
     /// `Internal`.
@@ -159,13 +159,13 @@ pub struct Input<'a> {
     /// The adapter's size of the order, held against `max_order_notional_usd`: the same number, except for a sold option
     /// (its margin).
     pub size_usd: &'a pb_formats::Decimal,
-    /// The order's account index, rebuilt from every page this boot (§40.4); turnover comes from it,
+    /// The order's account index, rebuilt from every page this boot; turnover comes from it,
     /// never from a number the caller supplies.
     pub index: &'a AccountIndex,
-    /// Who is switched off now (§67.12). Needed only to count turnover against a set cap (§71.152); `None`: not
+    /// Who is switched off now. Needed only to count turnover against a set cap; `None`: not
     /// known now.
     pub switches: Option<&'a dyn Switches>,
-    /// Trusted now, taken after the request arrived (§47).
+    /// Trusted now, taken after the request arrived.
     pub now: UnixMillis,
 }
 
@@ -195,7 +195,7 @@ pub fn check(input: &Input) -> Result<D, RefusalReason> {
     if notional <= D::ZERO || size <= D::ZERO {
         return Err(malformed("notional must be positive"));
     }
-    // FORMATS §71.152: no leverage in the order is no leverage check (no box-assumed 1×).
+    // No leverage in the order is no leverage check (no box-assumed 1×).
     let leverage = o
         .leverage
         .as_ref()
@@ -221,7 +221,7 @@ pub fn check(input: &Input) -> Result<D, RefusalReason> {
     if band != *input.band {
         return Err(RefusalReason::Internal);
     }
-    // §71.151: only a band the rule book sets is checked; with none a limit order goes out at its own price.
+    // Only a band the rule book sets is checked; with none a limit order goes out at its own price.
     // A plain market order has no price to check, and is never rewritten.
     if band_bps.is_some() && price.is_some_and(|p| !band.contains(p)) {
         return Err(RefusalReason::PriceOutsideBand);
@@ -247,14 +247,14 @@ pub fn check(input: &Input) -> Result<D, RefusalReason> {
         }
     }
     if let Some(max) = daily_cap_for(input.rulebook, o)? {
-        // FORMATS §71.152: turnover is counted only for a cap that is set: from the index rebuilt from every page
-        // this boot (§40.4) with the switches known now, else TurnoverNotYetCounted.
+        // Turnover is counted only for a cap that is set: from the index rebuilt from every page
+        // this boot with the switches known now, else TurnoverNotYetCounted.
         let switches = input.switches.ok_or(RefusalReason::TurnoverNotYetCounted)?;
         if !input.index.is_rebuilt() {
             return Err(RefusalReason::TurnoverNotYetCounted);
         }
         let turnover = input.index.turnover_today(input.now, switches)?;
-        // §61.6: notional ≤ cap − turnover; a negative remainder refuses.
+        // SPEC-RB-18: notional ≤ cap − turnover; a negative remainder refuses.
         let remaining = exact::sub(max, turnover)?;
         if remaining < D::ZERO || notional > remaining {
             return Err(RefusalReason::DailyTurnoverExceeded);

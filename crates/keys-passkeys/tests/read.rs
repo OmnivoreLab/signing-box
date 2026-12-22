@@ -1,4 +1,4 @@
-//! FORMATS 71.146: "my events": a signed `ReadMyEvents` over a one-time read challenge.
+//! My events: a signed `ReadMyEvents` over a one-time read challenge.
 
 mod common;
 use common::*;
@@ -48,7 +48,7 @@ fn assert_spent(store: &ChallengeStore, key: &SoftKey, chain: &IdentityChain, ch
 }
 
 #[test]
-fn formats_71_146_a_read_by_the_identitys_own_passkey_is_granted_once() {
+fn a_read_by_the_identitys_own_passkey_is_granted_once() {
     for alg in ALL_ALGS {
         let key = SoftKey::new(alg);
         let chain = register_chain(&key);
@@ -65,7 +65,7 @@ fn formats_71_146_a_read_by_the_identitys_own_passkey_is_granted_once() {
 }
 
 #[test]
-fn formats_71_146_the_challenge_burns_on_a_failed_attempt_too() {
+fn the_challenge_burns_on_a_failed_attempt_too() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let store = ChallengeStore::new();
@@ -81,7 +81,7 @@ fn formats_71_146_the_challenge_burns_on_a_failed_attempt_too() {
 }
 
 #[test]
-fn formats_71_146_a_credential_of_another_identity_is_refused() {
+fn a_credential_of_another_identity_is_refused() {
     let a = SoftKey::new(Alg::Es256);
     let b = SoftKey::new(Alg::Es256);
     let chain_a = register_chain(&a);
@@ -96,7 +96,7 @@ fn formats_71_146_a_credential_of_another_identity_is_refused() {
 }
 
 #[test]
-fn formats_71_146_origin_rp_id_up_and_uv_are_checked_sign_count_is_not() {
+fn origin_rp_id_up_and_uv_are_checked_sign_count_is_not() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -133,7 +133,7 @@ fn formats_71_146_origin_rp_id_up_and_uv_are_checked_sign_count_is_not() {
 }
 
 #[test]
-fn formats_71_146_issued_at_is_within_5_minutes() {
+fn issued_at_is_within_5_minutes() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let five = 5 * 60 * 1000;
@@ -156,7 +156,7 @@ fn formats_71_146_issued_at_is_within_5_minutes() {
 }
 
 #[test]
-fn formats_71_146_a_read_is_never_a_state_change_and_the_read_route_takes_nothing_else() {
+fn a_read_is_never_a_state_change_and_the_read_route_takes_nothing_else() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -182,7 +182,7 @@ fn formats_71_146_a_read_is_never_a_state_change_and_the_read_route_takes_nothin
 }
 
 #[test]
-fn formats_71_146_only_a_read_challenge_reads_and_another_kind_is_not_spent() {
+fn only_a_read_challenge_reads_and_another_kind_is_not_spent() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -217,7 +217,7 @@ fn formats_71_146_only_a_read_challenge_reads_and_another_kind_is_not_spent() {
 }
 
 #[test]
-fn formats_71_146_a_malformed_reader_key_or_unknown_identity_is_refused_and_burns() {
+fn a_malformed_reader_key_or_unknown_identity_is_refused_and_burns() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -251,7 +251,7 @@ fn formats_71_146_a_malformed_reader_key_or_unknown_identity_is_refused_and_burn
 }
 
 #[test]
-fn formats_71_146_read_challenges_are_evicted_before_pb_challenges() {
+fn read_challenges_are_evicted_before_pb_challenges() {
     let store = ChallengeStore::new();
     let pb = store
         .issue_pb(&cfg(), HOST, tn(NOW))
@@ -270,7 +270,7 @@ fn formats_71_146_read_challenges_are_evicted_before_pb_challenges() {
 }
 
 #[test]
-fn formats_71_146_a_small_order_or_undecodable_reader_key_is_refused_and_burns() {
+fn a_small_order_or_undecodable_reader_key_is_refused_and_burns() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -313,7 +313,7 @@ fn formats_71_146_a_small_order_or_undecodable_reader_key_is_refused_and_burns()
 }
 
 #[test]
-fn formats_71_146_read_and_recovery_challenges_never_cross() {
+fn read_and_recovery_challenges_never_cross() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -356,7 +356,7 @@ fn formats_71_146_read_and_recovery_challenges_never_cross() {
 }
 
 #[test]
-fn formats_71_146_the_keys_host_must_be_served_and_match() {
+fn the_keys_host_must_be_served_and_match() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -387,10 +387,10 @@ fn paged_st(
     st
 }
 
-// FORMATS 71.149: "Show older" is a new signed read whose `before` the passkey approved; VerifiedRead hands it to the
+// "Show older" is a new signed read whose `before` the passkey approved; VerifiedRead hands it to the
 // grant exactly as signed.
 #[test]
-fn formats_71_149_a_signed_page_cursor_is_verified_and_handed_to_the_grant() {
+fn a_signed_page_cursor_is_verified_and_handed_to_the_grant() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -405,7 +405,7 @@ fn formats_71_149_a_signed_page_cursor_is_verified_and_handed_to_the_grant() {
     let v = read(&store, &sign(&key, &st), &chain).unwrap();
     assert_eq!(v.before(), Some(&before));
     assert_eq!(v.statement_hash(), &st.hash().unwrap());
-    // The newest page: no cursor, and the statement hash is the pre-71.149 one (no `before` key at all).
+    // The newest page: no cursor, and the statement hash is the one from before cursors existed (no `before` key at all).
     let ch = read_challenge(&store);
     let st = paged_st(&id, &ch, None);
     assert!(
@@ -419,10 +419,10 @@ fn formats_71_149_a_signed_page_cursor_is_verified_and_handed_to_the_grant() {
     );
 }
 
-// 71.149 negatives: 0, an empty cursor, another identity's stream, a malformed stream → refused, and
+// Cursor negatives: 0, an empty cursor, another identity's stream, a malformed stream → refused, and
 // the challenge burns; a page-2 read can't reuse page 1's challenge.
 #[test]
-fn formats_71_149_a_bad_cursor_is_refused_and_burns_and_page_2_needs_a_new_challenge() {
+fn a_bad_cursor_is_refused_and_burns_and_page_2_needs_a_new_challenge() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -457,9 +457,9 @@ fn formats_71_149_a_bad_cursor_is_refused_and_burns_and_page_2_needs_a_new_chall
     );
 }
 
-// 71.149: no count bound on the cursor here; the bound is the grant's streams (before_ok). 17 streams pass.
+// No count bound on the cursor here; the bound is the grant's streams (before_ok). 17 streams pass.
 #[test]
-fn formats_71_149_a_cursor_of_17_streams_is_not_refused_here() {
+fn a_cursor_of_17_streams_is_not_refused_here() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();

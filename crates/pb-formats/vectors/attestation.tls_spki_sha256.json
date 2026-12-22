@@ -1,5 +1,5 @@
 {
-  "description": "FORMATS §10 tls_spki_sha256: SHA-256 over the leaf certificate's whole SubjectPublicKeyInfo DER (SEQUENCE TLV incl. AlgorithmIdentifier). ECDSA P-256, self-signed test cert; no private key is kept. Negative checks: SHA-256 of the whole cert and of the bare 65-byte EC point must NOT equal spki_sha256.",
+  "description": "tls_spki_sha256: SHA-256 over the leaf certificate's whole SubjectPublicKeyInfo DER (SEQUENCE TLV incl. AlgorithmIdentifier). ECDSA P-256, self-signed test cert; no private key is kept. Negative checks: SHA-256 of the whole cert and of the bare 65-byte EC point must NOT equal spki_sha256.",
   "cert_der_b64u": "MIIBYzCCAQmgAwIBAgIUesUsSUlmjfoFRJWfvwZ5L-Jo2XMwCgYIKoZIzj0EAwIwITEfMB0GA1UEAwwWcmNnZW4gc2VsZiBzaWduZWQgY2VydDAeFw0yNjEyMDcwMDAwMDBaFw0yNzAzMDcwMDAwMDBaMCExHzAdBgNVBAMMFnJjZ2VuIHNlbGYgc2lnbmVkIGNlcnQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQTssCWngGLOvzUnCOMJiMqguEi1nqRnaj8Z5L7RUhpC0Qt_8GhFO9uBSer8tVlNAGQs-86Z7EoCTNwH9wiOd4Eox8wHTAbBgNVHREEFDASghBrZXlzLmNhcGNvcmUuZGV2MAoGCCqGSM49BAMCA0gAMEUCIQD2UrcEeDpc_6_BgLGFiOB4eOMfgw2L-b413VwVgk59FAIgYdyWYRSSdz6VZrVuDFSmmQQupUcLF-bubb7YGQo51ik",
   "spki_der_b64u": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEE7LAlp4Bizr81JwjjCYjKoLhItZ6kZ2o_GeS-0VIaQtELf_BoRTvbgUnq_LVZTQBkLPvOmexKAkzcB_cIjneBA",
   "spki_sha256": "b2766a8b4e5b88b73b87ccd67b643de52b1c8c30ea09dfcedf59edb6e20510a7"

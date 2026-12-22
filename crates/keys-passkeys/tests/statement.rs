@@ -1,4 +1,4 @@
-//! FORMATS 5 (verifying a signed statement) with rule 13.2. Test names carry the rule they cover.
+//! Verifying a signed statement, with the replay rule. Test names carry the rule they cover.
 
 // Test tables pair a case name with a tamper function.
 #![allow(clippy::type_complexity)]
@@ -29,7 +29,7 @@ fn refused_assertion(tweak: impl FnOnce(&mut AssertParts)) -> Refusal {
 // ------------------------------------------------------------------ positives
 
 #[test]
-fn formats_5_accepts_statements_signed_with_each_algorithm() {
+fn accepts_statements_signed_with_each_algorithm() {
     for alg in ALL_ALGS {
         let (key, rec) = setup(alg);
         let st = statement(&rec.identity, remove_key_body(), 1);
@@ -60,7 +60,7 @@ fn formats_5_accepts_statements_signed_with_each_algorithm() {
 }
 
 #[test]
-fn formats_5_4_sign_count_zero_and_extensions_accepted() {
+fn sign_count_zero_and_extensions_accepted() {
     // Synced passkeys report signCount 0 (the soft authenticator always does).
     let (key, rec) = setup(Alg::EdDsa);
     let st = statement(&rec.identity, remove_key_body(), 1);
@@ -69,10 +69,10 @@ fn formats_5_4_sign_count_zero_and_extensions_accepted() {
     verify(&parts.sign(&key, &st), rec.chain()).unwrap();
 }
 
-// ------------------------------------------------------------------ 5.1
+// ------------------------------------------------------------------ statement version
 
 #[test]
-fn formats_5_1_refuses_unknown_version() {
+fn refuses_unknown_version() {
     let (key, rec) = setup(Alg::Es256);
     let mut st = statement(&rec.identity, remove_key_body(), 1);
     st.v = 2;
@@ -83,7 +83,7 @@ fn formats_5_1_refuses_unknown_version() {
 }
 
 #[test]
-fn formats_5_1_refuses_identity_without_record() {
+fn refuses_identity_without_record() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let r = verify_statement(
@@ -99,7 +99,7 @@ fn formats_5_1_refuses_identity_without_record() {
 }
 
 #[test]
-fn formats_5_1_refuses_statement_for_another_identity() {
+fn refuses_statement_for_another_identity() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&Hash32("cd".repeat(32)), remove_key_body(), 1);
     assert_eq!(
@@ -109,7 +109,7 @@ fn formats_5_1_refuses_statement_for_another_identity() {
 }
 
 #[test]
-fn formats_5_1_refuses_keys_host_not_the_records() {
+fn refuses_keys_host_not_the_records() {
     let two = PasskeyConfig::new(&[HOST, OTHER_HOST], &[DOCS_ORIGIN]).unwrap();
     let (key, rec) = setup(Alg::Es256);
     let mut st = statement(&rec.identity, remove_key_body(), 1);
@@ -132,7 +132,7 @@ fn formats_5_1_refuses_keys_host_not_the_records() {
 }
 
 #[test]
-fn formats_13_5_refuses_record_host_not_served_by_this_box() {
+fn refuses_record_host_not_served_by_this_box() {
     let only_other = PasskeyConfig::new(&[OTHER_HOST], &[DOCS_ORIGIN]).unwrap();
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
@@ -152,7 +152,7 @@ fn formats_13_5_refuses_record_host_not_served_by_this_box() {
 }
 
 #[test]
-fn formats_5_1_refuses_nonce_not_16_bytes() {
+fn refuses_nonce_not_16_bytes() {
     let (key, rec) = setup(Alg::Es256);
     let mut st = statement(&rec.identity, remove_key_body(), 1);
     st.nonce = B64u::encode(&[1; 15]);
@@ -162,10 +162,10 @@ fn formats_5_1_refuses_nonce_not_16_bytes() {
     ));
 }
 
-// ------------------------------------------------------------------ 5.2
+// ------------------------------------------------------------------ credential in the record
 
 #[test]
-fn formats_5_2_refuses_credential_not_in_record() {
+fn refuses_credential_not_in_record() {
     assert_eq!(
         refused_assertion(|p| p.cred_id = vec![3; 16]),
         Refusal::UnknownCredential
@@ -173,7 +173,7 @@ fn formats_5_2_refuses_credential_not_in_record() {
 }
 
 #[test]
-fn formats_5_2_refuses_another_identitys_passkey() {
+fn refuses_another_identitys_passkey() {
     let (_, rec) = setup(Alg::Es256);
     let (other_key, _) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
@@ -183,10 +183,10 @@ fn formats_5_2_refuses_another_identitys_passkey() {
     );
 }
 
-// ------------------------------------------------------------------ 5.3
+// ------------------------------------------------------------------ client data: type, challenge, origin
 
 #[test]
-fn formats_5_3_refuses_create_type() {
+fn refuses_create_type() {
     assert_eq!(
         refused_assertion(|p| p.typ = "webauthn.create".into()),
         Refusal::WrongCeremonyType
@@ -194,7 +194,7 @@ fn formats_5_3_refuses_create_type() {
 }
 
 #[test]
-fn formats_5_3_refuses_challenge_of_another_statement() {
+fn refuses_challenge_of_another_statement() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let other = statement(&rec.identity, remove_key_body(), 2);
@@ -207,7 +207,7 @@ fn formats_5_3_refuses_challenge_of_another_statement() {
 }
 
 #[test]
-fn formats_5_3_refuses_statement_changed_after_signing() {
+fn refuses_statement_changed_after_signing() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let mut signed = sign(&key, &st);
@@ -222,7 +222,7 @@ fn formats_5_3_refuses_statement_changed_after_signing() {
 
 #[test]
 fn spec_docs_sign_in_can_never_authorise_a_key_action() {
-    // SPEC "Passkeys and identity" / FORMATS 5.3: a Related Origin Request from `docs.example.org` uses
+    // Passkey origin check: a Related Origin Request from `docs.example.org` uses
     // the keys host as RP ID, so rpIdHash matches and the signature is genuine, but the origin is the
     // docs site. The box refuses it.
     let r = refused_assertion(|p| p.origin = DOCS_ORIGIN.into());
@@ -231,7 +231,7 @@ fn spec_docs_sign_in_can_never_authorise_a_key_action() {
 }
 
 #[test]
-fn formats_5_3_refuses_near_miss_origins() {
+fn refuses_near_miss_origins() {
     for origin in [
         format!("http://{HOST}"),
         format!("https://{HOST}:53030"),
@@ -248,7 +248,7 @@ fn formats_5_3_refuses_near_miss_origins() {
 }
 
 #[test]
-fn formats_5_3_refuses_cross_origin() {
+fn refuses_cross_origin() {
     assert_eq!(
         refused_assertion(|p| p.cd_extra = r#","crossOrigin":true"#.into()),
         Refusal::CrossOrigin
@@ -262,15 +262,15 @@ fn formats_5_3_refuses_cross_origin() {
 }
 
 #[test]
-fn formats_5_3_refuses_duplicate_type_member() {
+fn refuses_duplicate_type_member() {
     let r = refused_assertion(|p| p.cd_extra = r#","type":"webauthn.get""#.into());
     assert!(matches!(r, Refusal::Malformed(_)), "{r:?}");
 }
 
-// ------------------------------------------------------------------ 5.4
+// ------------------------------------------------------------------ RP id hash and flags
 
 #[test]
-fn formats_5_4_refuses_rp_id_hash_of_docs_or_parent() {
+fn refuses_rp_id_hash_of_docs_or_parent() {
     assert_eq!(
         refused_assertion(|p| p.rp_host = "docs.example.org".into()),
         Refusal::RpIdHashMismatch
@@ -282,7 +282,7 @@ fn formats_5_4_refuses_rp_id_hash_of_docs_or_parent() {
 }
 
 #[test]
-fn formats_5_4_refuses_without_up_or_uv() {
+fn refuses_without_up_or_uv() {
     assert_eq!(
         refused_assertion(|p| p.flags = FLAG_UV),
         Refusal::UserNotPresent
@@ -294,7 +294,7 @@ fn formats_5_4_refuses_without_up_or_uv() {
 }
 
 #[test]
-fn formats_5_4_refuses_attested_data_and_trailing_bytes() {
+fn refuses_attested_data_and_trailing_bytes() {
     assert_eq!(
         refused_assertion(|p| p.attested = Some((vec![1; 16], SoftKey::new(Alg::EdDsa).cose()))),
         Refusal::AttestedCredentialData
@@ -305,10 +305,10 @@ fn formats_5_4_refuses_attested_data_and_trailing_bytes() {
     ));
 }
 
-// ------------------------------------------------------------------ 5.5
+// ------------------------------------------------------------------ signature
 
 #[test]
-fn formats_5_5_refuses_signature_by_another_key() {
+fn refuses_signature_by_another_key() {
     for alg in ALL_ALGS {
         let (key, rec) = setup(alg);
         let impostor = SoftKey::new(if alg == Alg::EdDsa {
@@ -327,7 +327,7 @@ fn formats_5_5_refuses_signature_by_another_key() {
 }
 
 #[test]
-fn formats_5_5_refuses_tampered_signature_or_signed_data() {
+fn refuses_tampered_signature_or_signed_data() {
     for alg in ALL_ALGS {
         let (key, rec) = setup(alg);
         let st = statement(&rec.identity, remove_key_body(), 1);
@@ -356,7 +356,7 @@ fn formats_5_5_refuses_tampered_signature_or_signed_data() {
 }
 
 #[test]
-fn formats_5_5_refuses_extra_client_data_not_signed() {
+fn refuses_extra_client_data_not_signed() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let mut signed = sign(&key, &st);
@@ -370,10 +370,10 @@ fn formats_5_5_refuses_extra_client_data_not_signed() {
     );
 }
 
-// ------------------------------------------------------------------ 5.6 and 13.2
+// ------------------------------------------------------------------ time window and replay
 
 #[test]
-fn formats_5_6_issued_at_window_is_plus_minus_5_minutes() {
+fn issued_at_window_is_plus_minus_5_minutes() {
     let (key, rec) = setup(Alg::Es256);
     let five = 5 * 60 * 1000;
     for (offset, ok) in [
@@ -381,7 +381,7 @@ fn formats_5_6_issued_at_window_is_plus_minus_5_minutes() {
         (five, true),
         (-five - 1, false),
         (five + 1, false),
-        // Far outside the window, and still canonical-JSON integers (FORMATS 1: |n| <= 2^53 - 1).
+        // Far outside the window, and still canonical-JSON integers (|n| <= 2^53 - 1).
         (-NOW, false),
         ((1i64 << 53) - 1 - NOW, false),
     ] {
@@ -396,7 +396,7 @@ fn formats_5_6_issued_at_window_is_plus_minus_5_minutes() {
 }
 
 #[test]
-fn formats_13_2_refuses_replayed_statement_even_after_restart() {
+fn refuses_replayed_statement_even_after_restart() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let signed = sign(&key, &st);
@@ -432,7 +432,7 @@ fn formats_13_2_refuses_replayed_statement_even_after_restart() {
 }
 
 #[test]
-fn formats_13_2_refuses_when_replay_check_cannot_be_made() {
+fn refuses_when_replay_check_cannot_be_made() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let r = verify_statement(
@@ -449,10 +449,10 @@ fn formats_13_2_refuses_when_replay_check_cannot_be_made() {
     assert_eq!(r.to_api(), Err(ApiErrorCode::LedgerUnavailable));
 }
 
-// ------------------------------------------------------------------ 5.7
+// ------------------------------------------------------------------ body allowed for the identity
 
 #[test]
-fn formats_5_7_refuses_body_not_allowed_for_identity() {
+fn refuses_body_not_allowed_for_identity() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let not_owner = |_: &pb_formats::identity::IdentityRecord,
@@ -503,7 +503,7 @@ fn refused_planted(
 }
 
 #[test]
-fn formats_5_1_refuses_record_of_unknown_version() {
+fn refuses_record_of_unknown_version() {
     // A corrupted stored record cannot become a verified chain; the stored-record check refuses it too.
     let (key, ch) = setup(Alg::Es256);
     let mut rec = (*ch).clone();
@@ -515,7 +515,7 @@ fn formats_5_1_refuses_record_of_unknown_version() {
 }
 
 #[test]
-fn formats_1_statement_refuses_malformed_nonce() {
+fn statement_refuses_malformed_nonce() {
     let (key, rec) = setup(Alg::Es256);
     let padded = format!("{}==", B64u::encode(&[1; 16]).0);
     for nonce in [
@@ -536,7 +536,7 @@ fn formats_1_statement_refuses_malformed_nonce() {
 }
 
 #[test]
-fn formats_1_statement_refuses_malformed_assertion_encodings() {
+fn statement_refuses_malformed_assertion_encodings() {
     let cases: [(&str, fn(&mut SignedStatement), &str); 9] = [
         (
             "empty credential id",
@@ -590,7 +590,7 @@ fn formats_1_statement_refuses_malformed_assertion_encodings() {
 }
 
 #[test]
-fn formats_5_3_refuses_unparseable_client_data() {
+fn refuses_unparseable_client_data() {
     let cases: [(&str, fn(&AssertParts) -> Vec<u8>); 5] = [
         ("not json", |_| b"not json".to_vec()),
         ("missing challenge", |_| {
@@ -624,7 +624,7 @@ fn formats_5_3_refuses_unparseable_client_data() {
 }
 
 #[test]
-fn formats_5_3_client_data_json_size_limit() {
+fn client_data_json_size_limit() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let mut parts = AssertParts::new(&key, &st);
@@ -645,7 +645,7 @@ fn formats_5_3_client_data_json_size_limit() {
 }
 
 #[test]
-fn formats_5_3_refuses_challenge_in_another_encoding() {
+fn refuses_challenge_in_another_encoding() {
     // challenge must be exactly base64url(SHA-256(canonical statement)), unpadded.
     let variants: [(
         &str,
@@ -679,7 +679,7 @@ fn formats_5_3_refuses_challenge_in_another_encoding() {
 }
 
 #[test]
-fn formats_5_3_refuses_duplicate_security_members() {
+fn refuses_duplicate_security_members() {
     // A second member must never override the first (serde refuses duplicate fields).
     let r = refused_assertion(|p| p.cd_extra = r#","crossOrigin":false,"crossOrigin":true"#.into());
     assert_eq!(r, Refusal::Malformed("clientDataJSON"));
@@ -690,7 +690,7 @@ fn formats_5_3_refuses_duplicate_security_members() {
 }
 
 #[test]
-fn formats_5_3_explicit_cross_origin_false_and_unknown_members_accepted() {
+fn explicit_cross_origin_false_and_unknown_members_accepted() {
     let (key, rec) = setup(Alg::EdDsa);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let mut parts = AssertParts::new(&key, &st);
@@ -699,7 +699,7 @@ fn formats_5_3_explicit_cross_origin_false_and_unknown_members_accepted() {
 }
 
 #[test]
-fn formats_5_4_backup_flags() {
+fn backup_flags() {
     assert_eq!(
         refused_assertion(|p| p.flags = FLAG_UP | FLAG_UV | FLAG_BS),
         Refusal::InvalidBackupFlags
@@ -713,7 +713,7 @@ fn formats_5_4_backup_flags() {
 }
 
 #[test]
-fn formats_5_4_refuses_malformed_authenticator_data() {
+fn refuses_malformed_authenticator_data() {
     let r = refused_planted(|p, _| (Some(p.auth_data_bytes()[..36].to_vec()), None));
     assert_eq!(r, Refusal::Malformed("authenticator data length"));
     assert_eq!(
@@ -735,7 +735,7 @@ fn formats_5_4_refuses_malformed_authenticator_data() {
 }
 
 #[test]
-fn formats_5_5_refuses_stored_key_that_is_not_base64url() {
+fn refuses_stored_key_that_is_not_base64url() {
     let (key, ch) = setup(Alg::Es256);
     let mut rec = (*ch).clone();
     let st = statement(&rec.identity, remove_key_body(), 1);
@@ -747,7 +747,7 @@ fn formats_5_5_refuses_stored_key_that_is_not_base64url() {
 }
 
 #[test]
-fn formats_5_5_signature_encoding_is_strict_per_algorithm() {
+fn signature_encoding_is_strict_per_algorithm() {
     // ES256: ASN.1 DER only. EdDSA: exactly 64 bytes. RS256: exactly the modulus length.
     for alg in ALL_ALGS {
         let (key, rec) = setup(alg);
@@ -776,7 +776,7 @@ fn formats_5_5_signature_encoding_is_strict_per_algorithm() {
 }
 
 #[test]
-fn formats_5_5_signature_must_cover_auth_data_then_client_data_hash() {
+fn signature_must_cover_auth_data_then_client_data_hash() {
     for alg in ALL_ALGS {
         let (key, rec) = setup(alg);
         let st = statement(&rec.identity, remove_key_body(), 1);
@@ -808,7 +808,7 @@ fn formats_5_5_signature_must_cover_auth_data_then_client_data_hash() {
 }
 
 #[test]
-fn formats_13_2_replay_key_is_the_statement_hash_not_the_assertion() {
+fn replay_key_is_the_statement_hash_not_the_assertion() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let first = sign(&key, &st);
@@ -841,7 +841,7 @@ fn formats_13_2_replay_key_is_the_statement_hash_not_the_assertion() {
 // ------------------------------------------------------------------ security review fixes
 
 #[test]
-fn formats_20_3_replay_lookback_starts_at_issued_at_minus_5_minutes() {
+fn replay_lookback_starts_at_issued_at_minus_5_minutes() {
     // A statement dated 5 minutes ahead, accepted now, would pass the time check again up to
     // 10 minutes later. The claim asks the ledger to look back to issued_at - 5 min.
     let (key, rec) = setup(Alg::Es256);
@@ -873,7 +873,7 @@ fn formats_20_3_replay_lookback_starts_at_issued_at_minus_5_minutes() {
 }
 
 #[test]
-fn formats_20_3_claim_is_atomic_and_taken_last() {
+fn claim_is_atomic_and_taken_last() {
     let (key, rec) = setup(Alg::Es256);
     let st = statement(&rec.identity, remove_key_body(), 1);
     let signed = sign(&key, &st);
@@ -952,7 +952,7 @@ fn formats_20_3_claim_is_atomic_and_taken_last() {
 }
 
 #[test]
-fn formats_17_2_stored_signature_check_ignores_time_and_replay() {
+fn stored_signature_check_ignores_time_and_replay() {
     // A rule-book approval re-checked long after it was signed, against the approver's record.
     let (key, rec) = setup(Alg::EdDsa);
     let st = statement(&rec.identity, remove_key_body(), 1);
@@ -968,7 +968,7 @@ fn formats_17_2_stored_signature_check_ignores_time_and_replay() {
 }
 
 #[test]
-fn formats_17_1_corrupt_stored_key_is_a_broken_record_not_the_users_fault() {
+fn corrupt_stored_key_is_a_broken_record_not_the_users_fault() {
     let (key, ch) = setup(Alg::Es256);
     let mut rec = (*ch).clone();
     rec.credentials[0].cose_public_key = B64u::encode(&[0xa0]); // an empty map: valid base64, bad key
@@ -979,7 +979,7 @@ fn formats_17_1_corrupt_stored_key_is_a_broken_record_not_the_users_fault() {
 }
 
 #[test]
-fn formats_17_1_a_planted_identity_version_cannot_authorise_a_key_statement() {
+fn a_planted_identity_version_cannot_authorise_a_key_statement() {
     // Security follow-up advisory: someone with S3 write plants V's next version listing their own
     // passkey. verify_statement takes a verified IdentityChain, and the planted version has no
     // passkey-signed proof from V, so it never becomes one.
@@ -1017,16 +1017,16 @@ fn formats_17_1_a_planted_identity_version_cannot_authorise_a_key_statement() {
     );
 }
 
-// ------------------------------------------------------------------ the pre-flight (65.2)
+// ------------------------------------------------------------------ the pre-flight
 
 #[test]
-fn formats_65_2_preflight_checks_signature_and_time_but_takes_no_claim() {
+fn preflight_checks_signature_and_time_but_takes_no_claim() {
     let key = SoftKey::new(Alg::Es256);
     let ch = register_chain(&key);
     let id = ch.newest().identity.clone();
     let signed = sign(&key, &statement(&id, remove_key_body(), 1));
     let h = signed.statement.hash().unwrap();
-    // Passes: 5.1-5.5 plus the window, and names the signer.
+    // Passes: version, credential, client data, RP id and signature checks plus the window, and names the signer.
     let sig = verify_statement_preflight(&cfg(), &signed, &ch, tn(NOW)).unwrap();
     assert_eq!(
         (sig.statement_hash.clone(), sig.identity.clone()),
@@ -1048,7 +1048,7 @@ fn formats_65_2_preflight_checks_signature_and_time_but_takes_no_claim() {
         .unwrap_err(),
         Refusal::NonceReused
     );
-    // 5.6: ±5 minutes of trusted now, inclusive.
+    // The statement time must be within ±5 minutes of trusted now, inclusive.
     let skew = keys_passkeys::STATEMENT_SKEW_MS;
     for (at, ok) in [
         (NOW - skew, true),
@@ -1062,7 +1062,7 @@ fn formats_65_2_preflight_checks_signature_and_time_but_takes_no_claim() {
             assert_eq!(r.unwrap_err(), Refusal::StatementTime);
         }
     }
-    // 5.3-5.5: a key that isn't in the record.
+    // Signed by a key that isn't in the record.
     let other = SoftKey::new(Alg::Es256);
     let forged = sign(&other, &statement(&id, remove_key_body(), 2));
     assert_eq!(

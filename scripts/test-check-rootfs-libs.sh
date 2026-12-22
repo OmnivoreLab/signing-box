@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Negative tests for scripts/check-rootfs-libs.sh (FORMATS §71.192): the LD_PRELOAD test shim, any other
+# Negative tests for scripts/check-rootfs-libs.sh: the LD_PRELOAD test shim, any other
 # shared object and a preload hook are refused in an image's files; glibc's runtime is allowed. Directory and
 # file-list inputs both. Plain bash + coreutils.  Usage: scripts/test-check-rootfs-libs.sh
 set -euo pipefail

@@ -1,5 +1,5 @@
 //! The one I/O port: box-main implements [`AwsHttp`] over box-transport (TLS profile per
-//! destination, vsock-proxy routes, roots from the image config, the §47 trusted clock fed from
+//! destination, vsock-proxy routes, roots from the image config, the trusted clock fed from
 //! every response's `Date`). box-aws builds, signs and parses; it never opens a connection.
 
 use crate::sigv4::SignedRequest;
@@ -84,7 +84,7 @@ impl std::error::Error for TransportError {}
 ///
 /// Implementations must send each request **at most once**: no retries, no reconnect-and-resend,
 /// no redirects. Every attempt that may reach AWS is a CloudTrail event the caller must be able to
-/// record (FORMATS §61.10); a silent resend duplicates the client nonce and halts the box. Return
+/// record; a silent resend duplicates the client nonce and halts the box. Return
 /// `NotSent` only when nothing was written to the connection.
 pub trait AwsHttp: Send + Sync {
     fn send(
@@ -141,7 +141,7 @@ const MAX_ERROR_TEXT: usize = 512;
 
 /// An AWS request id as the box accepts it: 1..=128 printable ASCII bytes, no spaces. Anything
 /// else is treated as no request id (so a call answered with junk is MaybeReached and never a
-/// FORMATS §53.8 skip).
+/// sealed-keys file skip).
 pub fn valid_request_id(r: &str) -> bool {
     !r.is_empty() && r.len() <= 128 && r.bytes().all(|b| b.is_ascii_graphic())
 }

@@ -7,15 +7,15 @@
 #
 # inputs.list line kinds (one per line, `#` comments, LF line endings):
 #   path <repo-relative path>       must exist at <ref>; every tracked file under it, by the SHA-256
-#                                   of its bytes (FORMATS §46: not git's SHA-1 blob id)
+#                                   of its bytes (not git's SHA-1 blob id)
 #   optional <repo-relative path>   same, but may be absent (recorded as "absent"), for inputs that
-#                                   land later (e.g. the FORMATS §16 trust roots); adding one changes
+#                                   land later (e.g. the trust roots); adding one changes
 #                                   the fingerprint
 #   pin <name> <exact value>        base images by digest, tool versions, out-of-band hashes; a name
 #                                   may appear once
 # Paths are single tokens (no spaces). Symlinks and submodules inside listed paths are refused: their
 # content would not be covered by the file hash. An empty list is refused.
-# The fingerprint is ImageRef.inputs_sha256 / BuildManifest.input_fingerprint (FORMATS §46): SHA-256 over
+# The fingerprint is ImageRef.inputs_sha256 / BuildManifest.input_fingerprint: SHA-256 over
 # exactly the bytes printed before the final "fingerprint" line.
 set -euo pipefail
 only_fp=0; [ "${1:-}" = "--fingerprint" ] && { only_fp=1; shift; }

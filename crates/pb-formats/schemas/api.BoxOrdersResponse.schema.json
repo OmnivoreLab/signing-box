@@ -149,14 +149,14 @@
           "type": "array"
         },
         "ip_restricted": {
-          "description": "Whether the exchange reports an IP restriction at all; None = the exchange doesn't report it (FORMATS §52.7).",
+          "description": "Whether the exchange reports an IP restriction at all; None = the exchange doesn't report it (not every exchange does).",
           "type": [
             "boolean",
             "null"
           ]
         },
         "source_ip_refused": {
-          "description": "FORMATS 71.138: the exchange refused the check call itself because the box's egress IP is not in the key's list (Bybit 10010, OKX 50110). When set, every other field is a worst-case placeholder, never a fact read from the exchange; `ip_lock_acceptable` is false. Omitted when false, so existing bodies and hashes are unchanged.",
+          "description": "The exchange refused the check call itself because the box's egress IP is not in the key's list (Bybit 10010, OKX 50110). When set, every other field is a worst-case placeholder, never a fact read from the exchange; `ip_lock_acceptable` is false. Omitted when false, so existing bodies and hashes are unchanged.",
           "type": "boolean"
         },
         "trade_only": {
@@ -191,7 +191,7 @@
           "type": "string"
         },
         {
-          "description": "Exchange keys only, after RemoveKey or an intake that ended without a stored key (FORMATS §52.4).",
+          "description": "Exchange keys only, after RemoveKey or an intake that ended without a stored key.",
           "enum": [
             "schedule_key_deletion"
           ],
@@ -230,7 +230,7 @@
     },
     "OrderRecord": {
       "additionalProperties": false,
-      "description": "One record in a `BoxOrdersResponse` page (contracts-v0.29, FORMATS §71.7).",
+      "description": "One record in a `BoxOrdersResponse` page (contracts-v0.29).",
       "properties": {
         "arrived_day_ms": {
           "description": "UTC midnight (ms) of the day the record reached the ledger. pb-ledger keeps arrival only to the day.",
@@ -249,7 +249,7 @@
     },
     "PinnedRecordKey": {
       "additionalProperties": false,
-      "description": "A record key that a verifier may trust (FORMATS §16): a candidate key becomes a pin only if its SHA-256 equals user_data[32..64] of an attestation document verified per §25 whose PCR0 is activated.",
+      "description": "A record key that a verifier may trust: a candidate key becomes a pin only if its SHA-256 equals user_data[32..64] of an attestation document that verifies to the AWS Nitro root and whose PCR0 is activated.",
       "properties": {
         "attestation_sha256": {
           "description": "SHA-256 of the attestation document the key was taken from.",
@@ -313,7 +313,7 @@
               ]
             },
             "prev_verified": {
-              "description": "Whether the box could verify the ledger's previous-boot record (contracts-v0.14, FORMATS §30). The box starts either way; watchers alarm on false.",
+              "description": "Whether the box could verify the ledger's previous-boot record (contracts-v0.14). The box starts either way; watchers alarm on false.",
               "type": "boolean"
             }
           },
@@ -363,7 +363,7 @@
               "type": "integer"
             },
             "symbol": {
-              "description": "The instrument, so an unresolved order can be looked up after a restart (FORMATS §52.6).",
+              "description": "The instrument, so an unresolved order can be looked up after a restart.",
               "type": "string"
             },
             "tenant": {
@@ -390,7 +390,7 @@
               "type": "string"
             },
             "client_nonce": {
-              "description": "32 lowercase hex chars (128 random bits), also sent in the request's User-Agent, so the watcher can match a call whose answer was lost via CloudTrail's userAgent (contracts-v0.27, FORMATS §61.1).",
+              "description": "32 lowercase hex chars (128 random bits), also sent in the request's User-Agent, so the watcher can match a call whose answer was lost via CloudTrail's userAgent (contracts-v0.27).",
               "type": "string"
             },
             "key_ref": {
@@ -406,7 +406,7 @@
               "type": "string"
             },
             "kms_key_arn": {
-              "description": "Set on CreateKey only: the new key's ARN, so a resumed intake finds the same key after a restart (contracts-v0.26, FORMATS §55.1). Not secret.",
+              "description": "Set on CreateKey only: the new key's ARN, so a resumed intake finds the same key after a restart (contracts-v0.26). Not secret.",
               "type": [
                 "string",
                 "null"
@@ -422,7 +422,7 @@
               ]
             },
             "statement_hash": {
-              "description": "The intake statement this call serves (key intake only; FORMATS §52.1).",
+              "description": "The intake statement this call serves (key intake only).",
               "type": [
                 "string",
                 "null"
@@ -439,7 +439,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Written BEFORE any KMS call of a key intake: claims the statement (FORMATS §52.1).",
+          "description": "Written BEFORE any KMS call of a key intake: claims the statement, so one statement yields at most one key.",
           "properties": {
             "identity": {
               "type": "string"
@@ -497,7 +497,7 @@
               "type": "integer"
             },
             "exchange_key_id": {
-              "description": "The exchange API key id and the KeyRecord seq this check verified (contracts-v0.22, FORMATS §39.4).",
+              "description": "The exchange API key id and the KeyRecord seq this check verified (contracts-v0.22).",
               "type": "string"
             },
             "key_ref": {
@@ -524,7 +524,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "FORMATS 71.139: a key check that did not conclude, written on the first failure of a streak, when the class changes, and once when the key leaves the rounds; the next `KeyCheck` ends the streak. `class` is \"unavailable\", \"rejected:<the exchange's numeric code>\" or \"internal\", never exchange text.",
+          "description": "A key check that did not conclude, written on the first failure of a streak, when the class changes, and once when the key leaves the rounds; the next `KeyCheck` ends the streak. `class` is \"unavailable\", \"rejected:<the exchange's numeric code>\" or \"internal\", never exchange text.",
           "properties": {
             "checked_seq": {
               "format": "uint64",
@@ -566,7 +566,7 @@
           "additionalProperties": false,
           "properties": {
             "backfilled": {
-              "description": "Written while adopting an S3 head that was ahead of the ledger (§21.3), not at live acceptance.",
+              "description": "Written while adopting an S3 head that was ahead of the ledger after a crash between the two writes, not at live acceptance.",
               "type": "boolean"
             },
             "head": {
@@ -616,7 +616,7 @@
               "type": "string"
             },
             "log_seq": {
-              "description": "Last valid release-log seq from a fresh read made after the stop decision (contracts-v0.11, FORMATS §27.2). Only an on_switch with a higher seq clears this stop.",
+              "description": "Last valid release-log seq from a fresh read made after the stop decision (contracts-v0.11). Stops clear by log position, not time: only an on_switch with a higher seq clears this stop.",
               "format": "uint64",
               "minimum": 0.0,
               "type": "integer"
@@ -686,7 +686,7 @@
               "type": "string"
             },
             "rulebook_kms_key_arn": {
-              "description": "The KMS key ARN the version is encrypted under (contracts-v0.29, FORMATS §71.14). Always set on new records; absent on older ones, which re-encode byte-identically.",
+              "description": "The KMS key ARN the version is encrypted under (contracts-v0.29). Always set on new records; absent on older ones, which re-encode byte-identically.",
               "type": [
                 "string",
                 "null"
@@ -998,7 +998,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "KMS failed after `approved` and `KmsCall` were written (contracts-v0.9, FORMATS §23.3).",
+          "description": "KMS failed after `approved` and `KmsCall` were written (contracts-v0.9).",
           "properties": {
             "reason": {
               "enum": [
@@ -1014,7 +1014,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The exchange could not be reached and the order was certainly not sent (FORMATS §70.2).",
+          "description": "The exchange could not be reached and the order was certainly not sent; its approval no longer counts.",
           "properties": {
             "reason": {
               "enum": [
@@ -1139,7 +1139,7 @@
       ]
     },
     "records": {
-      "description": "OrderDecision records in ledger order (each names its record_key_id and its own seq), each with the day it reached the ledger (contracts-v0.29, FORMATS §71.7).",
+      "description": "OrderDecision records in ledger order (each names its record_key_id and its own seq), each with the day it reached the ledger (contracts-v0.29).",
       "items": {
         "$ref": "#/definitions/OrderRecord"
       },

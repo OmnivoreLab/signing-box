@@ -1,6 +1,6 @@
-// FORMATS 71.146: checks a My events bundle in the browser. Built into crates/keys-ui/assets/verify.js
+// Checks a My events bundle in the browser. Built into crates/keys-ui/assets/verify.js
 // (esbuild, pinned; see ../build.sh). The ledger maths are pb-ledger's own code, vendored unchanged from
-// pb-ledger dca8b86 (vendor/): the leaf rebuild (§13), the Merkle fold, and the ML-DSA-65 root signature
+// pb-ledger dca8b86 (vendor/): the leaf rebuild, the Merkle fold, and the ML-DSA-65 root signature
 // (@noble/post-quantum, pinned). Nothing here fetches anything: every input comes from the sealed bundle,
 // opened by the page, and the root-key pin from the measured image.
 //
@@ -25,7 +25,7 @@ export interface Item {
   epoch?: number;
   tx?: { chain_id: number; tx: string };
 }
-/** Per stream, what an older page must link to (71.149): the oldest seq shown so far and that record's prev. */
+/** Per stream, what an older page must link to: the oldest seq shown so far and that record's prev. */
 export interface Newer {
   before: number;
   /** The shown oldest record's prev ("0x" + 64 hex), when before > 1. */
@@ -34,13 +34,13 @@ export interface Newer {
 export interface Result {
   items: Item[];
   truncated: boolean;
-  /** 71.149: the next (older) read's cursor, only on a truncated read: before = the oldest seq shown per stream. */
+  /** The next (older) read's cursor, only on a truncated read: before = the oldest seq shown per stream. */
   next: { before: Record<string, number>; newer: Record<string, Newer> } | null;
 }
 export interface Options {
-  /** The per-read cap (71.146: 2,000). Lowered only by tests. */
+  /** The per-read cap (2,000). Lowered only by tests. */
   cap?: number;
-  /** 71.149: this page answers a read with `before`; each stream links to the newer page here. */
+  /** This page answers a read with `before`; each stream links to the newer page here. */
   newer?: Record<string, Newer>;
 }
 
@@ -109,7 +109,7 @@ export function verifyMyEvents(
   if (new Set(names).size !== names.length) fail("a stream twice");
   for (const n of names) if (!answer.streams.includes(n as string)) fail("a stream the box didn't grant");
   if (names.length !== answer.streams.length) fail("a granted stream is missing");
-  // Cap 2,000 across all streams; from_seq only on a truncated read (71.146).
+  // Cap 2,000 across all streams; from_seq only on a truncated read.
   let total = 0;
   for (const s of b.streams as { records?: unknown; from_seq?: unknown }[]) {
     if (Array.isArray(s.records)) total += s.records.length;
@@ -180,9 +180,9 @@ export function verifyMyEvents(
         wantSeq++;
         lastSeq = r.seq as number;
         if (oldest === null) oldest = { seq: lastSeq, prev: String(r.prev), item };
-        // 71.149: an older page holds only records before the newer page's oldest.
+        // An older page holds only records before the newer page's oldest.
         if (bound && lastSeq >= bound.before) fail("page: seq " + lastSeq + " isn't before " + bound.before);
-        // §13 step 1: the exact event bytes, the leaf from salt + event, the tag from the tag key.
+        // Leaf rebuild, step 1: the exact event bytes, the leaf from salt + event, the tag from the tag key.
         const jcs = canonicalize(r.event);
         if (typeof r.event_jcs_b64u !== "string" || !B64U.test(r.event_jcs_b64u)) fail("event bytes");
         const exact = fromB64u(r.event_jcs_b64u);
@@ -233,7 +233,7 @@ export function verifyMyEvents(
         prevLeaf = thisLeaf ?? BROKEN;
       }
     }
-    // 71.149 page-to-page link: the newest record here is seq before−1 and its leaf is the newer page's oldest prev.
+    // Page-to-page link: the newest record here is seq before−1 and its leaf is the newer page's oldest prev.
     if (bound && bound.before > 1) {
       let why: string | null = null;
       if (!lastItem) why = "page: no record " + (bound.before - 1) + " to link to the newer page";
@@ -249,7 +249,7 @@ export function verifyMyEvents(
         }
       }
     }
-    // The next read's cursor (71.149): before = this stream's from_seq; without one the stream is shown down to seq 1
+    // The next read's cursor: before = this stream's from_seq; without one the stream is shown down to seq 1
     // (complete: before 1, nothing older may come back), or, with no records, it keeps the newer page's bound.
     const recs = (st.records as unknown[]).length;
     if (st.from_seq !== undefined && recs === 0) {
@@ -263,7 +263,7 @@ export function verifyMyEvents(
     next.newer[stream] = { before: shown, prev: shown > 1 && linkable ? oldest!.prev : null };
   }
   void toHex;
-  // 71.149: every stream the newer page left older records for must come back; one missing is FAILED, not hidden.
+  // Every stream the newer page left older records for must come back; one missing is FAILED, not hidden.
   if (newer) {
     for (const [stream, nb] of Object.entries(newer)) {
       if (nb.before > 1 && !names.includes(stream)) {

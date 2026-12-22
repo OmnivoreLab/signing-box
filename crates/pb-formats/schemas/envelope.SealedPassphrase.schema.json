@@ -4,7 +4,7 @@
   "definitions": {
     "PassphraseContext": {
       "additionalProperties": false,
-      "description": "AAD and KMS EncryptionContext for a sealed exchange passphrase (contracts-v0.24, FORMATS §42.1): `{\"pb:kind\":\"passphrase\",\"pb:key_ref\":<hex>}`; AAD = canonical bytes of this struct.",
+      "description": "AAD and KMS EncryptionContext for a sealed exchange passphrase (contracts-v0.24): `{\"pb:kind\":\"passphrase\",\"pb:key_ref\":<hex>}`; AAD = canonical bytes of this struct.",
       "properties": {
         "key_ref": {
           "type": "string"
@@ -37,7 +37,7 @@
       "type": "string"
     },
     "kms_key_arn": {
-      "description": "Informational only; the box decrypts with the passphrase-key ARN from its image (§26.3).",
+      "description": "Informational only; the box decrypts with the passphrase-key ARN from its image, never with this field, so a planted file cannot choose the key.",
       "type": "string"
     },
     "nonce": {

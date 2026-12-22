@@ -24,7 +24,7 @@ pub enum PolicyError {
     Malformed(&'static str),
     /// A template placeholder has no value, or a list value is used inside a longer string.
     Template(String),
-    /// A value no placeholder of the template uses (FORMATS §43 item 2), named.
+    /// A value no placeholder of the template uses, named.
     Unused(String),
 }
 
@@ -233,7 +233,7 @@ impl<'de> serde::de::Visitor<'de> for StrictVisitor {
     }
 }
 
-/// Canonical bytes of a normalized policy (FORMATS §1 canonical JSON).
+/// Canonical bytes of a normalized policy (canonical JSON).
 pub fn canonical(v: &Value) -> Result<Vec<u8>, PolicyError> {
     canonical_bytes(v).map_err(|_| PolicyError::Malformed("not canonicalizable (floats?)"))
 }
@@ -337,7 +337,7 @@ fn render_value<'t>(
 
 /// Render a template (JSON text with `{name}` placeholders in string values) and normalize it.
 /// Values are inserted after parsing, so they can never change the JSON structure. Values must
-/// not contain braces. Every value must be used by at least one placeholder (FORMATS §43 item 2):
+/// not contain braces. Every value must be used by at least one placeholder:
 /// a template that lost a placeholder fails here instead of rendering without it.
 pub fn render(template: &str, vars: &Vars) -> Result<Value, PolicyError> {
     for (k, v) in &vars.0 {
@@ -515,9 +515,9 @@ mod tests {
         assert!(render(r#"{"Statement":[{"{k}":"v"}]}"#, &vars()).is_err());
     }
 
-    // FORMATS §43 item 2: a single value no placeholder uses is refused, naming it.
+    // A single value no placeholder uses is refused, naming it.
     #[test]
-    fn formats_43_2_render_refuses_an_unused_single_value() {
+    fn render_refuses_an_unused_single_value() {
         assert_eq!(
             render(TEMPLATE, &vars().one("region", "eu-central-1")),
             Err(PolicyError::Unused("no placeholder uses {region}".into()))
@@ -537,10 +537,10 @@ mod tests {
         .unwrap();
     }
 
-    // FORMATS §43 item 2: a list value counts as used where its whole-string placeholder appears,
+    // A list value counts as used where its whole-string placeholder appears,
     // and is refused once no placeholder uses it.
     #[test]
-    fn formats_43_2_render_refuses_an_unused_list_value() {
+    fn render_refuses_an_unused_list_value() {
         assert_eq!(
             render(TEMPLATE, &vars().many("anchor_arns", vec!["a".into()])),
             Err(PolicyError::Unused(

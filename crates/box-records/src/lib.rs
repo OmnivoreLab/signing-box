@@ -1,12 +1,12 @@
-//! box-records — the sealed box's own records (SPEC "The sealed box", "Proof Ledger"; FORMATS.md
-//! section 8).
+//! box-records — the sealed box's own records in the Proof Ledger:
+//! the record key, the recorder and the ledger gate.
 //!
 //! * [`RecordKey`]: the ML-DSA-65 record key, new for every box version, sealed by box-attest-seal.
 //! * [`Recorder`]: signs a [`pb_formats::BoxRecord`] and writes it through a [`LedgerWriter`]. An action
 //!   counts only once the write is confirmed; a failed write is refused with `LedgerUnavailable`.
 //! * [`verify_record`]: the check every reader applies.
 //!
-//! Ordering rules for callers (the box's order path, FORMATS 14):
+//! Ordering rules for callers (the box's order path):
 //! 1. Checks pass → [`Recorder::order_decision`] with `approved { notional_usd }`; failure → refuse
 //!    `LedgerUnavailable`, nothing signed or sent (a compensating `refused` record is queued).
 //! 2. KMS `Sign`/`GenerateMac` → [`Recorder::kms_call`] with AWS's request id; failure → do not send,
@@ -15,7 +15,7 @@
 //! 4. `sent` / `refused { exchange_rejected }` → [`Recorder::order_decision`]. If that write fails the
 //!    order is live: answer PB `sent` with the approved record's hash; the record stays queued and
 //!    [`Recorder::flush_pending`] retries it until it lands.
-//! 5. Chain changes (identity, key, rule book; FORMATS 21): write the S3 object first, then
+//! 5. Chain changes (identity, key, rule book): write the S3 object first, then
 //!    [`Recorder::statement_accepted`] with its `head` / [`Recorder::enforcing_version`] (must-keep),
 //!    and answer "accepted" only after both.
 //! 6. KMS calls made while unsealing the record key itself are recorded right after the recorder

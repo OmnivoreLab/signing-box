@@ -1,6 +1,6 @@
-//! Exact decimal arithmetic (FORMATS §56: anything that would round is an error, never rounded).
+//! Exact decimal arithmetic (anything that would round is an error, never rounded).
 //! The one deliberate rounding is the band-edge limit price onto the exchange's tick, always *inside*
-//! the band (buy down, sell up; FORMATS §57.5), and the result is checked to be on the tick and on the
+//! the band (buy down, sell up), and the result is checked to be on the tick and on the
 //! right side of the edge.
 
 use crate::error::{malformed, AdapterError};
@@ -60,7 +60,7 @@ pub fn mul_exact(a: D, b: D) -> Result<D, AdapterError> {
     Ok(r)
 }
 
-/// The band's edge (FORMATS §35.5): reference × (1 + band) for the upper one (`buy`), reference × (1 − band) for the
+/// The band's edge: reference × (1 + band) for the upper one (`buy`), reference × (1 − band) for the
 /// lower one, exactly. A band of 100 % or more has no lower edge (refused); its upper edge is as good as any.
 pub fn band_edge(reference: D, band_bps: u32, buy: bool) -> Result<D, AdapterError> {
     if reference <= D::ZERO {
@@ -133,7 +133,7 @@ pub fn on_tick(price: D, tick: D) -> bool {
 }
 
 /// The quantity must already be a multiple of the lot step and at least the minimum: it is never
-/// changed (FORMATS §57.5). Rules that are not positive are refused (fail closed).
+/// changed. Rules that are not positive are refused (fail closed).
 pub fn check_lot(qty: D, step: D, min: D) -> Result<(), AdapterError> {
     if step <= D::ZERO || min <= D::ZERO {
         return Err(malformed(format!(
@@ -161,7 +161,7 @@ mod tests {
         parse_str(s).unwrap()
     }
 
-    /// FORMATS §35.5: the band edge is exact (spec-tests' numbers: 64 000 ± 150 bps).
+    /// The band edge is exact (spec-tests' numbers: 64 000 ± 150 bps).
     #[test]
     fn band_edge_is_exact() {
         assert_eq!(band_edge(d("64000"), 150, true).unwrap(), d("64960"));
@@ -171,7 +171,7 @@ mod tests {
         assert!(band_edge(d("0"), 10, true).is_err());
     }
 
-    /// FORMATS §57.5: rounding stays inside the band (buy down, sell up), on the tick.
+    /// Rounding stays inside the band (buy down, sell up), on the tick.
     #[test]
     fn rounding_stays_inside_the_band() {
         assert_eq!(
@@ -193,7 +193,7 @@ mod tests {
         assert!(on_tick(d("64960.5"), d("0.5")) && !on_tick(d("64960.3"), d("0.5")));
     }
 
-    /// FORMATS §56 / §57.5: quantities are never changed; off-lot or below-minimum is Malformed.
+    /// Quantities are never changed; off-lot or below-minimum is Malformed.
     #[test]
     fn lots_are_checked_not_adjusted() {
         assert!(check_lot(d("0.003"), d("0.001"), d("0.001")).is_ok());
@@ -207,7 +207,7 @@ mod tests {
         ));
     }
 
-    /// FORMATS §56: products that would round are refused, not rounded.
+    /// Products that would round are refused, not rounded.
     #[test]
     fn multiplication_is_exact_or_refused() {
         assert_eq!(mul_exact(d("0.001"), d("64960")).unwrap(), d("64.96"));
@@ -221,7 +221,7 @@ mod tests {
         matches!(r, Err(AdapterError::Malformed(_)))
     }
 
-    /// FORMATS §35.5 at the limits of the band setting: 0 bps is the reference itself, 9 999 bps the
+    /// The band edge at the limits of the band setting: 0 bps is the reference itself, 9 999 bps the
     /// smallest lower edge; from 10 000 bps on there is no lower edge (refused), while the upper one is still exact, up
     /// to the largest band a rule book can carry (`10_000 + bps` must not overflow).
     #[test]
@@ -245,7 +245,7 @@ mod tests {
     }
 
     /// The edge keeps every digit of a high-scale reference up to 28 places; one that would need more
-    /// is refused, never rounded (FORMATS §56).
+    /// is refused, never rounded.
     #[test]
     fn band_edge_with_a_high_scale_reference() {
         assert_eq!(
@@ -291,7 +291,7 @@ mod tests {
         }
     }
 
-    /// FORMATS §57.5 as a property: the rounded price is on the tick and inside the band, less than one
+    /// Rounding as a property: the rounded price is on the tick and inside the band, less than one
     /// tick from the edge (buy at or below it, sell at or above it); an edge already on the tick is kept.
     /// Covers ticks larger than the price and very small ticks.
     #[test]
@@ -378,7 +378,7 @@ mod tests {
         }
     }
 
-    /// FORMATS §57.5: exactly the minimum, integer and tiny lot steps, trailing zeros; a minimum that is
+    /// Lot checks at exactly the minimum, with integer and tiny lot steps and trailing zeros; a minimum that is
     /// not positive is refused like a non-positive step (fail closed).
     #[test]
     fn lot_check_edges() {
@@ -423,7 +423,7 @@ mod tests {
         }
     }
 
-    /// FORMATS §56: the scale limit is 28 (inclusive), and mantissa overflow is refused.
+    /// The scale limit is 28 (inclusive), and mantissa overflow is refused.
     #[test]
     fn multiplication_limits() {
         let s14 = D::new(1, 14);
@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(mul_exact(d("7"), d("10")).unwrap(), d("70"));
     }
 
-    /// FORMATS §56: a product whose exact value needs more than 96 bits of mantissa must be refused.
+    /// A product whose exact value needs more than 96 bits of mantissa must be refused.
     /// rust_decimal's checked_mul instead drops scale and rounds when the scale is above 0.
     #[test]
     fn products_that_lose_digits_are_refused() {

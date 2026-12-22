@@ -1,4 +1,4 @@
-// LedgerRootAnchor (FORMATS §49.7): commit calldata, selectors and the
+// LedgerRootAnchor: commit calldata, selectors and the
 // RootAnchored topic; plus secp256k1 recovery as the EVM does it (used for
 // app keys). Mirrors the Go package anchor.
 

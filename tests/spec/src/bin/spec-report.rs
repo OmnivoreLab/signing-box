@@ -157,11 +157,11 @@ fn main() {
         println!();
     }
 
-    // FORMATS sections: every `## N.` section of crates/pb-formats/FORMATS.md, mapped to the rules that
+    // Contract sections: every `## N.` section of the contracts file, mapped to the rules that
     // cite it (Source column) and the state of their tests, or the reason it isn't covered yet.
     let formats_md = Path::new(pos[0])
         .parent()
-        .map(|d| d.join("../../crates/pb-formats/FORMATS.md"))
+        .map(|d| d.join("../../crates/pb-formats/SECTIONS.md"))
         .and_then(|p| std::fs::read_to_string(p).ok());
     if let Some(md) = formats_md {
         let titles = formats_titles(&md);
@@ -173,14 +173,14 @@ fn main() {
         }
         let mut sections: BTreeSet<u32> = titles.keys().copied().collect();
         sections.extend(cited.keys().copied());
-        println!("## FORMATS sections\n");
-        println!("Each section of `crates/pb-formats/FORMATS.md`, the rules citing it, and their state: PASS = every non-process citing rule passes (a section can be PASS while some sub-items are cited by no rule); PENDING = a test waits (blockers listed); PARTIAL = tests pass but a rule or level has none yet; UNCOVERED = rules without tests; NO RULE = nothing cites the section yet.\n");
-        println!("| § | Title | Rules | State | Passing tests | Waiting on |\n| --- | --- | --- | --- | --- | --- |");
+        println!("## Format sections\n");
+        println!("Each section of `crates/pb-formats/SECTIONS.md`, the rules citing it, and their state: PASS = every non-process citing rule passes (a section can be PASS while some sub-items are cited by no rule); PENDING = a test waits (blockers listed); PARTIAL = tests pass but a rule or level has none yet; UNCOVERED = rules without tests; NO RULE = nothing cites the section yet.\n");
+        println!("| No. | Title | Rules | State | Passing tests | Waiting on |\n| --- | --- | --- | --- | --- | --- |");
         for n in sections {
             let title = titles
                 .get(&n)
                 .map(String::as_str)
-                .unwrap_or("(not a FORMATS heading)");
+                .unwrap_or("(not a format section heading)");
             let Some(idx) = cited.get(&n) else {
                 println!(
                     "| {n} | {} | | NO RULE | 0 | no rule cites this section |",

@@ -1,4 +1,4 @@
-//! Order limits (S:Rule books; F§13.12, §14.7, §35.5, §40, §52.8–52.9, §56, §61.4–61.9; box-limits).
+//! Order limits (S:Rule books; box-limits).
 //! In-process port wired to the box-limits crate (`check`, `rebuild`, `AccountIndex`, `band`,
 //! `PageVerifier`, `Switches`): a thin translation of the test's types, so the limit rules are checked against the
 //! real crate before the whole box runs in the stack.
@@ -13,25 +13,25 @@ use std::collections::BTreeMap;
 pub struct Input<'a> {
     pub rulebook: &'a RuleBook,
     pub order: &'a OrderRequest,
-    /// The adapter's single reference price (F§56.6): mark for derivatives, last trade for spot.
+    /// The adapter's single reference price: mark for derivatives, last trade for spot.
     pub reference_price: &'a Decimal,
     /// The adapter's value of the order: qty × its limit price, else the trigger price of a market order that waits
     /// for one, else the reference; the contract's USD amount on inverse instruments.
     pub notional_usd: &'a Decimal,
     /// Turnover already counted today (UTC day) for the order's account, in USD. box-limits reads
-    /// turnover only from the account's rebuilt index (F§40.4, §71.5), so the port rebuilds the order's
+    /// turnover only from the account's rebuilt index, so the port rebuilds the order's
     /// account from one empty last page and records this amount as one approval decided at `now`
     /// (`AccountIndex::apply`, what box-main does after each approval). Zero adds nothing.
     pub turnover_today_usd: &'a Decimal,
-    /// Trusted now, taken after the request arrived (F§47).
+    /// Trusted now, taken after the request arrived.
     pub now: UnixMillis,
 }
 
 /// box-limits' decision for one order: Ok = may be approved with `notional_usd`. Switch state has no history here
-/// (`box_limits::NoHistory`: `off_at` is always false, so F§71.7 never applies through this port). Exact decimals:
-/// anything that would need rounding is `Malformed` (F§56.1); the turnover check is
-/// `notional <= cap - turnover` (F§61.6); `leverage = None` is not checked; reduce-only orders meet
-/// the band only; supported-category symbols only (F§61.7). The band
+/// (`box_limits::NoHistory`: `off_at` is always false, so past switch-offs never apply through this port). Exact decimals:
+/// anything that would need rounding is `Malformed`; the turnover check is
+/// `notional <= cap - turnover`; `leverage = None` is not checked; reduce-only orders meet
+/// the band only; supported-category symbols only. The band
 /// is box-limits' own `band_for`; nothing is switched off.
 #[track_caller]
 pub fn check(input: &Input) -> Result<(), RefusalReason> {
@@ -86,7 +86,7 @@ pub struct Account {
 }
 
 /// Today's turnover (UTC 00:00–24:00 at `now`) for `account` from the box's own `order_decision`
-/// records (F§14.7, §13.12): `approved` notional minus requests later recorded as `refused`, each
+/// records: `approved` notional minus requests later recorded as `refused`, each
 /// `request_id` counted once. The records count as verified, each signed by its own `box_pcr0`, and
 /// nothing is switched off.
 #[track_caller]
@@ -135,7 +135,7 @@ fn rebuild_as_verified(
     let page = BoxOrdersResponse {
         v: 1,
         signers: vec![],
-        // Each record arrives on its own UTC day (F§71.7: the ledger keeps arrival only to the day).
+        // Each record arrives on its own UTC day (the ledger keeps arrival only to the day).
         records: records
             .iter()
             .map(|r| pb_formats::api::OrderRecord {
@@ -166,12 +166,12 @@ fn to_account(a: &Account) -> box_limits::Account {
 /// the ledger's response, or why it could not be read.
 pub type Page = Result<BoxOrdersResponse, String>;
 
-/// box-limits' verification port (F§56.2, §61.9, §67.12), as box-limits defines it. box-main wires
+/// box-limits' verification port, as box-limits defines it. box-main wires
 /// box-records' verifier into it (`sut::ledger_port`); box-limits itself does no cryptography and no
 /// I/O. Snapshots are opaque numbers here.
 pub trait PageVerifier {
-    /// One freshness snapshot, taken before the first page and held across every page of the read
-    /// (F§61.9). Err = the release log isn't fresh.
+    /// One freshness snapshot, taken before the first page and held across every page of the read.
+    /// Err = the release log isn't fresh.
     fn snapshot(&mut self) -> Result<u64, String>;
     /// Every record of `page`, verified under `snapshot`, in order; any failure fails the page.
     fn verify(&mut self, snapshot: u64, page: &BoxOrdersResponse)
@@ -179,7 +179,7 @@ pub trait PageVerifier {
     /// After the last page: the snapshot is still current. If not, the read starts over.
     fn unchanged(&self, snapshot: u64) -> bool;
     /// PCR0 of the box version whose verified key signed `record`: what switched-off status is asked
-    /// about, at each use (F§67.12).
+    /// about, at each use.
     fn signer_pcr0(&self, record: &BoxRecord) -> String;
 }
 
@@ -189,24 +189,24 @@ pub struct ExchangeOrder {
     pub client_order_id: String,
 }
 
-/// One `request_id` in the rebuilt index (F§40.3): the decision a repeat is answered with, with the
-/// order hash a retry must match (409 `RequestIdConflict` otherwise, F§40.1) and the rule-book version.
+/// One `request_id` in the rebuilt index: the decision a repeat is answered with, with the
+/// order hash a retry must match (409 `RequestIdConflict` otherwise) and the rule-book version.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IndexEntry {
     pub decision: Decision,
     pub order_hash: Hash32,
     pub rulebook_version: u64,
-    /// The instrument, for `order_status` on approved-but-unresolved entries (F§52.6).
+    /// The instrument, for `order_status` on approved-but-unresolved entries.
     pub symbol: String,
 }
 
-/// What box-limits rebuilt for an account before its first order in a boot (F§40.3), read with the
+/// What box-limits rebuilt for an account before its first order in a boot, read with the
 /// box versions switched off at the time of the rebuild. `index` is box-limits' own index, for
-/// questions asked later under another switch state (F§67.12).
+/// questions asked later under another switch state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccountIndex {
     pub turnover_today_usd: Decimal,
-    /// Every request_id in the window (00:00 UTC yesterday onwards, F§40.2), today's and yesterday's.
+    /// Every request_id in the window (00:00 UTC yesterday onwards), today's and yesterday's.
     pub requests: BTreeMap<String, IndexEntry>,
     pub index: box_limits::AccountIndex,
 }
@@ -226,8 +226,8 @@ impl AccountIndex {
 }
 
 /// Rebuilds `account`'s index from every page of the ledger query, verified through `verifier`
-/// under one snapshot, and cross-checks the exchange's box-tagged orders (F§13.12, §40.3–40.4,
-/// §61.4, §61.9), with the box versions whose PCR0 is in `switched_off` switched off now (F§67.12).
+/// under one snapshot, and cross-checks the exchange's box-tagged orders,
+/// with the box versions whose PCR0 is in `switched_off` switched off now.
 /// A missing or failed page, a page the verifier refuses, a snapshot that changed during the read,
 /// or a box-tagged exchange order without a record → `TurnoverNotYetCounted`.
 #[track_caller]
@@ -304,7 +304,7 @@ pub fn rebuild_account(
     })
 }
 
-/// The band around the adapter's reference (F§35.5, §56.6), exact and inclusive.
+/// The band around the adapter's reference, exact and inclusive.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Band {
     pub lower: Decimal,
@@ -312,7 +312,7 @@ pub struct Band {
 }
 
 /// box-limits' band for `reference` and `price_band_bps`: reference × (1 ∓ bps/10 000), exact; a
-/// non-positive reference or one that would need rounding is `Malformed` (F§56.1).
+/// non-positive reference or one that would need rounding is `Malformed`.
 #[track_caller]
 pub fn band(reference: &Decimal, price_band_bps: u32) -> Result<Band, RefusalReason> {
     let b = box_limits::band(

@@ -1,4 +1,4 @@
-//! Statement replay claims (FORMATS 5.6, 13.2, 20.3): clock steps, freshness at claim time,
+//! Statement replay claims: clock steps, freshness at claim time,
 //! seeding windows, cap.
 
 use box_records::testing::{block_on, FixedClock, MemoryLedger};
@@ -57,7 +57,7 @@ fn now(c: &FixedClock) -> UnixMillis {
 // ---------- claims ----------
 
 #[test]
-fn formats_13_2_a_statement_is_claimed_once() {
+fn a_statement_is_claimed_once() {
     let (r, _, _) = ready();
     assert_eq!(r.claim_statement(&h("id"), &h("st"), nb(T0)), Ok(true));
     assert_eq!(r.claim_statement(&h("id"), &h("st"), nb(T0)), Ok(false));
@@ -73,7 +73,7 @@ fn formats_13_2_a_statement_is_claimed_once() {
 }
 
 #[test]
-fn formats_13_2_concurrent_claims_succeed_exactly_once() {
+fn concurrent_claims_succeed_exactly_once() {
     let (r, _, _) = ready();
     let wins = AtomicUsize::new(0);
     let start = Barrier::new(16);
@@ -91,7 +91,7 @@ fn formats_13_2_concurrent_claims_succeed_exactly_once() {
 }
 
 #[test]
-fn formats_13_2_a_claim_blocks_while_its_statement_can_still_pass_freshness() {
+fn a_claim_blocks_while_its_statement_can_still_pass_freshness() {
     let (r, _, c) = ready();
     assert_eq!(r.claim_statement(&h("id"), &h("st"), nb(T0)), Ok(true));
     // At the last moment the statement is fresh (issued_at + 5 min), the claim still blocks.
@@ -106,7 +106,7 @@ fn formats_13_2_a_claim_blocks_while_its_statement_can_still_pass_freshness() {
 }
 
 #[test]
-fn formats_5_6_claims_recheck_freshness_with_their_own_clock_reading() {
+fn claims_recheck_freshness_with_their_own_clock_reading() {
     let (r, _, _) = ready();
     // issued 5 min + 1 ms ago, or 5 min + 1 ms in the future.
     assert_eq!(
@@ -128,7 +128,7 @@ fn formats_5_6_claims_recheck_freshness_with_their_own_clock_reading() {
 }
 
 #[test]
-fn formats_13_2_a_clock_stepped_forward_then_back_cannot_replay_a_statement() {
+fn a_clock_stepped_forward_then_back_cannot_replay_a_statement() {
     // Security review HIGH-1: step forward to prune, step back to resubmit.
     let (r, _, c) = ready();
     assert_eq!(r.claim_statement(&h("id"), &h("st"), nb(T0)), Ok(true));
@@ -148,7 +148,7 @@ fn formats_13_2_a_clock_stepped_forward_then_back_cannot_replay_a_statement() {
 }
 
 #[test]
-fn formats_21_1_release_gives_back_only_that_claim() {
+fn release_gives_back_only_that_claim() {
     let (r, _, _) = ready();
     assert_eq!(r.claim_statement(&h("id"), &h("a"), nb(T0)), Ok(true));
     assert_eq!(r.claim_statement(&h("id"), &h("b"), nb(T0)), Ok(true));
@@ -159,7 +159,7 @@ fn formats_21_1_release_gives_back_only_that_claim() {
 }
 
 #[test]
-fn formats_13_2_the_claim_set_is_capped_and_fails_closed() {
+fn the_claim_set_is_capped_and_fails_closed() {
     let (r, _, _) = ready();
     for i in 0..MAX_REPLAY_CLAIMS {
         assert_eq!(
@@ -181,7 +181,7 @@ fn formats_13_2_the_claim_set_is_capped_and_fails_closed() {
 // ---------- when the box cannot tell ----------
 
 #[test]
-fn formats_20_3_claims_are_refused_until_the_set_is_ready() {
+fn claims_are_refused_until_the_set_is_ready() {
     let (r, _, _) = recorder();
     assert_eq!(
         r.claim_statement(&h("id"), &h("st"), nb(T0)),
@@ -190,7 +190,7 @@ fn formats_20_3_claims_are_refused_until_the_set_is_ready() {
 }
 
 #[test]
-fn formats_20_3_a_restart_that_skips_seeding_cannot_open_the_set() {
+fn a_restart_that_skips_seeding_cannot_open_the_set() {
     // Security review MEDIUM-2.
     let (r, _, _) = recorder();
     assert_eq!(r.mark_replay_ready_after_seed(), Err(ReplayUnavailable));
@@ -201,7 +201,7 @@ fn formats_20_3_a_restart_that_skips_seeding_cannot_open_the_set() {
 }
 
 #[test]
-fn formats_21_1_claims_are_refused_while_the_recorder_is_halted() {
+fn claims_are_refused_while_the_recorder_is_halted() {
     let (r, ledger, _) = ready();
     ledger.refuse_seq(1, LedgerError::Refused { status: 422 });
     let _ = block_on(r.balance(h("k"), "USDT", pb_formats::Decimal("1".into()), None));
@@ -213,7 +213,7 @@ fn formats_21_1_claims_are_refused_while_the_recorder_is_halted() {
 }
 
 #[test]
-fn formats_20_3_first_boot_covers_one_window_before_boot() {
+fn first_boot_covers_one_window_before_boot() {
     let (r, _, _) = ready();
     // not_before at exactly boot − 10 min is the oldest a fresh statement can have.
     assert_eq!(
@@ -257,7 +257,7 @@ fn previous_boot_statements(at: &[UnixMillis]) -> Vec<BoxRecord> {
 }
 
 #[test]
-fn formats_20_3_restart_seeds_accepted_statements_inside_the_window() {
+fn restart_seeds_accepted_statements_inside_the_window() {
     let window_start = T0 - REPLAY_WINDOW_MS;
     // st0 live and st1 backfilled inside the window (st1 exactly at its start); st2 before it.
     let recs = previous_boot_statements(&[T0 - 60_000, window_start, window_start - 1]);
@@ -291,7 +291,7 @@ fn formats_20_3_restart_seeds_accepted_statements_inside_the_window() {
 }
 
 #[test]
-fn formats_20_3_seeded_entries_expire_ten_minutes_after_their_acceptance() {
+fn seeded_entries_expire_ten_minutes_after_their_acceptance() {
     let accepted = T0 - 60_000;
     let recs = previous_boot_statements(&[accepted]);
     let (r, _, c) = recorder();
@@ -307,7 +307,7 @@ fn formats_20_3_seeded_entries_expire_ten_minutes_after_their_acceptance() {
 }
 
 #[test]
-fn formats_20_3_repeated_seeding_vouches_only_from_the_latest_window_start() {
+fn repeated_seeding_vouches_only_from_the_latest_window_start() {
     // Security review MEDIUM-1: never claim coverage a seed call did not provide.
     let (r, _, _) = recorder();
     let early = T0 - REPLAY_WINDOW_MS;
@@ -331,7 +331,7 @@ fn formats_20_3_repeated_seeding_vouches_only_from_the_latest_window_start() {
 }
 
 #[test]
-fn formats_20_3_seeding_after_ready_is_refused() {
+fn seeding_after_ready_is_refused() {
     let (r, _, _) = ready();
     assert_eq!(
         r.seed_accepted_statements(std::iter::empty::<&BoxRecord>(), T0 - REPLAY_WINDOW_MS),
@@ -340,7 +340,7 @@ fn formats_20_3_seeding_after_ready_is_refused() {
 }
 
 #[test]
-fn formats_21_1_a_seeded_acceptance_is_never_released() {
+fn a_seeded_acceptance_is_never_released() {
     let recs = previous_boot_statements(&[T0 - 60_000]);
     let (r, _, _) = recorder();
     r.seed_accepted_statements(recs.iter(), T0 - REPLAY_WINDOW_MS)
@@ -351,7 +351,7 @@ fn formats_21_1_a_seeded_acceptance_is_never_released() {
 }
 
 #[test]
-fn formats_13_2_pruning_never_drops_a_claim_an_accepted_clock_reading_still_needs() {
+fn pruning_never_drops_a_claim_an_accepted_clock_reading_still_needs() {
     // Review repro: prune at a later reading, then claim again from an earlier reading that is
     // still inside the step-back tolerance.
     let (r, _, c) = ready();
@@ -395,7 +395,7 @@ fn head() -> RecordHead {
     }
 }
 #[test]
-fn formats_20_3_a_clock_step_back_before_the_record_cannot_replay_across_a_restart() {
+fn a_clock_step_back_before_the_record_cannot_replay_across_a_restart() {
     let issued = T0;
     let (r1, l1, c1) = boot_at(T0);
     r1.mark_replay_ready_first_boot();
@@ -417,7 +417,7 @@ fn formats_20_3_a_clock_step_back_before_the_record_cannot_replay_across_a_resta
 }
 
 #[test]
-fn formats_20_3_a_small_step_back_before_the_record_cannot_replay_across_a_restart() {
+fn a_small_step_back_before_the_record_cannot_replay_across_a_restart() {
     let issued = T0;
     let c_claim = issued - FRESHNESS_MS; // earliest fresh reading
     let (r1, l1, c1) = boot_at(c_claim);
@@ -438,7 +438,7 @@ fn formats_20_3_a_small_step_back_before_the_record_cannot_replay_across_a_resta
 }
 
 #[test]
-fn formats_20_3_a_seeded_acceptance_never_expires_before_its_statement() {
+fn a_seeded_acceptance_never_expires_before_its_statement() {
     // record at = claim reading - 1.5 s; seeded expiry at + 10 min is 1.5 s short of issued + 5 min.
     let issued = T0;
     let c_claim = issued - FRESHNESS_MS;
@@ -468,7 +468,7 @@ fn formats_20_3_a_seeded_acceptance_never_expires_before_its_statement() {
 }
 
 #[test]
-fn formats_13_2_randomized_clock_and_claims_never_double_accept() {
+fn randomized_clock_and_claims_never_double_accept() {
     // xorshift
     let mut s: u64 = 0x9E3779B97F4A7C15;
     let mut rnd = move || {

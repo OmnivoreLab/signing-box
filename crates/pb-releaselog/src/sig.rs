@@ -1,4 +1,4 @@
-//! Signature checks for release-log entries (FORMATS.md §7: ML-DSA-65 = FIPS 204, pure mode,
+//! Signature checks for release-log entries (ML-DSA-65 = FIPS 204, pure mode,
 //! empty context; Ed25519 only for interim classic keys). One crypto library: aws-lc-rs, the same
 //! pinned version the box uses.
 

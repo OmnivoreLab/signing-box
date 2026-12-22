@@ -1,4 +1,4 @@
-//! Bootstrap credentials for the sealed-keys step (FORMATS §63, §63.7).
+//! Bootstrap credentials for the sealed-keys step.
 //!
 //! Before the box has unsealed its login authority it cannot get its own Roles Anywhere session, so the sealed-keys
 //! step's AWS calls are signed with the door's EC2 instance-role credentials from IMDSv2. They are useful only with
@@ -8,14 +8,14 @@
 //! - box-aws does the IMDSv2 protocol (`imds::fetch_door_credentials`: token, the instance role pinned to the
 //!   configured door role, checked credentials and expiry) and the session (`imds::BootstrapSession`: served until
 //!   `finish()` or expiry, then never again).
-//! - [`ImdsHttp`] is its transport: box-aws's IMDS port (`imds::ImdsHttp`, a trait of its own, §67.5) over
+//! - [`ImdsHttp`] is its transport: box-aws's IMDS port (`imds::ImdsHttp`, a trait of its own) over
 //!   box-transport's `Connector::connect_imds`, the only plain-HTTP dial, to the fixed IMDS route. It refuses every
 //!   other host. It is not an `AwsHttp`, so the clock-feeding AWS client can't stand in for it, nor it for that client;
 //!   nothing it carries feeds trusted time.
 //! - [`door_session`] builds the step's session, signing with trusted time (the enclave clock until there is any).
 //!   The caller uses it only for the sealing-key KMS client and the sealed store, then calls `finish()`.
 //! - A door that feeds false credentials only makes the calls fail (availability), never yields wrong keys: the data
-//!   key is checked by box-attest-seal's Decrypt round trip (§26).
+//!   key is checked by box-attest-seal's Decrypt round trip.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -109,7 +109,7 @@ impl box_aws::imds::ImdsHttp for ImdsHttp {
     }
 }
 
-/// The signing clock for the step: trusted time, or the enclave clock before there is any (§47; box-aws's rule).
+/// The signing clock for the step: trusted time, or the enclave clock before there is any (box-aws's rule).
 pub type StepClock = Box<dyn Fn() -> i64 + Send + Sync>;
 
 /// The sealed-keys step's session over the door's credentials (pinned to `door_role_name`).

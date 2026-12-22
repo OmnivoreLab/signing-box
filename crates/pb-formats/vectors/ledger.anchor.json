@@ -2,7 +2,7 @@
   "format": "ledger-root-anchor-vectors",
   "version": 1,
   "notes": [
-    "LedgerRootAnchor (FORMATS §49.7). Epochs are ledger-vectors.json's epochs.chain; statement_hash is SHA-256(\"ledger-vectors/anchor/statement/\" ‖ decimal n), a public test value.",
+    "LedgerRootAnchor. Epochs are ledger-vectors.json's epochs.chain; statement_hash is SHA-256(\"ledger-vectors/anchor/statement/\" ‖ decimal n), a public test value.",
     "calldata = selector(commit) ‖ six static words (n, epoch_root, anchor_hash, leaf_count, leafset_hash, statement_hash). Commit them in order from fee_key.",
     "anchor_hash = SHA-256(0x03 ‖ prev_anchor_hash ‖ epoch_root ‖ u64be(n) ‖ u32be(leaf_count)); prev is zero for n = 1.",
     "refusals: commit the first `after` epochs, then send calldata from sender; the call must revert with exactly revert_data."

@@ -1,4 +1,4 @@
-//! The flush driver (FORMATS 14.5, 23.2): queued records are written oldest first, retried with a
+//! The flush driver: queued records are written oldest first, retried with a
 //! bounded backoff while the ledger is down, and a stop waits for the queue to drain (within a
 //! budget) and says whether it did.
 
@@ -77,7 +77,7 @@ const POLICY: FlushPolicy = FlushPolicy {
 };
 
 #[test]
-fn formats_14_5_queued_records_are_written_oldest_first_once_the_ledger_is_back() {
+fn queued_records_are_written_oldest_first_once_the_ledger_is_back() {
     let (r, ledger) = recorder();
     queue(&r, &ledger, 3);
     let stop = StopSignal::new();
@@ -103,7 +103,7 @@ fn formats_14_5_queued_records_are_written_oldest_first_once_the_ledger_is_back(
 }
 
 #[test]
-fn formats_14_5_backoff_doubles_up_to_the_cap_and_resets_after_success() {
+fn backoff_doubles_up_to_the_cap_and_resets_after_success() {
     let (r, ledger) = recorder();
     queue(&r, &ledger, 1);
     let stop = StopSignal::new();
@@ -122,7 +122,7 @@ fn formats_14_5_backoff_doubles_up_to_the_cap_and_resets_after_success() {
 }
 
 #[test]
-fn formats_14_5_a_stop_with_nothing_queued_returns_drained_at_once() {
+fn a_stop_with_nothing_queued_returns_drained_at_once() {
     let (r, _) = recorder();
     let stop = StopSignal::new();
     stop.stop();
@@ -133,7 +133,7 @@ fn formats_14_5_a_stop_with_nothing_queued_returns_drained_at_once() {
 }
 
 #[test]
-fn formats_14_5_a_stop_while_the_ledger_is_down_ends_after_the_budget_not_drained() {
+fn a_stop_while_the_ledger_is_down_ends_after_the_budget_not_drained() {
     let (r, ledger) = recorder();
     queue(&r, &ledger, 2);
     let stop = StopSignal::new();
@@ -159,7 +159,7 @@ fn formats_14_5_a_stop_while_the_ledger_is_down_ends_after_the_budget_not_draine
 }
 
 #[test]
-fn formats_14_5_a_refused_record_halts_the_recorder_but_the_rest_still_flush() {
+fn a_refused_record_halts_the_recorder_but_the_rest_still_flush() {
     let (r, ledger) = recorder();
     queue(&r, &ledger, 3);
     ledger.refuse_seq(2, LedgerError::Refused { status: 400 });
@@ -180,7 +180,7 @@ fn formats_14_5_a_refused_record_halts_the_recorder_but_the_rest_still_flush() {
 }
 
 #[test]
-fn formats_14_5_an_invalid_policy_falls_back_to_the_default_never_a_busy_loop() {
+fn an_invalid_policy_falls_back_to_the_default_never_a_busy_loop() {
     let (r, ledger) = recorder();
     queue(&r, &ledger, 1);
     let stop = StopSignal::new();
@@ -223,7 +223,7 @@ impl Timer for TokioSleep {
 }
 
 #[tokio::test(start_paused = true)]
-async fn formats_14_5_under_tokio_a_spawned_driver_drains_after_an_outage_and_stops() {
+async fn under_tokio_a_spawned_driver_drains_after_an_outage_and_stops() {
     let (r, ledger) = recorder();
     queue(&r, &ledger, 4);
     let stop = StopSignal::new();
@@ -255,7 +255,7 @@ async fn formats_14_5_under_tokio_a_spawned_driver_drains_after_an_outage_and_st
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn formats_14_5_under_tokio_multi_thread_a_stop_mid_outage_reports_not_drained() {
+async fn under_tokio_multi_thread_a_stop_mid_outage_reports_not_drained() {
     let (r, ledger) = recorder();
     queue(&r, &ledger, 2);
     let stop = StopSignal::new();
@@ -287,7 +287,7 @@ async fn formats_14_5_under_tokio_multi_thread_a_stop_mid_outage_reports_not_dra
 // ---------- backoff reset, stop mid-backoff, StreamClosed ----------
 
 #[test]
-fn formats_14_5_backoff_starts_again_from_initial_after_a_success() {
+fn backoff_starts_again_from_initial_after_a_success() {
     // The cap test never sees a second outage, so it would pass without the reset. Here: an
     // outage (100, 200, 400), success, idle, then a new outage must wait 100 again, not 800.
     let (r, ledger) = recorder();
@@ -308,7 +308,7 @@ fn formats_14_5_backoff_starts_again_from_initial_after_a_success() {
 }
 
 #[test]
-fn formats_14_5_a_stop_mid_backoff_keeps_backing_off_and_drains_when_the_ledger_returns() {
+fn a_stop_mid_backoff_keeps_backing_off_and_drains_when_the_ledger_returns() {
     let (r, ledger) = recorder();
     queue(&r, &ledger, 1);
     let stop = StopSignal::new();
@@ -333,7 +333,7 @@ fn formats_14_5_a_stop_mid_backoff_keeps_backing_off_and_drains_when_the_ledger_
 }
 
 #[test]
-fn formats_14_5_a_stop_mid_backoff_counts_only_waits_after_the_stop_against_the_budget() {
+fn a_stop_mid_backoff_counts_only_waits_after_the_stop_against_the_budget() {
     let (r, ledger) = recorder();
     queue(&r, &ledger, 1);
     let stop = StopSignal::new();
@@ -359,7 +359,7 @@ fn formats_14_5_a_stop_mid_backoff_counts_only_waits_after_the_stop_against_the_
 }
 
 #[test]
-fn formats_14_5_a_zero_drain_budget_exits_at_once_and_reports_what_is_left() {
+fn a_zero_drain_budget_exits_at_once_and_reports_what_is_left() {
     // Zero budget means "stop now": no attempt (a write could take as long as the transport's
     // timeout), and the exit says exactly what is still unconfirmed.
     let policy = FlushPolicy {
@@ -387,7 +387,7 @@ fn formats_14_5_a_zero_drain_budget_exits_at_once_and_reports_what_is_left() {
 }
 
 #[test]
-fn formats_14_5_policy_values_are_bounded_above_too() {
+fn policy_values_are_bounded_above_too() {
     let ok = POLICY;
     assert!(ok.is_valid());
     for bad in [
@@ -439,7 +439,7 @@ fn formats_14_5_policy_values_are_bounded_above_too() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn formats_14_5_a_stop_wakes_a_driver_in_a_long_backoff_at_once() {
+async fn a_stop_wakes_a_driver_in_a_long_backoff_at_once() {
     let (r, ledger) = recorder();
     queue(&r, &ledger, 1);
     let policy = FlushPolicy {
@@ -466,7 +466,7 @@ async fn formats_14_5_a_stop_wakes_a_driver_in_a_long_backoff_at_once() {
 }
 
 #[test]
-fn formats_14_5_a_stream_closed_record_is_dropped_and_the_rest_still_flush() {
+fn a_stream_closed_record_is_dropped_and_the_rest_still_flush() {
     // A tenant stream closed (crypto-shredded): its record is dropped, the box keeps going. The
     // box's own stream (no tenant, no identity) is never shredded, so a "closed" there halts it.
     // Either way the records behind it are written.
@@ -642,8 +642,7 @@ fn tokio_recorded<F: Fn(usize) + Send + Sync>(each: F) -> TokioRecorded<F> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn formats_14_5_a_commit_during_the_drivers_flush_is_not_blocked_and_nothing_is_written_twice(
-) {
+async fn a_commit_during_the_drivers_flush_is_not_blocked_and_nothing_is_written_twice() {
     let (r, ledger) = held_recorder(2);
     ledger.hold(1);
     let stop = StopSignal::new();
@@ -676,7 +675,7 @@ async fn formats_14_5_a_commit_during_the_drivers_flush_is_not_blocked_and_nothi
 }
 
 #[tokio::test(start_paused = true)]
-async fn formats_14_5_while_a_commit_holds_the_flush_the_driver_idles_and_does_not_back_off() {
+async fn while_a_commit_holds_the_flush_the_driver_idles_and_does_not_back_off() {
     let (r, ledger) = held_recorder(2);
     ledger.hold(1);
     let commit = spawn_commit(&r);
@@ -696,7 +695,7 @@ async fn formats_14_5_while_a_commit_holds_the_flush_the_driver_idles_and_does_n
 }
 
 #[tokio::test(start_paused = true)]
-async fn formats_14_5_a_stop_waits_for_a_commit_write_in_flight_and_reports_it_if_it_never_lands() {
+async fn a_stop_waits_for_a_commit_write_in_flight_and_reports_it_if_it_never_lands() {
     for lands in [true, false] {
         let (r, ledger) = held_recorder(0);
         ledger.hold(1);
@@ -744,7 +743,7 @@ async fn formats_14_5_a_stop_waits_for_a_commit_write_in_flight_and_reports_it_i
 }
 
 #[tokio::test(start_paused = true)]
-async fn formats_14_5_a_write_hanging_past_the_drain_budget_is_abandoned_and_its_record_kept() {
+async fn a_write_hanging_past_the_drain_budget_is_abandoned_and_its_record_kept() {
     // The driver's own write of seq 1 hangs (a transport with no timeout). After the stop the
     // budget is wall time, writes included: the exit comes on time, the record is back in the
     // queue, and it is reported as pending.
@@ -805,7 +804,7 @@ impl LedgerWriter for SlowDown {
 }
 
 #[tokio::test(start_paused = true)]
-async fn formats_14_5_slow_failing_writes_never_stretch_the_drain_past_its_budget() {
+async fn slow_failing_writes_never_stretch_the_drain_past_its_budget() {
     // Each failed write takes 900 ms; the backoff after it must be cut to the budget left after
     // the write, not before it. Total drain time is the budget, never more.
     let ledger = Arc::new(SlowDown::default());

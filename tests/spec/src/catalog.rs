@@ -12,7 +12,7 @@ pub const LEVELS: &[&str] = &[
     "aws",
     "process",
 ];
-/// Tag for tests that check the suite itself (fixtures, catalog) rather than a SPEC rule.
+/// Tag for tests that check the suite itself (fixtures, catalog) rather than a specification rule.
 pub const SUITE_TAG: &str = "SUITE";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn rows_parse_and_duplicates_fail() {
-        let md = "| SPEC-PK-1 | r | F§2 | contract, stack | keys-passkeys |\n| SPEC-PK-2 | r | S:x | process | maintainers |\n";
+        let md = "| SPEC-PK-1 | r | F:2 | contract, stack | keys-passkeys |\n| SPEC-PK-2 | r | S:x | process | maintainers |\n";
         let r = parse_rules(md).unwrap();
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].levels, vec!["contract", "stack"]);
@@ -462,13 +462,13 @@ pub fn rule_state(rule: &Rule, tests: &[(&TestRef, Status)]) -> (RuleState, Vec<
     }
 }
 
-/// The FORMATS sections a rule's Source column cites: `F§n` and `F§n.m` give n; a section range
-/// `F§n–m` (en dash or hyphen, not a sub-item range such as `F§43.1–43.2`) gives n..=m.
+/// The contract sections a rule's Source column cites: a section or sub-item gives its section
+/// number; a section range (en dash or hyphen, not a sub-item range) gives every section in it.
 pub fn formats_sections(source: &str) -> std::collections::BTreeSet<u32> {
     let mut out = std::collections::BTreeSet::new();
     let mut rest = source;
-    while let Some(i) = rest.find("F§") {
-        rest = &rest[i + "F§".len()..];
+    while let Some(i) = rest.find("F:") {
+        rest = &rest[i + "F:".len()..];
         let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
         let Ok(first) = digits.parse::<u32>() else {
             continue;
@@ -487,7 +487,7 @@ pub fn formats_sections(source: &str) -> std::collections::BTreeSet<u32> {
     out
 }
 
-/// FORMATS.md's numbered sections: each `## N. Title` heading as N → Title.
+/// The contracts file's numbered sections: each `## N. Title` heading as N → Title.
 pub fn formats_titles(formats_md: &str) -> std::collections::BTreeMap<u32, String> {
     formats_md
         .lines()
@@ -506,22 +506,22 @@ mod formats_tests {
     #[test]
     fn cited_formats_sections() {
         let s = |src: &str| formats_sections(src).into_iter().collect::<Vec<_>>();
-        assert_eq!(s("F§61.4"), vec![61]);
-        assert_eq!(s("F§56.1, F§61.6"), vec![56, 61]);
+        assert_eq!(s("F:61.4"), vec![61]);
+        assert_eq!(s("F:56.1, F:61.6"), vec![56, 61]);
         assert_eq!(
-            s("F§43.1–43.2, F§50.4"),
+            s("F:43.1–43.2, F:50.4"),
             vec![43, 50],
             "a sub-item range is one section"
         );
-        assert_eq!(s("F§1–3, F§11–12"), vec![1, 2, 3, 11, 12], "section ranges");
-        assert_eq!(s("S:Exchange keys, F§8, F§61.1"), vec![8, 61]);
+        assert_eq!(s("F:1–3, F:11–12"), vec![1, 2, 3, 11, 12], "section ranges");
+        assert_eq!(s("S:Exchange keys, F:8, F:61.1"), vec![8, 61]);
         assert!(s("S:Rule books").is_empty());
     }
 
     #[test]
     fn formats_headings() {
         let t = formats_titles(
-            "# FORMATS\n## 1. Encodings\ntext\n## 42. Key intake: passphrases\n## Changelog\n",
+            "# Format sections\n## 1. Encodings\ntext\n## 42. Key intake: passphrases\n## Changelog\n",
         );
         assert_eq!(t.get(&1).map(String::as_str), Some("Encodings"));
         assert_eq!(

@@ -34,7 +34,7 @@ impl KeysHost {
     }
 }
 
-/// A related origin (FORMATS 71.42): `https://<host>` for a lowercase DNS host that is not one of the box's keys
+/// A related origin: `https://<host>` for a lowercase DNS host that is not one of the box's keys
 /// hosts. Only the docs gate verifies assertions from it ([`crate::verify_related_origin_assertion`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RelatedOrigin(String);

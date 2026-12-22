@@ -1,6 +1,6 @@
 //! The door's read-only view of the operations bucket: release-log entries (through box-freshness's follower, which
-//! feeds pb-releaselog's verifier) and the small `eif/<pcr0>.*` files. Anonymous reads only (public-read bucket,
-//! FORMATS §24), with `x-amz-expected-bucket-owner` (box-aws `PublicS3`).
+//! feeds pb-releaselog's verifier) and the small `eif/<pcr0>.*` files. Anonymous reads only (public-read
+//! bucket), with `x-amz-expected-bucket-owner` (box-aws `PublicS3`).
 
 use aws_lc_rs::digest::{digest, SHA256};
 use base64::engine::general_purpose::STANDARD as B64;
@@ -87,7 +87,7 @@ impl<H: AwsHttp> ObjectStore for OpsBucket<H> {
             delete_markers: l.delete_markers,
             junk_under_prefix: l.junk_under_prefix,
             truncated: l.truncated,
-            // The door's clock is not the box's trusted time (§47): never offered.
+            // The door's clock is not the box's trusted time: never offered.
             server_time: None,
         })
     }

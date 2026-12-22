@@ -1,5 +1,5 @@
-//! Unit tests: the spec-tests limits scenarios in the v0.26/v0.27 forms (qualified symbols,
-//! §57.4/§61.7; the value as the adapter computes it), plus §61.4, §61.6 and the index.
+//! Unit tests: the spec-tests limits scenarios in the v0.26/v0.27 forms (qualified symbols;
+//! the value as the adapter computes it), plus turnover, caps and the index.
 
 use crate::check::{daily_cap_for, risk_price};
 use crate::index::{Account, ExchangeOrder, IndexEntry, Lookup, PageVerifier, VerifiedPage};
@@ -177,7 +177,7 @@ fn is_malformed(r: &Result<D, RefusalReason>) -> bool {
 
 #[test]
 fn spec_market_must_be_allowed() {
-    // SPEC-RB-14; rule-book market lists use the qualified form (§57.4)
+    // SPEC-RB-14; rule-book market lists use the qualified form.
     let mut c = case();
     assert!(decide(&c, "linear:BTCUSDT", "0.1", "64000", None, "0").is_ok());
     assert_eq!(
@@ -198,7 +198,7 @@ fn spec_market_must_be_allowed() {
 
 #[test]
 fn spec_symbols_must_name_a_supported_category() {
-    // §57.4, §61.7
+    // A symbol without a supported category prefix is refused.
     let mut c = case();
     c.rb.defaults.markets = None;
     for bad in [
@@ -241,7 +241,7 @@ fn spec_order_size_limit_is_inclusive() {
 
 #[test]
 fn spec_leverage_limit_and_none_is_one() {
-    // SPEC-RB-16, §56.3
+    // SPEC-RB-16
     let mut c = case();
     assert!(decide(&c, "linear:BTCUSDT", "0.1", "64000", Some("3"), "0").is_ok());
     assert_eq!(
@@ -249,7 +249,7 @@ fn spec_leverage_limit_and_none_is_one() {
         Err(RefusalReason::LeverageTooHigh)
     );
     c.rb.defaults.max_leverage = Some(d("0.5"));
-    // FORMATS §71.152: no leverage in the order is no leverage check (formerly "None = 1×").
+    // No leverage in the order is no leverage check (formerly "None = 1×").
     assert!(
         decide(&c, "linear:BTCUSDT", "0.1", "64000", None, "0").is_ok(),
         "no leverage: unchecked"
@@ -292,7 +292,7 @@ fn spec_price_must_be_inside_the_band() {
 
 #[test]
 fn spec_daily_turnover_is_a_subtraction() {
-    // SPEC-RB-18, §61.6: notional ≤ cap − turnover; a negative remainder refuses
+    // SPEC-RB-18: notional ≤ cap − turnover; a negative remainder refuses
     let c = case();
     let o = order(&c, "linear:BTCUSDT", "0.1", Some("64000"), None);
     assert!(
@@ -579,7 +579,7 @@ fn spec_per_account_rules_replace_the_defaults() {
 
 #[test]
 fn band_edges_are_exact_and_the_size_limit_takes_the_value_given() {
-    // SPEC-ORD-12/16, §57.5, §61.5
+    // SPEC-ORD-12/16
     let b = band(x("64000"), 150).unwrap();
     assert_eq!((b.lower, b.upper), (x("63040"), x("64960")));
     let b = band(x("64000.3"), 150).unwrap(); // [63 040.2955, 64 960.3045]
@@ -623,7 +623,7 @@ fn spec_box_limits_uses_the_adapters_notional() {
 
 #[test]
 fn spec_malformed_inputs_are_refused() {
-    // SPEC-RB-15, §56.1, §40.2
+    // SPEC-RB-15
     let c = case();
     for (qty, price) in [
         ("0", "64000"),
@@ -828,7 +828,7 @@ fn spec_turnover_is_approved_minus_later_refusals_once_per_request_in_the_utc_da
 
 #[test]
 fn spec_the_index_needs_every_page() {
-    // SPEC-ORD-15/6/17, §40.3–40.4
+    // SPEC-ORD-15/6/17
     let c = case();
     let (records, orders) = day(&c);
     let (first, rest) = records.split_at(4);
@@ -952,7 +952,7 @@ fn spec_records_of_another_account_or_kind_fail_closed() {
 
 #[test]
 fn spec_a_box_tagged_exchange_order_without_a_record_stops_the_account() {
-    // SPEC-BOX-12, §13.12
+    // SPEC-BOX-12
     let c = case();
     let (records, orders) = day(&c);
     let pages = vec![page(records, None)];
@@ -1049,7 +1049,7 @@ fn an_index_covers_another_only_with_all_its_approvals_in_the_window() {
 
 #[test]
 fn spec_switched_off_versions_records_only_restrict() {
-    // §61.4: their approvals count, their request_ids stay, their refusals never reduce
+    // Switched-off versions: their approvals count, their request_ids stay, their refusals never reduce
     let c = case();
     let (records, orders) = day(&c);
     let off = off_pcr0;
@@ -1091,7 +1091,7 @@ fn spec_switched_off_versions_records_only_restrict() {
 
 #[test]
 fn spec_lookup_apply_and_prune() {
-    // §40.1, §23.5
+    // Look up a request, apply a new decision, then prune old entries.
     let c = case();
     let (records, orders) = day(&c);
     let mut idx = rebuild_v(&[page(records, None)], active, &c.account, &[], NOON).unwrap();
@@ -1134,7 +1134,7 @@ fn spec_lookup_apply_and_prune() {
         "KMS down after approval: no longer counted"
     );
     // An approved request stays through the day it was loaded (it may turn out to be a
-    // switched-off one, §67.10); then it goes with everything else older than yesterday.
+    // switched-off one); then it goes with everything else older than yesterday.
     idx.prune(T0 + DAY + 1);
     assert!(
         idx.get(&orders[4].request_id, &NoHistory(off_pcr0))
@@ -1195,7 +1195,7 @@ impl PageVerifier for FakeVerifier {
 
 #[test]
 fn spec_rebuild_goes_through_the_page_verifier() {
-    // §56.2: only verified records count; an unverifiable page → TurnoverNotYetCounted
+    // Only verified records count; an unverifiable page → TurnoverNotYetCounted
     let c = case();
     let (records, orders) = day(&c);
     let mut refusal = records.clone();
@@ -1249,7 +1249,7 @@ fn spec_rebuild_goes_through_the_page_verifier() {
 
 #[test]
 fn spec_all_pages_use_one_snapshot() {
-    // §61.9: one freshness snapshot across an account's pages; a change mid-read fails the load
+    // One freshness snapshot across an account's pages; a change mid-read fails the load
     let c = case();
     let (records, _) = day(&c);
     let (first, rest) = records.split_at(4);
@@ -1284,7 +1284,7 @@ fn spec_all_pages_use_one_snapshot() {
 
 #[test]
 fn spec_repeated_records_count_once() {
-    // §61.9: a ledger may repeat a valid record within or across pages
+    // A ledger may repeat a valid record within or across pages
     let c = case();
     let (records, orders) = day(&c);
     let mut twice = records.clone();
@@ -1320,7 +1320,7 @@ fn spec_repeated_records_count_once() {
 
 #[test]
 fn spec_turnover_counts_in_the_day_of_the_decision_not_the_request_id() {
-    // §13.12/§40.2: a request_id may be timed back to 00:00 UTC yesterday; turnover still counts
+    // A request_id may be timed back to 00:00 UTC yesterday; turnover still counts
     // on the day the box approved it (trusted now), so yesterday-timed ids cannot skip the cap.
     let c = case();
     let mut idx = AccountIndex::new(c.account.clone());
@@ -1362,7 +1362,7 @@ fn spec_turnover_counts_in_the_day_of_the_decision_not_the_request_id() {
         idx.turnover_today(NOON, &NoHistory(off_pcr0)),
         Ok(x("1000"))
     );
-    // A switched-off version may backdate its `at`: it counts in either day (§61.4).
+    // A switched-off version may backdate its `at`: it counts in either day.
     let mut z = orders[4].clone();
     z.request_id = uuid_v7(NOON - 5000, 78);
     let recs = vec![record(&c, &z, T0 - DAY / 2, 100, approved("700"))];
@@ -1473,8 +1473,8 @@ fn spec_old_resting_orders_and_rule_book_updates_do_not_stop_the_account() {
 }
 
 #[test]
-fn spec_61_4_switched_off_approvals_count_and_refusals_never_subtract() {
-    // FORMATS §61.4, exactly: via switched_off(&rec), approved entries count and refused entries
+fn switched_off_approvals_count_and_refusals_never_subtract() {
+    // Precisely: via switched_off(&rec), approved entries count and refused entries
     // never subtract; an active refusal does subtract.
     let c = case();
     let (_, orders) = day(&c);
@@ -1589,7 +1589,7 @@ fn spec_review_input_hardening() {
 #[test]
 fn spec_switched_off_approvals_count_today_whatever_their_dates() {
     // Review advisory: a switched-off version backdating both its `at` and its request_id to
-    // yesterday still counts in today's turnover (§61.4: only restrict).
+    // yesterday still counts in today's turnover (its records may only restrict).
     let c = case();
     let (_, orders) = day(&c);
     let mut o = orders[4].clone();
@@ -1607,8 +1607,8 @@ fn spec_switched_off_approvals_count_today_whatever_their_dates() {
 
 #[test]
 fn spec_switched_off_approval_backdated_before_the_window_still_counts() {
-    // Coverage audit rank 11, §61.4/§67.10: the ledger returned it (its query is by arrival time
-    // too, §67.11), so it counts today whatever its dates claim.
+    // Coverage audit rank 11: the ledger returned it (its query is by arrival time
+    // too), so it counts today whatever its dates claim.
     let c = case();
     let (_, orders) = day(&c);
     let mut o = orders[4].clone();
@@ -1620,7 +1620,7 @@ fn spec_switched_off_approval_backdated_before_the_window_still_counts() {
 
 #[test]
 fn spec_prune_keeps_a_switched_off_approval_while_either_date_is_in_the_window() {
-    // §67.10: an old request_id with today's record time stays counted after prune.
+    // An old request_id with today's record time stays counted after prune.
     let c = case();
     let (_, orders) = day(&c);
     let mut o = orders[4].clone();
@@ -1640,7 +1640,7 @@ fn spec_prune_keeps_a_switched_off_approval_while_either_date_is_in_the_window()
 
 #[test]
 fn spec_an_off_switch_after_the_rebuild_applies_at_once() {
-    // §67.12: switched-off status is asked at each use, never frozen at rebuild.
+    // Switched-off status is asked at each use, never frozen at rebuild.
     let c = case();
     let (_, orders) = day(&c);
     let o = &orders[0];
@@ -1680,7 +1680,7 @@ fn spec_an_off_switch_after_the_rebuild_applies_at_once() {
 
 #[test]
 fn spec_the_restart_query_starts_five_minutes_before_the_window() {
-    // §64.6: a request_id may run 5 minutes ahead of its record.
+    // A request_id may run 5 minutes ahead of its record.
     assert_eq!(crate::query_since(NOON), T0 - DAY - 5 * MINUTE);
     assert_eq!(crate::query_since(T0), T0 - DAY - 5 * MINUTE);
     // A request timed just after the window start, recorded 4 minutes before it, is indexed.
@@ -1785,7 +1785,7 @@ impl PageVerifier for SignerX {
 
 #[test]
 fn spec_an_off_switch_after_the_rebuild_reaches_the_next_order_through_the_port() {
-    // §67.12 end to end: the index keeps the VERIFIED signer's PCR0 and
+    // End to end: the index keeps the VERIFIED signer's PCR0 and
     // the next order asks the switch state now, never a bool frozen at rebuild.
     let c = case();
     let (_, orders) = day(&c);
@@ -1876,7 +1876,7 @@ fn prune_while_the_signer_is_on_then_an_off_switch_still_counts_it() {
     assert_eq!(
         idx.turnover_today(NOON + 2 * DAY, &NoHistory(now_off)),
         Ok(x("0")),
-        "test review P4: bounded by §67.10"
+        "test review P4: bounded by the turnover window"
     );
 }
 
@@ -1976,7 +1976,7 @@ impl Switches for History {
 
 #[test]
 fn spec_records_written_while_switched_off_stay_restrict_only_after_an_on_switch() {
-    // FORMATS §71.7: V off, V writes a refusal for R, V switched on again → R's approval still
+    // V off, V writes a refusal for R, V switched on again → R's approval still
     // counts. A refusal V writes after it is back on counts normally.
     let c = case();
     let (_, orders) = day(&c);
@@ -2018,7 +2018,7 @@ fn spec_records_written_while_switched_off_stay_restrict_only_after_an_on_switch
 
 #[test]
 fn a_restrict_only_sent_after_an_active_refusal_still_counts_and_answers_sent() {
-    // QA of §71.7, finding 1: a placed order never counts 0 nor answers `refused`.
+    // A placed order never counts 0 nor answers `refused`.
     let c = case();
     let (_, orders) = day(&c);
     let o = &orders[0];
@@ -2056,7 +2056,7 @@ fn a_restrict_only_sent_after_an_active_refusal_still_counts_and_answers_sent() 
 
 #[test]
 fn off_periods_are_half_open_and_per_signer() {
-    // §71.7: [from, to) as box_version_periods gives them; another signer is unaffected.
+    // Off periods are [from, to) as box_version_periods gives them; another signer is unaffected.
     let c = case();
     let (_, orders) = day(&c);
     let o = &orders[0];
@@ -2095,7 +2095,7 @@ fn off_periods_are_half_open_and_per_signer() {
 
 #[test]
 fn the_fills_cross_check_uses_the_switch_history() {
-    // §13.12 with §71.7: V's refusal written while off cannot make a filled order look uncounted.
+    // V's refusal written while off cannot make a filled order look uncounted.
     let c = case();
     let (_, orders) = day(&c);
     let o = &orders[0];
@@ -2152,7 +2152,7 @@ fn an_active_refusal_after_an_active_sent_never_undercounts() {
         idx.get(&o.request_id, &NoHistory(active)).unwrap().decision,
         Decision::Sent { .. }
     ));
-    // A genuine active refusal with no `sent` still un-counts (the §68.10 compensating case).
+    // A genuine active refusal with no `sent` still un-counts (the case where a refusal compensates an approval).
     let recs = vec![
         record(&c, o, t, 1, approved("1000")),
         record(&c, o, t + 1, 2, refused()),
@@ -2190,7 +2190,7 @@ fn row(record: BoxRecord, arrived_day_ms: UnixMillis) -> pb_formats::api::OrderR
 
 #[test]
 fn spec_a_record_arriving_on_a_day_its_signer_was_off_stays_restrict_only() {
-    // FORMATS §71.7 (v0.29): V back-dates its refusal to before its off period, but the ledger
+    // V back-dates its refusal to before its off period, but the ledger
     // received it on a day V was off: the refusal never un-counts the approval. Arriving on a day V
     // was on, it counts normally.
     let c = case();
@@ -2280,7 +2280,7 @@ impl PageVerifier for Reversed {
 
 #[test]
 fn spec_arrival_days_bind_to_their_own_records() {
-    // §71.7: a port that does not return the page's records in order would attach arrival days to
+    // A port that does not return the page's records in order would attach arrival days to
     // the wrong records: fail closed.
     let c = case();
     let (_, orders) = day(&c);
@@ -2355,7 +2355,7 @@ fn spec_an_arrival_day_that_is_not_a_utc_midnight_fails_closed() {
 fn spec_a_record_turning_restrict_only_never_lowers_the_count_or_the_answer() {
     // QA of e2502ad, finding 2: A1 approved 2000 (active), R1 refused (active), A2 approved 1000 by
     // V. Whether V's A2 is active or restrict-only (arriving on a day V was off), today counts 2000
-    // (never less). The answer may only move toward `refused` (§61.4): `approved` when A2 is
+    // (never less). The answer may only move toward `refused`: `approved` when A2 is
     // active, `refused` when it is restrict-only.
     let c = case();
     let (_, orders) = day(&c);
@@ -2399,7 +2399,7 @@ fn spec_a_record_turning_restrict_only_never_lowers_the_count_or_the_answer() {
 
 #[test]
 fn spec_arrival_days_on_a_later_page_and_a_short_port() {
-    // §71.7: arrival days line up with their own page; a port returning fewer records fails closed.
+    // Arrival days line up with their own page; a port returning fewer records fails closed.
     let c = case();
     let (_, orders) = day(&c);
     let o = &orders[0];
@@ -2471,7 +2471,7 @@ impl PageVerifier for Short {
 fn spec_a_sent_restrict_only_by_its_arrival_day_keeps_the_count_and_the_approval_answer() {
     // QA of f427d38: [approved (active), sent by V arriving on a day V was off]: the approval stays
     // counted and the answer is the newest active decision, `approved` (box-main then resolves the
-    // order through order_status, §40.3).
+    // order through order_status).
     let c = case();
     let (_, orders) = day(&c);
     let o = &orders[0];
@@ -2562,7 +2562,7 @@ fn spec_today_s_arrivals_are_judged_up_to_the_covered_history() {
     }
 }
 
-/// §71.121: the silent v1's rules: no cap of any kind.
+/// The silent v1's rules: no cap of any kind.
 fn unbounded(c: &mut Case) {
     c.rb.defaults = AccountRules {
         markets: None,
@@ -2574,7 +2574,7 @@ fn unbounded(c: &mut Case) {
 }
 
 #[test]
-fn spec_71_121_none_caps_are_no_cap() {
+fn none_caps_are_no_cap() {
     let mut c = case();
     // Each over the test rule book's caps: 1 BTC (64 960 > 50 000), 20× (> 3×), turnover 499 999 + 6 496.
     assert_eq!(
@@ -2599,7 +2599,7 @@ fn spec_71_121_none_caps_are_no_cap() {
     let mut t = case();
     t.rb.defaults.daily_turnover_usd = None;
     assert!(decide(&t, "linear:BTCUSDT", "0.1", "64000", None, "499999").is_ok());
-    // Every cap None, markets None: any symbol, size, leverage and turnover (the band is always set, §71.150).
+    // Every cap None, markets None: any symbol, size, leverage and turnover (the band is always set).
     unbounded(&mut c);
     c.rb.defaults.price_band_bps = Some(30);
     let o = order(&c, "linear:SOLUSDT", "1000", Some("64000"), Some("100"));
@@ -2607,7 +2607,7 @@ fn spec_71_121_none_caps_are_no_cap() {
 }
 
 #[test]
-fn formats_71_151_no_band_is_no_band_check_and_counts_at_the_reference() {
+fn no_band_is_no_band_check_and_counts_at_the_reference() {
     // No `price_band_bps`: nothing is refused for its price, and the counting band is zero-width at the reference.
     let mut c = case();
     unbounded(&mut c);
@@ -2640,7 +2640,7 @@ fn formats_71_151_no_band_is_no_band_check_and_counts_at_the_reference() {
 }
 
 #[test]
-fn formats_71_151_band_30_bounds_a_limit_order_only() {
+fn band_30_bounds_a_limit_order_only() {
     let mut c = case();
     unbounded(&mut c);
     c.rb.defaults.price_band_bps = Some(30);
@@ -2809,10 +2809,10 @@ fn a_leverage_cap_of_exactly_1000_is_no_cap() {
     }
 }
 
-/// FORMATS §71.152: turnover is counted only for a cap the rule book sets. Unset: an index not yet rebuilt (and no
+/// Turnover is counted only for a cap the rule book sets. Unset: an index not yet rebuilt (and no
 /// switches known) never refuses. Set: the same order is TurnoverNotYetCounted until it can be counted.
 #[test]
-fn formats_71_152_turnover_is_counted_only_for_a_set_cap() {
+fn turnover_is_counted_only_for_a_set_cap() {
     let mut c = case();
     let o = order(&c, "linear:BTCUSDT", "0.1", Some("64000"), None);
     let band = band_for(&c.rb, &o, &d("64000")).unwrap();

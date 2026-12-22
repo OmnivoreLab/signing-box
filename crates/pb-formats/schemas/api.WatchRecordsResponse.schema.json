@@ -85,7 +85,7 @@
       ]
     }
   },
-  "description": "GET /v1/watch/streams/{stream_ref}/records (FORMATS §71.31).",
+  "description": "GET /v1/watch/streams/{stream_ref}/records: one page of a stream's records, for watchers.",
   "properties": {
     "next_cursor": {
       "type": [

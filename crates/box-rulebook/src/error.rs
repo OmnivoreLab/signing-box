@@ -41,7 +41,7 @@ pub enum RuleBookError {
     PrevHashMismatch,
     TenantMismatch,
     KeysHostChanged,
-    /// FORMATS §13.5: the keys host is not one this box serves.
+    /// The keys host is not one this box serves.
     KeysHostNotServed(String),
     InvalidRuleBook(String),
     ThresholdNotMet {
@@ -57,12 +57,12 @@ pub enum RuleBookError {
     VersionTaken {
         version: u64,
     },
-    // ---- stopped (recorded in the ledger, §19) ----
+    // ---- stopped (recorded in the ledger) ----
     TenantStopped {
         tenant: TenantId,
         stop: Stop,
     },
-    /// An identity or key chain is stopped (§17.1, §19).
+    /// An identity or key chain is stopped.
     RecordChainBroken {
         subject: Hash32,
         stop: Stop,
@@ -71,7 +71,7 @@ pub enum RuleBookError {
     /// `TenantStopped` / `RecordChainBroken` after writing the stop record; never returned to callers.
     Detected(Subject, Stop),
     NoRuleBook(TenantId),
-    /// §71.14: version 1 names a mode C key but the ledger has no record for the tenant yet (a
+    /// Version 1 names a mode C key but the ledger has no record for the tenant yet (a
     /// genuine v1 sits briefly between its S3 write and its `EnforcingVersion`). Refused and
     /// retried with an alarm ("unledgered mode C version 1"), no KMS call; never a stop.
     UnledgeredModeC(TenantId),
@@ -82,11 +82,11 @@ pub enum RuleBookError {
     S3Unavailable(String),
     KmsUnavailable(String),
     LedgerUnavailable(String),
-    /// FORMATS §71.158: a record or file is signed by a box version whose PCR0 is absent from this boot's release
+    /// A record or file is signed by a box version whose PCR0 is absent from this boot's release
     /// report, so it can never be verified (or re-signed) by this boot. Terminal for the boot, never a stop.
     Stranded(String),
     /// The change is in S3 (durable, box-signed) but its ledger head record has not landed yet:
-    /// not acknowledged (§21.1); backfilled or delivered later (§21.3). Its replay claim is spent.
+    /// not acknowledged, and the head record is backfilled or delivered later. Its replay claim is spent.
     WrittenHeadPending(String),
     Internal(String),
 }
@@ -112,7 +112,7 @@ impl RuleBookError {
         }
     }
 
-    /// FORMATS §12: a decided refusal (HTTP 200 + outcome body) or an `ApiError` (400 / 503).
+    /// The API answer: a decided refusal (HTTP 200 + outcome body) or an `ApiError` (400 / 503).
     pub fn to_api(&self) -> Result<StatementRefusal, ApiError> {
         let err = |code, detail: String| {
             Err(ApiError {
@@ -237,7 +237,7 @@ impl fmt::Display for RuleBookError {
 }
 impl std::error::Error for RuleBookError {}
 
-/// FORMATS §71.158: the marker box-main's pin check puts in a dependency error when the signer's PCR0 is absent from
+/// The marker box-main's pin check puts in a dependency error when the signer's PCR0 is absent from
 /// this boot's release report (no box running this report can verify it).
 pub const STRANDED_SIGNER: &str = "stranded signer: pcr0 not in the release report: ";
 

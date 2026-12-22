@@ -1,16 +1,16 @@
-//! The per-account order index (FORMATS §40.1–40.4, §13.12, §14.7, §52.9, §61.4, §64.6,
-//! §67.10–67.12).
+//! The per-account order index, rebuilt from the box's own verified ledger records and the
+//! exchange's fills.
 //!
 //! Before an account's first order in a boot, box-main reads every page of the box's own
 //! `order_decision` records from [`query_since`] (00:00 UTC yesterday − 5 minutes, by record time
-//! or ledger arrival time, §67.11), each page verified through the [`PageVerifier`] port, and the
+//! or ledger arrival time), each page verified through the [`PageVerifier`] port, and the
 //! exchange's own fills for the account. From them box-limits rebuilds the `request_id` index.
 //! Fail closed: a missing or failed page, a record that is not this account's, or a box-tagged
 //! exchange fill without a counted record → `TurnoverNotYetCounted`.
 //!
 //! Each decision is kept with its signer's PCR0, and whether that box version is switched off is
-//! asked at each use ([`Switches`], §67.12): an off switch that lands after the rebuild applies at
-//! once. A switched-off version's records may only restrict (§61.4): its approvals count today
+//! asked at each use ([`Switches`]): an off switch that lands after the rebuild applies at
+//! once. A switched-off version's records may only restrict: its approvals count today
 //! whatever dates they claim, its refusals never subtract and never replace an answer.
 
 use crate::exact;
@@ -27,38 +27,38 @@ use std::ops::Deref;
 
 const NOT_COUNTED: RefusalReason = RefusalReason::TurnoverNotYetCounted;
 
-/// Where the restart query starts (§40.3, §64.6): 00:00 UTC yesterday, less the 5 minutes a
+/// Where the restart query starts: 00:00 UTC yesterday, less the 5 minutes a
 /// request_id may run ahead of its record, so a retry never misses its original.
 pub fn query_since(now: UnixMillis) -> UnixMillis {
     day_start(now) - DAY_MS - FUTURE_SLACK_MS
 }
 
-/// Whether a box version is switched off NOW (§67.12). box-main answers from the current release
+/// Whether a box version is switched off NOW. box-main answers from the current release
 /// log (box-freshness) at every use; never a value frozen at rebuild time.
 pub trait Switches {
     fn switched_off(&self, pcr0: &str) -> bool;
     /// Whether that version was switched off at time `at` (its off periods from the release-log
     /// switch history, pb-releaselog `box_version_periods`; periods are half-open `[from, to)`, an
-    /// off period being the gap between two on periods). §71.7: a record its signer wrote while
+    /// off period being the gap between two on periods). A record its signer wrote while
     /// switched off stays restrict-only even after an on_switch: that version may have been
     /// compromised then. Required:an implementation that forgot it would fail open.
     fn off_at(&self, pcr0: &str, at: UnixMillis) -> bool;
     /// Whether that version was switched off at ANY moment of `[from, to)` (same history as
-    /// [`Self::off_at`]). §71.7 (v0.29): the record time is the signer's own claim, so a record is
+    /// [`Self::off_at`]). The record time is the signer's own claim, so a record is
     /// also restrict-only when its signer was off at any moment of its ledger arrival day, which a
     /// version cannot back-date. Required, like `off_at`. Any part of `[from, to)` the switch
     /// history does not cover yet (after the snapshot, or in the future) counts as switched off
     /// (box-records review): an unknown interval never un-restricts a record.
     fn off_during(&self, pcr0: &str, from: UnixMillis, to: UnixMillis) -> bool;
     /// Up to when the switch history is known: the release log's coverage at the snapshot (no later than trusted
-    /// now). §71.7 asks about moments of the arrival day that have happened; the rest of today is asked again, with
+    /// now). The restrict-only check asks about moments of the arrival day that have happened; the rest of today is asked again, with
     /// a fresh snapshot, at the next use. Required: an implementation that answered "the future" would make every
     /// record that arrived today restrict-only (QA, 3b-2b).
     fn covered_until(&self) -> UnixMillis;
 }
 
-/// Switch state from a closure with NO switch history: `off_at` is always false, so §71.7 never
-/// applies. Only for callers that truly have no history (tests, the spec harness); box-main
+/// Switch state from a closure with NO switch history: `off_at` is always false, so no record is
+/// ever restrict-only. Only for callers that truly have no history (tests, the spec harness); box-main
 /// implements [`Switches`] over the release log, `off_at` included. Spelled out on purpose so that
 /// skipping the history is a visible choice, never a default.
 pub struct NoHistory<F>(pub F);
@@ -78,11 +78,11 @@ impl<F: Fn(&str) -> bool> Switches for NoHistory<F> {
     }
 }
 
-/// Verifies ledger pages (§56.2). box-main wires box-records' `verify_page` into it.
+/// Verifies ledger pages. box-main wires box-records' `verify_page` into it.
 /// box-limits itself does no cryptography and no I/O.
 pub trait PageVerifier {
     type Verified: Deref<Target = BoxRecord>;
-    /// One freshness snapshot held across all of an account's pages (§61.9).
+    /// One freshness snapshot held across all of an account's pages.
     type Snapshot;
     /// Take the snapshot before the first page; a log that is not fresh fails.
     fn snapshot(&mut self) -> Result<Self::Snapshot, String>;
@@ -108,7 +108,7 @@ pub struct Account {
 }
 
 /// An order the exchange reports as filled (or placed) for the account, by client order id.
-/// box-main passes the exchange's fills since the index window (§57.7 `fills_since`), not its
+/// box-main passes the exchange's fills since the index window (`fills_since`), not its
 /// whole order history: an order the exchange rejected was never placed.
 #[derive(Clone, Debug)]
 pub struct ExchangeOrder {
@@ -116,8 +116,8 @@ pub struct ExchangeOrder {
 }
 
 /// One `request_id` in the index: the decision a repeat is answered with, the order hash a
-/// repeat must match (otherwise 409 `RequestIdConflict`, §40.1), the rule-book version and the
-/// instrument (for `order_status` on approved-but-unresolved entries, §52.6).
+/// repeat must match (otherwise 409 `RequestIdConflict`), the rule-book version and the
+/// instrument (for `order_status` on approved-but-unresolved entries).
 #[derive(Clone, Debug, PartialEq)]
 pub struct IndexEntry {
     pub decision: Decision,
@@ -130,9 +130,9 @@ pub struct IndexEntry {
 #[derive(Debug, PartialEq)]
 pub enum Lookup {
     New,
-    /// The same order again: answer with its entry (§23.5).
+    /// The same order again: answer with its entry.
     Repeat(IndexEntry),
-    /// The same request_id with another order: 409 `RequestIdConflict` (§40.1).
+    /// The same request_id with another order: 409 `RequestIdConflict`.
     Conflict,
 }
 
@@ -146,11 +146,11 @@ struct Dec {
     pcr0: String,
     /// Its record time (the box's trusted time when it decided).
     decided_at: UnixMillis,
-    /// The UTC days (midnight, ms) the ledger says the record arrived (§71.7, v0.29); empty for
+    /// The UTC days (midnight, ms) the ledger says the record arrived; empty for
     /// this boot's own decisions and for the spec harness. The ledger's unsigned claim: it can only
     /// make a record restrict-only, and that never lowers the count (`counted` is monotone). For the
-    /// answer: an APPROVAL turning restrict-only never changes it (§61.4); a refusal or `sent`
-    /// turning restrict-only no longer replaces it (§71.7), so the answer falls back to the newest
+    /// answer: an APPROVAL turning restrict-only never changes it; a refusal or `sent`
+    /// turning restrict-only no longer replaces it, so the answer falls back to the newest
     /// active decision. Every day seen counts; a day that is not a UTC midnight in `0..=today`
     /// fails the rebuild (a future day is no honest ledger's, and would let a ledger lift an active
     /// refusal).
@@ -162,10 +162,10 @@ struct Request {
     order_hash: Hash32,
     rulebook_version: u64,
     symbol: String,
-    /// The request_id's own time (UUIDv7, §40.2).
+    /// The request_id's own time (UUIDv7).
     at: UnixMillis,
     /// The UTC day this request was loaded or decided in this boot: a switched-off approval
-    /// returned by the ledger stays counted through it whatever dates it claims (§61.4).
+    /// returned by the ledger stays counted through it whatever dates it claims.
     loaded_day: UnixMillis,
     decisions: Vec<Dec>,
 }
@@ -176,7 +176,7 @@ impl Request {
     }
 
     /// USD it counts toward turnover in the UTC day starting `day` (None: any day), given who is
-    /// switched off now (§14.7, §61.4, §67.12). Active approvals count on their own decision day,
+    /// switched off now. Active approvals count on their own decision day,
     /// unless an active refusal came last and no `sent` exists (from any signer); restrict-only
     /// approvals count on every day while the request is in the index, and refusals by a
     /// restrict-only signer never subtract.
@@ -199,7 +199,7 @@ impl Request {
         let mut off_max: Option<D> = None;
         let mut refused = false;
         // A `sent` from any signer proves the order was placed: an active refusal no longer
-        // un-counts the request's approvals (QA of §71.7, finding 1: never undercount an
+        // un-counts the request's approvals (never undercount an
         // open order, even on a dishonest all-active ledger).
         let placed = self
             .decisions
@@ -207,7 +207,7 @@ impl Request {
             .any(|d| matches!(d.decision, Decision::Sent { .. }));
         for d in &self.decisions {
             if restrict_only(off, d) {
-                // §67.10: counted on `day` while EITHER date (or the day the ledger returned it) is
+                // Counted on `day` while EITHER date (or the day the ledger returned it) is
                 // in that day's window; on any day for the fills cross-check.
                 let ws = day.map(|s| s - DAY_MS);
                 let in_window =
@@ -236,7 +236,7 @@ impl Request {
 
     /// The answer a repeat gets: the newest active decision. With only switched-off decisions
     /// (whose order that version controls by back-dating), the most restrictive answer: `sent`,
-    /// else `approved`, else the first (§61.4), so a placed order is never
+    /// else `approved`, else the first, so a placed order is never
     /// answered `refused` and resubmitted.
     fn entry(&self, off: &dyn Switches) -> IndexEntry {
         let off_pick = || {
@@ -248,12 +248,12 @@ impl Request {
         };
         let newest_active = self.decisions.iter().rev().find(|d| !restrict_only(off, d));
         // A placed order is never answered `refused`: a `sent` from any signer wins over an active
-        // refusal (QA of §71.7, finding 1).
+        // refusal.
         let sent = self
             .decisions
             .iter()
             .find(|d| matches!(d.decision, Decision::Sent { .. }));
-        // §61.4: a restrict-only approval never changes the answer. An `approved` answer to a repeat
+        // A restrict-only approval never changes the answer. An `approved` answer to a repeat
         // can lead box-main to resolve and place the order, so it may only move an answer toward
         // `refused` (unlike `counted`, where counting more is the restrictive direction).
         let d = match newest_active {
@@ -271,7 +271,7 @@ impl Request {
     }
 }
 
-/// §61.4, §71.7: a decision only restricts when its signer is switched off now, was switched off
+/// A decision only restricts when its signer is switched off now, was switched off
 /// when it wrote it, or was switched off at any moment of the day the ledger received it that has
 /// happened (up to [`Switches::covered_until`]). History that does not reach the arrival day at all
 /// is unknown, so the decision restricts.
@@ -293,12 +293,12 @@ fn restrict_only(off: &dyn Switches, d: &Dec) -> bool {
 pub struct AccountIndex {
     account: Account,
     requests: BTreeMap<String, Request>,
-    /// Built from every page of the ledger this boot (§40.4); only then may it back a check.
+    /// Built from every page of the ledger this boot; only then may it back a check.
     rebuilt: bool,
 }
 
-/// Rebuild from raw ledger pages, verifying each through `verifier` under one snapshot (§52.9,
-/// §61.9). `off` is the switch state now, for the fills cross-check.
+/// Rebuild from raw ledger pages, verifying each through `verifier` under one
+/// snapshot. `off` is the switch state now, for the fills cross-check.
 pub fn rebuild<P: PageVerifier>(
     verifier: &mut P,
     account: &Account,
@@ -313,7 +313,7 @@ pub fn rebuild<P: PageVerifier>(
     for p in pages {
         let p = p.as_ref().map_err(|_| NOT_COUNTED)?;
         let records = verifier.verify(&snapshot, p).map_err(|_| NOT_COUNTED)?;
-        // §71.7: each verified record keeps the ledger arrival day of its own row. The port returns
+        // Each verified record keeps the ledger arrival day of its own row. The port returns
         // the page's records in order; anything else fails closed.
         if records.len() != p.records.len()
             || records
@@ -324,7 +324,7 @@ pub fn rebuild<P: PageVerifier>(
             return Err(NOT_COUNTED);
         }
         // The arrival day is a UTC midnight no later than today (pb-ledger keeps arrival to the day,
-        // §68.2; nothing arrives in the future). Anything else is not an honest ledger's: fail closed
+        // and nothing arrives in the future). Anything else is not an honest ledger's: fail closed
         // (QA of e2502ad and f427d38: never compute on it; a future day would let a ledger make an
         // active refusal restrict-only).
         if p.records.iter().any(|o| {
@@ -345,7 +345,7 @@ pub fn rebuild<P: PageVerifier>(
             next_cursor: p.next_cursor.clone(),
         }));
     }
-    // §61.9: the switch state changed mid-read; box-main restarts the load.
+    // The switch state changed mid-read; box-main restarts the load.
     if !verifier.unchanged(&snapshot) {
         return Err(NOT_COUNTED);
     }
@@ -364,7 +364,7 @@ pub fn rebuild<P: PageVerifier>(
 #[derive(Clone, Debug)]
 pub struct VerifiedPage<R> {
     pub records: Vec<R>,
-    /// `None` marks the last page (§40.4).
+    /// `None` marks the last page.
     pub next_cursor: Option<String>,
 }
 
@@ -389,7 +389,7 @@ pub fn rebuild_verified<R: Deref<Target = BoxRecord>>(
     )
 }
 
-/// `arrivals[i][j]`: the ledger arrival day of page i's record j (§71.7); empty when not known (the
+/// `arrivals[i][j]`: the ledger arrival day of page i's record j; empty when not known (the
 /// spec harness).
 fn rebuild_pages<R: Deref<Target = BoxRecord>>(
     pages: &[Result<VerifiedPage<R>, String>],
@@ -488,14 +488,14 @@ impl AccountIndex {
         seen.sort_by(|(a, ..), (b, ..)| {
             (a.at, &a.boot_id.0, a.seq).cmp(&(b.at, &b.boot_id.0, b.seq))
         });
-        // §71.7: every arrival day the ledger gave any copy of a record counts (restrict-only is
+        // Every arrival day the ledger gave any copy of a record counts (restrict-only is
         // an OR over them), normalised to its UTC day.
         let mut days: BTreeMap<(String, u64), BTreeSet<UnixMillis>> = BTreeMap::new();
         for (r, _, a) in &seen {
             let d = days.entry((r.boot_id.0.clone(), r.seq)).or_default();
             d.extend(a.map(day_start));
         }
-        // §61.9: a ledger may repeat a valid record: each counts once. Two different records in
+        // A ledger may repeat a valid record: each counts once. Two different records in
         // one (boot, seq) slot are not a box's: fail closed.
         let mut slots: BTreeMap<(String, u64), &BoxRecord> = BTreeMap::new();
         let mut index = AccountIndex::new(account.clone());
@@ -528,7 +528,7 @@ impl AccountIndex {
                 return Err(NOT_COUNTED);
             }
             // Everything the ledger returned is kept (its query is by record time OR arrival
-            // time, §67.11): a back-dated switched-off approval still counts (§61.4).
+            // time): a back-dated switched-off approval still counts.
             let entry = IndexEntry {
                 decision: decision.clone(),
                 order_hash: order_hash.clone(),
@@ -610,7 +610,7 @@ impl AccountIndex {
         self.requests.get(request_id).is_some_and(|r| r.stands(off))
     }
 
-    /// §13.12: the request ids of box-tagged fills (the client id is a UUIDv7) for which no approval stands. Only ids
+    /// The request ids of box-tagged fills (the client id is a UUIDv7) for which no approval stands. Only ids
     /// inside the index window: an order placed before it (a resting GTC order) has no record left to find here. A fill
     /// of an amended order carries the id of the order, so the order's own approval answers for it.
     pub fn unrecorded_fills(
@@ -655,7 +655,7 @@ impl AccountIndex {
 
     /// Record a decision this box (`pcr0`) just wrote, after the ledger accepted it, so the index
     /// and turnover stay current without re-reading the ledger. `now` is trusted now at the
-    /// decision (§47): an approval counts in that UTC day.
+    /// decision: an approval counts in that UTC day.
     pub fn apply(
         &mut self,
         request_id: &str,
@@ -668,12 +668,12 @@ impl AccountIndex {
 
     /// Drop requests outside the window (00:00 UTC yesterday onwards). A request stays while
     /// EITHER its request_id time, any of its decision times, or the day it was loaded or decided
-    /// in this boot is in the window (§67.10): a back-dated switched-off approval cannot drop out
+    /// in this boot is in the window: a back-dated switched-off approval cannot drop out
     /// of today's turnover.
     pub fn prune(&mut self, now: UnixMillis) {
         let window = day_start(now) - DAY_MS;
         // The load day keeps every approved request, whatever the switch state NOW: its signer may
-        // be switched off later (§67.12), and then a back-dated approval must still count (§67.10).
+        // be switched off later, and then a back-dated approval must still count.
         self.requests.retain(|_, r| {
             r.at >= window
                 || r.decisions.iter().any(|d| d.decided_at >= window)

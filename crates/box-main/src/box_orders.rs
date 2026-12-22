@@ -1,11 +1,11 @@
-//! The ledger half of box-limits' index rebuild (FORMATS §40.3–40.4, §56.2, §64.6, §68.3, §71.7): every page of
+//! The ledger half of box-limits' index rebuild: every page of
 //! `POST /v1/box-orders/query` for one account, as box-limits' `rebuild` takes them.
 //!
 //! - Each request is its own mTLS connection to the ledger ([`crate::startup::LedgerClient`]).
-//! - A page is parsed with `from_slice_checked` (§1, §62.1). Its records keep their `arrived_day_ms` untouched, so
-//!   box-records' `verify_page` and box-limits see each row exactly as the ledger sent it (§71.7).
-//! - No cap on progress (§68.3): pages with records are followed however many there are. An empty or short page
-//!   may still name a next cursor (§71.56). A cursor this load already followed fails the load, and so do
+//! - A page is parsed with `from_slice_checked`. Its records keep their `arrived_day_ms` untouched, so
+//!   box-records' `verify_page` and box-limits see each row exactly as the ledger sent it.
+//! - No cap on progress: pages with records are followed however many there are. An empty or short page
+//!   may still name a next cursor. A cursor this load already followed fails the load, and so do
 //!   more than [`MAX_EMPTY_PAGES`] empty pages in a row (the same rule as keys-intake's pager), so a ledger
 //!   can't loop the box on fresh empty cursors.
 //! - Any failure ends the list with one `Err`, and box-limits refuses to count from it (never a partial index).
@@ -19,10 +19,10 @@ use crate::startup::LedgerClient;
 
 pub const BOX_ORDERS_QUERY: &str = "/v1/box-orders/query";
 
-/// More than this many empty pages in a row fail the load (§71.56); keys-intake's pager uses the same rule.
+/// More than this many empty pages in a row fail the load; keys-intake's pager uses the same rule.
 pub const MAX_EMPTY_PAGES: usize = 32;
 
-/// One account's pages from `since_ms` on (the window start minus 5 minutes, §64.6), in ledger order. All `Ok`, or
+/// One account's pages from `since_ms` on (the window start minus 5 minutes), in ledger order. All `Ok`, or
 /// `Ok`s followed by exactly one `Err` where the load failed.
 pub async fn fetch_box_orders<L: LedgerClient>(
     ledger: &L,
@@ -58,7 +58,7 @@ pub async fn fetch_box_orders<L: LedgerClient>(
         pages.push(Ok(page));
         match next {
             None => return pages,
-            // §71.56: empty pages may carry a cursor, but not without end.
+            // Empty pages may carry a cursor, but not without end.
             Some(_) if empty_run > MAX_EMPTY_PAGES => {
                 pages.push(Err(format!(
                     "more than {MAX_EMPTY_PAGES} empty pages in a row (§71.56)"
@@ -179,7 +179,7 @@ mod tests {
         (Hash32::of(b"tenant"), Hash32::of(b"key"))
     }
 
-    // §40.4 + §71.7: every page, in order, following the cursor; each query names the tenant as owner, the account's
+    // Every page, in order, following the cursor; each query names the tenant as owner, the account's
     // key and the window start, and the rows (with their arrival days) come through unchanged.
     #[tokio::test]
     async fn every_page_is_fetched_in_order() {
@@ -205,7 +205,7 @@ mod tests {
         }
     }
 
-    // §68.3 + §71.56: a repeated cursor (also a loop over several pages), or more than MAX_EMPTY_PAGES empty pages in a row
+    // A repeated cursor (also a loop over several pages), or more than MAX_EMPTY_PAGES empty pages in a row
     // that keep naming fresh cursors, fails the load with one trailing Err; nothing is fetched after it.
     #[tokio::test]
     async fn pages_must_progress() {
@@ -239,7 +239,7 @@ mod tests {
         }
     }
 
-    // §71.56: empty and short pages may name a next cursor; up to MAX_EMPTY_PAGES in a row, then records, then
+    // Empty and short pages may name a next cursor; up to MAX_EMPTY_PAGES in a row, then records, then
     // the end: every page is kept and the load succeeds. A page with records resets the empty count.
     #[tokio::test]
     async fn empty_pages_with_a_cursor_are_followed() {
@@ -258,7 +258,7 @@ mod tests {
         assert!(pages.iter().all(|p| p.is_ok()));
     }
 
-    // §1 / §62.1: a refusal, a transport error or a malformed page ends the list with one Err (box-limits then
+    // A refusal, a transport error or a malformed page ends the list with one Err (box-limits then
     // refuses to count), after the pages that came before it.
     #[tokio::test]
     async fn failures_end_the_list() {

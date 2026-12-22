@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# List the images whose pinned-input fingerprint differs between two git refs (SPEC "Release flow":
+# List the images whose pinned-input fingerprint differs between two git refs (release flow:
 # only images whose inputs changed are rebuilt; the release reuses unchanged fingerprints).
 # Usage: scripts/changed-images.sh [--json] <base-ref> [head-ref]   -> images changed since <base-ref>
 #        scripts/changed-images.sh [--json] --all [head-ref]        -> every image (manual / first builds)

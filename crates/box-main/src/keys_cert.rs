@@ -372,7 +372,7 @@ pub struct KeysCertApi {
     alarms: Arc<dyn AlarmSink>,
     /// The installed public certificate, if any.
     installed_until: Mutex<Option<Installed>>,
-    /// FORMATS 71.84: the pending tls-alpn-01 answer, cleared once a certificate installs.
+    /// The pending tls-alpn-01 answer, cleared once a certificate installs.
     challenges: Option<Arc<crate::acme_challenge::AcmeChallenges>>,
 }
 
@@ -393,7 +393,7 @@ impl KeysCertApi {
         }
     }
 
-    /// FORMATS 71.84: `POST /.well-known/acme-challenge` (a JWS from our ACME account, checked at trusted time).
+    /// `POST /.well-known/acme-challenge` (a JWS from our ACME account, checked at trusted time).
     pub fn post_challenge(
         &self,
         body: &[u8],
@@ -409,7 +409,7 @@ impl KeysCertApi {
         }
     }
 
-    /// FORMATS 71.84: the tls-alpn-01 answer to clear once a certificate installs.
+    /// The tls-alpn-01 answer to clear once a certificate installs.
     pub fn with_challenges(mut self, c: Arc<crate::acme_challenge::AcmeChallenges>) -> Self {
         self.challenges = Some(c);
         self

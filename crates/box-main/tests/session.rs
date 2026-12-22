@@ -1,5 +1,5 @@
 //! The box's AWS session (box-main `session.rs`): IAM Roles Anywhere login through box-aws with a real login authority
-//! (FORMATS §37), expiry and refresh (box-attest-seal's margin), signing time (§47; box-aws's rule).
+//! (the box's own CA, made once per version), expiry and refresh (box-attest-seal's margin), signing time (box-aws's rule).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -99,7 +99,7 @@ fn no_credentials_before_login() {
     assert!(s.refresh_due());
 }
 
-// §37: the login posts CreateSession to the configured Roles Anywhere host and installs the credentials (with the
+// The login posts CreateSession to the configured Roles Anywhere host and installs the credentials (with the
 // session token); no refresh is due right after.
 #[tokio::test]
 async fn login_installs_credentials() {
@@ -150,7 +150,7 @@ async fn failed_refresh_keeps_the_current_session() {
     assert_eq!(s.credentials().unwrap().access_key_id, "ASIAX");
 }
 
-// box-aws's rule (§47): sign with the enclave clock until the trusted clock has a value, then with trusted time.
+// box-aws's rule: sign with the enclave clock until the trusted clock has a value, then with trusted time.
 #[test]
 fn signing_time_follows_trusted_time() {
     let clock = TrustedClock::new();
@@ -202,11 +202,11 @@ impl box_main::adapters::AlarmSink for Alarms {
     }
 }
 
-// FORMATS §37.4 (without it, registration answers 503 for everyone ~1 h after boot): the refresh task logs in again
+// Refresh before expiry (without it, registration answers 503 for everyone ~1 h after boot): the refresh task logs in again
 // once the refresh margin is reached, BEFORE the credentials and the 1-hour session certificate expire, so a signed
 // call 61 minutes after boot still has credentials. Not due earlier: no extra CreateSession.
 #[tokio::test]
-async fn formats_37_4_the_session_is_renewed_before_it_expires() {
+async fn the_session_is_renewed_before_it_expires() {
     use box_main::session_refresh::refresh_if_due;
     let (s, clock) = session_at(NOW);
     // The renewal happens at T2, inside the margin; AWS grants duration_seconds from then.
@@ -243,7 +243,7 @@ async fn formats_37_4_the_session_is_renewed_before_it_expires() {
 
 // A failed refresh keeps the current credentials until they expire and raises the refresh alarm.
 #[tokio::test]
-async fn formats_37_4_a_failed_refresh_keeps_the_credentials_and_alarms() {
+async fn a_failed_refresh_keeps_the_credentials_and_alarms() {
     use box_main::session_refresh::{refresh_if_due, REFRESH_ALARM};
     let (s, clock) = session_at(NOW);
     let ra = RolesAnywhere::new(vec![Some(NOW + 3_600_000), None]);
@@ -264,10 +264,10 @@ async fn formats_37_4_a_failed_refresh_keeps_the_credentials_and_alarms() {
     assert_eq!(got[0].0, REFRESH_ALARM);
 }
 
-// §71.86: once the credentials have actually expired and the login still fails, signed calls have no credentials (the
+// Once the credentials have actually expired and the login still fails, signed calls have no credentials (the
 // API answers 503, "temporarily unavailable; retry") and the HIGH expiry alarm fires after the refresh alarm.
 #[tokio::test]
-async fn formats_71_86_an_expired_session_has_no_credentials_and_alarms_high() {
+async fn an_expired_session_has_no_credentials_and_alarms_high() {
     use box_main::session_refresh::{refresh_if_due, Refresh, EXPIRED_ALARM, REFRESH_ALARM};
     let (s, clock) = session_at(NOW);
     let ra = RolesAnywhere::new(vec![Some(NOW + 3_600_000), None]);
@@ -292,9 +292,9 @@ async fn formats_71_86_an_expired_session_has_no_credentials_and_alarms_high() {
     assert!(got[1].1.starts_with("HIGH"));
 }
 
-// §71.86: a failed refresh is retried after a jittered 30..90 s; the normal cadence is the flat 60 s.
+// A failed refresh is retried after a jittered 30..90 s; the normal cadence is the flat 60 s.
 #[test]
-fn formats_71_86_retries_are_jittered() {
+fn retries_are_jittered() {
     use box_main::session_refresh::{next_wait, Refresh, SESSION_REFRESH_EVERY};
     let waits: std::collections::BTreeSet<_> =
         (0..50).map(|_| next_wait(Refresh::Failed)).collect();

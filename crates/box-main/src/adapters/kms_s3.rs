@@ -3,10 +3,10 @@
 //! Owner: caphub-box-attestation-seal-9a. See [`super`] for the rules.
 //!
 //! Duties (box-main acceptance list, STATUS.md):
-//! - box-attest-seal's KmsRecipientPort is box-aws `Kms` over [`super::BoxDeps::aws`], so §64.5's Date is a TLS reply.
-//! - The sealing key's ARN comes from `find_sealing_key` (§71.32), never an alias.
+//! - box-attest-seal's KmsRecipientPort is box-aws `Kms` over [`super::BoxDeps::aws`], so the sealing step's Date is a TLS reply.
+//! - The sealing key's ARN comes from `find_sealing_key`, never an alias.
 //! - The KmsSigner gets key ARNs only and is driven to completion. A KMS error with no request id is MaybeReached.
-//! - S3 has `expected_bucket_owner` = `config.aws.account_id` (§71.16).
+//! - S3 has `expected_bucket_owner` = `config.aws.account_id`.
 //!
 //! What this file provides: [`KmsS3`], built once per session from [`super::BoxDeps`] and the session that signs
 //! (the box's `BoxSession`, or the door's `BootstrapSession` for the sealed-keys step). It hands out:
@@ -16,7 +16,7 @@
 //!   `MaybeReached`. Callers await those futures to completion (no timeout or `select!`; [`super`]).
 //! - [`KmsS3::sealed_s3`]: box-aws `S3` for the sealed-files bucket, virtual-hosted, with the account as expected
 //!   bucket owner on every request.
-//! - [`KmsS3::reads`]: box-aws `AwsReads` (KMS, IAM, Roles Anywhere) for box-awsrules' checks and §71.32's
+//! - [`KmsS3::reads`]: box-aws `AwsReads` (KMS, IAM, Roles Anywhere) for box-awsrules' checks and
 //!   `find_sealing_key`.
 //!
 //! Endpoints are built once from the image config and checked here, so a bad host fails at construction rather
@@ -57,7 +57,7 @@ pub struct Endpoints {
     /// The sealed-files (signing) bucket: virtual-hosted on AWS; path-style on the local stand-in's one host.
     pub sealed_bucket: Endpoint,
     pub sealed_path_style_bucket: Option<String>,
-    /// The box's own account (12 digits): the sealed bucket's expected owner (§71.16).
+    /// The box's own account (12 digits): the sealed bucket's expected owner.
     pub account_id: String,
 }
 
@@ -90,7 +90,7 @@ impl Endpoints {
 
     /// Checked construction. On AWS the hosts are pinned exactly: `kms.<region>.amazonaws.com`,
     /// `iam.amazonaws.com`, `rolesanywhere.<region>.amazonaws.com`, and a virtual-hosted
-    /// `<bucket>.s3.<region>.amazonaws.com` with no path-style bucket (FORMATS §71.192: no other host). The account is
+    /// `<bucket>.s3.<region>.amazonaws.com` with no path-style bucket (no other host). The account is
     /// 12 digits.
     #[allow(clippy::too_many_arguments)]
     pub fn from_parts(
@@ -172,7 +172,7 @@ pub struct KmsS3<'a, S, H = BoxAwsHttp> {
 
 impl<'a, S: Session> KmsS3<'a, S, BoxAwsHttp> {
     /// One per session. `session` is the box's `BoxSession`, or the door's `BootstrapSession` for the sealed-keys
-    /// step (§63).
+    /// step.
     pub fn new(deps: &'a BoxDeps, session: &'a S) -> Result<Self, EndpointError> {
         Ok(KmsS3 {
             http: &deps.aws,
@@ -204,7 +204,7 @@ impl<'a, S: Session, H: box_aws::http::AwsHttp> KmsS3<'a, S, H> {
     }
 
     /// box-aws `Kms`: box-attest-seal's `KmsRecipientPort` and box-ex's `KmsSigner`. Only call it with key ARNs:
-    /// the sealing key's from §71.32's `find_sealing_key`, exchange keys from their KeyRecords.
+    /// the sealing key's from `find_sealing_key`, exchange keys from their KeyRecords.
     pub fn kms(&self) -> Kms<'_, H, S> {
         Kms {
             http: self.http,
@@ -213,7 +213,7 @@ impl<'a, S: Session, H: box_aws::http::AwsHttp> KmsS3<'a, S, H> {
         }
     }
 
-    /// box-aws `S3` for the sealed-files bucket (virtual-hosted), expected owner = the box's account (§71.16).
+    /// box-aws `S3` for the sealed-files bucket (virtual-hosted), expected owner = the box's account.
     pub fn sealed_s3(&self) -> S3<'_, H, S> {
         S3 {
             http: self.http,
@@ -224,7 +224,7 @@ impl<'a, S: Session, H: box_aws::http::AwsHttp> KmsS3<'a, S, H> {
         }
     }
 
-    /// box-aws `AwsReads` for box-awsrules (settings checks, §71.32's `find_sealing_key`).
+    /// box-aws `AwsReads` for box-awsrules (settings checks, `find_sealing_key`).
     pub fn reads(&self) -> AwsReads<'_, H, S> {
         AwsReads {
             http: self.http,
@@ -248,7 +248,7 @@ impl<'a> KmsS3<'a, crate::session::BoxSession> {
 }
 
 impl<S: Session, H: box_aws::http::AwsHttp> KmsS3<'_, S, H> {
-    /// §71.32: resolve `alias/pb/sealing/<own_pcr0>` and check the key (origin, spec, region and account, exact
+    /// Resolve `alias/pb/sealing/<own_pcr0>` and check the key (origin, spec, region and account, exact
     /// policy for exactly this PCR0) with DescribeKey and GetKeyPolicy only, which the door role may call. Use the
     /// returned ARN for GenerateDataKey/Decrypt and as `Expectations::sealing_key_arn`, never the alias.
     pub async fn find_sealing_key(
@@ -528,7 +528,7 @@ mod tests {
         port(&k.kms());
     }
 
-    // FORMATS §71.192: hosts are pinned exactly on AWS, never path-style, and no other host is accepted.
+    // Hosts are pinned exactly on AWS, never path-style, and no other host is accepted.
     #[test]
     fn hosts_pinned_exactly() {
         let p = |kms: &str, sealed: &str, bucket: Option<&str>| {

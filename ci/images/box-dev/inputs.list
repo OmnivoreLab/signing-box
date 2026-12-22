@@ -1,4 +1,4 @@
-# Pinned inputs of the capdev box image (host target; for LOG=capdev only, FORMATS §71.192). Same source, lockfile,
+# Pinned inputs of the capdev box image (host target; for LOG=capdev only). Same source, lockfile,
 # toolchain and feature pins as ci/images/box-eif/inputs.list; no platform blobs (no EIF). Fingerprint:
 # `scripts/image-inputs.sh box-dev`. Change this list together with the build definition it describes.
 

@@ -3,11 +3,11 @@
   "version": 1,
   "leaf_domain": "pb-ledger-leaf-v1",
   "notes": [
-    "Spec: 06-PROOF-LEDGER-SPEC.md §5-§9 and §18. 32-byte values and byte strings are 0x + lowercase hex.",
-    "Public values only (FORMATS §61.8): every secret is named by a *_label field and derived at test time as SHA-256(\"ledger-vectors/\" ‖ label); the file holds no key, seed or secret.",
+    "Spec: the proof-ledger specification. 32-byte values and byte strings are 0x + lowercase hex.",
+    "Public values only: every secret is named by a *_label field and derived at test time as SHA-256(\"ledger-vectors/\" ‖ label); the file holds no key, seed or secret.",
     "jcs: canonical is the RFC 8785 output. error=parse is a text-level fault a JSON.parse-based port may skip; error=value must be refused by every implementation.",
     "streams: event_jcs = JCS(event); c = HMAC(salt, event_jcs ‖ u64be(seq) ‖ prev); tag = HMAC(tag_key, u64be(seq)); leaf = SHA-256(0x00 ‖ leaf_domain ‖ tag ‖ c).",
-    "padding (FORMATS §49.3): pad_key_n = HMAC(padding_secret, \"pad\" ‖ u64be(n)); pad tag_i = HMAC(pad_key_n, \"tag\" ‖ u32be(i)); pad leaf_i = SHA-256(0x02 ‖ HMAC(pad_key_n, \"leaf\" ‖ u32be(i))).",
+    "padding: pad_key_n = HMAC(padding_secret, \"pad\" ‖ u64be(n)); pad tag_i = HMAC(pad_key_n, \"tag\" ‖ u32be(i)); pad leaf_i = SHA-256(0x02 ‖ HMAC(pad_key_n, \"leaf\" ‖ u32be(i))).",
     "epochs: real pairs are the referenced records; pad to the bucket with padding pairs of n, sort by tag, build the tree. The full leaf-set file is header ‖ sorted pairs; its SHA-256 and size are given.",
     "proof_checks: verifyProof(root, leaf, index, leaf_count, proof) must equal valid. leaf_count is LedgerRootAnchor's; the proof length must be log2(leaf_count) and index < leaf_count."
   ],

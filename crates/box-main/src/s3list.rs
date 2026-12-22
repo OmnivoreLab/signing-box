@@ -1,15 +1,15 @@
 //! Folding S3 `ListObjectVersions` pages (prefix = one exact key) into the listing box-freshness asks for
-//! (agreed with box-freshness, 7 Dec; FORMATS §24.4, §35.1, §45.4).
+//! (agreed with box-freshness, 7 Dec).
 //!
 //! S3 lists keys in binary order and, within a key, versions newest first; delete markers are interleaved in the same
 //! order. A prefix listing also returns longer keys that merely start with the key (`…json.junk`): those sort after
 //! the exact key, so the fold stops at the first different key and only flags them. An entry outside the prefix is refused
-//! ([`ListError`]). There is no page cap (§45.4 "no cap, no pause"; review L-4). Memory stays constant: the newest
+//! ([`ListError`]). There is no page cap ("no cap, no pause"; review L-4). Memory stays constant: the newest
 //! [`KEEP_NEWEST`] versions and the single oldest are kept, everything else is counted.
 //!
-//! Limits per bucket (§45.4):
+//! Limits per bucket:
 //! - release log: every version of the key down to the oldest, never truncated, so every reader at any time sees the
-//!   same §24.4 object (a capped answer could change later and make prev_hash diverge);
+//!   same oldest object (a capped answer could change later and make prev_hash diverge);
 //! - signing bucket (the rule book's next key): two entries decide (a second version or any delete marker stops the
 //!   tenant); `truncated` says whether anything follows them.
 
@@ -34,7 +34,7 @@ pub struct Version {
 pub struct KeyListing {
     /// Newest first, at most [`KEEP_NEWEST`].
     pub versions: Vec<Version>,
-    /// The oldest version seen (the §24.4 object for the release log).
+    /// The oldest version seen (for the release log, the object every reader must agree on).
     pub oldest: Option<Version>,
     pub total_versions: u64,
     pub delete_markers: u64,
@@ -46,7 +46,7 @@ pub struct KeyListing {
 
 pub const KEEP_NEWEST: usize = 16;
 
-/// How far to read one key (§45.4).
+/// How far to read one key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Limit {
     /// Release log: all versions down to the oldest; never truncated.
@@ -160,7 +160,7 @@ impl ListingFold {
     }
 }
 
-/// §68.3: listings have no page cap, so the only guard is progress. A truncated page that adds
+/// Listings have no page cap, so the only guard is progress. A truncated page that adds
 /// nothing, or a continuation marker this listing already followed (a loop of any length), ends the listing as a
 /// failure, retried later; a partial listing is never returned as complete.
 #[derive(Debug, Default)]
@@ -230,7 +230,7 @@ mod tests {
         }
         Ok((f.finish()?, fed))
     }
-    // §68.3: a marker already followed (also two pages back: a loop) or a truncated page with no
+    // A marker already followed (also two pages back: a loop) or a truncated page with no
     // entries is no progress; new markers are.
     #[test]
     fn progress_refuses_repeats_and_empty_pages() {
@@ -261,7 +261,7 @@ mod tests {
         assert!(!l.truncated && !l.junk_under_prefix && l.delete_markers == 0);
     }
 
-    // §35.1: a key with only a delete marker has no versions.
+    // A key with only a delete marker has no versions.
     #[test]
     fn delete_marker_only() {
         let (l, _) = fold(Limit::All, &[(vec![dm(K, "m", 20)], false)]);
@@ -271,7 +271,7 @@ mod tests {
         );
     }
 
-    // §24.4 + §45.4: the release log reads every version (no page cap, never truncated); the OLDEST (last listed) is
+    // The release log reads every version (no page cap, never truncated); the OLDEST (last listed) is
     // the object; the newest 16 are kept; all are counted.
     #[test]
     fn release_log_reads_all_pages_and_keeps_the_oldest() {
@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(l.total_versions, 1);
     }
 
-    // §45.4 signing bucket: two entries decide; truncated only if a third entry of the key exists.
+    // Signing bucket: two entries decide; truncated only if a third entry of the key exists.
     #[test]
     fn signing_bucket_caps_at_two() {
         let (l, _) = fold(Limit::Entries(2), &[(vec![v(K, "a", 2)], false)]);
@@ -386,7 +386,7 @@ mod tests {
         assert_eq!(f.finish(), Err(ListError::OutsidePrefix));
     }
 
-    // §45.4 + review L-4: no page cap. A listing longer than any former cap (300 pages) folds to the oldest version.
+    // Review L-4: no page cap. A listing longer than any former cap (300 pages) folds to the oldest version.
     #[test]
     fn long_listings_have_no_page_cap() {
         let mut f = ListingFold::new(K, Limit::All);
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(l.oldest.unwrap().version_id, "v299");
     }
 
-    // §45.4: delete markers count toward the signing bucket's two entries.
+    // Delete markers count toward the signing bucket's two entries.
     #[test]
     fn delete_markers_count_toward_the_limit() {
         let (l, _) = fold(

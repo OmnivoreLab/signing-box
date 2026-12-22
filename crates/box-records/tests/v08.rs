@@ -1,5 +1,5 @@
 //! contracts-v0.8: chain heads are written after their S3 object, so they are must-keep
-//! (FORMATS 21.1).
+//! records that must reach the ledger.
 
 use box_records::testing::{block_on, FixedClock, MemoryLedger};
 use box_records::*;
@@ -7,7 +7,7 @@ use pb_formats::record::{KmsOp, RecordBody, RecordHead};
 use pb_formats::Hash32;
 use std::sync::Arc;
 
-/// A rule-book KMS key ARN (FORMATS 71.14).
+/// A rule-book KMS key ARN.
 const RB_ARN: &str =
     "arn:aws:kms:eu-central-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
 
@@ -44,7 +44,7 @@ fn full_backlog() -> (Recorder<Arc<MemoryLedger>, FixedClock>, Arc<MemoryLedger>
 }
 
 #[test]
-fn formats_21_1_chain_heads_are_kept_and_retried_even_under_backlog() {
+fn chain_heads_are_kept_and_retried_even_under_backlog() {
     let (r, ledger) = full_backlog();
     let head = RecordHead {
         chain: "key".into(),
@@ -72,7 +72,7 @@ fn formats_21_1_chain_heads_are_kept_and_retried_even_under_backlog() {
 }
 
 #[test]
-fn formats_21_1_statement_without_a_head_stays_optional() {
+fn statement_without_a_head_stays_optional() {
     let (r, _) = full_backlog();
     assert!(matches!(
         block_on(r.statement_accepted(h("st"), h("id"), "connect_key", None, None)),
@@ -82,7 +82,7 @@ fn formats_21_1_statement_without_a_head_stays_optional() {
 }
 
 #[test]
-fn formats_21_1_chain_heads_are_recorded_even_after_a_halt() {
+fn chain_heads_are_recorded_even_after_a_halt() {
     // The S3 write already happened; its head record must still be written.
     let ledger = Arc::new(MemoryLedger::new());
     let r = Recorder::with_clock(
@@ -99,10 +99,10 @@ fn formats_21_1_chain_heads_are_recorded_even_after_a_halt() {
     assert_eq!(ledger.seqs(), vec![2]);
 }
 
-// ---------- contracts-v0.9 (FORMATS 23) ----------
+// ---------- contracts-v0.9 ----------
 
 #[test]
-fn formats_23_3_kms_failure_after_approval_is_recorded_and_kept_under_backlog() {
+fn kms_failure_after_approval_is_recorded_and_kept_under_backlog() {
     use pb_formats::order::{OrderRequest, OrderType, RefusalReason, Side};
     use pb_formats::record::Decision;
     let (r, ledger) = full_backlog();

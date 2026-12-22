@@ -402,7 +402,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The identity or key chain this statement touches is stopped (§19, §70.3).",
+          "description": "The identity or key chain this statement touches is stopped until a release-log on_switch clears it.",
           "properties": {
             "reason": {
               "enum": [
@@ -418,7 +418,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The identity already has an unverified bring-your-own key (§52.3).",
+          "description": "The identity already has an unverified bring-your-own key; only one may be pending at a time.",
           "properties": {
             "reason": {
               "enum": [
@@ -434,7 +434,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "FORMATS §71.125: SetExchangeKeyId for a key that is not an `AwaitingKeyId` bring-your-own key.",
+          "description": "SetExchangeKeyId was sent for a key that is not an `AwaitingKeyId` bring-your-own key.",
           "properties": {
             "reason": {
               "enum": [

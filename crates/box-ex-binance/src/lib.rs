@@ -1,4 +1,4 @@
-//! box-ex-binance: Binance spot and USD-M futures for the box gate (FORMATS §23, §52, §56, §57, §61).
+//! box-ex-binance: Binance spot and USD-M futures for the box gate.
 //!
 //! **One server per key.** Spot and USD-M futures are two servers, and a key is used only at the one its signed connect
 //! statement names. The adapter trades `spot:` at a spot server and `usdm:` at a futures server, never both
@@ -34,12 +34,12 @@
 //! cancel with a new order: spot can only make an order smaller (`PUT /api/v3/order/amend/keepPriority`), futures take
 //! a new size and price (`PUT /fapi/v1/order`).
 //!
-//! **Reference price (§56.6):** spot the last trade (`/api/v3/ticker/price`), futures the mark price
-//! (`/fapi/v1/premiumIndex`). **Instrument rules (§57.5):** `exchangeInfo` `PRICE_FILTER.tickSize`,
+//! **Reference price:** spot the last trade (`/api/v3/ticker/price`), futures the mark price
+//! (`/fapi/v1/premiumIndex`). **Instrument rules:** `exchangeInfo` `PRICE_FILTER.tickSize`,
 //! `LOT_SIZE.stepSize` / `minQty`, the quote asset; cached per boot. Binance disables a rule by setting it to 0; such a
 //! symbol is refused (fail closed).
 //!
-//! **Order status (§23.4, §52.6):** by client order id; `-2013` "Order does not exist." is the only `NotFound`. Spot
+//! **Order status:** by client order id; `-2013` "Order does not exist." is the only `NotFound`. Spot
 //! answers for an old cancelled order with a code of its own (`-2026`, archived after 90 days), which is an error here.
 //! Futures stop listing a cancelled or expired order without fills 3 days after it was created
 //! (<https://developers.binance.com/docs/derivatives/usds-margined-futures/trade/rest-api/Query-Order>), so there "no such
@@ -76,7 +76,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Categories this adapter trades (FORMATS §61.7), each only at its own server ([`venue_of`]).
+/// Categories this adapter trades, each only at its own server ([`venue_of`]).
 pub const CATEGORIES: &[&str] = &["spot", "usdm"];
 
 /// What a Binance server trades.
@@ -166,9 +166,9 @@ pub const ENDPOINTS: &[(Venue, &str, &str)] = &[
 /// `recvWindow`: Binance's default. A request held longer after signing is refused with `-1021`.
 pub const RECV_WINDOW_MS: u64 = 5_000;
 
-/// Settle window (FORMATS §23.4, §57.6). Source: rest-api.md, "APIs have a timeout of 10 seconds when
+/// Settle window. Source: rest-api.md, "APIs have a timeout of 10 seconds when
 /// processing a request" (then `-1007`, execution status unknown), and a request is accepted up to
-/// `recvWindow` after its timestamp, which is at most trusted now + 2 s (FORMATS §47): 2 s + 5 s + 10 s,
+/// `recvWindow` after its timestamp, which is at most trusted now + 2 s: 2 s + 5 s + 10 s,
 /// plus a 5 s margin for the query path.
 pub const SETTLE_WINDOW: Duration = Duration::from_secs(22);
 
@@ -260,7 +260,7 @@ fn is_duplicate(msg: &str) -> bool {
     msg.to_ascii_lowercase().contains("duplicate")
 }
 
-/// `apiRestrictions` flags a trade-only key may have set (FORMATS §52.7). Any other `enable*` /
+/// `apiRestrictions` flags a trade-only key may have set. Any other `enable*` /
 /// `permits*` flag that is true (withdrawals, transfers, margin, futures, options, …) makes the key
 /// not trade-only, including flags Binance adds later.
 pub const ALLOWED_FLAGS: &[&str] = &[
@@ -282,7 +282,7 @@ pub struct Binance<K, H> {
     http: H,
     base_url: String,
     venue: Option<Venue>,
-    /// Request time comes from here (FORMATS §47: bounded by the trusted now).
+    /// Request time comes from here (bounded by the trusted now).
     clock: std::sync::Arc<dyn box_ex_core::Clock>,
     /// What the exchange's signed integration makes stricter here.
     tighten: Tighten,
@@ -309,7 +309,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Binance<K, H> {
         }
     }
 
-    /// The box's clock (box-main: its `TrustedClock`, FORMATS §47). Without one, nothing is sent.
+    /// The box's clock (box-main: its `TrustedClock`). Without one, nothing is sent.
     pub fn with_trusted_clock(mut self, clock: std::sync::Arc<dyn box_ex_core::Clock>) -> Self {
         self.clock = clock;
         self
@@ -426,7 +426,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Binance<K, H> {
         }
     }
 
-    /// The symbol's rules from the exchange's `exchangeInfo`, cached per boot (FORMATS §57.5).
+    /// The symbol's rules from the exchange's `exchangeInfo`, cached per boot.
     pub async fn rules(&self, i: &Instrument) -> Result<InstrumentRules, AdapterError> {
         self.rules
             .get_or_read(&i.qualified(), self.read_rules(i))
@@ -1062,7 +1062,7 @@ fn error_of(v: &Value) -> Option<(i64, String)> {
     ))
 }
 
-/// How a new spot order's answer maps (FORMATS §23.4, §57.3).
+/// How a new spot order's answer maps.
 pub fn sent_of(resp: Result<HttpResponse, HttpError>) -> Sent {
     outcome(resp, |v| id_of(&v["orderId"]), &[DEFINITE_REFUSALS])
 }
@@ -1113,7 +1113,7 @@ fn state_of(status: &str) -> Option<OrderState> {
     })
 }
 
-/// What `/sapi/v1/account/apiRestrictions` says about a key (FORMATS §52.7): Binance reports
+/// What `/sapi/v1/account/apiRestrictions` says about a key: Binance reports
 /// `ipRestrict` but not the list (an IP-restricted key is allowed, "list not reported").
 pub fn key_verification(
     v: &Value,

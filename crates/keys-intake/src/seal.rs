@@ -1,4 +1,4 @@
-//! Sealing an exchange passphrase into the key record (FORMATS 42.1). The data key comes from
+//! Sealing an exchange passphrase into the key record. The data key comes from
 //! KMS `GenerateDataKey` + Recipient under the dedicated passphrase key (box-main's
 //! [`crate::ports::KmsPort::passphrase_data_key`]). AES-256-GCM uses a random 96-bit nonce and
 //! AAD = canonical `PassphraseContext`. Only an attested, activated box can open it: `Decrypt` +
@@ -14,7 +14,7 @@ pub const ALG: &str = "AES-256-GCM";
 /// `PassphraseContext.kind`.
 pub const KIND: &str = "passphrase";
 
-/// The KMS EncryptionContext for a key's passphrase data key (FORMATS 42.1).
+/// The KMS EncryptionContext for a key's passphrase data key.
 pub fn kms_context(key_ref: &KeyRef) -> Vec<(String, String)> {
     vec![
         ("pb:kind".into(), KIND.into()),
@@ -72,7 +72,7 @@ pub type OpenedPassphrase = zeroize::Zeroizing<String>;
 /// Opens a [`SealedPassphrase`] from key record `key_ref` with its data key's plaintext (KMS `Decrypt` + Recipient
 /// under the image's passphrase key, context [`kms_context`]). Refuses another algorithm, a context naming another
 /// kind or key, a nonce that isn't 96 bits, and anything that fails authentication. The passphrase is wiped on drop.
-/// Used per request only: the exchange adapters sign with it and drop it (FORMATS 42.1).
+/// Used per request only: the exchange adapters sign with it and drop it.
 pub fn open_passphrase(
     data_key: &[u8],
     sealed: &SealedPassphrase,

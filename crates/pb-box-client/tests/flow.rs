@@ -1,5 +1,5 @@
 //! PB → box order flow against fake box listeners (a test-only software attestation signer, rustls servers).
-//! Each test names the SPEC / FORMATS rule it covers.
+//! Each test names the rule it covers.
 
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -92,7 +92,7 @@ fn cbor(v: &ciborium::value::Value) -> Vec<u8> {
     out
 }
 
-/// Test-only signer of Nitro-shaped attestation documents (FORMATS §10, §13.8): untagged COSE_Sign1 (ES384,
+/// Test-only signer of Nitro-shaped attestation documents: untagged COSE_Sign1 (ES384,
 /// protected `{1: -35}`), payload = the Nitro attestation map, leaf P-384 signed by the test root. The sidecar
 /// verifies it like any other document: it only has to chain to the root the sidecar pins.
 struct TestSigner {
@@ -186,7 +186,7 @@ impl TestSigner {
     }
 
     /// The box's `/.well-known/attestation` answer for `nonce` (base64url, as the request carries it): user_data =
-    /// SHA-256(TLS SPKI) || SHA-256(record public key) (FORMATS §10).
+    /// SHA-256(TLS SPKI) || SHA-256(record public key).
     fn response(&self, nonce: &str, spki_der: &[u8], record_pk: &[u8]) -> AttestationResponse {
         use sha2::{Digest, Sha256};
         let raw_nonce = pb_formats::B64u(nonce.to_string()).decode().unwrap();
@@ -205,7 +205,7 @@ impl TestSigner {
     }
 }
 
-/// A P-256 key and a self-issued certificate over it (the box's mutual-TLS certificate, FORMATS §27.3).
+/// A P-256 key and a self-issued certificate over it (the box's mutual-TLS certificate).
 struct BoxKey {
     cert: CertificateDer<'static>,
     key_der: Vec<u8>,
@@ -251,7 +251,7 @@ fn pkcs8(der: &[u8]) -> PrivateKeyDer<'static> {
     PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(der.to_vec()))
 }
 
-/// Presents `cert` but signs with `key` (they may differ: the possession test, FORMATS §33.1).
+/// Presents `cert` but signs with `key` (they may differ: the possession test).
 #[derive(Debug)]
 struct Fixed(Arc<CertifiedKey>);
 impl ResolvesServerCert for Fixed {
@@ -636,7 +636,7 @@ fn unknown(a: &GatewayAnswer) -> bool {
     )
 }
 
-// SPEC "Connections" (PB → box mutual TLS 1.3, X25519MLKEM768) + FORMATS §9, §10, §27.3: pinned from a verified
+// PB → box connection over mutual TLS 1.3 with X25519MLKEM768, pinned from a verified
 // attestation, the order goes through and the box's decision comes back.
 #[tokio::test]
 async fn sent_order_round_trip() {
@@ -656,7 +656,7 @@ async fn sent_order_round_trip() {
     assert_eq!(hits(&w), 1);
 }
 
-// FORMATS §9: a refusal is a decided outcome (HTTP 200) and is passed through unchanged.
+// A refusal is a decided outcome (HTTP 200) and is passed through unchanged.
 #[tokio::test]
 async fn refusal_passes_through() {
     let w = world(Opts {
@@ -684,7 +684,7 @@ async fn refusal_passes_through() {
     }
 }
 
-// FORMATS §23.4: 503 OutcomeUnknown → retry the same bytes; the order may be live.
+// 503 OutcomeUnknown → retry the same bytes; the order may be live.
 #[tokio::test]
 async fn outcome_unknown_is_retry_and_maybe_live() {
     let w = world(Opts {
@@ -728,7 +728,7 @@ async fn a_first_attempt_that_ended_unsigned_is_not_live() {
     );
 }
 
-// FORMATS §40.1: 409 RequestIdConflict → conflict (final; PB alarms).
+// 409 RequestIdConflict → conflict (final; PB alarms).
 #[tokio::test]
 async fn request_id_conflict() {
     let w = world(Opts {
@@ -742,7 +742,7 @@ async fn request_id_conflict() {
     ));
 }
 
-// FORMATS §9: 400 → malformed (final, not sent).
+// 400 → malformed (final, not sent).
 #[tokio::test]
 async fn box_malformed() {
     let w = world(Opts {
@@ -756,7 +756,7 @@ async fn box_malformed() {
     ));
 }
 
-// FORMATS §23.4: an answer outside the contract may hide a live order → retry the same bytes, sent = true.
+// An answer outside the contract may hide a live order → retry the same bytes, sent = true.
 #[tokio::test]
 async fn unexpected_answer_is_maybe_live() {
     for (s, b) in [
@@ -784,7 +784,7 @@ async fn unexpected_answer_is_maybe_live() {
     }
 }
 
-// FORMATS §9: a 200 whose request_id is not ours is not an answer to this order.
+// A 200 whose request_id is not ours is not an answer to this order.
 #[tokio::test]
 async fn answer_for_another_request_is_refused() {
     let w = world(Opts {
@@ -806,7 +806,7 @@ async fn answer_for_another_request_is_refused() {
     ));
 }
 
-// FORMATS §33.1: the attested certificate presented with a different private key is refused (possession, not
+// The attested certificate presented with a different private key is refused (possession, not
 // comparison). Nothing reaches the order handler.
 #[tokio::test]
 async fn attested_cert_with_other_private_key_is_refused() {
@@ -820,7 +820,7 @@ async fn attested_cert_with_other_private_key_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §27.3: an order listener with a key no attestation vouches for is refused, even after re-attesting.
+// An order listener with a key no attestation vouches for is refused, even after re-attesting.
 #[tokio::test]
 async fn unpinned_box_key_is_refused() {
     let w = world(Opts {
@@ -832,7 +832,7 @@ async fn unpinned_box_key_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §10, §31: a PCR0 the release log has not activated is never pinned.
+// A PCR0 the release log has not activated is never pinned.
 #[tokio::test]
 async fn pcr0_not_activated_is_refused() {
     let w = world(Opts {
@@ -844,7 +844,7 @@ async fn pcr0_not_activated_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §33.2: an off switch (PCR0 leaves the allow-list) cuts the box off on the next connection.
+// An off switch (PCR0 leaves the allow-list) cuts the box off on the next connection.
 #[tokio::test]
 async fn off_switch_takes_effect_on_next_order() {
     let w = world(Opts::default()).await;
@@ -857,7 +857,7 @@ async fn off_switch_takes_effect_on_next_order() {
     assert_eq!(hits(&w), 1);
 }
 
-// FORMATS §10: user_data[0..32] must be the SPKI of the certificate on the same connection.
+// user_data[0..32] must be the SPKI of the certificate on the same connection.
 #[tokio::test]
 async fn attestation_for_another_tls_key_is_refused() {
     let w = world(Opts {
@@ -869,7 +869,7 @@ async fn attestation_for_another_tls_key_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §10: the nonce must be ours (response and signed document).
+// The nonce must be ours (response and signed document).
 #[tokio::test]
 async fn wrong_nonce_is_refused() {
     let w = world(Opts {
@@ -881,7 +881,7 @@ async fn wrong_nonce_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// SPEC "Connections" (mutual TLS): without PB's OpenBao client certificate the box's listener refuses.
+// Connections use mutual TLS: without PB's OpenBao client certificate the box's listener refuses.
 #[tokio::test]
 async fn no_client_certificate_is_refused() {
     let w = world(Opts {
@@ -894,7 +894,7 @@ async fn no_client_certificate_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// SPEC "Connections": links where both ends are ours refuse classic key exchange.
+// Links where both ends are ours refuse classic key exchange.
 #[tokio::test]
 async fn classic_key_exchange_is_refused() {
     let w = world(Opts {
@@ -906,7 +906,7 @@ async fn classic_key_exchange_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §40.1: PB's bytes are checked before anything is sent; a non-canonical body never leaves.
+// PB's bytes are checked before anything is sent; a non-canonical body never leaves.
 #[tokio::test]
 async fn non_canonical_body_is_rejected_locally() {
     let w = world(Opts::default()).await;
@@ -921,7 +921,7 @@ async fn non_canonical_body_is_rejected_locally() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §40.1: the box receives exactly PB's bytes, on every retry.
+// The box receives exactly PB's bytes, on every retry.
 #[tokio::test]
 async fn forwards_exact_bytes() {
     let seen: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
@@ -1229,7 +1229,7 @@ fn pin_for(spki: &[u8], pcr: u8) -> BoxPin {
     }
 }
 
-// FORMATS §10, §25: a document whose COSE signature was tampered with is never pinned.
+// A document whose COSE signature was tampered with is never pinned.
 #[tokio::test]
 async fn tampered_attestation_signature_is_refused() {
     let w = world(Opts {
@@ -1246,7 +1246,7 @@ async fn tampered_attestation_signature_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §10: record_key_id must be SHA-256(record_public_key) = user_data[32..64].
+// record_key_id must be SHA-256(record_public_key) = user_data[32..64].
 #[tokio::test]
 async fn record_key_mismatch_is_refused() {
     let w = world(Opts {
@@ -1258,7 +1258,7 @@ async fn record_key_mismatch_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §10, §13.8: the root the box reports (`attestation_root_sha256`) must be the root the sidecar pins.
+// The root the box reports (`attestation_root_sha256`) must be the root the sidecar pins.
 #[tokio::test]
 async fn attestation_root_mismatch_is_refused() {
     let w = world(Opts {
@@ -1270,7 +1270,7 @@ async fn attestation_root_mismatch_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §10: a document from another root is refused; a sidecar pinning the AWS Nitro root (the default)
+// A document from another root is refused; a sidecar pinning the AWS Nitro root (the default)
 // never accepts a document chained to a test or capdev root.
 #[tokio::test]
 async fn document_from_another_root_is_refused() {
@@ -1284,11 +1284,11 @@ async fn document_from_another_root_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §71.197: a staging/prod sidecar build takes the compiled AWS Nitro root only (root::select), so a box
+// A staging/prod sidecar build takes the compiled AWS Nitro root only (root::select), so a box
 // document chained to any other root (here the test root, as a capdev or stand-in box would serve) is refused at pin.
 #[cfg(not(feature = "dev-log"))]
 #[tokio::test]
-async fn formats_71_197_release_build_refuses_document_from_non_nitro_root() {
+async fn release_build_refuses_document_from_non_nitro_root() {
     let mut w = world(Opts::default()).await;
     w.client.root = pb_box_client::root::select(false, || unreachable!()).unwrap();
     assert_eq!(w.client.root, AttestationRoot::aws());
@@ -1296,7 +1296,7 @@ async fn formats_71_197_release_build_refuses_document_from_non_nitro_root() {
     assert_eq!(hits(&w), 0);
 }
 
-// SPEC "Testing" (unreachable dependency → refuse): no order listener → not sent.
+// An unreachable dependency means refusal: no order listener → not sent.
 #[tokio::test]
 async fn unreachable_order_listener_is_unknown() {
     let w = world(Opts {
@@ -1307,7 +1307,7 @@ async fn unreachable_order_listener_is_unknown() {
     assert!(unknown(&handle_order(&w.client, vector_bytes()).await));
 }
 
-// SPEC "Testing" (unreachable dependency → refuse): no keys host → cannot pin → not sent.
+// An unreachable dependency means refusal: no keys host → cannot pin → not sent.
 #[tokio::test]
 async fn unreachable_keys_host_is_unknown() {
     let w = world(Opts {
@@ -1319,7 +1319,7 @@ async fn unreachable_keys_host_is_unknown() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §23.4: the box got the order and never answered → may be live (sent = true), retry the same bytes.
+// The box got the order and never answered → may be live (sent = true), retry the same bytes.
 #[tokio::test]
 async fn box_that_hangs_after_receiving_is_maybe_live() {
     let w = world(Opts {
@@ -1342,7 +1342,7 @@ async fn box_that_hangs_after_receiving_is_maybe_live() {
     assert_eq!(hits(&w), 1);
 }
 
-// FORMATS §33.2: a new box version (new key, new activated PCR0) is pinned after one re-attestation, and the
+// A new box version (new key, new activated PCR0) is pinned after one re-attestation, and the
 // order is sent exactly once.
 #[tokio::test]
 async fn new_box_version_is_repinned_once() {
@@ -1357,7 +1357,7 @@ async fn new_box_version_is_repinned_once() {
     assert_eq!(hits(&w), 1);
 }
 
-// FORMATS §33.2: a second TLS key for an already-pinned PCR0 is refused; the order never leaves.
+// A second TLS key for an already-pinned PCR0 is refused; the order never leaves.
 #[tokio::test]
 async fn second_key_for_pinned_pcr0_is_refused_end_to_end() {
     let w = world(Opts {
@@ -1369,7 +1369,7 @@ async fn second_key_for_pinned_pcr0_is_refused_end_to_end() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §31.3: a bad allow-list file is refused and the previous list stays in force.
+// A bad allow-list file is refused and the previous list stays in force.
 #[tokio::test]
 async fn corrupt_allow_list_keeps_previous() {
     let w = world(Opts::default()).await;
@@ -1387,7 +1387,7 @@ async fn corrupt_allow_list_keeps_previous() {
     ));
 }
 
-// FORMATS §31: the sidecar does not start without a readable list.
+// The sidecar does not start without a readable list.
 #[test]
 fn missing_allow_list_refuses_to_open() {
     assert!(AllowFile::open(
@@ -1474,7 +1474,7 @@ fn gateway_envelope_is_stable() {
     }
 }
 
-// ---- PB-issued challenges (contracts-v0.40, FORMATS §71.43–71.48) ----
+// ---- PB-issued challenges (contracts-v0.40) ----
 
 use pb_box_client::challenge::{self as ch, ChallengeAnswer, ChallengeRoute};
 use pb_formats::api::{
@@ -1538,7 +1538,7 @@ fn challenge_box(seen: Seen) -> Handler {
     })
 }
 
-// FORMATS §71.43, §71.45, §71.47: each challenge route reaches the same path on the PB listener with PB's exact
+// Each challenge route reaches the same path on the PB listener with PB's exact
 // bytes, and the box's typed answer comes back.
 #[tokio::test]
 async fn challenge_routes_round_trip() {
@@ -1573,7 +1573,7 @@ async fn challenge_routes_round_trip() {
     );
 }
 
-// FORMATS §1, §71.48: non-canonical bodies, a missing completion or a short one never leave the sidecar.
+// Non-canonical bodies, a missing completion or a short one never leave the sidecar.
 #[tokio::test]
 async fn bad_challenge_bodies_are_rejected_locally() {
     let w = world(Opts::default()).await;
@@ -1613,7 +1613,7 @@ async fn bad_challenge_bodies_are_rejected_locally() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §12: a box ApiError is passed through; an answer outside the contract is unavailable, not trusted.
+// A box ApiError is passed through; an answer outside the contract is unavailable, not trusted.
 #[tokio::test]
 async fn challenge_box_errors_and_bad_answers() {
     for (s, b, want_err) in [
@@ -1648,7 +1648,7 @@ async fn challenge_box_errors_and_bad_answers() {
     }
 }
 
-// FORMATS §71.43 (PB rate-limits per user; the sidecar caps globally): with every permit taken, nothing is sent.
+// PB rate-limits per user and the sidecar caps globally: with every permit taken, nothing is sent.
 #[tokio::test]
 async fn challenge_cap_refuses_without_sending() {
     let w = world(Opts::default()).await;
@@ -1661,7 +1661,7 @@ async fn challenge_cap_refuses_without_sending() {
     assert_eq!(hits(&w), 0);
 }
 
-// FORMATS §27.3: challenge calls use the same pinned link as orders; an unattested key gets nothing.
+// Challenge calls use the same pinned link as orders; an unattested key gets nothing.
 #[tokio::test]
 async fn challenge_to_unpinned_box_is_refused() {
     let w = world(Opts {
@@ -1680,7 +1680,7 @@ async fn challenge_to_unpinned_box_is_refused() {
     assert_eq!(hits(&w), 0);
 }
 
-// ---- Key records from the attested box (FORMATS §27.3; §71.51 link check) ----
+// ---- Key records from the attested box (PB reads them before it links an account to a key) ----
 
 use pb_box_client::keys::{self as kr, KeyAnswer};
 use pb_formats::keys::{KeyRecord, KeyStatus};
@@ -1717,7 +1717,7 @@ fn serving(status: u16, body: Vec<u8>) -> Option<Handler> {
     Some(Arc::new(move |_m, _p, _b| (status, body.clone())))
 }
 
-// §71.51: the newest record comes back as PB's view; nothing beyond it (no KMS ARN, no passphrase).
+// The newest record comes back as PB's view; nothing beyond it (no KMS ARN, no passphrase).
 #[tokio::test]
 async fn key_record_round_trip() {
     let w = world(Opts {
@@ -1749,7 +1749,7 @@ async fn key_record_round_trip() {
     );
 }
 
-// §71.51: an unknown key is not-found, not an error.
+// An unknown key is not-found, not an error.
 #[tokio::test]
 async fn unknown_key_is_not_found() {
     let w = world(Opts::default()).await;
@@ -1798,7 +1798,7 @@ async fn bad_key_ref_is_rejected() {
     assert_eq!(kr::key_ref_of("/v1/keys/a/b"), None);
 }
 
-// FORMATS §27.3, §33.2: the record must come from the attested box; once its PCR0 is switched off, nothing is read.
+// The record must come from the attested box; once its PCR0 is switched off, nothing is read.
 #[tokio::test]
 async fn key_record_needs_a_live_pin() {
     let w = world(Opts {
@@ -1817,7 +1817,7 @@ async fn key_record_needs_a_live_pin() {
     ));
 }
 
-// ---- Recovery challenges (contracts-v0.42, FORMATS §71.52–71.53) ----
+// ---- Recovery challenges (contracts-v0.42) ----
 
 use pb_formats::api::RecoveryChallengeRequest;
 
@@ -1832,7 +1832,7 @@ fn recovery_req(identity: &str) -> Bytes {
     )
 }
 
-// §71.52–71.53: the recovery challenge reaches the PB listener with PB's exact bytes (identity included).
+// The recovery challenge reaches the PB listener with PB's exact bytes (identity included).
 #[tokio::test]
 async fn recovery_challenge_round_trip() {
     let seen: Seen = Arc::default();
@@ -1857,7 +1857,7 @@ async fn recovery_challenge_round_trip() {
     );
 }
 
-// §71.53: one recovery in flight per identity: the box's 409 RecoveryInFlight is passed through as a box error.
+// One recovery in flight per identity: the box's 409 RecoveryInFlight is passed through as a box error.
 #[tokio::test]
 async fn recovery_in_flight_is_a_box_error() {
     let w = world(Opts {
@@ -1878,7 +1878,7 @@ async fn recovery_in_flight_is_a_box_error() {
     );
 }
 
-// §71.53: a recovery request without a well-formed identity (or a registration body on the recovery route) never
+// A recovery request without a well-formed identity (or a registration body on the recovery route) never
 // leaves the sidecar.
 #[tokio::test]
 async fn bad_recovery_bodies_are_rejected_locally() {
@@ -1898,7 +1898,7 @@ async fn bad_recovery_bodies_are_rejected_locally() {
     assert_eq!(hits(&w), 0);
 }
 
-// ---- The enforced rule-book version, box-signed (FORMATS §71.62) ----
+// ---- The enforced rule-book version, box-signed ----
 
 use ::aws_lc_rs::signature::{KeyPair as _, PqdsaKeyPair, ML_DSA_65_SIGNING};
 use pb_box_client::enforced::{self as en, EnforcedAnswer};
@@ -1949,7 +1949,7 @@ fn serving_record(r: BoxRecord) -> Handler {
     })
 }
 
-// §71.62: the signed enforcing_version record is verified against the attested record key and reduced to PB's view.
+// The signed enforcing_version record is verified against the attested record key and reduced to PB's view.
 #[tokio::test]
 async fn enforced_round_trip() {
     let w = world(Opts {
@@ -1968,7 +1968,7 @@ async fn enforced_round_trip() {
     assert!(!serde_json::to_string(&a).unwrap().contains("arn:aws"));
 }
 
-// FORMATS §10, §16: a record whose signature does not verify, or signed by a key no attestation bound, is refused.
+// A record whose signature does not verify, or signed by a key no attestation bound, is refused.
 #[tokio::test]
 async fn enforced_bad_or_foreign_signature_is_refused() {
     let mut tampered = enforcing(TENANT, &test_record_key());
@@ -1992,7 +1992,7 @@ async fn enforced_bad_or_foreign_signature_is_refused() {
     }
 }
 
-// §71.62: a validly signed record about another tenant is not an answer for this one.
+// A validly signed record about another tenant is not an answer for this one.
 #[tokio::test]
 async fn enforced_for_another_tenant_is_refused() {
     let other = "ab".repeat(32);
@@ -2027,7 +2027,7 @@ async fn enforced_not_found_and_bad_tenant() {
     assert_eq!(en::tenant_of("/v1/tenants/a/b/enforced"), None);
 }
 
-// ---- pb_user (contracts-v0.49, FORMATS §71.72–71.74) ----
+// ---- pb_user (contracts-v0.49) ----
 
 fn reg_req_user(pb_user: &str) -> Bytes {
     Bytes::from(
@@ -2040,7 +2040,7 @@ fn reg_req_user(pb_user: &str) -> Bytes {
     )
 }
 
-// §71.72: pb_user is 1..=64 of [A-Za-z0-9_-] (never an email); anything else never leaves the sidecar.
+// pb_user is 1..=64 of [A-Za-z0-9_-] (never an email); anything else never leaves the sidecar.
 #[tokio::test]
 async fn bad_pb_user_is_rejected_locally() {
     let w = world(Opts::default()).await;
@@ -2059,7 +2059,7 @@ async fn bad_pb_user_is_rejected_locally() {
     assert_eq!(hits(&w), 0);
 }
 
-// §71.72: one in-flight challenge per (pb_user, kind): the box's 409 RegistrationInFlight is passed through.
+// One in-flight challenge per (pb_user, kind): the box's 409 RegistrationInFlight is passed through.
 #[tokio::test]
 async fn registration_in_flight_is_a_box_error() {
     let w = world(Opts {
@@ -2080,7 +2080,7 @@ async fn registration_in_flight_is_a_box_error() {
     );
 }
 
-// ---- The keys hosts the box serves (FORMATS §5 item 5) ----
+// ---- The keys hosts the box serves ----
 
 use pb_box_client::keys_hosts::{self as kh, KeysHostsAnswer};
 
@@ -2125,9 +2125,9 @@ fn unavailable_detail(a: &KeysHostsAnswer) -> &str {
     }
 }
 
-// §5 item 5: the box's list comes back to PB unchanged, in the box's (config) order.
+// The box's list comes back to PB unchanged, in the box's (config) order.
 #[tokio::test]
-async fn formats_5_5_keys_hosts_round_trip_keeps_order() {
+async fn keys_hosts_round_trip_keeps_order() {
     let a = keys_hosts_answer(200, hosts_body(&HOSTS)).await;
     assert_eq!(
         a,
@@ -2160,9 +2160,9 @@ async fn formats_5_5_keys_hosts_round_trip_keeps_order() {
     }
 }
 
-// §5 item 5 re-check: each broken rule is unavailable, and the detail names the rule.
+// PB re-checks the box's list: each broken rule is unavailable, and the detail names the rule.
 #[tokio::test]
-async fn formats_5_5_keys_hosts_rule_violations_are_unavailable() {
+async fn keys_hosts_rule_violations_are_unavailable() {
     let l64 = "a".repeat(64);
     let too_long = format!("{0}.{0}.{0}.{1}", "a".repeat(63), "b".repeat(62));
     assert_eq!(too_long.len(), 254);
@@ -2222,10 +2222,10 @@ async fn formats_5_5_keys_hosts_rule_violations_are_unavailable() {
     }
 }
 
-// §5 item 5: "with no other field (unknown fields are refused, as everywhere)"; anything that is not the contract
+// The answer has no other field (unknown fields are refused, as everywhere); anything that is not the contract
 // type, or is larger than 16 KiB, is unavailable.
 #[tokio::test]
-async fn formats_5_5_keys_hosts_bad_bodies_are_unavailable() {
+async fn keys_hosts_bad_bodies_are_unavailable() {
     let mut extra: serde_json::Value = serde_json::from_slice(&hosts_body(&HOSTS)).unwrap();
     extra["v"] = serde_json::json!(1);
     let not_contract = "answer is not a KeysHostsResponse";
@@ -2264,9 +2264,9 @@ async fn formats_5_5_keys_hosts_bad_bodies_are_unavailable() {
     );
 }
 
-// §5 item 5: a non-2xx answer with an ApiError body is box_error; any other non-2xx answer is unavailable.
+// A non-2xx answer with an ApiError body is box_error; any other non-2xx answer is unavailable.
 #[tokio::test]
-async fn formats_5_5_keys_hosts_box_errors() {
+async fn keys_hosts_box_errors() {
     for (status, code) in [
         (503, ApiErrorCode::Starting),
         (404, ApiErrorCode::NotFound),
@@ -2303,7 +2303,7 @@ async fn formats_5_5_keys_hosts_box_errors() {
 // The answer comes only from the attested box: once its PCR0 is switched off, nothing is read; an unreachable listener
 // is unavailable.
 #[tokio::test]
-async fn formats_5_5_keys_hosts_needs_a_live_pin() {
+async fn keys_hosts_needs_a_live_pin() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let w = world(Opts {
         order_handler: keys_hosts_box(200, hosts_body(&HOSTS), seen.clone()),
@@ -2337,7 +2337,7 @@ async fn formats_5_5_keys_hosts_needs_a_live_pin() {
 
 // Sidecar routing: GET /v1/keys-hosts is served; any other method is 405 (nothing sent); other paths are not this route.
 #[test]
-fn formats_5_5_keys_hosts_wrong_method_is_405() {
+fn keys_hosts_wrong_method_is_405() {
     assert_eq!(kh::route("GET", "/v1/keys-hosts"), Some(kh::Routed::Serve));
     for m in ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"] {
         assert_eq!(
@@ -2358,7 +2358,7 @@ fn formats_5_5_keys_hosts_wrong_method_is_405() {
 
 // The answer envelope PB parses: flat, tagged by "result".
 #[test]
-fn formats_5_5_keys_hosts_answer_envelope_is_stable() {
+fn keys_hosts_answer_envelope_is_stable() {
     let cases = [
         (
             KeysHostsAnswer::Ok {

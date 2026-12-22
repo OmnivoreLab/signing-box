@@ -1,4 +1,4 @@
-//! contracts-v0.25 (FORMATS 52): key-intake claim before any KMS call (enforced by a claim token),
+//! contracts-v0.25: key-intake claim before any KMS call (enforced by a claim token),
 //! intake KMS calls name their statement and key, exchange keys deletable, the instrument travels
 //! with the order.
 
@@ -35,7 +35,7 @@ fn pin() -> pb_formats::record::PinnedRecordKey {
 }
 
 #[test]
-fn formats_52_1_intake_is_claimed_before_its_kms_calls_which_name_the_statement() {
+fn intake_is_claimed_before_its_kms_calls_which_name_the_statement() {
     let (r, ledger) = recorder();
     let claim = block_on(r.intake_started(h("st"), h("id"))).unwrap();
     assert_eq!(
@@ -88,7 +88,7 @@ fn formats_52_1_intake_is_claimed_before_its_kms_calls_which_name_the_statement(
 }
 
 #[test]
-fn formats_52_1_no_claim_token_without_a_confirmed_claim() {
+fn no_claim_token_without_a_confirmed_claim() {
     // A queued (unconfirmed) claim is an Err: no token, so no intake KMS call can be recorded.
     let (r, ledger) = recorder();
     ledger.set_failing(true);
@@ -100,7 +100,7 @@ fn formats_52_1_no_claim_token_without_a_confirmed_claim() {
 }
 
 #[test]
-fn formats_52_1_a_halted_or_backlogged_recorder_starts_no_intake() {
+fn a_halted_or_backlogged_recorder_starts_no_intake() {
     // Security review: the claim is a new action, not a record of something that happened.
     let (r, ledger) = recorder();
     ledger.set_failing(true);
@@ -122,7 +122,7 @@ fn formats_52_1_a_halted_or_backlogged_recorder_starts_no_intake() {
 }
 
 #[test]
-fn formats_52_1_intake_calls_that_can_name_their_key_must() {
+fn intake_calls_that_can_name_their_key_must() {
     let (r, ledger) = recorder();
     let claim = block_on(r.intake_started(h("st"), h("id"))).unwrap();
     for op in [
@@ -158,7 +158,7 @@ fn formats_52_1_intake_calls_that_can_name_their_key_must() {
 }
 
 #[test]
-fn formats_52_1_intake_records_live_in_their_identity_stream_only() {
+fn intake_records_live_in_their_identity_stream_only() {
     let (r, ledger) = recorder();
     let body = RecordBody::IntakeStarted {
         statement_hash: h("st"),
@@ -193,7 +193,7 @@ fn formats_52_1_intake_records_live_in_their_identity_stream_only() {
 }
 
 #[test]
-fn formats_52_1_malformed_intake_records_are_refused() {
+fn malformed_intake_records_are_refused() {
     let (r, ledger) = recorder();
     assert!(matches!(
         block_on(r.intake_started(Hash32("x".into()), h("id"))),
@@ -207,8 +207,8 @@ fn formats_52_1_malformed_intake_records_are_refused() {
 }
 
 #[test]
-fn formats_52_1_a_claim_resumes_only_from_a_verified_intake_record() {
-    // The only way in is a VerifiedRecord from verify_page (FORMATS 52.9): forged, foreign-key or
+fn a_claim_resumes_only_from_a_verified_intake_record() {
+    // The only way in is a VerifiedRecord from verify_page: forged, foreign-key or
     // misfiled records never get that far, or give no claim.
     use box_records::testing::{test_signer, AttestedPins, Versions};
     use pb_formats::api::HeadOwner;
@@ -229,7 +229,7 @@ fn formats_52_1_a_claim_resumes_only_from_a_verified_intake_record() {
         Some(claim)
     );
     // The same record, its version switched off by the time of resumption: resuming is
-    // permissive, so no claim (61.4), even though the record was read while it was on (67.12).
+    // permissive, so no claim, even though the record was read while it was on.
     let off = Versions {
         off: vec![PCR0.into()],
         fresh: true,
@@ -263,7 +263,7 @@ fn formats_52_1_a_claim_resumes_only_from_a_verified_intake_record() {
 }
 
 #[test]
-fn formats_52_4_key_deletion_is_recorded_and_names_the_key() {
+fn key_deletion_is_recorded_and_names_the_key() {
     let (r, ledger) = recorder();
     let claim = block_on(r.intake_started(h("st"), h("id"))).unwrap();
     block_on(r.intake_kms_call(
@@ -331,7 +331,7 @@ fn order(symbol: &str) -> OrderRequest {
 }
 
 #[test]
-fn formats_52_6_the_instrument_travels_with_every_order_decision() {
+fn the_instrument_travels_with_every_order_decision() {
     let (r, ledger) = recorder();
     for symbol in [
         "BTC-USDT-SWAP",
@@ -369,7 +369,7 @@ fn formats_52_6_the_instrument_travels_with_every_order_decision() {
 }
 
 #[test]
-fn formats_52_6_only_plain_instrument_names_are_recorded() {
+fn only_plain_instrument_names_are_recorded() {
     let (r, ledger) = recorder();
     let long = "A".repeat(65);
     for bad in [

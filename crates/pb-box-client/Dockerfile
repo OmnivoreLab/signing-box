@@ -1,6 +1,6 @@
 # pb-box-client: PB's sidecar for the PB → box order API. Build context = the signing-box repo root:
 #   ci/pb-box-client/build.sh <prod|dev|capdev> <tag>   (docker build --build-arg LOG=...; the image PB pins by digest)
-# One image per release log (FORMATS §71.197): the log's trust root is baked in, and the build decides the attestation
+# One image per release log: the log's trust root is baked in, and the build decides the attestation
 # root (`prod`/`dev` builds: the compiled AWS Nitro root only; capdev: `dev-log`, PBBC_ATTESTATION_ROOT_PEM required), src/root.rs.
 # Pinned bases; no `# syntax` line (it would pull an
 # unpinned frontend).
@@ -17,7 +17,7 @@ RUN cargo metadata --locked --no-deps --format-version 1 >/dev/null
 RUN mkdir -p /out/run/pb-box-client && chown 65532:65532 /out/run/pb-box-client && chmod 0750 /out/run/pb-box-client
 
 FROM src AS build-release
-# FORMATS §71.197: the release-log trust root is baked in at build time (CAPHUB_PBBC_TRUST_ROOT, option_env!), a
+# The release-log trust root is baked in at build time (CAPHUB_PBBC_TRUST_ROOT, option_env!), a
 # declared per-log input like the door's: LOG=prod -> release/trust-root.sha256, `dev` -> release/trust-root.dev.sha256
 # (staging), capdev -> release/trust-root.capdev.sha256 (the capdev sidecar only). A `prod`/`dev` build carrying the capdev
 # root is refused. A binary built without a root refuses to start. The `dev-log` feature (PBBC_ATTESTATION_ROOT_PEM

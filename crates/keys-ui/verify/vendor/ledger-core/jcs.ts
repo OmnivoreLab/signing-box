@@ -1,4 +1,4 @@
-// RFC 8785 (JCS) with the event rules of §18: numbers must be integers
+// RFC 8785 (JCS) with the ledger's event rules: numbers must be integers
 // within ±(2^53-1) and strings well-formed UTF-16 (no lone surrogates).
 //
 // Verifiers must canonicalize the event's raw text with canonicalizeText,
@@ -38,7 +38,7 @@ function write(v: unknown, depth: number): string {
       const proto = Object.getPrototypeOf(v);
       if (proto !== Object.prototype && proto !== null) throw new JCSError("jcs: only plain objects");
       const obj = v as Record<string, unknown>;
-      // Default sort compares UTF-16 code units, as RFC 8785 §3.2.3 requires.
+      // Default sort compares UTF-16 code units, as RFC 8785 requires.
       const keys = Object.keys(obj).sort();
       return "{" + keys.map((k) => {
         if (!k.isWellFormed()) throw new JCSError("jcs: lone surrogate in key");

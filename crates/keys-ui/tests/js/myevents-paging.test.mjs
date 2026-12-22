@@ -1,6 +1,6 @@
-// FORMATS 71.149: My events paging, on pb-ledger's real sealed vectors (e868d13, the "valid" case: 2 streams × 4
+// My events paging, on pb-ledger's real sealed vectors (e868d13, the "valid" case: 2 streams × 4
 // records, real proofs and ML-DSA-65 roots). Pages are cut from that bundle with the per-read cap LOWERED IN THE TEST
-// ONLY; each page is checked on its own (71.146) and linked to the newer one (seq == before − 1, prev == its leaf).
+// ONLY; each page is checked on its own and linked to the newer one (seq == before − 1, prev == its leaf).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -27,7 +27,7 @@ function page(seqs, truncated, edit = (p) => p) {
 const check = (pg, opts) => verify.verifyMyEvents(pg.bytes, pg.answer, pin, opts);
 const okOrPending = (i) => i.ok === true || (i.ok === false && i.pending === true);
 
-test("formats_71_149_three_pages_over_a_stream_longer_than_twice_the_cap_link_up", () => {
+test("three_pages_over_a_stream_longer_than_twice_the_cap_link_up", () => {
   // cap 1, one stream of 4 records (> 2 × cap): four pages, newest first.
   const only = { [ID]: [] };
   const one = (seq, truncated, newer) =>
@@ -46,7 +46,7 @@ test("formats_71_149_three_pages_over_a_stream_longer_than_twice_the_cap_link_up
   assert.match(core.eventsSummary([p1, p2], 1).text, /Showing your newest 2 records\.$/);
 });
 
-test("formats_71_149_two_streams_cap_3_a_complete_stream_gets_before_1_and_must_return_nothing", () => {
+test("two_streams_cap_3_a_complete_stream_gets_before_1_and_must_return_nothing", () => {
   const p1 = check(page({ [ID]: [3, 4], [TEN]: [4] }, true), { cap: 3 });
   assert.deepEqual(p1.next.before, { [ID]: 3, [TEN]: 4 });
   const p2 = check(page({ [ID]: [1, 2], [TEN]: [3] }, true), { cap: 3, newer: p1.next.newer });
@@ -60,7 +60,7 @@ test("formats_71_149_two_streams_cap_3_a_complete_stream_gets_before_1_and_must_
   assert.ok(bad.items.some((i) => i.stream === ID && !i.ok && /isn't before 1/.test(i.reason)));
 });
 
-test("formats_71_149_negatives_seq_at_or_after_before_a_skipped_seq_a_broken_prev_a_missing_page", () => {
+test("negatives_seq_at_or_after_before_a_skipped_seq_a_broken_prev_a_missing_page", () => {
   const p1 = check(page({ [ID]: [3, 4], [TEN]: [4] }, true), { cap: 3 });
   const n = p1.next.newer;
   const failedIn = (r, s, re) => r.items.some((i) => i.stream === s && i.ok === false && !i.pending && re.test(i.reason));
@@ -79,7 +79,7 @@ test("formats_71_149_negatives_seq_at_or_after_before_a_skipped_seq_a_broken_pre
   assert.match(core.eventsSummary([p1, empty], 3).text, /^FAILED/);
 });
 
-test("formats_71_149_the_cursor_is_signed_in_the_read_statement", () => {
+test("the_cursor_is_signed_in_the_read_statement", () => {
   const C = "C".repeat(43);
   const R = "R".repeat(43);
   assert.deepEqual(core.readMyEventsBody(C, R), { kind: "read_my_events", challenge: C, reader_pub: R });
@@ -89,20 +89,20 @@ test("formats_71_149_the_cursor_is_signed_in_the_read_statement", () => {
   }
 });
 
-test("formats_71_149_a_cursor_has_no_count_bound_on_the_page_17_streams_pass", () => {
+test("a_cursor_has_no_count_bound_on_the_page_17_streams_pass", () => {
   const before = Object.fromEntries(Array.from({ length: 17 }, (_, i) => ["tenant:" + String(i).padStart(64, "0"), 2]));
   assert.equal(Object.keys(core.readMyEventsBody("C".repeat(43), "R".repeat(43), before).before).length, 17);
 });
 
 // Security pass: a misbehaving box/ledger must not be able to hide older records quietly.
-test("formats_71_149_a_stream_dropped_from_an_older_page_is_FAILED", () => {
+test("a_stream_dropped_from_an_older_page_is_FAILED", () => {
   const p1 = check(page({ [ID]: [3, 4], [TEN]: [4] }, true), { cap: 3 });
   const p2 = check(page({ [ID]: [1, 2] }, false, (p) => (p.streams = p.streams.filter((s) => s.stream === ID))), { cap: 3, newer: p1.next.newer });
   assert.ok(p2.items.some((i) => i.stream === TEN && i.ok === false && i.record === null && /stream missing/.test(i.reason)));
   assert.equal(core.eventsSummary([p1, p2], 3).failed, true);
 });
 
-test("formats_71_149_the_cursor_is_from_seq_and_from_seq_with_no_records_is_FAILED", () => {
+test("the_cursor_is_from_seq_and_from_seq_with_no_records_is_FAILED", () => {
   // TEN says it starts at 4 but carries nothing: FAILED, and the cursor still asks for everything before 4.
   const p1 = check(page({ [ID]: [2, 3, 4] }, true, (p) => (p.streams[1].from_seq = 4)), { cap: 3 });
   assert.ok(p1.items.some((i) => i.stream === TEN && !i.ok && /from_seq 4 but no records/.test(i.reason)));
@@ -110,7 +110,7 @@ test("formats_71_149_the_cursor_is_from_seq_and_from_seq_with_no_records_is_FAIL
   assert.equal(p1.next.before[ID], 2);
 });
 
-test("formats_71_149_a_link_never_rests_on_an_unverified_record", () => {
+test("a_link_never_rests_on_an_unverified_record", () => {
   // Page 1's oldest record is tampered (FAILED): its prev isn't a link value, so page 2's link FAILS.
   const p1 = check(page({ [ID]: [3, 4], [TEN]: [4] }, true, (p) => (p.streams[0].records[0].salt = "AAAA" + p.streams[0].records[0].salt.slice(4))), { cap: 3 });
   assert.equal(p1.items[0].ok, false);
@@ -119,7 +119,7 @@ test("formats_71_149_a_link_never_rests_on_an_unverified_record", () => {
   assert.ok(p2.items.some((i) => i.stream === ID && !i.ok && /prev isn't this leaf/.test(i.reason)));
 });
 
-// SPEC:195: PB's "My events" item opens #my-events. The route names nothing and never skips the
+// PB's "My events" item opens #my-events. The route names nothing and never skips the
 // passkey proof; records come only from a read the proven passkey signs.
 test("my_events_route_is_exact_and_names_nothing", () => {
   assert.equal(core.MY_EVENTS_ROUTE, "#my-events");

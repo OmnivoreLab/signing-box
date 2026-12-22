@@ -45,44 +45,44 @@ pub trait BoxApi: Send + Sync + 'static {
         &self,
         nonce: [u8; 32],
     ) -> impl Future<Output = ApiResult<AttestationResponse>> + Send;
-    /// FORMATS §37.3: the login authority's CA, attested over the caller's nonce. Answered before the box is ready
-    /// (§63.6: the managers register the anchor from it while the first boot waits).
+    /// The login authority's CA, attested over the caller's nonce. Answered before the box is ready
+    /// (the managers register the anchor from it while the first boot waits).
     fn login_authority(
         &self,
         nonce: [u8; 32],
     ) -> impl Future<Output = ApiResult<LoginAuthorityAttestation>> + Send;
-    /// FORMATS §43.6: the attested read-out of the box's AWS settings. Built only from the last PASSING
+    /// The attested read-out of the box's AWS settings. Built only from the last PASSING
     /// `check_box_settings` report; none yet, or the last check failed → 503.
     fn aws_settings(
         &self,
         nonce: [u8; 32],
     ) -> impl Future<Output = ApiResult<AwsSettingsReadout>> + Send;
-    /// PB mTLS listener only (§71.43): `caller` is the verified enrolled PB server, the challenge's origin.
+    /// PB mTLS listener only: `caller` is the verified enrolled PB server, the challenge's origin.
     fn registration_challenge(
         &self,
         caller: PeerIdentity,
         req: RegistrationChallengeRequest,
     ) -> impl Future<Output = ApiResult<RegistrationChallenge>> + Send;
-    /// PB mTLS listener only (§71.44, §71.48): consumed only on a matching completion code.
+    /// PB mTLS listener only: consumed only on a matching completion code.
     fn challenge_status(
         &self,
         caller: PeerIdentity,
         q: RegistrationChallengeStatusQuery,
     ) -> impl Future<Output = ApiResult<RegistrationChallengeStatus>> + Send;
-    /// PB mTLS listener only (§71.45).
+    /// PB mTLS listener only.
     fn link_challenge(
         &self,
         caller: PeerIdentity,
         req: RegistrationChallengeRequest,
     ) -> impl Future<Output = ApiResult<RegistrationChallenge>> + Send;
-    /// PB mTLS listener only (§71.52): `caller` is the verified PB server; `req.identity` is its user's linked
+    /// PB mTLS listener only: `caller` is the verified PB server; `req.identity` is its user's linked
     /// identity. No public route.
     fn recovery_challenge(
         &self,
         caller: PeerIdentity,
         req: pb_formats::api::RecoveryChallengeRequest,
     ) -> impl Future<Output = ApiResult<RegistrationChallenge>> + Send;
-    /// Keys host (§71.45, §71.48).
+    /// Keys host.
     fn link(&self, req: LinkAssertion) -> impl Future<Output = ApiResult<LinkAccepted>> + Send;
     fn register(
         &self,
@@ -100,7 +100,7 @@ pub trait BoxApi: Send + Sync + 'static {
         &self,
         req: RecoveryRequest,
     ) -> impl Future<Output = ApiResult<RegistrationOutcome>> + Send;
-    /// Keys host (FORMATS 71.146): a read challenge for `keys_host` (the served host).
+    /// Keys host: a read challenge for `keys_host` (the served host).
     fn my_events_challenge(
         &self,
         keys_host: String,
@@ -108,7 +108,7 @@ pub trait BoxApi: Send + Sync + 'static {
         let _ = keys_host;
         async { starting() }
     }
-    /// Keys host (FORMATS 71.146): verify, grant, relay; the sealed bundle passes through.
+    /// Keys host: verify, grant, relay; the sealed bundle passes through.
     fn my_events(
         &self,
         keys_host: String,

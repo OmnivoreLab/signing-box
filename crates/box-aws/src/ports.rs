@@ -1,6 +1,6 @@
 //! box-aws behind the box's ports: box-attest-seal's [`KmsRecipientPort`] (seal/unseal).
 //!
-//! Error mapping (FORMATS §53.8 skip/stop, §61.1 reach):
+//! Error mapping (skip/stop codes and reach):
 //! - AWS answered with an error → `code` = AWS's bare code, `reach` = Answered (MaybeReached if
 //!   the answer had no request id);
 //! - a 2xx whose body is unusable → `code` = `MalformedReply` (never a skip code, so
@@ -120,10 +120,10 @@ impl<H: AwsHttp, S: Session> KmsRecipientPort for Kms<'_, H, S> {
     }
 }
 
-// ---- box-ex-core's KmsSigner (FORMATS §57.2, §61.1, §61.10) ----
+// ---- box-ex-core's KmsSigner ----
 
 /// Map a failed Sign/GenerateMac to box-ex-core's error, with the receipt the caller records.
-/// FORMATS §61.1: an AWS error answer with a request id is `Failed` (one without is `MaybeReached`,
+/// An AWS error answer with a request id is `Failed` (one without is `MaybeReached`,
 /// "" plus the nonce); an unusable 2xx is `Failed { code: MalformedReply }` when AWS gave a request id, else
 /// `MaybeReached`; nothing written is `NotReached`; writing began but no answer is `MaybeReached`.
 pub fn signer_error(
@@ -138,7 +138,7 @@ pub fn signer_error(
         client_nonce: client_nonce.to_string(),
     };
     match e {
-        // FORMATS §61.1 (v0.28): Failed always carries AWS's request id; an error answer
+        // Failed always carries AWS's request id; an error answer
         // without one may still mean KMS ran the call, so it is MaybeReached.
         CallError::Aws(a) if a.request_id.is_some() => KmsError::Failed {
             receipt: receipt(a.request_id),
@@ -197,7 +197,7 @@ fn require_key_arn(key_arn: &str) -> Result<(), box_ex_core::ports::KmsError> {
 }
 
 impl<H: AwsHttp, S: Session> box_ex_core::ports::KmsSigner for Kms<'_, H, S> {
-    /// One fresh nonce per call (FORMATS §61.10): this adapter never retries.
+    /// One fresh nonce per call: this adapter never retries.
     async fn generate_mac(
         &self,
         key_arn: &str,
@@ -252,7 +252,7 @@ impl<H: AwsHttp, S: Session> box_ex_core::ports::KmsSigner for Kms<'_, H, S> {
     }
 }
 
-/// Classify one sealed-file GET for `unseal_first` (FORMATS §67.7, amends §64.1).
+/// Classify one sealed-file GET for `unseal_first`.
 ///
 /// Skipped (with an alarm), because a genuine box-written file can't cause them: S3 answered 400
 /// (e.g. foreign or SSE-C encryption) or 404 (vanished while deletes are denied), a declared size
@@ -260,7 +260,7 @@ impl<H: AwsHttp, S: Session> box_ex_core::ports::KmsSigner for Kms<'_, H, S> {
 /// later and never seals anew: 403, any other 4xx, a 5xx, throttling, a timeout, a possibly-sent or
 /// unsent request, a malformed 2xx, a body whose SHA-256 checksum disagrees, and an over-cap body
 /// with no declared size. A key with several versions: the caller GETs its oldest version
-/// (FORMATS §64.1) and alarms; that GET is classified here like any other.
+/// and alarms; that GET is classified here like any other.
 pub fn classify_sealed_fetch(
     got: Result<crate::s3::Object, CallError>,
 ) -> box_attest_seal::boxkeys::CandidateFile {
@@ -268,7 +268,7 @@ pub fn classify_sealed_fetch(
     use pb_formats::envelope::SealedBoxKeys;
     match got {
         Ok(obj) => {
-            // A genuine box file is one PUT with a full-object SHA-256 (§53.8, §69.4). Any other
+            // A genuine box file is one PUT with a full-object SHA-256. Any other
             // checksum type (COMPOSITE: a multipart upload) can only be planted: a fault of the
             // object, skipped, never a reason to stop every boot.
             if let Some(t) = obj.checksum_type.as_deref().filter(|t| *t != "FULL_OBJECT") {
@@ -544,7 +544,7 @@ mod kms_signer_tests {
     }
 
     // Sign/GenerateMac: the receipt names the op, AWS's request id and the very nonce sent in the
-    // User-Agent; every call draws a fresh nonce (FORMATS §61.1, §61.10).
+    // User-Agent; every call draws a fresh nonce.
     #[test]
     fn receipts_carry_request_id_and_sent_nonce() {
         let q = Q::new(vec![
@@ -670,7 +670,7 @@ mod kms_signer_tests {
         assert!(matches!(r, Err(KmsError::MaybeReached { .. })), "{r:?}");
         let (r, _) = one(Err(TransportError::NotSent("refused".into())));
         assert!(matches!(r, Err(KmsError::NotReached(_))), "{r:?}");
-        // FORMATS §61.1: an AWS error without a request id is MaybeReached ("" plus the nonce).
+        // An AWS error without a request id is MaybeReached ("" plus the nonce).
         let (r, ua) = one(Ok(resp(504, &[], "")));
         match r {
             Err(KmsError::MaybeReached { receipt, reason }) => {
@@ -784,7 +784,7 @@ mod sealed_fetch_tests {
         }
     }
 
-    // FORMATS §67.7: one case per row of the skip/stop table.
+    // One case per row of the skip/stop table.
     #[test]
     fn download_status_classifies_skip_vs_stop() {
         let good = serde_json::to_vec(&SealedBoxKeys {

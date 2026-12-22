@@ -32,7 +32,7 @@
       ]
     }
   },
-  "description": "POST /v1/box-orders/query (box mTLS only; contracts-v0.22, FORMATS §40.3–40.4): the box's own order records for one account, used to rebuild turnover and the request_id index after a restart. Paged.",
+  "description": "POST /v1/box-orders/query (box mTLS only; contracts-v0.22): the box's own order records for one account, used to rebuild turnover and the request_id index after a restart. Paged.",
   "properties": {
     "cursor": {
       "description": "None for the first page; then the previous response's `next_cursor`.",

@@ -1,4 +1,4 @@
-//! The intake flows (FORMATS 52). A `ConnectKey` goes in this order, and nothing irreversible
+//! The intake flows. A `ConnectKey` goes in this order, and nothing irreversible
 //! happens before a step that can still refuse:
 //! 1. the input checks that need no parsing (statement shape, exchange profile, sizes);
 //! 2. the passkey statement pre-flight (signature, origin, time; no replay claim), so nothing
@@ -6,21 +6,21 @@
 //! 3. the secret's form, and a pasted private key's type;
 //! 4. the [`IntakeGuard`]: one known KMS key per statement, ever (a resubmission resumes on the
 //!    same key, checked against the recorded key ref, or retries `CreateKey` under the same claim
-//!    when no earlier one was answered with a key: 61.12, 67.14); one unverified bring-your-own key
-//!    per identity (52.3). A statement already in progress is `Busy` and costs no exchange request;
-//! 5. for a pasted secret: the exchange checks it with the in-enclave plaintext (52.2), so a junk
+//!    when no earlier one was answered with a key); one unverified bring-your-own key
+//!    per identity. A statement already in progress is `Busy` and costs no exchange request;
+//! 5. for a pasted secret: the exchange checks it with the in-enclave plaintext, so a junk
 //!    or over-privileged secret never creates a key;
-//! 6. the `IntakeStarted` claim, confirmed by the ledger (52.1); then KMS. Every call carries a
-//!    fresh client nonce (61.1). Every key-use or key-management call is recorded with it, tagged
-//!    with the statement hash: with AWS's request id, or `""` when the answer was lost (61.13).
+//! 6. the `IntakeStarted` claim, confirmed by the ledger; then KMS. Every call carries a
+//!    fresh client nonce. Every key-use or key-management call is recorded with it, tagged
+//!    with the statement hash: with AWS's request id, or `""` when the answer was lost.
 //!
-//! The next key file goes to box-rulebook, which takes the replay claim, signs the file (29) and
-//! writes S3 first, then the ledger head (21). On the apply path (`ReplaceKey`, `RemoveKey`, `AttachToTenant`,
+//! The next key file goes to box-rulebook, which takes the replay claim, signs the file and
+//! writes S3 first, then the ledger head. On the apply path (`ReplaceKey`, `RemoveKey`, `AttachToTenant`,
 //! `DetachFromTenant`) keys-intake takes the replay claim itself, after the pre-flight and before any
-//! KMS work, and hands it to box-rulebook's write in [`Applied`] (65.5, 67.16). Every time is
-//! trusted time (`TrustedNow`, 47, 67.15). box-main holds the returned [`Connected`] until that
+//! KMS work, and hands it to box-rulebook's write in [`Applied`]. Every time is
+//! trusted time (`TrustedNow`). box-main holds the returned [`Connected`] until that
 //! write is over. A key whose intake ends without a stored record, and a removed key, are retired
-//! with `ScheduleKeyDeletion` (52.4): `retire_removed` and `retire_abandoned`. A stored key that
+//! with `ScheduleKeyDeletion`: `retire_removed` and `retire_abandoned`. A stored key that
 //! is not removed never is.
 //!
 //! box-main runs every method that calls KMS (`connect`, `apply`, `retire_removed`,
@@ -49,7 +49,7 @@ use pb_formats::time::TrustedNow;
 use pb_formats::{B64u, Hash32, IdentityId, KeyRef, KeySpec};
 use zeroize::{Zeroize, Zeroizing};
 
-/// FORMATS 71.75: the refusal reason when a canary identity's pasted key is reported ACCEPTABLE at connect (box-main
+/// The refusal reason when a canary identity's pasted key is reported ACCEPTABLE at connect (box-main
 /// alarms on it).
 pub const CANARY_ACCEPTED: &str = "canary key accepted by its exchange";
 
@@ -60,7 +60,7 @@ pub struct IntakeConfig {
     /// `arn:aws:kms:<region>:<account>:key/` of the box's own KMS: a resumed key must be in it.
     /// Empty refuses every resume (fails closed).
     pub kms_key_arn_prefix: String,
-    /// FORMATS 71.75 live canary: identities whose keys are EXPECTED to be refused. Their pasted keys are sealed even
+    /// Live canary identities: whose keys are EXPECTED to be refused. Their pasted keys are sealed even
     /// when the check refuses them (so they stay connected for the 15-minute re-check), and box-main never uses them for
     /// orders. Empty: none.
     pub canary_identities: Vec<IdentityId>,
@@ -70,7 +70,7 @@ pub struct IntakeConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prepared {
     pub file: KeyRecordFile,
-    /// `StatementAccepted` naming the new head (FORMATS 17.3).
+    /// `StatementAccepted` naming the new head.
     pub accepted: RecordBody,
     /// Bring your own: the key's public half (SubjectPublicKeyInfo, DER), to show the user so they
     /// can register it at the exchange.
@@ -103,7 +103,7 @@ impl<G: IntakeGuard> Drop for Ended<'_, G> {
 
 /// Where a KMS call is recorded.
 enum Under<'a, C> {
-    /// An intake call, under the statement's confirmed claim (FORMATS 52.1).
+    /// An intake call, under the statement's confirmed claim.
     Claim(&'a C),
     /// Any other call, in the owner's stream.
     Owner(&'a IdentityId),
@@ -117,7 +117,7 @@ impl<C> Copy for Under<'_, C> {}
 
 /// What the guard let this attempt do.
 enum Begun<C> {
-    /// Create a key, under the statement's claim if it has one already (FORMATS 61.12).
+    /// Create a key, under the statement's claim if it has one already.
     Create(Option<C>),
     /// Continue on the statement's key: its ARN, the recorded key ref, and the claim.
     Resume(String, KeyRef, C),
@@ -127,7 +127,7 @@ enum Begun<C> {
 /// box-rulebook's write of the file (read through `Deref`) is over, stored or refused, then
 /// drops it. Until then a
 /// resubmission of the statement is `Busy`, so it can't build a second file for the same key while
-/// the first is being written (FORMATS 52.1).
+/// the first is being written.
 #[must_use = "dropping it lifts the statement's Busy hold; keep it until box-rulebook's write is over"]
 pub struct Connected<'a, G: IntakeGuard> {
     prepared: Prepared,
@@ -155,13 +155,13 @@ impl<G: IntakeGuard> std::ops::Deref for Connected<'_, G> {
     }
 }
 
-/// FORMATS 5.6: a statement is accepted within ±5 minutes of `issued_at`, so any earlier
+/// A statement is accepted within ±5 minutes of `issued_at`, so any earlier
 /// acceptance of it happened at or after `issued_at − 5 min` (the replay claim's `not_before`).
 const STATEMENT_WINDOW_MS: i64 = 5 * 60 * 1000;
 
 /// Key specs KMS can import as pasted private keys (AWS KMS docs: RSA and NIST ECC private keys,
 /// `RSA_AES_KEY_WRAP_SHA_256`). Ed25519 import is not documented, so a pasted Ed25519 key is
-/// refused; bring-your-own is preferred anyway (FORMATS 42.2).
+/// refused; bring-your-own is preferred anyway.
 fn importable_asymmetric(spec: KeySpec) -> bool {
     matches!(
         spec,
@@ -251,12 +251,12 @@ pub struct Intake<K, L, P, X, G, R> {
     pub preflight: P,
     pub exchange: X,
     pub guard: G,
-    /// The apply path's replay claims (FORMATS 67.16).
+    /// The apply path's replay claims.
     pub replay: R,
 }
 
 /// An apply-path key version and the statement's replay claim, taken before any KMS work
-/// (FORMATS 65.5, 67.16). box-main hands both to box-rulebook's write
+/// on the apply path. box-main hands both to box-rulebook's write
 /// (`Env::append_key(file, accepted, claimed)`), which consumes the claim, or releases it after a
 /// definite S3 refusal.
 #[must_use = "the replay claim must go to box-rulebook's write, or be released"]
@@ -273,8 +273,8 @@ impl<C> std::fmt::Debug for Applied<C> {
     }
 }
 
-/// FORMATS 71.1: a definite KMS refusal is the box's fault (an AWS access or settings fault,
-/// 67.6): `Internal`, which box-main alarms on. Transient failures are a 503.
+/// A definite KMS refusal is the box's fault (an AWS access or settings fault,
+/// never the user's): `Internal`, which box-main alarms on. Transient failures are a 503.
 fn from_kms(e: KmsError) -> IntakeError {
     match e.kind {
         KmsErrorKind::Unavailable => IntakeError::kms(e.detail),
@@ -282,7 +282,7 @@ fn from_kms(e: KmsError) -> IntakeError {
     }
 }
 
-/// `ImportKeyMaterial`: the one refusal that is the user's input (71.1). KMS answers
+/// `ImportKeyMaterial`: the one refusal that is the user's input. KMS answers
 /// `IncorrectKeyMaterialException` for material that doesn't meet the key spec (e.g. the wrong
 /// size). Only that short code reaches the client. Any other refusal is the box's fault.
 fn from_import_kms(e: KmsError) -> IntakeError {
@@ -294,7 +294,7 @@ fn from_import_kms(e: KmsError) -> IntakeError {
     from_kms(e)
 }
 
-/// A fresh client nonce for one KMS call (FORMATS 61.1).
+/// A fresh client nonce for one KMS call.
 fn nonce() -> Result<ClientNonce, IntakeError> {
     ClientNonce::fresh().ok_or_else(|| IntakeError::kms("no randomness for a client nonce"))
 }
@@ -310,7 +310,7 @@ fn is_aws_request_id(s: &str) -> bool {
 }
 
 /// The request id an answer is recorded with: AWS's, or `""` when it is not in AWS's form. Then
-/// the call counts as lost (FORMATS 63.9) and the watcher matches it by its nonce.
+/// the call counts as lost and the watcher matches it by its nonce.
 fn answered_id(id: &str) -> &str {
     if is_aws_request_id(id) {
         id
@@ -320,7 +320,7 @@ fn answered_id(id: &str) -> &str {
 }
 
 /// The request id a failed call is recorded with: AWS's when it answered, `""` when the answer
-/// may have been lost (61.13; an answer without a usable id counts as lost, 63.9), `None` (no
+/// may have been lost (an answer without a usable id counts as lost), `None` (no
 /// record) when the call never left the box.
 fn request_id_of(e: &KmsError) -> Option<String> {
     match &e.reach {
@@ -330,12 +330,12 @@ fn request_id_of(e: &KmsError) -> Option<String> {
     }
 }
 
-/// FORMATS 71.143: what a call right after this attempt's own import answers while KMS still sees the key as
+/// What a call right after this attempt's own import answers while KMS still sees the key as
 /// `PendingImport` (eventual consistency): `KMSInvalidStateException`. Only there is it transient (a 503 with this
 /// detail, the key kept); elsewhere `InvalidState` stays a definite refusal.
 pub(crate) const PENDING_IMPORT: &str = "the imported key is not usable yet (pending import)";
 
-/// FORMATS 71.143: the waits between attempts of the post-import proof and settings check (then a resumable 503).
+/// The waits between attempts of the post-import proof and settings check (then a resumable 503).
 pub const IMPORT_SETTLE_WAITS_MS: [u64; 4] = [100, 250, 500, 1000];
 
 fn from_kms_after_import(e: KmsError) -> IntakeError {
@@ -350,7 +350,7 @@ fn pending_import(e: &IntakeError) -> bool {
     matches!(e, IntakeError::Unavailable(_, d) if d == PENDING_IMPORT)
 }
 
-/// FORMATS 71.143: the post-import settings check found the key not Enabled (box-main reports box-awsrules'
+/// The post-import settings check found the key not Enabled (box-main reports box-awsrules'
 /// `KeyDisabled`, which covers PendingImport): transient right after this attempt's own import, within the bound.
 fn not_enabled_yet(e: &KmsError) -> bool {
     e.kind == KmsErrorKind::Refused && e.detail.starts_with("settings: KeyDisabled")
@@ -390,7 +390,7 @@ fn from_guard(e: GuardError) -> IntakeError {
 /// passphrase (some exchanges send it as a header). Only a short code passes.
 fn from_exchange(e: ExchangeError) -> IntakeError {
     match e {
-        // FORMATS 55.2: an exchange outage is not reported as a KMS one.
+        // An exchange outage is not reported as a KMS one.
         ExchangeError::Unavailable(_) => IntakeError::Unavailable(
             ApiErrorCode::ExchangeUnavailable,
             "the exchange could not be reached".into(),
@@ -401,7 +401,7 @@ fn from_exchange(e: ExchangeError) -> IntakeError {
     }
 }
 
-/// The passphrase the exchange needs (FORMATS 42.1), or `None`; refuses one it doesn't use.
+/// The passphrase the exchange needs, or `None`; refuses one it doesn't use.
 fn passphrase_of(pasted: Option<&Wiped>, rule: Passphrase) -> Result<Option<&str>, IntakeError> {
     let pp = pasted.and_then(|p| p.0.passphrase.as_deref());
     match (rule, pp) {
@@ -427,9 +427,9 @@ impl<
         R: ReplayClaims,
     > Intake<K, L, P, X, G, R>
 {
-    /// Records one KMS call before its result is used (FORMATS 8, 14.2, 52.1, 61.1): with AWS's
+    /// Records one KMS call before its result is used: with AWS's
     /// request id when an answer arrived, with `""` when it may have reached AWS but the answer
-    /// was lost (61.13), and not at all when it never left the box. Always with the call's nonce.
+    /// was lost, and not at all when it never left the box. Always with the call's nonce.
     /// A failed record write stops the flow. Never for `CreateKey` ([`Self::create`]).
     async fn logged<T>(
         &self,
@@ -457,7 +457,7 @@ impl<
         value.map_err(map)
     }
 
-    /// Seals `passphrase` for `key_ref` under the passphrase key (FORMATS 42.1).
+    /// Seals `passphrase` for `key_ref` under the passphrase key.
     async fn seal(
         &self,
         key_ref: &KeyRef,
@@ -495,7 +495,7 @@ impl<
     ) -> Result<Connected<'_, G>, IntakeError> {
         let pasted = pasted.map(Wiped);
         let st = &signed.statement;
-        // §71.121: a first-key statement takes the same KMS path; its seq 1 names the new tenant.
+        // A first-key statement takes the same KMS path; its seq 1 names the new tenant.
         let (exchange, intake, key_spec, exchange_key_id, label) = match &st.body {
             StatementBody::ConnectKey {
                 exchange,
@@ -519,7 +519,7 @@ impl<
 
         // 1. The checks that need no parsing.
         check_no_label(label)?;
-        // FORMATS 71.140: only a canary identity names a role; the role decides the verdict its key must get.
+        // Only a canary identity names a role; the role decides the verdict its key must get.
         let role = match &st.body {
             StatementBody::ConnectKey { canary_role, .. } => *canary_role,
             _ => None,
@@ -531,7 +531,7 @@ impl<
         }
         let expect_refused = self.expect_refused_key(owner, role);
         check_intake_key_id(*intake, exchange_key_id)?;
-        // FORMATS 55.3: with an empty door list, or one with duplicates, no key can ever activate.
+        // With an empty door list, or one with duplicates, no key can ever activate.
         // That is the box's fault (box-main alarms on `Internal`): stop before any exchange request,
         // so it never counts against the user's pasted-check budget.
         if !door_ips_usable(&self.cfg.door_ips) {
@@ -612,8 +612,8 @@ impl<
             .await
             .map_err(from_guard)?
         {
-            // Another attempt holds the statement, or the owner's keys are still loading (54): retry
-            // (70.3 `Busy`).
+            // Another attempt holds the statement, or the owner's keys are still loading: retry
+            // (`Busy`).
             IntakeBegin::Busy => {
                 return Err(IntakeError::Unavailable(
                     ApiErrorCode::Busy,
@@ -645,7 +645,7 @@ impl<
             Begun::Create(_) => {}
         }
 
-        // 5. A pasted secret is checked with the exchange before any key exists (52.2). On a
+        // 5. A pasted secret is checked with the exchange before any key exists. On a
         // resume too: the secret sent now is the one that would be imported.
         if let Some(m) = &material {
             // Pasted: its id was required above.
@@ -666,7 +666,7 @@ impl<
                 },
                 Err(e) => Err(from_exchange(e)),
             };
-            // FORMATS 71.75: a canary identity's refused key is still sealed (it is meant to be refused, and stays
+            // A canary identity's refused key is still sealed (it is meant to be refused, and stays
             // connected so the re-checks prove it keeps being refused). Its first key check records the refusal.
             let canary_refused = matches!(&checked, Err(IntakeError::Refused(_))) && expect_refused;
             // A canary key must be refused (W/X/N only): one the exchange reports acceptable is never connected, and
@@ -686,7 +686,7 @@ impl<
             }
         }
 
-        // 6. The claim (a retry keeps the statement's claim, 61.12), then KMS.
+        // 6. The claim (a retry keeps the statement's claim), then KMS.
         let (arn, claim, created_now) = match begun {
             Begun::Resume(arn, _, claim) => (arn, claim, false),
             Begun::Create(claim) => {
@@ -709,7 +709,7 @@ impl<
         };
         let under = Under::Claim(&claim);
         let key_ref = key_ref_of(&arn);
-        // FORMATS 53.3 before the import: nothing secret goes near a key that fails it. A key this
+        // The key's AWS settings are checked before the import: nothing secret goes near a key that fails it. A key this
         // attempt's own CreateKey returned must still be PendingImport. A resumed key may already
         // hold its material (an earlier import whose reply was lost), so it may instead pass the
         // full check as Enabled; either way every other setting is checked before the import.
@@ -790,9 +790,9 @@ impl<
                     .await;
                 match imported {
                     // KMS refused this material for good, and this attempt made the key: it will
-                    // never hold it (52.4). A resumed key may be stored already: never deleted here.
+                    // never hold it. A resumed key may be stored already: never deleted here.
                     // The refusal is what is reported (the user's KeyCheckFailed, or Internal for an
-                    // alarm), even if the deletion fails: that is re-driven (70.10).
+                    // alarm), even if the deletion fails: that is re-driven.
                     Err(IntakeError::Refused(r)) if created_now => {
                         self.retire_now(&statement_hash, &arn, under).await;
                         return Err(IntakeError::Refused(r));
@@ -800,11 +800,11 @@ impl<
                     other => other?,
                 }
                 // The key holds exactly the pasted secret, or it is never recorded.
-                // FORMATS 70.11: a definite AWS refusal of the proof call is no proof (Internal, and
+                // A definite AWS refusal of the proof call is no proof (Internal, and
                 // this attempt's key is deleted); a transient failure is a 503, and the key is
                 // proved again on resume. Never the user's KeyCheckFailed.
-                // FORMATS 71.143: KMS may still see the key as PendingImport right after this import: that
-                // answer is re-asked (a fresh nonce each time, 61.1) after a short wait, then a resumable 503
+                // KMS may still see the key as PendingImport right after this import: that
+                // answer is re-asked (a fresh nonce each time) after a short wait, then a resumable 503
                 // with the key kept; never Internal, never a deletion.
                 let mut waits = IMPORT_SETTLE_WAITS_MS.iter();
                 let answer = loop {
@@ -863,9 +863,9 @@ impl<
             }
         };
         drop(pasted);
-        // FORMATS 53.3: the key's AWS settings match the exchange-key template (after the import:
+        // The key's AWS settings match the exchange-key template (after the import:
         // an EXTERNAL key is PendingImport before it).
-        // FORMATS 71.143: right after this attempt's own import the key may still read as not Enabled; that is
+        // Right after this attempt's own import the key may still read as not Enabled; that is
         // re-read after a short wait, then a resumable 503 (key kept), never Internal.
         let mut waits = IMPORT_SETTLE_WAITS_MS.iter();
         let settings = loop {
@@ -902,7 +902,7 @@ impl<
         })
     }
 
-    /// FORMATS 71.1: a definite KMS refusal once the key exists is the box's fault. `Internal`,
+    /// A definite KMS refusal once the key exists is the box's fault. `Internal`,
     /// and a key this attempt created is retired and deleted ([`Self::abandon`]).
     async fn or_abandon<T>(
         &self,
@@ -923,7 +923,7 @@ impl<
     /// A key that failed a settings check or the material proof: not the user's doing and not
     /// retryable (box-main alarms on `Internal`). A key this attempt made, which may hold the
     /// secret, is retired and deleted at once; a failed deletion is re-driven by box-main
-    /// (FORMATS 70.10). A resumed one is left for `retire_abandoned`.
+    /// later. A resumed one is left for `retire_abandoned`.
     async fn abandon(
         &self,
         created_now: bool,
@@ -940,13 +940,13 @@ impl<
     /// A key this attempt made will never be used: mark its statement retired, then schedule the
     /// deletion, even if the mark fails (a key pending deletion fails the pre-import check, so
     /// nothing is ever imported into it). Both best effort: box-main re-drives a failed
-    /// deletion (70.10), and the caller reports its own refusal.
+    /// deletion, and the caller reports its own refusal.
     async fn retire_now(&self, statement_hash: &Hash32, arn: &str, under: Under<'_, L::Claim>) {
         let _ = self.guard.retiring(statement_hash, true).await;
         let _ = self.schedule_deletion(arn, under).await;
     }
 
-    /// The statement's `CreateKey`, under its confirmed claim (FORMATS 52.1, 55.1, 61.12, 65.5).
+    /// The statement's `CreateKey`, under its confirmed claim.
     /// The guard hears of it before it is sent, so until it learns the outcome no other attempt
     /// can create a key for the statement. An answered key is authoritative: it is recorded with
     /// its ARN exactly as AWS returned it, and the guard keeps it, so a resubmission resumes on it.
@@ -954,7 +954,7 @@ impl<
     /// fails, the statement is retired. Either way the key, which holds nothing yet, is deleted, and
     /// a failed deletion is the error reported. No key (an error answer, a lost answer, an answer
     /// without AWS's request id, a call that never left): recorded unless it never left, and the
-    /// next attempt may retry under the same claim (61.12, 63.9, 67.14).
+    /// next attempt may retry under the same claim.
     async fn create(
         &self,
         statement_hash: &Hash32,
@@ -967,13 +967,13 @@ impl<
             .map_err(from_guard)?;
         let n = nonce()?;
         match self.kms.create_key(req, &n).await {
-            // FORMATS 63.9: an answer without AWS's request id counts as lost. The ARN can't be
+            // An answer without AWS's request id counts as lost. The ARN can't be
             // recorded without it (box-records refuses that), so the key is never used: it is
-            // recorded like a lost CreateKey (61.12, 71.2), and deleted at once.
+            // recorded like a lost CreateKey, and deleted at once.
             Ok(r) if !is_aws_request_id(&r.aws_request_id) => {
                 let recorded = self.log.intake_create_key(None, "", n, claim).await;
                 let _ = self.guard.no_key(statement_hash).await;
-                // 71.2: the ARN is in hand, so the key is deleted at once, as its own recorded call
+                // The ARN is in hand, so the key is deleted at once, as its own recorded call
                 // (best effort; the watcher still ties the CreateKey event to its nonce). The
                 // answer is otherwise treated as lost, so the ARN is trusted only as far as it can
                 // be checked: a key outside the box's account, or one with a stored chain, is never
@@ -990,7 +990,7 @@ impl<
                         let _ = recorded;
                         return Err(IntakeError::Refused(StatementRefusal::Internal));
                     }
-                    // Can't tell now: left to the orphan cleanup by nonce (61.12).
+                    // Can't tell now: left to the orphan cleanup by nonce.
                     Err(_) => {}
                 }
                 recorded.map_err(|e| IntakeError::ledger(e.0))?;
@@ -1011,8 +1011,8 @@ impl<
                 if let Err(e) = recorded {
                     // The record may never land (a refused shape, a restart before the queue
                     // drains), and then no record would name this key. It holds nothing yet:
-                    // retire it, so nothing resumes onto it, and delete it (52.4). A failed
-                    // deletion is re-driven (70.10).
+                    // retire it, so nothing resumes onto it, and delete it. A failed
+                    // deletion is re-driven.
                     // Deleted even if the mark fails: a key pending deletion fails the pre-import
                     // check, so nothing is ever imported into it.
                     let retired = self.guard.retiring(statement_hash, true).await;
@@ -1036,7 +1036,7 @@ impl<
     }
 
     /// `GetPublicKey`: a read-only metadata call, so it carries a nonce but gets no record
-    /// (FORMATS 61.10).
+    /// in the KMS call log.
     async fn public_key(&self, arn: &str) -> Result<Vec<u8>, IntakeError> {
         let n = nonce()?;
         self.kms
@@ -1085,11 +1085,11 @@ impl<
         .await
     }
 
-    /// FORMATS 52.4, 65.5, after an owner-signed `RemoveKey` was stored: `ScheduleKeyDeletion`
+    /// After an owner-signed `RemoveKey` was stored: `ScheduleKeyDeletion`
     /// (30 days), recorded in the stream of `owner`. Refused (`NotAllowedForIdentity`, no KMS call)
     /// unless the key chain's newest stored record is `Removed`; `Internal` (box-main mixed keys
     /// up, alarm) if that record's owner isn't `owner`. Repeatable: box-main calls it after each
-    /// stored `RemoveKey`, and re-drives it (FORMATS 70.10) at every start, in the background, and
+    /// stored `RemoveKey`, and re-drives it at every start, in the background, and
     /// after a failed attempt, for each `Removed` head whose key `DescribeKey` (read-only,
     /// unrecorded) doesn't show as `PendingDeletion`. `NotFound` counts as done, and so does
     /// `KMSInvalidStateException` here.
@@ -1119,14 +1119,14 @@ impl<
             .await
     }
 
-    /// FORMATS 52.4, for an intake that ended without a stored key record (the statement window
+    /// Cleanup for an intake that ended without a stored key record (the statement window
     /// passed): `ScheduleKeyDeletion` (30 days) for the key `connect_statement` made. First the
     /// guard marks the statement retired, atomically and only while no attempt holds it, so no
     /// write of its file can be in flight and nothing resumes onto the key later. Then refused
     /// (`NotAllowedForIdentity`, no KMS call) unless the key has no chain or a `Removed` one, so a
     /// replayed or double-submitted statement can never get a stored key deleted. Recorded under
     /// the statement's claim. box-main calls it once the statement window passed with no stored
-    /// record, and re-drives it like `retire_removed` (70.10).
+    /// record, and re-drives it like `retire_removed`.
     pub async fn retire_abandoned(
         &self,
         kms_key_arn: &str,
@@ -1169,7 +1169,7 @@ impl<
     /// new key's passphrase if the exchange uses one (`pasted` with an empty secret). After a
     /// `RemoveKey` is stored, box-main calls [`Self::retire_removed`].
     ///
-    /// Order (FORMATS 65.5, 67.16): owner and shape, the statement pre-flight, then the replay
+    /// Order: owner and shape, the statement pre-flight, then the replay
     /// claim, and only then any KMS work. A replay or double submit costs no KMS call. The claim
     /// comes back in [`Applied`] for box-rulebook's write; if this fails after claiming, nothing
     /// was written, so the claim is released.
@@ -1253,13 +1253,13 @@ impl<
     /// records the result with `Recorder::key_check(key_ref, verification, exchange_key_id,
     /// checked_seq = current.seq, owner)` and passes the signed record to [`Self::apply_check`].
     /// The adapter records its own KMS calls ([`ExchangePort`]).
-    /// FORMATS 71.75: whether `owner` is a canary identity (its keys are expected to be refused).
-    /// FORMATS 71.75: whether `owner` is a canary identity.
+    /// Whether `owner` is a canary identity (its keys are expected to be refused).
+    /// It answers from the configured canary identity list.
     pub fn is_canary(&self, owner: &IdentityId) -> bool {
         self.cfg.canary_identities.contains(owner)
     }
 
-    /// FORMATS 71.75 + 71.140: whether a key of `owner` in `role` must be refused: a canary key that is not G.
+    /// Whether a key of `owner` in `role` must be refused: a canary key that is not G.
     pub fn expect_refused_key(
         &self,
         owner: &IdentityId,
@@ -1273,7 +1273,7 @@ impl<
     }
 
     pub async fn check(&self, current: &KeyRecord) -> Result<KeyVerification, IntakeError> {
-        // FORMATS 71.75: a canary's refused key keeps being checked (to prove it stays refused).
+        // A canary's refused key keeps being checked (to prove it stays refused).
         let canary_refused = self.expect_refused_key(&current.owner, current.canary_role)
             && matches!(current.status, KeyStatus::Refused { .. });
         if !canary_refused
@@ -1284,7 +1284,7 @@ impl<
         {
             return Err(IntakeError::not_allowed());
         }
-        // FORMATS 71.57: exchanges that sign every request with the passphrase (OKX) get it opened for this check only;
+        // Exchanges that sign every request with the passphrase (OKX) get it opened for this check only;
         // never logged or recorded, dropped after the call. One that can't be opened, or a key of such an exchange
         // with none sealed, is the box's fault (Internal + alarm), never ExchangeUnavailable.
         let required = self.exchange.profile(current.exchange).passphrase == Passphrase::Required;
@@ -1293,7 +1293,7 @@ impl<
             None => None,
             Some(sealed) => Some(self.open_passphrase(current, sealed).await?),
         };
-        // §71.125: a key without its id (AwaitingKeyId) is never checked.
+        // A key without its id (AwaitingKeyId) is never checked.
         let Some(exchange_key_id) = current.exchange_key_id.clone() else {
             return Err(IntakeError::not_allowed());
         };
@@ -1310,9 +1310,9 @@ impl<
         self.exchange.check_key(&req).await.map_err(from_exchange)
     }
 
-    /// FORMATS 42.1: `Decrypt` + Recipient of the sealed passphrase's data key, recorded in the owner's stream before
+    /// `Decrypt` + Recipient of the sealed passphrase's data key, recorded in the owner's stream before
     /// its result is used, then AES-GCM open in enclave memory. A KMS refusal or a passphrase that won't open is the
-    /// box's fault (`Internal`, 71.1).
+    /// box's fault (`Internal`).
     async fn open_passphrase(
         &self,
         current: &KeyRecord,
@@ -1342,7 +1342,7 @@ impl<
             .map_err(|_| IntakeError::Refused(StatementRefusal::Internal))
     }
 
-    /// The next key version from the box-signed `KeyCheck` record (FORMATS 39.4, 52.7).
+    /// The next key version from the box-signed `KeyCheck` record.
     pub fn apply_check(
         &self,
         current: &KeyRecord,

@@ -22,7 +22,7 @@ enum Key {
     Es256(p256::ecdsa::SigningKey),
     EdDsa(ed25519_dalek::SigningKey),
     /// The Ed25519 identity point as public key, "signing" with R = identity point, S = 0: a
-    /// signature that lenient (non-strict) Ed25519 verifiers accept for ANY message (F§20.5).
+    /// signature that lenient (non-strict) Ed25519 verifiers accept for ANY message.
     ForgedSmallOrder,
 }
 
@@ -79,7 +79,7 @@ impl SoftPasskey {
         }
     }
 
-    /// The identity this passkey founds if it is the first credential: SHA-256(COSE key) (F§2).
+    /// The identity this passkey founds if it is the first credential: SHA-256(COSE key).
     pub fn identity(&self) -> IdentityId {
         Hash32::of(&self.cose_key())
     }
@@ -104,7 +104,7 @@ impl SoftPasskey {
         }
     }
 
-    /// WebAuthn create ceremony → `IdentityRegistration` (F§4).
+    /// WebAuthn create ceremony → `IdentityRegistration`.
     pub fn registration(
         &self,
         keys_host: &str,
@@ -178,7 +178,7 @@ impl SoftPasskey {
         }
     }
 
-    /// WebAuthn get ceremony over a statement (F§5): challenge = SHA-256(canonical statement).
+    /// WebAuthn get ceremony over a statement: challenge = SHA-256(canonical statement).
     pub fn sign_statement(&self, st: &Statement, c: &Ceremony) -> SignedStatement {
         SignedStatement {
             statement: st.clone(),
@@ -186,13 +186,13 @@ impl SoftPasskey {
         }
     }
 
-    /// The co-signature an `AddPasskey` needs from the NEW credential (F§20.1).
-    /// Challenge = SHA-256("caphub-add-passkey-cosign-v1\n" ‖ canonical statement) (F§28.2).
+    /// The co-signature an `AddPasskey` needs from the NEW credential.
+    /// Challenge = SHA-256("caphub-add-passkey-cosign-v1\n" ‖ canonical statement).
     pub fn co_sign(&self, st: &Statement, keys_host: &str) -> WebAuthnAssertion {
         self.assert_challenge(&cosign_challenge(st), &Ceremony::get(keys_host))
     }
 
-    /// A plain main-signature assertion offered as a co-signature: must never count (F§28.2).
+    /// A plain main-signature assertion offered as a co-signature: must never count.
     /// A co-signature made under any ceremony (docs origin, parent RP ID, create type, …): the
     /// domain-separated challenge is kept unless `c.challenge` overrides it.
     pub fn co_sign_with(&self, st: &Statement, c: &Ceremony) -> WebAuthnAssertion {
@@ -220,7 +220,7 @@ impl SoftPasskey {
     }
 }
 
-/// The AddPasskey co-signature challenge (F§28.2).
+/// The AddPasskey co-signature challenge.
 pub fn cosign_challenge(st: &Statement) -> [u8; 32] {
     let mut m = b"caphub-add-passkey-cosign-v1
 "
@@ -229,7 +229,7 @@ pub fn cosign_challenge(st: &Statement) -> [u8; 32] {
     sha256(&m)
 }
 
-/// Possession challenge = SHA-256(canonical registration with `possession` = null) (F§20.1).
+/// Possession challenge = SHA-256(canonical registration with `possession` = null).
 pub fn possession_challenge(reg: &IdentityRegistration) -> [u8; 32] {
     let mut r = reg.clone();
     r.possession = None;
@@ -361,7 +361,7 @@ impl Ceremony {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Attestation {
-    /// `fmt: "none"`, empty `attStmt` (the only accepted form, F§13.6).
+    /// `fmt: "none"`, empty `attStmt` (the only accepted form).
     None,
     /// `fmt: "none"` with a non-empty `attStmt`.
     NoneWithStatement,
@@ -375,7 +375,7 @@ pub struct RegOpts {
     pub attestation: Attestation,
     /// Registers these COSE bytes instead of the passkey's own key.
     pub cose_override: Option<Vec<u8>>,
-    /// `IdentityRegistration.recovers` (F§28.1): None for a first registration, the identity for a recovery.
+    /// `IdentityRegistration.recovers`: None for a first registration, the identity for a recovery.
     pub recovers: Option<IdentityId>,
     pub possession: Possession,
 }
@@ -508,7 +508,7 @@ pub fn flip_bit(b: &B64u, byte: usize) -> B64u {
 }
 
 impl SoftPasskey {
-    /// This ES256 key with its COSE map keys out of canonical order (F§20.2: must be refused).
+    /// This ES256 key with its COSE map keys out of canonical order (must be refused).
     pub fn cose_key_noncanonical_order(&self) -> Vec<u8> {
         let Key::Es256(k) = &self.key else {
             panic!("ES256 only")
@@ -524,7 +524,7 @@ impl SoftPasskey {
         .encode()
     }
 
-    /// This key with `kty` written as a non-shortest integer (`0x18 0x02`; F§20.2: must be refused).
+    /// This key with `kty` written as a non-shortest integer (`0x18 0x02`; must be refused).
     pub fn cose_key_non_shortest_int(&self) -> Vec<u8> {
         let canonical = self.cose_key();
         assert_eq!(
@@ -538,7 +538,7 @@ impl SoftPasskey {
     }
 }
 
-/// An Ed25519 COSE key whose point has small order (the identity point; F§20.5: must be refused).
+/// An Ed25519 COSE key whose point has small order (the identity point; must be refused).
 pub fn cose_ed25519_small_order() -> Vec<u8> {
     let mut identity = [0u8; 32];
     identity[0] = 1;

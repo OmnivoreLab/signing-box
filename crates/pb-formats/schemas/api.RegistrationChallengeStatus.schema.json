@@ -16,7 +16,7 @@
       ]
     },
     "credential_id": {
-      "description": "The credential that registered (or, for a link challenge, signed): set together with consumed_by (contracts-v0.39, FORMATS §71.47). PB stores these for the docs gate (§71.42).",
+      "description": "The credential that registered (or, for a link challenge, signed): set together with consumed_by (contracts-v0.39). PB stores these for its docs access gate.",
       "type": [
         "string",
         "null"

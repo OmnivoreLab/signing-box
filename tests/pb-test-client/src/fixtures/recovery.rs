@@ -1,4 +1,4 @@
-//! Recovery codes (F§13.3): 128 random bits as 26 lowercase Crockford base32 characters in groups of 5.
+//! Recovery codes: 128 random bits as 26 lowercase Crockford base32 characters in groups of 5.
 //! Normalise (drop spaces and `-`, ASCII-lowercase), then `recovery_code_hash` = SHA-256(UTF-8).
 
 use super::seed32;

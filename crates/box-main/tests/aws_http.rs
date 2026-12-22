@@ -1,6 +1,6 @@
 //! box → AWS sender (box-main `aws_http.rs`, box-aws's `AwsHttp` port) against in-process TLS servers over real
-//! box-transport. Rules: SPEC "Connections" (KMS X25519MLKEM768 required; S3/STS/Roles Anywhere hybrid preferred), FORMATS
-//! §47 (trusted time from AWS `Date` over TLS), §57.2/§61 (NotSent vs MaybeSent), box-aws's port
+//! box-transport. Rules: connections (KMS X25519MLKEM768 required; S3/STS/Roles Anywhere hybrid preferred)
+//! plus trusted time from AWS `Date` over TLS, NotSent vs MaybeSent, box-aws's port
 //! contract (lowercase headers, body capped before buffering).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -244,7 +244,7 @@ fn request(host: &str, max: usize) -> SignedRequest {
 
 const T: Duration = Duration::from_secs(5);
 
-// box-aws port + §47 (A2): the answer comes back with lowercase headers and the body; its Date sets trusted time. The
+// box-aws port + trusted time (A2): the answer comes back with lowercase headers and the body; its Date sets trusted time. The
 // request reached the server as signed, with Connection: close.
 #[tokio::test]
 async fn answer_is_returned_and_its_date_feeds_the_clock() {
@@ -281,7 +281,7 @@ async fn answer_is_returned_and_its_date_feeds_the_clock() {
     assert!(req.ends_with(r#"{"KeyId":"k"}"#));
 }
 
-// §47: an error answer is still AWS time over TLS; a missing, garbage or repeated Date never moves the clock.
+// An error answer is still AWS time over TLS; a missing, garbage or repeated Date never moves the clock.
 #[tokio::test]
 async fn date_rules() {
     let ca = Ca::new();
@@ -317,7 +317,7 @@ async fn unknown_host_is_never_dialled() {
     assert_eq!(seen.connections.load(Ordering::SeqCst), 0);
 }
 
-// SPEC "Connections": KMS needs X25519MLKEM768 (a classic-only peer is refused before anything is sent); S3 and the
+// Connections: KMS needs X25519MLKEM768 (a classic-only peer is refused before anything is sent); S3 and the
 // other public endpoints accept classic.
 #[tokio::test]
 async fn kms_requires_pq_and_s3_allows_classic() {
@@ -354,7 +354,7 @@ async fn body_is_capped() {
     );
 }
 
-// §61: once the request may have reached AWS, a lost answer is MaybeSent: no answer before the deadline, or the
+// Once the request may have reached AWS, a lost answer is MaybeSent: no answer before the deadline, or the
 // connection closed after the request.
 #[tokio::test]
 async fn lost_answers_are_maybe_sent() {
@@ -376,7 +376,7 @@ async fn lost_answers_are_maybe_sent() {
     }
 }
 
-// §61: nothing listening → the request certainly did not reach AWS (NotSent).
+// Nothing listening → the request certainly did not reach AWS (NotSent).
 #[tokio::test]
 async fn connect_failure_is_not_sent() {
     let ca = Ca::new();
@@ -472,7 +472,7 @@ async fn routed_but_unconfigured_host_is_never_dialled() {
     assert_eq!(seen.connections.load(Ordering::SeqCst), 0);
 }
 
-// §61: once response headers arrived the request reached AWS. A body that stalls past the deadline or is cut short is
+// Once response headers arrived the request reached AWS. A body that stalls past the deadline or is cut short is
 // MaybeSent (a KMS call is then listed with an empty request id), never NotSent and never TooLarge.
 #[tokio::test]
 async fn lost_bodies_are_maybe_sent() {
@@ -498,7 +498,7 @@ fn http_date_now() -> &'static str {
     Box::leak(format!("Date: {s}").into_boxed_str())
 }
 
-// §47, §64.2: a heartbeat is an unsigned `GET /` to KMS over the KMS profile. KMS's refusal still
+// A heartbeat is an unsigned `GET /` to KMS over the KMS profile. KMS's refusal still
 // carries AWS time over TLS and feeds the clock; `run` keeps beating.
 #[tokio::test]
 async fn heartbeat_refusals_feed_the_clock_and_repeat() {

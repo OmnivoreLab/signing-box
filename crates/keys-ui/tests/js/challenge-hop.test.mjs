@@ -1,4 +1,4 @@
-// FORMATS 71.43: a new person's two links. PB's first link carries no challenge; after the recovery code is saved the
+// A new person's two links. PB's first link carries no challenge; after the recovery code is saved the
 // page goes (same tab, top level) to PB's challenge page, and PB's second link brings the challenge. These tests use
 // PB's exact URL shapes (PB BoxLinkChallenge.tsx / boxLink.service.ts).
 import { test } from "node:test";

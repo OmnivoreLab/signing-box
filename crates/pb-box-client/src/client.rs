@@ -1,7 +1,7 @@
 //! One HTTP/1.1 exchange per TLS connection with the box, and the order flow on top of it.
 //!
 //! A connection per order keeps every order behind a full handshake, so the pin and the allow-list are checked
-//! for each one (§33.2) and an expired PB client certificate is never reused from a pooled connection.
+//! for each one and an expired PB client certificate is never reused from a pooled connection.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -150,7 +150,7 @@ pub async fn exchange(
 pub enum OrderResult {
     /// The box answered within the contract.
     Answered(BoxAnswer),
-    /// No usable answer. The box may or may not have acted: PB retries the SAME bytes (FORMATS §23.4).
+    /// No usable answer. The box may or may not have acted: PB retries the SAME bytes.
     /// `sent` is false only when certainly nothing left this sidecar in this attempt. It says nothing about earlier
     /// ones.
     NoAnswer { detail: String, sent: bool },

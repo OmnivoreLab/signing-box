@@ -1,8 +1,8 @@
-//! FORMATS l.538: `release/ledger-root-key.<env>.json` holds the canonical bytes of `LedgerRootKeyPin` followed by
+//! `release/ledger-root-key.<env>.json` holds the canonical bytes of `LedgerRootKeyPin` followed by
 //! exactly one `\n`. Readers strip exactly one `\n` and require the rest to equal the canonical bytes; a missing
 //! newline, two newlines, CRLF, extra spaces or reordered keys are refused. This test holds every committed pin to
 //! that rule, so a non-canonical pin can't be committed, and proves the rule refuses each of those forms.
-//! `release/ledger-anchor.<env>.json` (`LedgerAnchorPin`, FORMATS l.544, §71.25) follows the same file rule, and
+//! `release/ledger-anchor.<env>.json` (`LedgerAnchorPin`) follows the same file rule, and
 //! names the same ledger log as that environment's root-key pin.
 
 use std::path::PathBuf;
@@ -130,7 +130,7 @@ fn every_committed_ledger_anchor_pin_is_canonical_and_names_its_roots_log() {
         let bytes = std::fs::read(f).unwrap();
         let pin: LedgerAnchorPin =
             pin_bytes_ok(&bytes).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
-        // §71.25: the first deployment starts at epoch 1, from_epoch strictly increases, no contract twice.
+        // The first deployment starts at epoch 1, from_epoch strictly increases, no contract twice.
         assert_eq!(
             pin.deployments.first().map(|d| d.from_epoch),
             Some(1),

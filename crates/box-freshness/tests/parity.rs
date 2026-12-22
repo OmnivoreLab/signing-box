@@ -1,4 +1,4 @@
-//! FORMATS 24, 34.3, 45.2, 45.5: on every spec-tests release-log scenario, each answer the
+//! Parity: on every spec-tests release-log scenario, each answer the
 //! follower gives equals pb-releaselog's own reading of the same objects: the alarms it raised
 //! (equivocation keys as the scenario expects), where it paused, the latest activation of every
 //! PCR0, which box files count, and which on switches came after a seq.
@@ -84,7 +84,7 @@ async fn read_all() -> Vec<Read> {
 }
 
 #[tokio::test]
-async fn formats_24_2_alarms_and_equivocations_equal_pb_releaselogs() {
+async fn alarms_and_equivocations_equal_pb_releaselogs() {
     for r in read_all().await {
         let name = &r.name;
         let d = r.follower.drain_alarms();
@@ -124,7 +124,7 @@ async fn formats_24_2_alarms_and_equivocations_equal_pb_releaselogs() {
             .iter()
             .cloned()
             .partition(Alarm::high_severity);
-        // FORMATS 69.6: the follower keeps only the first single-signer fork of each signing key,
+        // The follower keeps only the first single-signer fork of each signing key,
         // in its own queue, and counts the rest; apply the same grouping to pb-releaselog's raw
         // per-push alarms.
         let mut fork_keys = std::collections::BTreeMap::<String, u64>::new();
@@ -180,7 +180,7 @@ async fn formats_24_2_alarms_and_equivocations_equal_pb_releaselogs() {
 }
 
 #[tokio::test]
-async fn formats_24_5_a_pause_is_at_the_key_the_scenario_expects() {
+async fn a_pause_is_at_the_key_the_scenario_expects() {
     let mut paused = 0;
     for r in read_all().await {
         let name = &r.name;
@@ -205,7 +205,7 @@ async fn formats_24_5_a_pause_is_at_the_key_the_scenario_expects() {
 }
 
 #[tokio::test]
-async fn formats_45_2_the_activation_of_every_pcr0_is_pb_releaselogs_latest() {
+async fn the_activation_of_every_pcr0_is_pb_releaselogs_latest() {
     for r in read_all().await {
         let name = &r.name;
         let Some(report) = r.want.report() else {
@@ -225,7 +225,7 @@ async fn formats_45_2_the_activation_of_every_pcr0_is_pb_releaselogs_latest() {
             }
         }
         assert_eq!(r.follower.activation_of("never-activated"), None, "{name}");
-        // The whole report (§71.24): pb-releaselog's own when fresh, never a stale one. An object
+        // The whole report: pb-releaselog's own when fresh, never a stale one. An object
         // over 1 MiB is never downloaded, so hashes derived from it differ (as for alarms); the
         // activations, which the door installer reads, are compared in every scenario.
         let got = r.follower.report();
@@ -250,7 +250,7 @@ async fn formats_45_2_the_activation_of_every_pcr0_is_pb_releaselogs_latest() {
 }
 
 #[tokio::test]
-async fn formats_34_3_box_files_count_exactly_as_pb_releaselog_says() {
+async fn box_files_count_exactly_as_pb_releaselog_says() {
     let mut checked = 0;
     for r in read_all().await {
         let name = &r.name;
@@ -280,7 +280,7 @@ async fn formats_34_3_box_files_count_exactly_as_pb_releaselog_says() {
 }
 
 #[tokio::test]
-async fn formats_34_3_on_switches_after_a_seq_equal_pb_releaselogs() {
+async fn on_switches_after_a_seq_equal_pb_releaselogs() {
     for r in read_all().await {
         let name = &r.name;
         let head = r.want.head().map_or(0, |h| h.0);
@@ -301,7 +301,7 @@ async fn formats_34_3_on_switches_after_a_seq_equal_pb_releaselogs() {
 }
 
 #[tokio::test]
-async fn formats_45_2_latest_activation_is_the_highest_seq_whatever_the_order() {
+async fn latest_activation_is_the_highest_seq_whatever_the_order() {
     // Built from a real activation: the same PCR0 activated three times, listed out of order.
     let r = read_all()
         .await

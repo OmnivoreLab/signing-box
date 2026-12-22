@@ -1,4 +1,4 @@
-//! contracts-v0.26 (FORMATS 55.1): the intake's CreateKey records the new key's ARN, whose hash is
+//! Since contracts-v0.26, the intake's CreateKey records the new key's ARN, whose hash is
 //! the key_ref, so a resumed or abandoned intake always finds its key.
 
 use box_records::testing::{block_on, FixedClock, MemoryLedger};
@@ -41,7 +41,7 @@ fn kms(op: KmsOp, key_ref: Option<Hash32>, statement: bool, arn: Option<&str>) -
 }
 
 #[test]
-fn formats_55_1_the_intake_create_key_records_the_arn_and_its_hash() {
+fn the_intake_create_key_records_the_arn_and_its_hash() {
     let (r, ledger) = recorder();
     let claim = block_on(r.intake_started(h("st"), h("id"))).unwrap();
     block_on(r.intake_create_key(Some(ARN), REQ, "00112233445566778899aabbccddeeff", &claim))
@@ -56,7 +56,7 @@ fn formats_55_1_the_intake_create_key_records_the_arn_and_its_hash() {
 }
 
 #[test]
-fn formats_55_1_a_created_key_is_never_recorded_without_its_arn() {
+fn a_created_key_is_never_recorded_without_its_arn() {
     let (r, ledger) = recorder();
     let claim = block_on(r.intake_started(h("st"), h("id"))).unwrap();
     // Only intake_create_key records an intake CreateKey.
@@ -85,7 +85,7 @@ fn formats_55_1_a_created_key_is_never_recorded_without_its_arn() {
 }
 
 #[test]
-fn formats_8_a_create_key_that_reached_aws_and_failed_is_still_recorded() {
+fn a_create_key_that_reached_aws_and_failed_is_still_recorded() {
     // A request id but no key: recorded with neither key_ref nor ARN (keys-intake, 7 Dec).
     let (r, ledger) = recorder();
     let claim = block_on(r.intake_started(h("st"), h("id"))).unwrap();
@@ -107,7 +107,7 @@ fn formats_8_a_create_key_that_reached_aws_and_failed_is_still_recorded() {
 }
 
 #[test]
-fn formats_55_1_the_arn_is_only_on_create_key_and_must_match_the_key_ref() {
+fn the_arn_is_only_on_create_key_and_must_match_the_key_ref() {
     let (r, ledger) = recorder();
     let id = || Some(h("id"));
     for body in [
@@ -148,7 +148,7 @@ fn formats_55_1_the_arn_is_only_on_create_key_and_must_match_the_key_ref() {
 }
 
 #[test]
-fn formats_55_1_only_well_formed_kms_key_arns_are_recorded() {
+fn only_well_formed_kms_key_arns_are_recorded() {
     let (r, ledger) = recorder();
     let claim = block_on(r.intake_started(h("st"), h("id"))).unwrap();
     let long = format!(
@@ -187,7 +187,7 @@ fn formats_55_1_only_well_formed_kms_key_arns_are_recorded() {
         );
     }
     assert_eq!(ledger.records().len(), 1, "only the claim");
-    // Other partitions are fine (the account and region are box-main's check, 55.1).
+    // Other partitions are fine (the account and region are box-main's check).
     block_on(r.intake_create_key(
         Some("arn:aws-us-gov:kms:us-gov-west-1:111122223333:key/x"),
         REQ,

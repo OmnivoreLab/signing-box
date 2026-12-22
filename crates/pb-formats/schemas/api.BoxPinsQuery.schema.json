@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
-  "description": "POST /v1/box-pins/query (box mTLS only; contracts-v0.34, FORMATS §71.36): the pinned record keys of earlier box boots, so chain files signed by an older version can be checked (§29.1).",
+  "description": "POST /v1/box-pins/query (box mTLS only; contracts-v0.34): the pinned record keys of earlier box boots, so chain files signed by an older version can be checked against the key that signed them.",
   "properties": {
     "record_key_ids": {
       "description": "At most 256, no duplicates.",

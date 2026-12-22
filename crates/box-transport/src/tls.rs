@@ -1,7 +1,7 @@
-//! TLS profiles. SPEC "Connections and cryptography":
+//! TLS profiles for connections and cryptography:
 //! - links where both ends are ours (PB → box, box → ledger): mutual TLS 1.3, X25519MLKEM768 only;
 //! - browser → keys page and generic signing screen: TLS 1.3, X25519MLKEM768 only, older browsers refused
-//!   (FORMATS §13.15: the box never completes a classic handshake);
+//!   (the box never completes a classic handshake);
 //! - box → KMS: TLS 1.3, X25519MLKEM768 required ("quantum-safe where AWS supports it (KMS does)");
 //! - box → exchanges, S3, STS, Roles Anywhere: TLS 1.3, X25519MLKEM768 preferred, classic allowed.
 //!
@@ -84,9 +84,9 @@ pub struct MtlsServer {
 }
 
 /// Server side of PB → box (and any other caller of ours): mutual TLS 1.3, X25519MLKEM768 only. The caller's
-/// certificate must be issued by the pinned OpenBao CA and meet `policy` (FORMATS §13.14). The box presents the
+/// certificate must be issued by the pinned OpenBao CA and meet `policy`. The box presents the
 /// certificate in `cert` (its attested key on a self-issued certificate).
-/// Certificate validity is judged by `time`: the box's trusted clock (FORMATS §47, §64.2), never the enclave clock, so a
+/// Certificate validity is judged by `time`: the box's trusted clock, never the enclave clock, so a
 /// host can't wind the clock back to revive an expired caller certificate. A provider answering `None` (no trusted time
 /// yet) fails every handshake.
 pub fn mtls_server_config(
@@ -121,7 +121,7 @@ pub fn browser_server_config(cert: Arc<CertSlot>) -> Result<Arc<ServerConfig>, E
 /// RFC 8737's ALPN protocol id for tls-alpn-01 validations.
 pub const ACME_TLS_ALPN: &[u8] = b"acme-tls/1";
 
-/// SPEC-TLS-11, FORMATS 71.84: the config for ACME tls-alpn-01 validations on the keys-host listener, used only for a
+/// SPEC-TLS-11: the config for ACME tls-alpn-01 validations on the keys-host listener, used only for a
 /// ClientHello offering exactly `acme-tls/1` ([`crate::listen::Handshaker::browser_with_acme`]). TLS 1.3; X25519MLKEM768
 /// preferred, classical X25519/P-256 allowed (the CA's validator isn't known to offer ML-KEM). `challenges` serves only
 /// the throwaway RFC 8737 challenge certificate (by exact SNI, while an order is pending); the connection carries no
@@ -153,7 +153,7 @@ impl MtlsClient {
 /// Client side of box → ledger (and other services of ours): mutual TLS 1.3, X25519MLKEM768 only. The server's
 /// certificate must be issued by `pinned_cas` (OpenBao), name the host dialled, last at most 1 h + 60 s and carry
 /// EKU serverAuth; the box presents `client_cert`.
-/// Validity is judged by `time`, the box's trusted clock (§47, §64.2); `None` fails the handshake.
+/// Validity is judged by `time`, the box's trusted clock; `None` fails the handshake.
 pub fn mtls_client_config(
     pinned_cas: &[CertificateDer<'static>],
     client_cert: Arc<CertSlot>,
@@ -169,7 +169,7 @@ pub fn mtls_client_config(
     Ok(MtlsClient(harden_client(cfg)))
 }
 
-/// As [`mtls_client_config`], for a peer known by its enrolled identity rather than the host dialled (FORMATS §71.39:
+/// As [`mtls_client_config`], for a peer known by its enrolled identity rather than the host dialled (for example,
 /// the ledger is `ledger.pb.internal` behind whatever route the door gives it). The peer's certificate must chain to
 /// `pinned_cas`, carry exactly one DNS SAN equal to `peer_name`, and be valid at `time`.
 pub fn mtls_client_config_for_peer(
@@ -206,7 +206,7 @@ fn public(
 /// Client side of box → exchanges, S3, STS, Roles Anywhere: TLS 1.3, X25519MLKEM768 preferred, classic allowed.
 /// `roots` comes from box-main (the CAs for the fixed list of destinations), never from the enclave's environment.
 /// Validity is judged by `time`: trusted time, with the enclave clock only for AWS endpoints before the boot's first AWS
-/// response (§64.2; forging one would need an AWS certificate key).
+/// response (forging one would need an AWS certificate key).
 pub fn public_client_config(
     roots: RootCertStore,
     time: Arc<dyn TimeProvider>,

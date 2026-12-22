@@ -1,4 +1,4 @@
-//! Published cross-language vectors for `Pcr0AllowList` (FORMATS §31), at
+//! Published cross-language vectors for `Pcr0AllowList`, at
 //! crates/pb-releaselog/vectors/releaselog.pcr0_allow_list.{empty,multi}.json. pb-ledger (Go) parses
 //! the same files. This test holds them to the Rust implementation byte for byte.
 
@@ -99,7 +99,7 @@ fn spec_formats_31_implementation_produces_the_multi_vector() {
     assert_eq!(canonical_bytes(&got).unwrap(), canonical.as_bytes());
 }
 
-/// FORMATS §31.5: the v2 builder reproduces the generator's v2 multi vector byte for byte, from the
+/// The v2 builder reproduces the generator's v2 multi vector byte for byte, from the
 /// same log state v1 uses (unsorted input, a re-activation, a version switched off) plus the root.
 #[test]
 fn spec_formats_31_5_implementation_produces_the_v2_multi_vector() {

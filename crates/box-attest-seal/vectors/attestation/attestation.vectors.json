@@ -145,6 +145,6 @@
       "root_der_b64u": "MIIBrDCCATGgAwIBAgIUE4Ukdsdc03eRGwHW7BG47nr1CXQwCgYIKoZIzj0EAwMwFDESMBAGA1UEAwwJdGVzdCByb290MCAXDTc1MDEwMTAwMDAwMFoYDzQwOTYwMTAxMDAwMDAwWjAUMRIwEAYDVQQDDAl0ZXN0IHJvb3QwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAARORr0uo1MgBMz6ag2-vVjMQ2dAdbkcj-2Y-8OWKgZ4X18R5CDDzx0s08fQtPTnGIoNThcqEu3tM5FYl_CPQCFsl5Q_BinGLJfpcVYD259eQnFL-GvSr1HuS2i7B7PRCVSjQjBAMA4GA1UdDwEB_wQEAwICBDAdBgNVHQ4EFgQU2tsSiiW3ReJS-NPnvk1_W0ckpWkwDwYDVR0TAQH_BAUwAwEB_zAKBggqhkjOPQQDAwNpADBmAjEAuWJ7JWmlwtdxWsxlgx9CROyJJBqeHfbWgXGcBDLaS6l4AOYOHDiJER9Yb0dv2xK2AjEA-_X2yVZY2zoe5PbtLs_wYGhv70bLRiWHTLM0wyxvCUH4_-tM-9n4btVwB4WnIYl-"
     }
   ],
-  "description": "FORMATS §25 attestation verifier vectors (stand-in-rooted). Verify each document against its own root_der (byte-equal cabundle[0]) at the document's signed timestamp. Positive cases: payload pcrs 0..2 = 05.., 06.., 07.. (48 bytes each), user_data = aa x64, nonce = 42 x32, public_key null. Roots are ephemeral; no private key is kept.",
+  "description": "Attestation verifier vectors (stand-in-rooted). Verify each document against its own root_der (byte-equal cabundle[0]) at the document's signed timestamp. Positive cases: payload pcrs 0..2 = 05.., 06.., 07.. (48 bytes each), user_data = aa x64, nonce = 42 x32, public_key null. Roots are ephemeral; no private key is kept.",
   "generator": "crates/box-attest-seal/src/verify.rs shared_vectors::write_attestation_vectors"
 }

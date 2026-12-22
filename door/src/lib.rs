@@ -1,4 +1,4 @@
-//! caphub-door: the door server (SPEC "The door", FORMATS §71.24). It holds no keys, has no shell path and only
+//! caphub-door: the door server. It holds no keys, has no shell path and only
 //! relays encrypted bytes: inbound TCP to the enclave's vsock listeners, outbound through AWS's vsock-proxy to the
 //! box's fixed list, and an installer that runs only activated box versions, swapping at 00:00 UTC.
 

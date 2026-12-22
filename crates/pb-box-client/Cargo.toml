@@ -12,7 +12,7 @@ name = "pb-box-client"
 path = "src/main.rs"
 
 # The release-log trust root is baked in at build time (CAPHUB_PBBC_TRUST_ROOT, one build per log,
-# ci/pb-box-client/build.sh). FORMATS §71.197: the build alone decides the attestation root (src/root.rs).
+# ci/pb-box-client/build.sh). The build alone decides the attestation root (src/root.rs).
 [features]
 # For LOG=capdev only (the capdev sidecar): PBBC_ATTESTATION_ROOT_PEM required and pinned. Without it (every
 # staging/prod build) the compiled AWS Nitro root only. Refused in a release set (scripts/check-no-standin.sh) and by

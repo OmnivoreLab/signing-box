@@ -19,7 +19,7 @@ aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc
 workspace = true
 
 [features]
-# FORMATS §71.197: CAPDEV BUILDS ONLY. With it, the log whose trust root is the
+# CAPDEV BUILDS ONLY. With it, the log whose trust root is the
 # build input CAPHUB_BOX_DEV_LOG_ROOT (required; release/trust-root.capdev.sha256) is the capdev log:
 # its box-fields ceiling is CAPDEV_BOX_FIELDS_CEILING and capdev roots are allowed in its box
 # configs. Without it no capdev constant exists and a capdev log is refused outright. Enabled only

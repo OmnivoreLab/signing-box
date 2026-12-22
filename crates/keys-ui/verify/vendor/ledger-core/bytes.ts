@@ -1,4 +1,4 @@
-// Byte helpers. 32-byte values travel as "0x" + lowercase hex (§18).
+// Byte helpers. 32-byte values travel as "0x" + lowercase hex.
 
 export type Bytes = Uint8Array;
 

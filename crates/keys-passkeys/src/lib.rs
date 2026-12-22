@@ -1,4 +1,4 @@
-//! Passkeys inside the box (SPEC "Passkeys and identity"; FORMATS.md sections 4-5).
+//! Passkeys inside the box: WebAuthn registration, signed statements and identity records.
 //!
 //! In the box a passkey **is** the identity. This crate is the one library that checks passkey
 //! signatures. It verifies WebAuthn registrations (`webauthn.create`) and signed statements
@@ -14,13 +14,13 @@
 //! Entry points:
 //! - at submission: [`verify_registration`], [`verify_statement`], [`submit_passkey_statement`],
 //!   [`verify_recovery`]. Each identity change returns a [`Transition`]: write its
-//!   `IdentityRecordFile` to S3 first, then its `StatementAccepted` (with `head`) to the ledger (FORMATS 21);
-//! - re-checking stored data (FORMATS 17, 19.3): [`IdentityChain`] re-derives every stored identity
+//!   `IdentityRecordFile` to S3 first, then its `StatementAccepted` (with `head`) to the ledger;
+//! - re-checking stored data: [`IdentityChain`] re-derives every stored identity
 //!   version from its proof; [`verify_registration_stored`] is the "stored" registration mode;
 //!   [`verify_statement_signature`] re-checks a stored statement (e.g. a rule-book approval)
 //!   against the identity record in force at the object's S3 time.
 //!
-//! Every refusal is a [`Refusal`] value. [`Refusal::rule`] names the FORMATS.md step that refused.
+//! Every refusal is a [`Refusal`] value. [`Refusal::rule`] names the format rule that refused.
 
 pub mod authdata;
 mod cbor;
@@ -43,7 +43,7 @@ pub use identity::{
     BoxSignatureCheck, ChainError, IdentityChain, Transition, CHAIN_IDENTITY,
 };
 pub use link::verify_link;
-/// Trusted time (FORMATS 47, 65.2, 67.15): every function here that judges time takes it, never a
+/// Trusted time: every function here that judges time takes it, never a
 /// plain integer. Only box-main's trusted clock makes one.
 pub use pb_formats::time::TrustedNow;
 pub use read::{verify_read_my_events, VerifiedRead};
@@ -69,7 +69,7 @@ pub const MAX_SIGNATURE: usize = 512;
 pub const MAX_CREDENTIAL_ID: usize = 1023;
 /// Most credentials one identity may hold. This bounds the record size.
 pub const MAX_CREDENTIALS: usize = 20;
-/// FORMATS 5.6: a statement's `issued_at` must be within this many milliseconds of box time.
+/// A statement's `issued_at` must be within this many milliseconds of box time.
 pub const STATEMENT_SKEW_MS: i64 = 5 * 60 * 1000;
 /// Statement nonces are 16 random bytes.
 pub const STATEMENT_NONCE_LEN: usize = 16;

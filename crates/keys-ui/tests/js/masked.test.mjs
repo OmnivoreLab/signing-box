@@ -1,4 +1,4 @@
-// Secret fields never show a secret in clear (keys-page ruling: no type=password, and no clear text on any browser).
+// Secret fields never show a secret in clear: no type=password, and no clear text on any browser.
 // These force the fallback path (a browser without -webkit-text-security) and drive a field the way browsers do:
 // the browser edits the shown text and moves the caret, then fires input; the field must hold only dots afterwards.
 import { test } from "node:test";

@@ -1,4 +1,4 @@
-//! A live recovery code never reaches a log through `{:?}` (contracts-v0.8; FORMATS §20.4: it is
+//! A live recovery code never reaches a log through `{:?}` (contracts-v0.8: it is
 //! stored only once spent, inside its recovery proof).
 
 use pb_formats::common::Hash32;

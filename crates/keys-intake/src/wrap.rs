@@ -1,5 +1,5 @@
 //! Wrapping imported key material for KMS `ImportKeyMaterial`, under the RSA-4096 wrapping public
-//! key that `GetParametersForImport` returned (FORMATS 42.2):
+//! key that `GetParametersForImport` returned:
 //! - HMAC key material: `RSAES_OAEP_SHA_256`, i.e. OAEP with SHA-256 and MGF1-SHA-256, directly.
 //! - Asymmetric private keys (PKCS#8 DER): `RSA_AES_KEY_WRAP_SHA_256`. A fresh 256-bit AES key
 //!   wraps the material with AES key wrap with padding (RFC 5649). That AES key is encrypted with

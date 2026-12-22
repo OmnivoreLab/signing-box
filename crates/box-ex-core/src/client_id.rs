@@ -1,5 +1,5 @@
-//! The exchange client order id (FORMATS §23.4): derived from PB's request id, a lowercase canonical
-//! UUID (FORMATS §40.2). Most exchanges get its 32 hex digits without dashes; Coinbase gets the
+//! The exchange client order id: derived from PB's request id, a lowercase canonical
+//! UUID. Most exchanges get its 32 hex digits without dashes; Coinbase gets the
 //! canonical UUID itself.
 
 use crate::error::{malformed, AdapterError};
@@ -35,7 +35,7 @@ pub fn client_order_id(request_id: &str, form: ClientIdForm) -> Result<String, A
 mod tests {
     use super::*;
 
-    /// FORMATS §23.4: 32 hex digits, or the canonical UUID on Coinbase; anything else is Malformed.
+    /// Exactly 32 hex digits, or the canonical UUID on Coinbase; anything else is Malformed.
     #[test]
     fn derives_the_client_order_id() {
         let id = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -57,7 +57,7 @@ mod tests {
         }
     }
 
-    /// FORMATS §23.4 / §40.2: near-misses of the lowercase canonical UUID are Malformed in both forms
+    /// Near-misses of the lowercase canonical UUID are Malformed in both forms
     /// (one uppercase digit, a moved or extra dash, a non-hex digit, wrong length, wrappers, whitespace,
     /// a non-ASCII byte at a hex position).
     #[test]

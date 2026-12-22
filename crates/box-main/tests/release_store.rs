@@ -1,6 +1,6 @@
 //! box-freshness's ObjectStore over box-aws PublicS3 (box-main `release_store.rs`): anonymous reads with the expected
-//! bucket owner, exact-key listings to the oldest version (FORMATS §45.4), per-page server time (§47), checksum-mode
-//! reads (§24.5, §34.1), and box-freshness's error kinds.
+//! bucket owner, exact-key listings to the oldest version, per-page server time, checksum-mode
+//! reads, and box-freshness's error kinds.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -202,7 +202,7 @@ fn versions_page(items: &[Listed], next: Option<(&str, &str)>) -> String {
     xml + "</ListVersionsResult>"
 }
 
-// §68.3: a continuation marker this listing already followed (a loop), or a truncated page that
+// A continuation marker this listing already followed (a loop), or a truncated page that
 // adds nothing, fails the listing as Unavailable (retried later); it never loops and never returns a partial listing.
 #[tokio::test]
 async fn listing_without_progress_is_unavailable() {
@@ -256,7 +256,7 @@ fn sha_b64(b: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(digest(&SHA256, b))
 }
 
-// §45.4 + box-freshness: every page to the oldest version; exact counts; delete markers apart; the oldest is the
+// box-freshness: every page to the oldest version; exact counts; delete markers apart; the oldest is the
 // last listed; junk under the prefix flagged; server time from the reply. Requests are anonymous and name the
 // operations account as bucket owner.
 #[tokio::test]
@@ -301,7 +301,7 @@ async fn listing_reads_every_page_and_counts_exactly() {
     }
 }
 
-// §24.5 + §34.1 + §69.4: full_object_checksum only for a FULL_OBJECT SHA-256 that matches; a stored
+// full_object_checksum only for a FULL_OBJECT SHA-256 that matches; a stored
 // full-object SHA-256 that does not match is ChecksumMismatch (a pause); composite or untyped checksums do not count;
 // two checksum headers are an error.
 #[tokio::test]
@@ -437,7 +437,7 @@ async fn sizes_over_the_cap() {
 
 // ---- proposed (audit 3b-1) ----
 
-// §47 + box-freshness: a listing's server_time is the LAST page's Date (each page answers with its own).
+// box-freshness: a listing's server_time is the LAST page's Date (each page answers with its own).
 #[tokio::test]
 async fn server_time_is_the_last_pages_date() {
     let mut http = fake(
@@ -467,7 +467,7 @@ async fn server_time_is_the_last_pages_date() {
     assert_eq!(l.server_time, Some(DATE_MS + 2_000));
 }
 
-// §34.1: the checksum type must be exactly FULL_OBJECT; a composite checksum never counts and never mismatches.
+// The checksum type must be exactly FULL_OBJECT; a composite checksum never counts and never mismatches.
 #[tokio::test]
 async fn checksum_type_is_exact_and_composite_never_mismatches() {
     let body = b"{\"entry\":1}".to_vec();

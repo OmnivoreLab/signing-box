@@ -1,6 +1,6 @@
 //! The real Nitro Secure Module (`nitro` feature: the enclave/EIF build).
 //!
-//! A minimal own NSM client (FORMATS §71.198: RUSTSEC-2021-0127 serde_cbor is fixed by replacing
+//! A minimal own NSM client (RUSTSEC-2021-0127 serde_cbor is fixed by replacing
 //! aws-nitro-enclaves-nsm-api with our own code on a maintained CBOR crate, under the lean-box rule):
 //! - `/dev/nsm` is opened read+write with `O_CLOEXEC` (std's `OpenOptions`, as nsm-api 0.4.0's `nsm_init` did) and
 //!   closed on drop;
@@ -313,7 +313,7 @@ fn nsm_round_trip(dev: &File, request: &[u8]) -> Result<Vec<u8>, AttestError> {
     Ok(response)
 }
 
-/// The ONE unsafe item in the workspace (FORMATS §71.198): only the NSM ioctl. Allow-listed by
+/// The ONE unsafe item in the workspace: only the NSM ioctl. Allow-listed by
 /// scripts/check-gated-constructors.sh by path, name and the sha256 of its text; any change fails the guard.
 #[cfg(feature = "nitro")]
 #[allow(unsafe_code)]
@@ -398,8 +398,8 @@ mod tests {
         }
     }
 
-    /// The golden vectors, generated from aws-nitro-enclaves-nsm-api 0.4.0 + serde_cbor themselves (FORMATS
-    /// §71.198: never hand-derived). A placeholder fails every test that reads it.
+    /// The golden vectors, generated from aws-nitro-enclaves-nsm-api 0.4.0 + serde_cbor themselves
+    /// (never hand-derived). A placeholder fails every test that reads it.
     const GOLDEN: &str = include_str!("../tests/fixtures/nsm-0.4.0-golden.txt");
 
     fn golden(case: &str) -> Vec<u8> {
@@ -555,7 +555,7 @@ mod tests {
         }
     }
 
-    // FORMATS §10: user_data, nonce and public_key go to the NSM unchanged.
+    // The user_data, nonce and public_key go to the NSM unchanged.
     #[test]
     fn request_carries_all_fields() {
         assert_eq!(
@@ -597,7 +597,7 @@ mod tests {
         .is_err());
     }
 
-    // SPEC sealed box check 1: only locked release PCRs are trusted.
+    // Sealed-box check: only locked release PCRs are trusted.
     #[test]
     fn pcr_mapping_requires_lock() {
         assert_eq!(

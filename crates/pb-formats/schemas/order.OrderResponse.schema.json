@@ -290,7 +290,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "KMS failed after `approved` and `KmsCall` were written (contracts-v0.9, FORMATS §23.3).",
+          "description": "KMS failed after `approved` and `KmsCall` were written (contracts-v0.9).",
           "properties": {
             "reason": {
               "enum": [
@@ -306,7 +306,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The exchange could not be reached and the order was certainly not sent (FORMATS §70.2).",
+          "description": "The exchange could not be reached and the order was certainly not sent; its approval no longer counts.",
           "properties": {
             "reason": {
               "enum": [

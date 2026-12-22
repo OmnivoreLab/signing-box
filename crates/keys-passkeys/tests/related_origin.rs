@@ -1,4 +1,4 @@
-//! FORMATS 71.42: the docs gate's related-origin assertion check.
+//! The docs gate's related-origin assertion check.
 
 // The box may never call it (clippy disallowed-methods); this test crate is the docs gate's stand-in.
 #![allow(clippy::disallowed_methods)]
@@ -24,7 +24,7 @@ fn parts(key: &SoftKey) -> AssertParts {
 }
 
 #[test]
-fn formats_71_42_related_origin_refuses_keys_hosts_and_non_hosts() {
+fn related_origin_refuses_keys_hosts_and_non_hosts() {
     assert_eq!(docs().origin(), "https://docs.example.org");
     assert_eq!(
         RelatedOrigin::parse(HOST, &[host()]),
@@ -45,7 +45,7 @@ fn formats_71_42_related_origin_refuses_keys_hosts_and_non_hosts() {
 }
 
 #[test]
-fn formats_71_42_related_origin_assertion_verifies() {
+fn related_origin_assertion_verifies() {
     for key in [
         SoftKey::new(Alg::Es256),
         SoftKey::new(Alg::EdDsa),
@@ -67,7 +67,7 @@ fn formats_71_42_related_origin_assertion_verifies() {
 }
 
 #[test]
-fn formats_71_42_related_origin_assertion_refuses_anything_else() {
+fn related_origin_assertion_refuses_anything_else() {
     let key = SoftKey::new(Alg::Es256);
     let ok = |p: AssertParts, challenge: &[u8]| {
         verify_related_origin_assertion(
@@ -131,7 +131,7 @@ fn formats_71_42_related_origin_assertion_refuses_anything_else() {
 }
 
 #[test]
-fn formats_71_42_a_related_origin_built_without_the_keys_host_list_is_still_refused() {
+fn a_related_origin_built_without_the_keys_host_list_is_still_refused() {
     let key = SoftKey::new(Alg::Es256);
     let same = RelatedOrigin::parse(HOST, &[]).unwrap();
     let a = AssertParts::for_challenge(&key, &[7u8; 32], HOST).assertion(&key);

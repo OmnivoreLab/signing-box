@@ -5,7 +5,7 @@
 //! Duties (box-main acceptance list, STATUS.md):
 //! - KmsPort (KeyAdminRestores, check_exchange_key_before_import, generate_mac); one nonce per KMS call.
 //! - `ReplayClaims` over box-records `claim_statement`/`release_statement`, with a single-use, non-Clone token.
-//! - §70.10 re-drive at every start; connect/apply/retire_* run detached to completion; guard seeding.
+//! - Re-drive of key deletions at every start; connect/apply/retire_* run detached to completion; guard seeding.
 //! - A definite KMS refusal maps to StatementRefusal::Internal plus an alarm; Busy → ApiErrorCode::Busy.
 //!
 //! What lives here:
@@ -14,8 +14,8 @@
 //! - [`BoxKms`]: keys-intake's `KmsPort` over [`IntakeKms`] (box-aws KMS calls, implemented next to box-aws's
 //!   client) and [`ExchangeKeyChecks`] (box-awsrules' per-use checks, run by box-main's settings check).
 //! - [`BoxIntakeGuard`]: one known KMS key per `ConnectKey` statement, seeded from the box's own records
-//!   ([`BoxIntakeGuard::seed`]), with the §52.3 pending-key and pasted-budget rules.
-//! - [`redrive`] / [`spawn_redrive`]: the §70.10 re-drive of key deletions, in the background at every start.
+//!   ([`BoxIntakeGuard::seed`]), with the one-pending-key-per-identity and pasted-budget rules.
+//! - [`redrive`] / [`spawn_redrive`]: the re-drive of key deletions, in the background at every start.
 //! - [`spawn_detached`]: how connect/apply/retire_* run, so a dropped client connection can't cut a KMS call.
 
 use std::collections::{HashMap, HashSet};
@@ -73,7 +73,7 @@ fn is_lower_hex(s: &str) -> bool {
 }
 
 /// A single-Region KMS key id as AWS writes it in an ARN: a lowercase UUID. Multi-Region (`mrk-`) ids are refused
-/// (FORMATS 53.3: `MultiRegion = false`).
+/// (box keys must be single-Region: `MultiRegion = false`).
 fn is_key_id(id: &str) -> bool {
     let parts: Vec<&str> = id.split('-').collect();
     parts.len() == 5
@@ -92,7 +92,7 @@ pub fn is_own_kms_key_arn(arn: &str, region: &str, account_id: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Replay claims (FORMATS 13.2, 65.5, 67.16)
+// Replay claims
 // ---------------------------------------------------------------------------------------------------------------
 
 /// The box's replay state, as keys-intake and keys-passkeys use it. Implemented by box-records' [`Recorder`].
@@ -184,7 +184,7 @@ impl<S: StatementReplay> ReplayClaims for BoxReplayClaims<S> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Records (FORMATS 8, 52.1, 55.1, 61.1)
+// Records
 // ---------------------------------------------------------------------------------------------------------------
 
 /// The recorder calls keys-intake's records use. Implemented by box-records' [`Recorder`].
@@ -393,7 +393,7 @@ impl<R: IntakeRecorder> KmsCallLog for BoxKmsCallLog<R> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// KMS (FORMATS 15.4, 42, 50.8–50.9, 52.4, 53.3, 61, 71.1–71.2)
+// KMS
 // ---------------------------------------------------------------------------------------------------------------
 
 /// The box-aws KMS calls keys-intake needs, over [`super::BoxDeps::aws`] (implemented next to box-aws's `Kms`
@@ -473,7 +473,7 @@ pub trait IntakeKms: Send + Sync {
             )))
         }
     }
-    /// `DescribeKey` (read-only, unrecorded: FORMATS 70.10): `KeyMetadata.KeyState`.
+    /// `DescribeKey` (read-only, unrecorded): `KeyMetadata.KeyState`.
     fn describe_key_state(
         &self,
         arn: &str,
@@ -481,7 +481,7 @@ pub trait IntakeKms: Send + Sync {
     ) -> impl Future<Output = Result<String, CallError>> + Send;
 }
 
-/// box-awsrules' per-use exchange-key checks (FORMATS 43, 53.3), run by box-main's settings-check service over
+/// box-awsrules' per-use exchange-key checks, run by box-main's settings-check service over
 /// its `AwsReadPort`, which records and alarms as for every settings check. `Unavailable` for a failed read,
 /// `Refused` for a mismatch.
 pub trait ExchangeKeyChecks: Send + Sync {
@@ -514,7 +514,7 @@ fn bare_code(code: &str) -> &str {
     code.rsplit('#').next().unwrap_or(code)
 }
 
-/// box-aws's error → keys-intake's (FORMATS 61.1, 71.1). A definite AWS refusal carries the bare error code as its
+/// box-aws's error → keys-intake's. A definite AWS refusal carries the bare error code as its
 /// detail (keys-intake matches `IncorrectKeyMaterialException` and `KMSInvalidStateException`); an answer with no
 /// request id is `MaybeReached` (recorded with `""`).
 pub fn kms_error(e: CallError) -> KmsError {
@@ -547,7 +547,7 @@ pub fn kms_error(e: CallError) -> KmsError {
 }
 
 /// `CreateKey`'s error mapping. A malformed 2xx may still have made a key the box never saw, so it is lost
-/// (`MaybeReached`, recorded with `""`), never "answered without a key" (FORMATS 71.2).
+/// (`MaybeReached`, recorded with `""`), never "answered without a key".
 fn create_key_error(e: CallError) -> KmsError {
     match e {
         CallError::Malformed { what, .. } => KmsError::unavailable(format!("lost reply: {what}")),
@@ -558,9 +558,9 @@ fn create_key_error(e: CallError) -> KmsError {
 /// The image's configuration for the intake's KMS calls.
 #[derive(Clone, Debug)]
 pub struct IntakeKmsConfig {
-    /// The dedicated passphrase key (FORMATS 42.1), canonical ARN.
+    /// The dedicated passphrase key, canonical ARN.
     pub passphrase_key_arn: String,
-    /// The rendered exchange-key policy (FORMATS 15.4, 50.8), sent with every `CreateKey`.
+    /// The rendered exchange-key policy, sent with every `CreateKey`.
     pub exchange_key_policy: String,
 }
 
@@ -573,7 +573,7 @@ pub enum IntakeKmsConfigError {
     Policy(String),
 }
 
-/// The exchange-key policy for `CreateKey` (FORMATS 15.4, 50.8): box-awsrules' compiled-in template
+/// The exchange-key policy for `CreateKey`: box-awsrules' compiled-in template
 /// (`templates::EXCHANGE_KEY`), the same one its `check_exchange_key` compares against, rendered for this account.
 pub fn exchange_key_policy(
     account_id: &str,
@@ -606,7 +606,7 @@ impl IntakeKmsConfig {
 }
 
 /// keys-intake's `IntakeConfig` from the image: the box's own KMS ARN prefix (empty, so every resume is refused,
-/// if region or account aren't canonical) and the door's egress IPs (`door_egress_ips`, 52.7).
+/// if region or account aren't canonical) and the door's egress IPs (`door_egress_ips`, the IPs an exchange key must be locked to).
 pub fn intake_config(cfg: &crate::config::BoxConfig) -> keys_intake::IntakeConfig {
     keys_intake::IntakeConfig {
         door_ips: cfg.door_egress_ips.clone(),
@@ -770,7 +770,7 @@ impl<K: IntakeKms, X: ExchangeKeyChecks> KmsPort for BoxKms<K, X> {
         context: &[(String, String)],
         nonce: &ClientNonce,
     ) -> Result<KmsReply<PassphraseDataKey>, KmsError> {
-        // Always the image's passphrase key; a sealed passphrase's own ARN is informational (FORMATS 26.3).
+        // Always the image's passphrase key; a sealed passphrase's own ARN is informational only, since a stored object could name another key.
         self.kms
             .decrypt_passphrase_data_key(
                 &self.cfg.passphrase_key_arn,
@@ -800,7 +800,7 @@ impl<K: IntakeKms, X: ExchangeKeyChecks> KmsPort for BoxKms<K, X> {
     }
 }
 // ---------------------------------------------------------------------------------------------------------------
-// Accounts for the order path (FORMATS 42.1, 67.6)
+// Accounts for the order path
 // ---------------------------------------------------------------------------------------------------------------
 
 /// box-rulebook's verified key chain (rulebook.rs implements it): the newest stored record of `key_ref`. `Ok(None)`
@@ -852,13 +852,13 @@ pub struct BoxAccounts<K, KR, R> {
     records: KR,
     recorder: Arc<R>,
     passphrase_key_arn: String,
-    /// FORMATS 71.75: canary identities, whose keys are never usable for orders.
+    /// Canary identities, whose keys are never usable for orders.
     canary: Vec<IdentityId>,
 }
 
 impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
     /// `passphrase_key_arn`: the image's passphrase key (`IntakeKmsConfig::passphrase_key_arn`); a sealed
-    /// passphrase's own `kms_key_arn` is informational and never used (FORMATS 26.3).
+    /// passphrase's own `kms_key_arn` is informational and never used.
     pub fn new(kms: Arc<K>, records: KR, recorder: Arc<R>, passphrase_key_arn: String) -> Self {
         BoxAccounts {
             kms,
@@ -869,7 +869,7 @@ impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
         }
     }
 
-    /// FORMATS 71.75: the canary identities (`BoxConfig::canary_identities`), whose keys are never usable for orders.
+    /// The canary identities (`BoxConfig::canary_identities`), whose keys are never usable for orders.
     pub fn with_canary(mut self, canary: Vec<IdentityId>) -> Self {
         self.canary = canary;
         self
@@ -882,7 +882,7 @@ impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
     /// - the chain can't be read → `S3Unavailable`;
     /// - the passphrase `Decrypt` is transient → `KmsUnavailable`; its record can't be written → `LedgerUnavailable`;
     /// - anything the box itself got wrong (a record for another key, a non-canonical ARN, a KMS refusal: an AWS
-    ///   settings fault, FORMATS 67.6, or a passphrase that won't open) → `Internal` (alarm).
+    ///   settings fault, or a passphrase that won't open) → `Internal` (alarm).
     pub async fn account_for(
         &self,
         tenant: &TenantId,
@@ -904,7 +904,7 @@ impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
         if record.tenant.as_ref() != Some(tenant) {
             return Err(RefusalReason::KeyNotAttached);
         }
-        // FORMATS 71.75: a canary key is never usable for orders, whatever its status (one that ever turns Active is the
+        // A canary key is never usable for orders, whatever its status (one that ever turns Active is the
         // very failure the canary exists to catch).
         if self.canary.contains(&record.owner) {
             return Err(RefusalReason::KeyNotActive);
@@ -916,7 +916,7 @@ impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
             None => None,
             Some(sealed) => Some(self.open(sealed, key_ref, tenant, order_request_id).await?),
         };
-        // An Active key always has its id (§71.125); anything else is the box's fault.
+        // An Active key always has its id; anything else is the box's fault.
         let Some(api_key) = record.exchange_key_id.clone() else {
             return Err(RefusalReason::Internal);
         };
@@ -931,7 +931,7 @@ impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
     }
 
     /// `Decrypt` + Recipient of the passphrase's data key, recorded in the tenant's stream before the result is used
-    /// (FORMATS 8, 61.1), then AES-GCM open in enclave memory.
+    /// (so no KMS call goes unrecorded), then AES-GCM open in enclave memory.
     async fn open(
         &self,
         sealed: &pb_formats::envelope::SealedPassphrase,
@@ -992,7 +992,7 @@ impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
 // ---------------------------------------------------------------------------------------------------------------
 
 /// What box-main answers for an intake error, and whether it alarms. `Internal` (a definite KMS refusal, an AWS
-/// settings fault, a box bug: FORMATS 71.1) always alarms. `Busy` is `ApiErrorCode::Busy`.
+/// settings fault, a box bug) always alarms. `Busy` is `ApiErrorCode::Busy`.
 pub fn intake_outcome(e: &IntakeError) -> (Result<StatementRefusal, ApiErrorCode>, bool) {
     let api = e.to_api();
     let alarm = matches!(api, Ok(StatementRefusal::Internal));
@@ -1000,7 +1000,7 @@ pub fn intake_outcome(e: &IntakeError) -> (Result<StatementRefusal, ApiErrorCode
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The guard (FORMATS 52.1, 52.3, 52.4, 54, 61.12, 67.14, 70.10)
+// The guard
 // ---------------------------------------------------------------------------------------------------------------
 
 /// The newest stored record of a key's chain, from box-rulebook's verified store (rulebook.rs implements it).
@@ -1015,7 +1015,7 @@ pub trait StoredKeys: Send + Sync {
 /// Why [`StoredKeys::stored`] has no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreError {
-    /// The chain is stopped (FORMATS 19: a `ChainStopped`/`TenantStopped` at its head). Definite: a statement on that
+    /// The chain is stopped (a `ChainStopped`/`TenantStopped` at its head). Definite: a statement on that
     /// key is refused `ChainStopped`, never retried.
     Stopped,
     /// The chain can't be read or verified now (S3, the ledger): Busy / 503, retried later.
@@ -1029,7 +1029,7 @@ fn store_error(e: StoreError) -> GuardError {
     }
 }
 
-/// FORMATS 54: the key refs whose newest stored record is `PendingVerification`, for one identity (the box-keys
+/// The key refs whose newest stored record is `PendingVerification`, for one identity (the box-keys
 /// query, verified). `Err` while it can't be read: the guard answers `Busy`.
 pub trait OwnerKeyIndex: Send + Sync {
     fn pending_keys(
@@ -1050,9 +1050,9 @@ struct Entry {
     /// The created key's record reached the store (box-main told [`BoxIntakeGuard::key_stored`]).
     stored: bool,
     /// Whether `stored` is known. A key seeded from records may have been stored before the restart: begin asks
-    /// box-rulebook's store ([`StoredKeys`]) before counting it as pending (52.3).
+    /// box-rulebook's store ([`StoredKeys`]) before counting it as pending (one unverified key per identity).
     stored_known: bool,
-    /// The key's chain is stopped (FORMATS 19): its statement is refused `ChainStopped`; not a pending key.
+    /// The key's chain is stopped: its statement is refused `ChainStopped`; not a pending key.
     stopped: bool,
     retired: bool,
     /// Refused for good: what the records show can't be resumed or retried safely.
@@ -1070,7 +1070,7 @@ pub enum RetireTarget {
     Removed(IdentityId),
 }
 
-/// A key deletion to re-drive (FORMATS 70.10).
+/// A key deletion to re-drive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Deletion {
     pub kms_key_arn: String,
@@ -1105,7 +1105,7 @@ struct GuardState {
     pasted_busy: HashMap<IdentityId, u64>,
     /// (owner, trusted UTC day) → failed pasted checks.
     pasted_failures: HashMap<(IdentityId, u64), u32>,
-    /// FORMATS 54: per identity, stored `PendingVerification` keys (loaded on first use, then kept current).
+    /// Per identity, stored `PendingVerification` keys (loaded on first use, then kept current).
     pending: HashMap<IdentityId, HashSet<KeyRef>>,
     /// Removed keys whose deletion was attempted (seeded from records, and this boot's [`BoxIntakeGuard::removing`]).
     removed: HashMap<KeyRef, IdentityId>,
@@ -1145,7 +1145,7 @@ impl<S: StoredKeys, O: OwnerKeyIndex> BoxIntakeGuard<S, O> {
     }
 
     /// Seeds the guard from the box's own records (verified through `box_records::verify_page`), once per boot,
-    /// before any intake runs. `snapshot` is the release-log state at seeding (FORMATS 67.12): permissive records
+    /// before any intake runs. `snapshot` is the release-log state at seeding: permissive records
     /// (a claim to resume under, a key to resume on) from a switched-off version are not used, and their statement
     /// is refused for good; restrictive ones (a `ScheduleKeyDeletion`) always count.
     ///
@@ -1190,7 +1190,7 @@ impl<S: StoredKeys, O: OwnerKeyIndex> BoxIntakeGuard<S, O> {
                     let e = st.statements.entry(h.clone()).or_default();
                     e.owner = Some(owner.clone());
                     let Some(arn) = kms_key_arn else {
-                        // Answered with an error, or lost: no key to resume on (Retry, 67.14).
+                        // Answered with an error, or lost: no key to resume on (a retry may create a new key).
                         continue;
                     };
                     let kr = keys_intake::records::key_ref_of(arn);
@@ -1220,7 +1220,7 @@ impl<S: StoredKeys, O: OwnerKeyIndex> BoxIntakeGuard<S, O> {
         for (kr, h, owner) in deletions {
             let known = st.keys.contains_key(&kr);
             match (h, owner) {
-                // An intake's deletion (52.4): the statement is retired, whatever happened next.
+                // An intake's deletion: the statement is retired, whatever happened next.
                 (Some(h), _) => match st.statements.get_mut(&h) {
                     Some(e) if e.created.as_ref().map(|c| &c.1) == Some(&kr) => e.retired = true,
                     _ => report.unknown_deletions += 1,
@@ -1249,12 +1249,12 @@ impl<S: StoredKeys, O: OwnerKeyIndex> BoxIntakeGuard<S, O> {
         report
     }
 
-    /// Every key ref the guard knows from the box's own intake records (§71.55 seed) and this boot's connects.
+    /// Every key ref the guard knows from the box's own intake records (read at seeding) and this boot's connects.
     pub fn known_key_refs(&self) -> Vec<KeyRef> {
         lock(&self.state).keys.keys().cloned().collect()
     }
 
-    /// The owner of `key_ref`, from the box's own intake records (§71.55 seed) and this boot's connects.
+    /// The owner of `key_ref`, from the box's own intake records (read at seeding) and this boot's connects.
     pub fn owner_of(&self, key_ref: &KeyRef) -> Option<IdentityId> {
         lock(&self.state)
             .keys
@@ -1262,7 +1262,7 @@ impl<S: StoredKeys, O: OwnerKeyIndex> BoxIntakeGuard<S, O> {
             .map(|(_, _, o)| o.clone())
     }
 
-    /// box-rulebook stored a version of `key_ref` (owner `owner`) with `status`: keeps the §52.3 pending set current.
+    /// box-rulebook stored a version of `key_ref` (owner `owner`) with `status`: keeps the set of pending (unverified) keys current.
     pub fn key_stored(&self, owner: &IdentityId, key_ref: &KeyRef, status: &KeyStatus) {
         let mut st = lock(&self.state);
         if let Some((_, h, _)) = st.keys.get(key_ref).cloned() {
@@ -1272,7 +1272,7 @@ impl<S: StoredKeys, O: OwnerKeyIndex> BoxIntakeGuard<S, O> {
             }
         }
         if let Some(set) = st.pending.get_mut(owner) {
-            // §71.125: a key awaiting its id is unverified too (§52.3).
+            // A key awaiting its id is unverified too, so it counts as pending.
             if matches!(
                 status,
                 KeyStatus::PendingVerification | KeyStatus::AwaitingKeyId
@@ -1294,7 +1294,7 @@ impl<S: StoredKeys, O: OwnerKeyIndex> BoxIntakeGuard<S, O> {
             .or_insert_with(|| (kms_key_arn.to_owned(), Hash32::of(b""), owner.clone()));
     }
 
-    /// Every deletion to re-drive (FORMATS 70.10): each retired statement's key, and each removed key. The re-drive
+    /// Every deletion to re-drive: each retired statement's key, and each removed key. The re-drive
     /// skips keys `DescribeKey` shows as `PendingDeletion` or not found.
     pub fn deletions(&self) -> Vec<Deletion> {
         let st = lock(&self.state);
@@ -1321,7 +1321,7 @@ impl<S: StoredKeys, O: OwnerKeyIndex> BoxIntakeGuard<S, O> {
         out
     }
 
-    /// §52.3 after a restart: for `owner`'s seeded keys whose store state isn't known, asks box-rulebook's store
+    /// After a restart, for `owner`'s seeded keys whose store state isn't known, asks box-rulebook's store
     /// (outside the lock). No chain: still pending. Any chain: stored. A stopped chain: its statement is refused
     /// `ChainStopped`. `false` (answer Busy) when a chain can't be read.
     async fn resolve_seeded_keys(&self, owner: &IdentityId) -> bool {
@@ -1351,7 +1351,7 @@ impl<S: StoredKeys, O: OwnerKeyIndex> BoxIntakeGuard<S, O> {
         true
     }
 
-    /// §52.3: whether `owner` has another pending key besides `this` statement's: a stored `PendingVerification` key,
+    /// Whether `owner` has another pending key besides `this` statement's: a stored `PendingVerification` key,
     /// a bring-your-own intake in progress, or a key created but neither stored nor retired (whatever its intake).
     fn byo_pending(st: &GuardState, owner: &IdentityId, this: &Hash32) -> bool {
         let own_key = st
@@ -1402,7 +1402,7 @@ impl<S: StoredKeys, O: OwnerKeyIndex> IntakeGuard for BoxIntakeGuard<S, O> {
             }
         }
         if intake == KeyIntake::BringYourOwn && !lock(&self.state).pending.contains_key(owner) {
-            // FORMATS 54: Busy until this owner's keys are loaded.
+            // Busy until this owner's keys are loaded.
             let Ok(keys) = self.owners.pending_keys(owner).await else {
                 return Ok(IntakeBegin::Busy);
             };
@@ -1596,7 +1596,7 @@ impl<S: StoredKeys, O: OwnerKeyIndex> IntakeGuard for BoxIntakeGuard<S, O> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Detached runs and the §70.10 re-drive
+// Detached runs and the re-drive
 // ---------------------------------------------------------------------------------------------------------------
 
 /// Runs an intake flow (connect + box-rulebook's write, apply + write, retire_*) on its own task, so it finishes
@@ -1674,7 +1674,7 @@ pub struct RedriveReport {
     pub alarms: usize,
 }
 
-/// FORMATS 70.10: re-drives every deletion the guard knows of, one at a time, each to completion. Skips keys
+/// Re-drives every deletion the guard knows of, one at a time, each to completion. Skips keys
 /// `DescribeKey` shows as `PendingDeletion` or not found. Never blocks the start: run it with [`spawn_redrive`].
 pub async fn redrive<I, S, O, D>(
     intake: &I,
@@ -1734,7 +1734,7 @@ where
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The production composition: POST /v1/statements and the §70.10 re-drive
+// The production composition: POST /v1/statements and the re-drive
 // ---------------------------------------------------------------------------------------------------------------
 
 impl<T: StoredKeys> StoredKeys for Arc<T> {
@@ -1755,7 +1755,7 @@ impl<T: KeyRecords> KeyRecords for Arc<T> {
     }
 }
 
-/// box-awsrules' per-use exchange-key checks (FORMATS 43, 53.3) over the box's read-only AWS port, against the
+/// box-awsrules' per-use exchange-key checks over the box's read-only AWS port, against the
 /// release view at the time of the check. A failed read is `Unavailable` (503); a mismatch is `Refused`
 /// (keys-intake: `Internal` + alarm).
 pub struct AwsExchangeChecks<P, V> {
@@ -1801,15 +1801,15 @@ where
     }
 }
 
-/// The §54 box-keys query path.
+/// The box-keys query path.
 pub const BOX_KEYS_QUERY: &str = "/v1/box-keys/query";
 
-/// Most empty pages in a row a ledger listing follows before it fails (FORMATS 71.56): pages may be short or empty and
+/// Most empty pages in a row a ledger listing follows before it fails: pages may be short or empty and
 /// still carry a cursor, but a ledger must not walk the box through fresh empty cursors forever. Progress is never
-/// capped (§68.3).
+/// capped.
 pub const MAX_EMPTY_PAGES: usize = 32;
 
-/// Paging for the ledger's box listings (§40.4, §68.3, §71.56): only `next_cursor = None` ends a listing; a repeated
+/// Paging for the ledger's box listings: only `next_cursor = None` ends a listing; a repeated
 /// cursor, or more than [`MAX_EMPTY_PAGES`] empty pages in a row, fails it.
 #[derive(Default)]
 struct Pager {
@@ -1838,8 +1838,8 @@ impl Pager {
     }
 }
 
-/// FORMATS 54: an identity's stored `PendingVerification` keys, from the ledger's newest key heads (every page read
-/// and verified with box-records' `verify_page`, §52.9) and each key's status in box-rulebook's verified store. Any
+/// An identity's stored `PendingVerification` keys, from the ledger's newest key heads (every page read
+/// and verified with box-records' `verify_page`) and each key's status in box-rulebook's verified store. Any
 /// failure is `Err` (the guard answers Busy).
 pub struct BoxOwnerKeys<L, P, S> {
     ledger: Arc<L>,
@@ -1951,15 +1951,15 @@ where
     }
 }
 
-/// FORMATS 71.55: the box-intake query path.
+/// The box-intake query path.
 pub const BOX_INTAKE_QUERY: &str = "/v1/box-intake/query";
-/// FORMATS 71.55: how far back the guard's records reach: the statement window (±5 min), the 30-day key-deletion
+/// How far back the guard's records reach: the statement window (±5 min), the 30-day key-deletion
 /// window and one day.
 pub const INTAKE_SEED_WINDOW_MS: i64 = 10 * 60 * 1000 + 31 * 86_400_000;
 
-/// FORMATS 71.55: every page of the box's own intake records (IntakeStarted, KmsCall{CreateKey | ScheduleKeyDeletion}),
-/// each record verified with box-records' `verify_page` against its own identity stream, paged per [`Pager`] (§71.56).
-/// Also returns the number of shredded streams the ledger skipped (§71.56: reported, never a failure). Any failure is
+/// Every page of the box's own intake records (IntakeStarted, KmsCall{CreateKey | ScheduleKeyDeletion}),
+/// each record verified with box-records' `verify_page` against its own identity stream, paged per [`Pager`].
+/// Also returns the number of shredded streams the ledger skipped (reported, never a failure). Any failure is
 /// `Err`: the guard stays unseeded (ConnectKey Busy).
 pub async fn fetch_intake_records<L, P>(
     ledger: &L,
@@ -2038,7 +2038,7 @@ type ProdIntake<X> = keys_intake::Intake<
     BoxReplayClaims<super::BoxRecorder>,
 >;
 
-/// POST /v1/statements and the §70.10 re-drive, over keys-intake, keys-passkeys and box-rulebook (one per boot).
+/// POST /v1/statements and the re-drive of key deletions, over keys-intake, keys-passkeys and box-rulebook (one per boot).
 pub struct IntakeApi<X> {
     intake: ProdIntake<X>,
     rulebooks: Arc<super::order_ports::RuleBookService>,
@@ -2050,7 +2050,7 @@ pub struct IntakeApi<X> {
     pins: Arc<super::order_ports::LivePins>,
     versions: super::version_status::ReleaseLogVersions<super::order_ports::FollowerView>,
     signers: Mutex<box_records::SignerCache>,
-    /// §39.4: keys whose activation is pending a key check (checked after their connect, then periodically).
+    /// Keys whose activation is pending a key check (checked after their connect, then periodically).
     to_check: Mutex<HashMap<KeyRef, CheckState>>,
     /// Keys with a check running (one at a time per key).
     checking: Mutex<HashSet<KeyRef>>,
@@ -2060,9 +2060,9 @@ pub struct IntakeApi<X> {
 }
 
 /// Builds [`IntakeApi`]. `exchange`: box-ex's keys-intake `ExchangePort`. `anchor`: this build's attestation trust
-/// anchor (for the §54 page signers). `sealing_key_arn`: from §71.32's `find_sealing_key` (box-awsrules
+/// anchor (for the box-keys page signers). `sealing_key_arn`: from `find_sealing_key` (box-awsrules
 /// expectations). The guard starts unseeded: ConnectKey answers Busy until [`IntakeApi::seed`] ran with the box's
-/// own intake records (FORMATS 71.55); every other statement works at once.
+/// own intake records; every other statement works at once.
 pub fn production<G, X: keys_intake::ports::ExchangePort>(
     deps: &super::BoxDeps,
     production: &super::order_ports::Production<G>,
@@ -2127,14 +2127,14 @@ fn api(code: ApiErrorCode, detail: &str) -> pb_formats::api::ApiError {
     crate::ports::api_error(code, detail)
 }
 
-/// FORMATS §71.127: `Some(refusal)` when a canary identity signs anything but ConnectKey or RemoveKey.
+/// Returns `Some(refusal)` when a canary identity signs anything but ConnectKey or RemoveKey.
 fn canary_refusal(canary: bool, st: &pb_formats::statement::Statement) -> Option<StatementResult> {
     use pb_formats::statement::StatementBody as B;
     if !canary {
         return None;
     }
     match st.body {
-        // §71.127/128: the W/X/N fixtures are pasted; a bring-your-own canary key could never get its id.
+        // The W/X/N fixtures are pasted; a bring-your-own canary key could never get its id.
         B::ConnectKey {
             intake: pb_formats::statement::KeyIntake::Pasted,
             ..
@@ -2163,12 +2163,12 @@ fn route(body: &pb_formats::statement::StatementBody) -> Route {
         | B::DetachFromTenant { key_ref, .. }
         | B::SetExchangeKeyId { key_ref, .. } => Route::Apply(key_ref.clone()),
         B::AddPasskey { .. } | B::RemovePasskey { .. } => Route::Passkey,
-        // FORMATS 71.146: read statements go only to /v1/my-events (http.rs refuses them by structure first).
+        // Read statements go only to /v1/my-events (http.rs refuses them by structure first).
         B::RuleBookVersion { .. } | B::ReadMyEvents { .. } => Route::NotHere,
     }
 }
 
-/// FORMATS §71.121 (contracts-v0.52): `SubmitStatement.rulebook` is required exactly with `connect_key_new_tenant`
+/// Since contracts-v0.52, `SubmitStatement.rulebook` is required exactly with `connect_key_new_tenant`
 /// and refused with any other kind; the v1 is checked against the statement (shape and hash, pure).
 fn genesis_rulebook(
     req: &pb_formats::api::SubmitStatement,
@@ -2246,10 +2246,10 @@ pub(crate) fn chain_detail(what: &str, cause: &dyn std::fmt::Debug) -> String {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// §39.4 key checks: what activates a key
+// Key checks: what activates a key
 // ---------------------------------------------------------------------------------------------------------------
 
-/// What one key check needs (FORMATS 39.4, 52.7), as box-main provides it. Implemented by [`IntakeApi`].
+/// What one key check needs, as box-main provides it. Implemented by [`IntakeApi`].
 pub(crate) trait KeyCheckOps: Send + Sync {
     /// The key chain's newest verified record.
     fn current(
@@ -2282,9 +2282,9 @@ pub(crate) trait KeyCheckOps: Send + Sync {
     ) -> Result<keys_intake::Prepared, IntakeError>;
     /// box-rulebook's `append_key` with the box-check proof (no replay claim).
     fn write(&self, prepared: &keys_intake::Prepared, now: TrustedNow) -> WriteFuture<'_>;
-    /// FORMATS 71.75 + 71.140: whether `key` must be refused: a canary identity's key that is not G.
+    /// Whether `key` must be refused: a canary identity's key that is not G.
     fn expect_refused(&self, key: &pb_formats::keys::KeyRecord) -> bool;
-    /// FORMATS 52.7: the status a verification gives (keys-intake's `verification_status` with the door IPs).
+    /// The status a verification gives (keys-intake's `verification_status` with the door IPs).
     fn verdict(&self, v: &pb_formats::keys::KeyVerification) -> KeyStatus;
 }
 
@@ -2304,7 +2304,7 @@ pub enum KeyCheckOutcome {
         status: KeyStatus,
         owner: IdentityId,
     },
-    /// FORMATS 71.75: a canary key (expected refused) was reported ACCEPTABLE by its exchange. Recorded, never written
+    /// A canary key (expected refused) was reported ACCEPTABLE by its exchange. Recorded, never written
     /// (it stays unusable); a HIGH alarm follows.
     CanaryAccepted { owner: IdentityId },
     /// Its server is not approved now, for this reason: nothing asked. Not a failure of the key.
@@ -2321,7 +2321,7 @@ pub(crate) enum NoCheckServer {
     Failed(IntakeError),
 }
 
-/// FORMATS 39.4: one key check. The exchange's report is recorded first (a box-signed `KeyCheck` naming the
+/// One key check. The exchange's report is recorded first (a box-signed `KeyCheck` naming the
 /// checked seq and exchange key id); the next version is built from that record and written only when the status
 /// changes or the key had no verification yet, so periodic re-checks don't grow the chain.
 pub(crate) async fn key_check_once<O: KeyCheckOps>(
@@ -2350,7 +2350,7 @@ pub(crate) async fn key_check_once<O: KeyCheckOps>(
     let verdict = ops.verdict(&verification);
     let check = ops.record_check(&current, verification).await?;
     if canary {
-        // FORMATS 71.75: a canary key must stay refused. An acceptable report is never written (the key stays
+        // A canary key must stay refused. An acceptable report is never written (the key stays
         // unusable) and alarms; a refused one is written once (its first check), then only recorded.
         if verdict == KeyStatus::Active {
             return Ok(KeyCheckOutcome::CanaryAccepted {
@@ -2570,10 +2570,10 @@ where
     }
 }
 
-/// FORMATS 21.4: a passkey statement already in the identity chain (`seq` = the version its hash caused) gets its
+/// A retried passkey statement already in the identity chain (`seq` = the version its hash caused) gets its
 /// original outcome: Accepted with the head `identity/<id>/<seq>`. `None` when it isn't in the chain.
 ///
-/// FORMATS 71.63: the ±5 min `issued_at` check runs first, so an old statement is refused StatementExpired, never
+/// The ±5 min `issued_at` check runs first, so an old statement is refused StatementExpired, never
 /// answered with its original outcome (`now_ms` = trusted now).
 fn original_passkey_outcome(
     signed: &pb_formats::statement::SignedStatement,
@@ -2625,7 +2625,7 @@ where
         self.intake.guard.known_key_refs()
     }
 
-    /// The guard's records (FORMATS 71.55: `POST /v1/box-intake/query`, every page verified) and the release-log
+    /// The guard's records (`POST /v1/box-intake/query`, every page verified) and the release-log
     /// snapshot at seeding. Until this runs, ConnectKey answers Busy.
     pub fn seed<'a>(
         &self,
@@ -2641,8 +2641,8 @@ where
         report
     }
 
-    /// FORMATS 71.55: seeds the guard from the box's own intake records, read through `POST /v1/box-intake/query`
-    /// (every page verified per stream) against a release-log snapshot taken now (67.12). Call at every start, retry
+    /// Seeds the guard from the box's own intake records, read through `POST /v1/box-intake/query`
+    /// (every page verified per stream) against a release-log snapshot taken now (switched-off status is judged when used). Call at every start, retry
     /// on `Err` (ConnectKey answers Busy until it succeeds), then [`Self::spawn_redrive`].
     pub async fn load_seed(&self) -> Result<SeedReport, String> {
         use box_records::VersionStatus;
@@ -2654,14 +2654,14 @@ where
         let (records, skipped) =
             fetch_intake_records(&*self.deps.ledger, &*self.pins, &self.signers, since).await?;
         if skipped > 0 {
-            // §71.56: shredded identities can do no new intake; their keys fall to orphan detection.
+            // Shredded identities can do no new intake; their keys fall to orphan detection.
             self.deps.alarms.alarm(
                 "keys-intake",
                 &format!("box-intake seed skipped {skipped} shredded stream(s)"),
             );
         }
         let report = self.seed(&records, &snapshot);
-        // §39.4 after a restart: every key the seed names is queued for the periodic check; ones already Active,
+        // After a restart, every key the seed names is queued for the periodic check; ones already Active,
         // Refused or Removed leave the queue on their first round.
         for k in self.intake.guard.known_key_refs() {
             self.queue_check(k);
@@ -2669,7 +2669,7 @@ where
         Ok(report)
     }
 
-    /// FORMATS 70.10: re-drives every key deletion the guard knows of, in the background. At every start (after
+    /// Re-drives every key deletion the guard knows of, in the background. At every start (after
     /// [`Self::seed`]) and after a failed retire. The handle yields the report (alarm on `alarms`/`failed`).
     pub fn spawn_redrive(self: &Arc<Self>) -> tokio::task::JoinHandle<RedriveReport> {
         let this = self.clone();
@@ -2687,7 +2687,7 @@ where
     fn intake_error(&self, e: &IntakeError) -> StatementResult {
         let (out, alarm) = intake_outcome(e);
         if is_canary_accepted_at_connect(e) {
-            // FORMATS 71.75: the failure the canary exists to catch, at connect (the key was not connected).
+            // The failure the canary exists to catch, at connect (the key was not connected).
             self.deps.alarms.alarm(
                 "canary",
                 "HIGH: a canary key (expected refused: W/X/N) was reported ACCEPTABLE by its exchange at connect; switch this box version off through the release log (FORMATS 66.4)",
@@ -2736,7 +2736,7 @@ where
         })
     }
 
-    /// POST /v1/statements (FORMATS 5, 52, 65): key statements through keys-intake then box-rulebook's key write;
+    /// POST /v1/statements: key statements through keys-intake then box-rulebook's key write;
     /// passkey statements through keys-passkeys then box-rulebook's identity write. Runs detached to completion
     /// (KMS calls must never be cut), so a dropped client connection doesn't stop it.
     pub async fn submit_statement(
@@ -2766,7 +2766,7 @@ where
     ) -> StatementResult {
         let now = self.now()?;
         let body_route = route(&req.signed.statement.body);
-        // FORMATS §71.127: a canary identity from the box-config may only connect and remove keys (its keys are
+        // A canary identity from the box-config may only connect and remove keys (its keys are
         // re-checked by the box itself); every other statement (replace, attach, detach, first-key/tenant, passkey
         // changes) is refused before any work.
         if let Some(answer) = canary_refusal(
@@ -2789,7 +2789,7 @@ where
             });
         }
         let signed = &req.signed;
-        // §71.121 (contracts-v0.52): the silent v1 comes with exactly a first-key statement, and is checked
+        // Since contracts-v0.52, the silent v1 comes with exactly a first-key statement, and is checked
         // against it (shape and hash, pure) before any KMS work.
         let genesis = match genesis_rulebook(&req) {
             Ok(g) => g,
@@ -2879,7 +2879,7 @@ where
                 );
                 let accepted = connected.accepted.clone();
                 let written = match genesis {
-                    // §71.121: v1 first (or found in force: a retry), then the key attached to it.
+                    // The v1 is written first (or found in force: a retry), then the key attached to it.
                     Some(v1) => self
                         .rulebooks
                         .connect_new_tenant(v1, &connected.file, accepted.clone(), now)
@@ -2893,18 +2893,18 @@ where
                     }
                 };
                 // The store learns of the key before the Busy hold lifts, and the hold lifts only after the write is
-                // over (FORMATS 52.1): a resubmission never sees a written key as unstored.
+                // over: a resubmission never sees a written key as unstored.
                 if written.is_ok() {
                     self.intake.guard.key_stored(&owner, &key_ref, &status);
                 }
-                // §71.125: a bring-your-own key awaiting its id returns the public key to register.
+                // A bring-your-own key awaiting its id returns the public key to register.
                 let public_key = (status == KeyStatus::AwaitingKeyId)
                     .then(|| connected.file.record.public_key.clone())
                     .flatten();
                 drop(connected);
                 match written {
                     Ok(()) => {
-                        // §39.4: the key is activated by a box-signed key check, run now and then periodically
+                        // The key is activated by a box-signed key check, run now and then periodically
                         // (a bring-your-own key once its id is set).
                         if status == KeyStatus::PendingVerification {
                             self.schedule_check(key_ref.clone());
@@ -2945,12 +2945,12 @@ where
                 self.intake
                     .guard
                     .key_stored(&record.owner, &record.key_ref, &record.status);
-                // A replaced key (or any version left pending) is activated by a key check (§39.4).
+                // A replaced key (or any version left pending) is activated by a key check.
                 if record.status == KeyStatus::PendingVerification {
                     self.schedule_check(record.key_ref.clone());
                 }
                 if record.status == KeyStatus::Removed {
-                    // FORMATS 52.4: delete the removed key's KMS key, detached; the re-drive repeats a failure.
+                    // Delete the removed key's KMS key, detached; the re-drive repeats a failure.
                     self.intake
                         .guard
                         .removing(&record.kms_key_arn, &record.owner);
@@ -2959,7 +2959,7 @@ where
                         .retire_removed(&record.kms_key_arn, &record.owner)
                         .await
                     {
-                        // §70.10: a failed deletion is re-driven now (and at every start); an Internal one alarms.
+                        // A failed deletion is re-driven now (and at every start); an Internal one alarms.
                         if intake_outcome(&e).1 {
                             self.deps.alarms.alarm(
                                 "keys-intake",
@@ -2969,7 +2969,7 @@ where
                         drop(self.spawn_redrive());
                     }
                 }
-                // §71.125: a bring-your-own replace awaits a new id; the page shows the same public key again.
+                // A bring-your-own replace awaits a new id; the page shows the same public key again.
                 let public_key = (record.status == KeyStatus::AwaitingKeyId)
                     .then(|| record.public_key.clone())
                     .flatten();
@@ -3005,7 +3005,7 @@ where
                         Err(code) => Err(api(code, r.rule())),
                     };
                 }
-                // FORMATS 21.4: a statement already in the chain (the same one, or a fresh assertion over it) gets its
+                // A retried statement already in the chain (the same one, or a fresh assertion over it) gets its
                 // original outcome, before any claim or write.
                 let statement_hash = signed
                     .statement
@@ -3135,11 +3135,11 @@ where
     }
 }
 
-/// How often a PendingVerification key is checked again (FORMATS 39.4): one whose check failed because the exchange
+/// How often a PendingVerification key is checked again: one whose check failed because the exchange
 /// was unreachable becomes Active within this long after the exchange answers. (A key reported without the door IP
 /// lock is written Refused and needs a ReplaceKey.)
 pub const KEY_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
-/// How often an Active key is checked again (SPEC-KEY-7, FORMATS 71.57): withdrawals switched on or the IP lock
+/// How often an Active key is checked again: withdrawals switched on or the IP lock
 /// removed at the exchange later is caught, and the key is written Refused.
 pub const ACTIVE_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 /// The check error for a key whose chain is stopped (a `ChainStopped`/`TenantStopped` at its head).
@@ -3152,7 +3152,7 @@ pub const MAX_CHECK_FAILURES: u32 = 24;
 /// The prefix of a check error that came from asking the exchange; the class follows, then `: ` and the detail.
 pub(crate) const CHECK_FAILED_PREFIX: &str = "exchange check ";
 
-/// FORMATS 71.139: the class of a failed exchange check: `unavailable`, `rejected:<the exchange's numeric code>`
+/// The class of a failed exchange check: `unavailable`, `rejected:<the exchange's numeric code>`
 /// (an HTTP 401 without a code is `rejected:401`) or `internal`; never exchange text, which could echo key material.
 pub(crate) fn exchange_failure_class(e: &IntakeError) -> String {
     match e {
@@ -3180,7 +3180,7 @@ pub(crate) fn check_failure_class(cause: &str) -> &str {
         .unwrap_or("internal")
 }
 
-/// FORMATS 71.139: what a check does to a key's failing streak. `before` is the streak's class so far (`None`: no
+/// What a check does to a key's failing streak. `before` is the streak's class so far (`None`: no
 /// streak); `leaving`: this check takes the key out of the rounds. Returns the class after this check and whether a
 /// `KeyCheckFailing` is written now: on the first failure of a streak, on a class change, and when leaving. A
 /// concluded check (or a definite end: no such key, a stopped chain) ends the streak without a record. A key whose server
@@ -3208,13 +3208,13 @@ pub(crate) struct CheckState {
     failures: u32,
     /// Bumped by every request for a check, so a request that arrives while a check runs re-runs it.
     requested: u64,
-    /// FORMATS 71.75: once known to be a canary key, always (failing checks never make it ordinary).
+    /// Once known to be a canary key, always (failing checks never make it ordinary).
     canary: bool,
-    /// FORMATS 71.139: the class of the current failing streak, if any.
+    /// The class of the current failing streak, if any.
     failing: Option<String>,
 }
 
-/// FORMATS 71.75: keys-intake refused a canary identity's pasted key because its exchange reported it acceptable.
+/// keys-intake refused a canary identity's pasted key because its exchange reported it acceptable.
 pub(crate) fn is_canary_accepted_at_connect(e: &IntakeError) -> bool {
     matches!(
         e,
@@ -3222,7 +3222,7 @@ pub(crate) fn is_canary_accepted_at_connect(e: &IntakeError) -> bool {
     )
 }
 
-/// FORMATS 71.75: whether the key just checked is a canary key, WHATEVER the result (a failing check must not make a
+/// Whether the key just checked is a canary key, WHATEVER the result (a failing check must not make a
 /// canary ordinary): from the outcome's owner, the owner the guard knows (`owner_hint`), or an earlier round (`sticky`).
 pub(crate) fn is_canary(
     r: &Result<KeyCheckOutcome, String>,
@@ -3239,7 +3239,7 @@ pub(crate) fn is_canary(
     from_outcome || sticky || owner_hint.is_some_and(&expect_refused)
 }
 
-/// FORMATS 71.140: the HIGH alarm for a G (good-key) canary key that is not Active after a check: refused, or a
+/// The HIGH alarm for a G (good-key) canary key that is not Active after a check: refused, or a
 /// check that did not conclude. `key` is the key as read after the check (None: not a canary or unreadable).
 pub(crate) fn g_canary_alarm(
     r: &Result<KeyCheckOutcome, String>,
@@ -3270,11 +3270,11 @@ pub(crate) enum NextCheck {
     },
 }
 
-/// The rounds' rule (FORMATS 39.4, 71.57): Pending keys every [`KEY_CHECK_INTERVAL`], Active keys every
+/// The rounds' rule: Pending keys every [`KEY_CHECK_INTERVAL`], Active keys every
 /// [`ACTIVE_RECHECK_INTERVAL`], Refused/Removed never; a failed check backs off exponentially up to
 /// [`MAX_CHECK_BACKOFF`] and leaves after [`MAX_CHECK_FAILURES`]; a key that doesn't exist leaves at once. `status` is
 /// the key's status as read after the check (a concurrent write wins over the check's own outcome).
-/// `canary`: the key belongs to a canary identity (FORMATS 71.75): refused or not, it is re-checked every
+/// `canary`: the key belongs to a canary identity: refused or not, it is re-checked every
 /// [`ACTIVE_RECHECK_INTERVAL`] for the life of the box. So is a key whose server is not approved now, which adds nothing to
 /// its failures and takes none away.
 #[cfg(test)]
@@ -3287,7 +3287,7 @@ pub(crate) fn next_check(
     next_check_with(result, status, failures, canary, false)
 }
 
-/// Whether `key`'s newest verification is a source-IP refusal (FORMATS 71.138): refused, but not sticky.
+/// Whether `key`'s newest verification is a source-IP refusal: refused, but not sticky.
 pub(crate) fn source_ip_refused(key: &pb_formats::keys::KeyRecord) -> bool {
     matches!(key.status, KeyStatus::Refused { .. })
         && key
@@ -3296,7 +3296,7 @@ pub(crate) fn source_ip_refused(key: &pb_formats::keys::KeyRecord) -> bool {
             .is_some_and(|v| v.source_ip_refused)
 }
 
-/// [`next_check`], where `retry_refused` (FORMATS 71.138: refused only because the exchange refused the call from
+/// [`next_check`], where `retry_refused` (refused only because the exchange refused the call from
 /// the door IP) keeps a refused key in the rounds every [`ACTIVE_RECHECK_INTERVAL`], so a corrected lock concludes
 /// on its own; a door IP change costs availability, never a key.
 pub(crate) fn next_check_with(
@@ -3311,7 +3311,7 @@ pub(crate) fn next_check_with(
         failures: 0,
     };
     let after_status = |s: &KeyStatus| match s {
-        // §71.125: nothing to check until SetExchangeKeyId, which schedules the check.
+        // Nothing to check until SetExchangeKeyId, which schedules the check.
         KeyStatus::AwaitingKeyId => NextCheck::Drop { alarm: false },
         KeyStatus::PendingVerification => NextCheck::Again {
             after: KEY_CHECK_INTERVAL,
@@ -3335,7 +3335,7 @@ pub(crate) fn next_check_with(
             after_status(status.unwrap_or(s))
         }
         Err(cause) if cause == "no such key" => NextCheck::Drop { alarm: false },
-        // A stopped chain (FORMATS 19) is definite: nothing to check again.
+        // A stopped chain is definite: nothing to check again.
         Err(cause) if cause == KEY_CHAIN_STOPPED => NextCheck::Drop { alarm: false },
         Err(_) => {
             let failures = failures.saturating_add(1);
@@ -3365,7 +3365,7 @@ impl<X> IntakeApi<X>
 where
     X: keys_intake::ports::ExchangePort + 'static,
 {
-    /// FORMATS 39.4: checks `key_ref` at its exchange now and writes the result (one check per key at a time; a
+    /// Checks `key_ref` at its exchange now and writes the result (one check per key at a time; a
     /// request that arrives meanwhile re-runs it right after). The key's next round follows [`next_check`], decided
     /// from its status read again after the check, while the key is still marked as being checked.
     pub async fn check_key(self: &Arc<Self>, key_ref: &KeyRef) -> Result<KeyCheckOutcome, String> {
@@ -3391,7 +3391,7 @@ where
             |o| self.intake.is_canary(o),
         );
         if let Ok(KeyCheckOutcome::CanaryAccepted { .. }) = &r {
-            // FORMATS 71.75: the failure the canary exists to catch. Never written; the key stays unusable.
+            // The failure the canary exists to catch. Never written; the key stays unusable.
             self.deps.alarms.alarm(
                 "canary",
                 "HIGH: a canary key (expected refused: W/X/N) was reported ACCEPTABLE by its exchange; switch this box version off through the release log (FORMATS 66.4)",
@@ -3407,11 +3407,11 @@ where
         } else {
             None
         };
-        // FORMATS 71.140: G is the good-key canary; refused, or a check that does not conclude, is the alarm.
+        // G is the good-key canary; refused, or a check that does not conclude, is the alarm.
         if let Some(detail) = g_canary_alarm(&r, newest.as_ref()) {
             self.deps.alarms.alarm("canary", &detail);
         }
-        // FORMATS 71.138: a key refused because the exchange refused the call from the door IP stays in the rounds.
+        // A key refused because the exchange refused the call from the door IP stays in the rounds.
         let retry_refused = newest.as_ref().is_some_and(source_ip_refused);
         let status_now = match &r {
             Ok(KeyCheckOutcome::Written { .. }) => newest.map(|rec| (rec.owner, rec.status)),
@@ -3496,7 +3496,7 @@ where
         r
     }
 
-    /// FORMATS 71.139: records that `key_ref`'s check did not conclude (class only, never exchange text) and alarms
+    /// Records that `key_ref`'s check did not conclude (class only, never exchange text) and alarms
     /// with the class. A key that can't be read now (or a failed write) is alarmed only; the next transition retries.
     async fn record_failing(&self, key_ref: &KeyRef, class: &str, failures: u32) {
         self.deps.alarms.alarm(
@@ -3506,7 +3506,7 @@ where
         let Ok(Some(key)) = self.store.newest(key_ref).await else {
             return;
         };
-        // A key awaiting its id (FORMATS 71.125) is never checked, so it has none to name: no record.
+        // A key awaiting its id is never checked, so it has none to name: no record.
         let Some(exchange_key_id) = key.exchange_key_id.as_deref() else {
             return;
         };
@@ -3569,7 +3569,7 @@ where
         });
     }
 
-    /// FORMATS 39.4: every `every`, starts the checks that are due, each on its own task (a hung exchange holds up
+    /// Every `every`, starts the checks that are due, each on its own task (a hung exchange holds up
     /// only its own key; one check per key at a time), for the life of the box. box-main starts it once at boot.
     pub fn spawn_key_checks(
         self: &Arc<Self>,

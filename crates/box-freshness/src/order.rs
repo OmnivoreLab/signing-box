@@ -1,9 +1,9 @@
-//! The release-log part of the check before every order (FORMATS 13.1, 24.8, 45): the log is read
+//! The release-log part of the check before every order: the log is read
 //! to its end after the order arrived, then off switches and the fast-lane rule are applied.
 //!
 //! The tenant's next rule-book key is box-rulebook's (`RuleBooks::refresh`, agreed 7 Dec): it
 //! lists `rulebooks/<t>/<N+1>`, verifies newer versions and owns every tenant stop, including the
-//! FORMATS 45.1 delete-marker rule. box-main calls both before every order.
+//! delete-marker rule for the next rule-book version. box-main calls both before every order.
 
 use crate::follower::{FundIntegration, RefreshState, ReleaseLogFollower};
 use crate::store::ObjectStore;
@@ -16,7 +16,7 @@ use pb_releaselog::FOURTEEN_DAYS_MS;
 #[derive(Clone, Debug)]
 pub struct OrderScope<'a> {
     pub tenant: &'a TenantId,
-    /// The tenant's rule book says it accepts fast-lane box versions (FORMATS 45.2).
+    /// The tenant's rule book says it accepts fast-lane box versions.
     pub accept_fast_lane: bool,
     pub exchange: Exchange,
     pub key_ref: &'a KeyRef,
@@ -29,7 +29,7 @@ pub struct OrderScope<'a> {
 /// Why the order is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// The release log could not be read to its end (FORMATS 13.1, 24.8).
+    /// The release log could not be read to its end.
     S3Unavailable(String),
     /// An off switch in force covers the order, or the running version is not activated.
     OffSwitch,
@@ -60,7 +60,7 @@ pub fn covers(scope: &SwitchScope, order: &OrderScope<'_>) -> bool {
 }
 
 impl ReleaseLogFollower {
-    /// The release-log check before an order. The log is read after this call starts (45.3).
+    /// The release-log check before an order. The log is read after this call starts.
     pub async fn check_order(
         &self,
         store: &impl ObjectStore,
@@ -91,13 +91,13 @@ impl ReleaseLogFollower {
             return Err(Refusal::OffSwitch);
         }
         // The running version must be activated; a fast-lane activation is refused for tenants
-        // that do not accept it until 14 days after its visible time (FORMATS 45.2, 36, 47).
+        // that do not accept it until 14 days after its visible time.
         let Some(activation) = activation else {
             return Err(Refusal::OffSwitch);
         };
         if activation.fast_lane && !order.accept_fast_lane {
             // "Now" is AWS time read after the order arrived: the S3 Date header of this check's
-            // own listings (FORMATS 47), never a clock the host controls. None → cannot tell → refuse.
+            // own listings, never a clock the host controls. None → cannot tell → refuse.
             let lifted = self
                 .newest_server_time()
                 .is_some_and(|now| now >= activation.stored_at.saturating_add(FOURTEEN_DAYS_MS));
@@ -136,7 +136,7 @@ impl ReleaseLogFollower {
             .ok_or_else(|| Refusal::S3Unavailable("release log not fresh".into()))
     }
 
-    /// A fresh read made now (e.g. after a stop decision, FORMATS 27.2): the head seq once the
+    /// A fresh read made now (e.g. after a stop decision): the head seq once the
     /// read reaches the end of the log, None if it did not succeed.
     pub async fn refresh_now(&self, store: &impl ObjectStore) -> Option<u64> {
         match self.refresh(store).await {

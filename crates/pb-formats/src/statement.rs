@@ -1,5 +1,5 @@
 //! Passkey-signed statements. PB builds them; the keys page's generic screen shows them word for
-//! word; the user signs with their passkey; the box verifies (see FORMATS.md "Verifying a statement").
+//! word; the user signs with their passkey; the box verifies the signature.
 
 use crate::common::*;
 use schemars::JsonSchema;
@@ -32,7 +32,7 @@ pub enum StatementBody {
     },
     /// Connect a new exchange key. For `pasted`, the secret travels separately over TLS to the box.
     /// `exchange_key_id`: required (Some) for `pasted`; must be None for `bring_your_own`, whose id the exchange
-    /// issues only after the shown public key is registered, and which `SetExchangeKeyId` sets (FORMATS §71.125).
+    /// issues only after the shown public key is registered, and which `SetExchangeKeyId` sets.
     /// `Some(x)` encodes exactly as the former plain field.
     ConnectKey {
         exchange: Exchange,
@@ -40,7 +40,7 @@ pub enum StatementBody {
         key_spec: KeySpec,
         exchange_key_id: Option<String>,
         label: Option<String>,
-        /// FORMATS 71.140: a canary identity's key role (G must be Active; W/X/N refused). None: W/X/N, as before.
+        /// A canary identity's key role (G must be Active; W/X/N refused). None: W/X/N, as before.
         /// Omitted when None, so existing statements and hashes are unchanged.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         canary_role: Option<crate::keys::CanaryRole>,
@@ -53,7 +53,7 @@ pub enum StatementBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exchange_host: Option<String>,
     },
-    /// `exchange_key_id`: as for ConnectKey (FORMATS §71.125).
+    /// `exchange_key_id`: as for ConnectKey.
     ReplaceKey {
         key_ref: KeyRef,
         intake: KeyIntake,
@@ -71,14 +71,14 @@ pub enum StatementBody {
         key_ref: KeyRef,
         tenant: TenantId,
     },
-    /// FORMATS §71.121: the tenant's FIRST key, in one approval. Creates rule-book version 1 (canonical hash
+    /// The tenant's FIRST key, in one approval. Creates rule-book version 1 (canonical hash
     /// `rulebook_hash`; `tenant` None, approvers exactly `{1, [identity]}`, same `keys_host`) and connects this
     /// key already attached to the tenant derived from it. Refused once that tenant exists with another v1.
     ConnectKeyNewTenant {
         exchange: Exchange,
         intake: KeyIntake,
         key_spec: KeySpec,
-        /// As for ConnectKey (FORMATS §71.125).
+        /// As for ConnectKey.
         exchange_key_id: Option<String>,
         label: Option<String>,
         rulebook_hash: Hash32,
@@ -86,7 +86,7 @@ pub enum StatementBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exchange_host: Option<String>,
     },
-    /// FORMATS §71.125: set the exchange key id of a bring-your-own key that is `AwaitingKeyId`, after the user
+    /// Set the exchange key id of a bring-your-own key that is `AwaitingKeyId`, after the user
     /// registered its shown public key at the exchange. Signed by the key's owner; refused in any other state.
     SetExchangeKeyId {
         key_ref: KeyRef,
@@ -99,13 +99,13 @@ pub enum StatementBody {
         version: u64,
         rulebook_hash: Hash32,
     },
-    /// FORMATS §71.146: read the identity's own ledger records. Never a state change: only the read route accepts
+    /// Read the identity's own ledger records. Never a state change: only the read route accepts
     /// it. `challenge`: the box's one-time read challenge (32 bytes); `reader_pub`: the browser's X25519 key (32
     /// raw bytes). Identity and issued_at are the Statement's own.
     ReadMyEvents {
         challenge: B64u,
         reader_pub: B64u,
-        /// FORMATS §71.149: an older page. Per granted stream, only records with `seq < before[stream]`; each key a
+        /// An older page. Per granted stream, only records with `seq < before[stream]`; each key a
         /// stream the grant carries, each value ≥ 1. Omitted when None (the newest page; hashes unchanged).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<std::collections::BTreeMap<String, u64>>,

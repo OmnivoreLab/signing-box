@@ -57,7 +57,7 @@ struct Version {
     /// `None` = delete marker.
     bytes: Option<Vec<u8>>,
     at: UnixMillis,
-    /// Object Lock retain-until (bucket default at write, §51(a)).
+    /// Object Lock retain-until (bucket default at write).
     retain_until: Option<UnixMillis>,
 }
 
@@ -81,7 +81,7 @@ pub struct MemStore<'c> {
     /// GetObjectRetention alone fails (the box role cannot read retention).
     pub retention_read_down: AtomicBool,
     pub retention_calls: AtomicU32,
-    /// Every store call, in order, as "<op> <key or prefix>" (FORMATS §71.158: which tenant a call touched).
+    /// Every store call, in order, as "<op> <key or prefix>" (which tenant a call touched).
     pub ops: Mutex<Vec<String>>,
     /// Get/PutObjectRetention on a key under any of these prefixes fail (one tenant's retention down).
     pub retention_fail_prefixes: Mutex<Vec<String>>,
@@ -179,7 +179,7 @@ impl<'c> MemStore<'c> {
         self.fail_puts.lock().unwrap().push(written);
     }
     /// Another writer stores `theirs` under the key of the next put just before it arrives. With
-    /// `reply` the next put gets S3's 412; without, it gets no reply (ambiguous, FORMATS §21.1).
+    /// `reply` the next put gets S3's 412; without, it gets no reply (ambiguous).
     pub fn rival_next_put(&self, theirs: &[u8], reply: bool) {
         self.rival_puts
             .lock()
@@ -333,26 +333,26 @@ impl ObjectStore for MemStore<'_> {
     }
 }
 
-/// KMS stand-in for [`EnvelopeCipher`]: the one image-pinned mode A key (§67.1), mode C keys
+/// KMS stand-in for [`EnvelopeCipher`]: the one image-pinned mode A key, mode C keys
 /// accepted as given. Data keys are wrapped with a fixed mask and bound to the context
 /// and key ARN; a mismatch is refused like KMS would.
-/// The fake's mode A rule-book key (the image's, §67.1).
+/// The fake's mode A rule-book key (the image's).
 pub const MODE_A_ARN: &str = "arn:aws:kms:eu-central-1:000000000000:key/rulebook-mode-a";
 
 #[derive(Default)]
 pub struct FakeKms {
     pub down: AtomicBool,
     calls: AtomicU64,
-    /// The box-awsrules key check fails (an AWS settings fault, §67.6): every use is refused.
+    /// The box-awsrules key check fails (an AWS settings fault): every use is refused.
     pub key_check_fails: AtomicBool,
-    /// Decrypt fails with an AWS settings fault (AccessDenied after the request reached KMS, §67.6).
+    /// Decrypt fails with an AWS settings fault (AccessDenied after the request reached KMS).
     pub decrypt_settings: AtomicBool,
     /// Every ARN `check_key` was asked about, in order.
     pub checked_keys: std::sync::Mutex<Vec<String>>,
-    /// Retired mode A ARNs the image still lists (§71.15), oldest first; MODE_A_ARN is the newest.
+    /// Retired mode A ARNs the image still lists, oldest first; MODE_A_ARN is the newest.
     pub retired_mode_a: std::sync::Mutex<Vec<String>>,
     /// GenerateDataKey / Decrypt time out after the request may have reached AWS: the error
-    /// carries a receipt with an empty request id (FORMATS §61.1 MaybeReached).
+    /// carries a receipt with an empty request id (MaybeReached).
     pub answer_lost: AtomicBool,
     nonces: AtomicU64,
 }
@@ -390,7 +390,7 @@ impl FakeKms {
         m.extend(canonical_bytes(ctx).unwrap());
         hex_to_bytes(&Hash32::of(&m).0)
     }
-    /// The mode A key ARN (the same for every tenant, §67.1).
+    /// The mode A key ARN (the same for every tenant).
     pub fn alias(&self, _tenant: &TenantId) -> Option<String> {
         Some(MODE_A_ARN.into())
     }
@@ -513,7 +513,7 @@ pub fn fake_sign(cred: &Credential, st: Statement) -> SignedStatement {
 }
 
 /// Fake registration: `attestation_object` carries the COSE key bytes; `possession` is the new
-/// credential's assertion over SHA-256(canonical registration with possession = null) (§20.1).
+/// credential's assertion over SHA-256(canonical registration with possession = null).
 pub fn fake_registration(
     cred: &Credential,
     keys_host: &str,
@@ -540,7 +540,7 @@ fn verify_registration(
     reg: &IdentityRegistration,
     recovers: Option<&IdentityId>,
 ) -> Result<Credential, StatementRefusal> {
-    // §28.1: a registration names what it is for.
+    // A registration names what it is for.
     if reg.recovers.as_ref() != recovers {
         return Err(StatementRefusal::Malformed {
             detail: "registration purpose".into(),
@@ -560,7 +560,7 @@ fn verify_registration(
     }
 }
 
-/// FORMATS §13.3: remove spaces and `-`, ASCII-lowercase, SHA-256 of the UTF-8 bytes.
+/// Recovery code hash: remove spaces and `-`, ASCII-lowercase, then SHA-256 of the UTF-8 bytes.
 pub fn recovery_code_hash(code: &str) -> Hash32 {
     let norm: String = code
         .chars()
@@ -590,7 +590,7 @@ pub struct FakeVerifier {
     pub released_claims: Mutex<Vec<Hash32>>,
     /// The replay state can't answer (box-records not ready): live checks are `Unavailable`.
     pub replay_down: AtomicBool,
-    /// §71.127: canary identities from the box-config, each with its one record.
+    /// Canary identities from the box-config, each with its one record.
     pub config_identities: Mutex<Vec<IdentityRecord>>,
 }
 
@@ -803,7 +803,7 @@ impl FakeVerifier {
 }
 
 /// Stand-in for keys-intake's `ReplayClaims::Claimed`: the replay slot of one statement, taken
-/// before any KMS work (§67.16). Fields are public so tests can hand over a claim for another
+/// before any KMS work. Fields are public so tests can hand over a claim for another
 /// statement; the real token is opaque.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FakeClaim {
@@ -826,7 +826,7 @@ impl FakeVerifier {
     }
 }
 
-/// keys-passkeys' §65.3 rule: every stored file carries a box signature the check vouches for
+/// keys-passkeys' box-signature rule: every stored file carries a box signature the check vouches for
 /// over this file's own payload.
 fn box_signed_ok(f: &IdentityRecordFile, check: &BoxVerdicts) -> bool {
     f.box_signature.as_ref().is_some_and(|sig| {
@@ -954,7 +954,7 @@ impl StatementVerifier for FakeVerifier {
 /// The box record key stand-in. A box record verifies if its `sig` is `B64u("fake-box")`. A file
 /// signature is SHA-256(prefix || payload) under the fake key id; like box-records, only a
 /// canonical identity / key / rule-book file with no signature can be signed. `switched_off_from`
-/// models the §34.3 history: files stored at or after it no longer count.
+/// models the switch-off history: files stored at or after it no longer count.
 #[derive(Default)]
 pub struct FakeBoxKeys {
     pub switched_off_from: Mutex<Option<UnixMillis>>,
@@ -1035,12 +1035,12 @@ pub struct MemLedger<'c> {
     pub reads_down_for: Mutex<Option<Hash32>>,
     /// Writes to this identity stream are refused as pb-ledger refuses a shredded one (`stream_closed`).
     pub closed_identity: Mutex<Option<IdentityId>>,
-    /// FORMATS §71.158: reads of this subject fail as box-main's pin check does for a signer absent from the report;
+    /// Reads of this subject fail as box-main's pin check does for a signer absent from the report;
     /// `stranded_reads` counts them.
     pub stranded_for: Mutex<Option<Hash32>>,
     pub stranded_reads: AtomicU64,
     /// Refuse only head records (`StatementAccepted`, `EnforcingVersion`): a crash between the
-    /// S3 write and the ledger write (§21.3).
+    /// S3 write and the ledger write.
     pub refuse_heads: AtomicBool,
     /// Head records are signed and queued (they land, but the writer reports `Queued`).
     pub queue_heads: AtomicBool,
@@ -1048,7 +1048,7 @@ pub struct MemLedger<'c> {
     pub drop_heads: AtomicBool,
     /// Every record is signed and dropped.
     pub drop_all: AtomicBool,
-    /// FORMATS §71.153: records at an index below this were signed by ANOTHER box (before an upgrade).
+    /// Records at an index below this were signed by ANOTHER box (before an upgrade).
     pub foreign_before: AtomicU64,
 }
 
@@ -1070,7 +1070,7 @@ impl<'c> MemLedger<'c> {
             foreign_before: AtomicU64::new(0),
         }
     }
-    /// Every record written, except the §71.158 approver copies (an `EnforcingVersion` also filed in an identity
+    /// Every record written, except the approver copies (an `EnforcingVersion` also filed in an identity
     /// stream); those are [`Self::approver_copies`].
     pub fn bodies(&self) -> Vec<RecordBody> {
         self.written
@@ -1081,7 +1081,7 @@ impl<'c> MemLedger<'c> {
             .map(|(_, _, b, _)| b.clone())
             .collect()
     }
-    /// FORMATS §71.158: the `EnforcingVersion` copies filed in approvers' identity streams, with that identity.
+    /// The `EnforcingVersion` copies filed in approvers' identity streams, with that identity.
     pub fn approver_copies(&self) -> Vec<(IdentityId, RecordBody)> {
         self.written
             .lock()
@@ -1138,7 +1138,7 @@ impl RecordWriter for MemLedger<'_> {
 }
 
 impl LedgerReader for MemLedger<'_> {
-    /// Like pb-ledger (§19.7): only records written to `owner`'s stream are found.
+    /// Like pb-ledger: only records written to `owner`'s stream are found.
     async fn view(
         &self,
         chain: &str,
@@ -1174,7 +1174,7 @@ impl LedgerReader for MemLedger<'_> {
                     rulebook_kms_key_arn,
                 } if chain == "rulebook" && tenant == id => {
                     v.head = Some(v.head.unwrap_or(0).max(*version));
-                    // As pb-ledger serves it (boxread.go pickRulebookSeq, FORMATS §71.153): a newer
+                    // As pb-ledger serves it (boxread.go pickRulebookSeq): a newer
                     // version replaces; at the same version the FIRST-arrived content (version, hash) stays, and
                     // of the rows with that content one signed by a pinned (this box's) key comes first, then
                     // arrival. A later row with other content at the same version is never served.
@@ -1240,7 +1240,7 @@ impl LedgerReader for MemLedger<'_> {
     }
 }
 
-/// Release-log stand-in (box-freshness, §27.2): entries are numbered from 1 (genesis); on
+/// Release-log stand-in (box-freshness): entries are numbered from 1 (genesis); on
 /// switches and other entries take the next seq.
 pub struct FakeSwitches<'c> {
     _clock: &'c Clock,
@@ -1325,7 +1325,7 @@ pub fn first_identity(
     }
 }
 
-/// The ledger record that names a chain write (§17.3, §21.1).
+/// The ledger record that names a chain write.
 pub fn accepted_for(
     statement_hash: Hash32,
     identity: IdentityId,

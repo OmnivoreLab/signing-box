@@ -1,5 +1,5 @@
 //! box-ex-binance against scripted HTTP answers: exact query strings and signatures, the send mapping
-//! (FORMATS §23.4, §57.3), order status, key checks (§52.7) and instrument rules (§57.5).
+//! (definite refusals vs unknown outcomes), order status, key checks and instrument rules.
 
 use aws_lc_rs::hmac;
 use box_ex_binance::{key_verification, sent_of, Binance};
@@ -165,7 +165,7 @@ fn hmac_hex(msg: &str) -> String {
     ))
 }
 
-/// FORMATS §35.5, §57.5: a limit buy is Binance's plain LIMIT at its own price, a market buy its own MARKET with no
+/// A limit buy is Binance's plain LIMIT at its own price, a market buy its own MARKET with no
 /// price; every parameter in the signed query string, the signature over exactly that string.
 #[tokio::test]
 async fn limit_and_market_buys_are_signed() {
@@ -227,7 +227,7 @@ async fn limit_and_market_buys_are_signed() {
         !dbg.contains(&hmac_hex(&query)),
         "the signature must not appear in Debug: {dbg}"
     );
-    // FORMATS §71.151: no band → Binance's own market order (no price, no timeInForce).
+    // No band → Binance's own market order (no price, no timeInForce).
     let native = a
         .plan(
             &order(
@@ -306,7 +306,7 @@ async fn asymmetric_signatures_are_percent_encoded() {
     ));
 }
 
-/// FORMATS §52.2: a pasted secret signs in memory, no KMS call.
+/// A pasted secret signs in memory, with no KMS call.
 #[tokio::test]
 async fn pasted_secret_makes_no_kms_call() {
     let (kms, http) = (
@@ -343,7 +343,7 @@ async fn pasted_secret_makes_no_kms_call() {
     );
 }
 
-/// FORMATS §52.7: trade-only = spot trading and no other enable*/permits* flag; withdrawals off.
+/// Trade-only = spot trading and no other enable*/permits* flag; withdrawals off.
 #[test]
 fn key_verification_rules() {
     let base = json!({
@@ -396,7 +396,7 @@ fn ok_resp(status: u16, v: Value) -> Result<HttpResponse, HttpError> {
     })
 }
 
-/// FORMATS §23.4, §57.3: only listed codes are Rejected (-2010 except a duplicate); 5xx, WAF,
+/// Only listed codes are Rejected (-2010 except a duplicate); 5xx, WAF,
 /// rate limits, timeouts and unparsable answers are Unknown; nothing sent is NotSent.
 #[test]
 fn send_mapping() {
@@ -495,7 +495,7 @@ fn send_mapping() {
     }
 }
 
-/// FORMATS §23.4, §52.6: status by symbol + origClientOrderId; only -2013 is NotFound.
+/// Status is looked up by symbol + origClientOrderId; only -2013 is NotFound.
 #[tokio::test]
 async fn order_status_mapping() {
     let found = |status: &str| {
@@ -589,7 +589,7 @@ async fn order_status_mapping() {
     assert_eq!(r.len(), 11);
 }
 
-/// FORMATS §56.6, §61.7: spot reference is the last trade; a spot server trades only spot; spot
+/// Spot reference is the last trade; a spot server trades only spot; spot
 /// refuses leverage > 1 and reduce-only.
 #[tokio::test]
 async fn reference_price_and_refusals() {
@@ -658,7 +658,7 @@ async fn reference_price_and_refusals() {
     }
 }
 
-/// FORMATS §57.5: zero (disabled) rules and non-trading symbols are refused.
+/// Zero (disabled) rules and non-trading symbols are refused.
 #[tokio::test]
 async fn bad_exchange_info_is_refused() {
     for (reply, why) in [
@@ -749,7 +749,7 @@ mod review_gaps {
         q.rsplit_once("&signature=").unwrap()
     }
 
-    /// Never called: asymmetric pasted keys sign in memory (FORMATS §52.2).
+    /// Never called: asymmetric pasted keys sign in memory.
     struct NoKms;
     impl KmsSigner for &NoKms {
         async fn generate_mac(
@@ -829,7 +829,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §23.4, §57.3: the send mapping per status, code shape and body shape. Rejected only for
+    /// The send mapping per status, code shape and body shape. Rejected only for
     /// a parsed numeric code on the list under a plain 4xx; everything else that came back is Unknown.
     #[test]
     fn send_mapping_edges() {
@@ -975,7 +975,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §57.3: codes whose outcome is unknown (timeouts, rate limits, server errors, codes that
+    /// Codes whose outcome is unknown (timeouts, rate limits, server errors, codes that
     /// point at an existing order) are never on the definite-refusal list; no duplicates.
     #[test]
     fn unknown_outcome_codes_are_never_definite_refusals() {
@@ -1001,7 +1001,7 @@ mod review_gaps {
         assert_eq!(sorted.len(), DEFINITE_REFUSALS.len(), "no duplicates");
     }
 
-    /// FORMATS §23.4, §52.6: every Binance order status maps to a state.
+    /// Every Binance order status maps to a state.
     #[tokio::test]
     async fn order_status_maps_every_binance_status() {
         let cases = [
@@ -1046,7 +1046,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §23.4: only Binance's own -2013 under a plain 4xx is NotFound. Other codes, rate limits,
+    /// Only Binance's own -2013 under a plain 4xx is NotFound. Other codes, rate limits,
     /// WAF, 5xx, unparsable codes and answers about another order are errors, never NotFound; bad
     /// inputs are refused before anything is signed or sent.
     #[tokio::test]
@@ -1161,7 +1161,7 @@ mod review_gaps {
         assert_eq!(receipts.len(), n, "one KMS receipt per signed query");
     }
 
-    /// FORMATS §52.7: apiRestrictions shapes. Required flags that are not booleans are errors; any other
+    /// apiRestrictions shapes. Required flags that are not booleans are errors; any other
     /// enable*/permits* flag that is not `false` (null, 0, "false", objects) is not trade-only.
     #[test]
     fn key_verification_shapes() {
@@ -1224,7 +1224,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §52.7, §55.2: a key check that cannot be read is an error, never a verification; a
+    /// A key check that cannot be read is an error, never a verification; a
     /// pasted secret makes no KMS call; every attempt is a signed GET with the API key header.
     #[tokio::test]
     async fn check_key_errors_are_never_a_verification() {
@@ -1291,7 +1291,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §57.5: exchangeInfo shapes that must refuse rather than switch a check off.
+    /// The exchangeInfo shapes that must refuse rather than switch a check off.
     #[tokio::test]
     async fn more_bad_exchange_info_is_refused() {
         let base = json!({
@@ -1378,7 +1378,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §57.5: rules are read once per symbol and cached; failed or refused reads are not
+    /// Rules are read once per symbol and cached; failed or refused reads are not
     /// cached; the read is a public GET (no API key); the right symbol is picked from a list.
     #[tokio::test]
     async fn rules_cache_and_failed_reads() {
@@ -1448,7 +1448,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §56.6: reference-price answers that are not one positive plain decimal for our symbol
+    /// Reference-price answers that are not one positive plain decimal for our symbol
     /// are errors (never a made-up price); categories other than spot are refused before any request.
     #[tokio::test]
     async fn reference_price_errors() {
@@ -1499,7 +1499,7 @@ mod review_gaps {
             .all(|r| r.headers.is_empty() && r.method == "GET"));
     }
 
-    /// FORMATS §57.3 (Go reference H1 analogue): a plan built elsewhere with leverage, reduce-only or a
+    /// Send-plan guard (Go reference H1 analogue): a plan built elsewhere with leverage, reduce-only or a
     /// non-spot category, or with a symbol / client order id that would inject parameters into the
     /// signed query string (9715300), is refused by prepare before anything is signed.
     #[tokio::test]
@@ -1594,7 +1594,7 @@ mod review_gaps {
         assert!(http.sent().is_empty());
     }
 
-    /// FORMATS §57 signing: KMS is asked to sign exactly the query string that goes out (recvWindow and
+    /// Request signing: KMS is asked to sign exactly the query string that goes out (recvWindow and
     /// timestamp last), with PKCS#1 v1.5 SHA-256 for RSA and Ed25519 for Ed25519 keys; HMAC keys use
     /// GenerateMac. One receipt per signed request.
     #[tokio::test]
@@ -1639,7 +1639,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §52.2, §57: pasted RSA and Ed25519 keys sign in memory (no KMS call, no receipt); the
+    /// Pasted RSA and Ed25519 keys sign in memory (no KMS call, no receipt); the
     /// base64 signature, percent-encoded in the URL, verifies with the public key over exactly the
     /// query string. A pasted ECDSA key is refused before anything leaves.
     #[tokio::test]
@@ -1724,7 +1724,7 @@ mod review_gaps {
         assert!(http.sent().is_empty());
     }
 
-    /// FORMATS §61.1: a KMS call whose answer was lost (or that AWS refused) stops the request and its
+    /// A KMS call whose answer was lost (or that AWS refused) stops the request and its
     /// receipt is kept; a call that never reached AWS leaves none. Nothing is sent.
     #[tokio::test]
     async fn kms_failures_stop_and_keep_the_receipt() {

@@ -27,7 +27,7 @@ use crate::session::BoxSession;
 use crate::startup::{start_recorder, StartDecision};
 use crate::trusted_time::{RecorderClock, TrustedClock};
 
-/// Ten years, for the sealed file's retention (§71.27 F2).
+/// Ten years, for the sealed file's retention.
 const TEN_YEARS_MS: i64 = 3653 * 24 * 3600 * 1000;
 /// How long the box's self-issued TLS certificates are valid: the box version's life is far shorter.
 const CERT_LIFETIME: Duration = Duration::from_secs(400 * 24 * 3600);
@@ -42,7 +42,7 @@ pub struct Started {
     pub ledger: Arc<MtlsLedger>,
     pub keys: Arc<BoxKeys>,
     pub attestation: AttestationResponse,
-    /// What `/.well-known/attestation` binds for any caller's nonce (§10, §43.6): the TLS key's SPKI DER and the
+    /// What `/.well-known/attestation` binds for any caller's nonce: the TLS key's SPKI DER and the
     /// record public key.
     pub tls_spki_der: Vec<u8>,
     pub record_public_key: Vec<u8>,
@@ -73,7 +73,7 @@ pub struct RealBoot {
     pub settings: Arc<crate::live::CheckedSettings>,
     installed: Mutex<Option<Installed>>,
     login_ca_der: Mutex<Option<Vec<u8>>>,
-    /// §63.6: called with the sealed login CA once the keys page has its certificate, so the keys host can serve
+    /// Called with the sealed login CA once the keys page has its certificate, so the keys host can serve
     /// LoginAuthorityAttestation while the boot waits for the trust anchor.
     on_login_ca: Option<Arc<dyn Fn(Vec<u8>) + Send + Sync>>,
     /// SPEC-TLS-11 1-lite: the keys host's key, attested SPKI and slot, set by the install step.
@@ -82,14 +82,14 @@ pub struct RealBoot {
     pub started: Mutex<Option<Started>>,
 }
 
-/// §63.6: how long the boot waits between Roles Anywhere attempts while the trust anchor isn't registered yet.
+/// How long the boot waits between Roles Anywhere attempts while the trust anchor isn't registered yet.
 pub const ANCHOR_WAIT_FIRST: std::time::Duration = std::time::Duration::from_secs(5);
 pub const ANCHOR_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(60);
 /// Failed attempts after which the wait raises an alarm (5+10+20+40+60·5 s ≈ 6 min).
 pub const ANCHOR_WAIT_ALARM_AFTER: u64 = 10;
 
 impl RealBoot {
-    /// Serve the login authority's attestation from install on (§63.6).
+    /// Serve the login authority's attestation from install on.
     pub fn with_login_ca_sink(mut self, f: Arc<dyn Fn(Vec<u8>) + Send + Sync>) -> Self {
         self.on_login_ca = Some(f);
         self
@@ -135,7 +135,7 @@ impl RealBoot {
         }
     }
 
-    /// The sealing key's ARN that `find_sealing_key` returned this boot (§71.32).
+    /// The sealing key's ARN that `find_sealing_key` returned this boot.
     /// SPEC-TLS-11 1-lite: the keys host's certificate (CSR over the attested TLS key, checked install), after the
     /// install step.
     pub fn keys_cert(&self) -> Option<Arc<crate::keys_cert::KeysCert>> {
@@ -146,7 +146,7 @@ impl RealBoot {
         self.sealing_key_arn.lock().unwrap().clone()
     }
 
-    /// What `/.well-known/attestation` needs, once the boot has started (§10, §43.6).
+    /// What `/.well-known/attestation` needs, once the boot has started.
     pub fn attest_source(&self) -> Option<crate::live::AttestSource> {
         let s = self.started.lock().unwrap();
         let s = s.as_ref()?;
@@ -158,7 +158,7 @@ impl RealBoot {
         })
     }
 
-    /// SHA-256 of the attestation root the box pins (FORMATS §71.192, §71.197). The config validated it at load.
+    /// SHA-256 of the attestation root the box pins. The config validated it at load.
     fn attestation_root_sha256(&self) -> pb_formats::Hash32 {
         self.cfg
             .attestation_trust_anchor()
@@ -209,7 +209,7 @@ fn slot_name(cert: &[u8]) -> String {
         .unwrap_or_default()
 }
 
-/// The one boot log line that carries the box's public login CA (§63): `caphub-box login-ca: ` then the certificate's
+/// The one boot log line that carries the box's public login CA: `caphub-box login-ca: ` then the certificate's
 /// DER as unpadded base64url. Nothing else: no key, no other field. The local stack's `stack.sh box-anchor` and
 /// operators parse exactly this form.
 pub fn login_ca_line(login_ca_der: &[u8]) -> String {
@@ -219,14 +219,14 @@ pub fn login_ca_line(login_ca_der: &[u8]) -> String {
     )
 }
 
-/// The login CA's notBefore, in ms: it is dated at sealing, just before the create-only PUT (§64.5).
+/// The login CA's notBefore, in ms: it is dated at sealing, just before the create-only PUT.
 fn sealed_at_ms(login_ca_der: &[u8]) -> Result<i64, String> {
     let (_, cert) =
         x509_parser::parse_x509_certificate(login_ca_der).map_err(|e| format!("login CA: {e}"))?;
     Ok(cert.validity().not_before.timestamp().saturating_mul(1000))
 }
 
-/// §69.6: every kind of release-log alarm reaches operators: high and ordinary ones, each single-signer fork, any
+/// Every kind of release-log alarm reaches operators: high and ordinary ones, each single-signer fork, any
 /// non-zero per-key fork count, and the total beyond what was listed.
 pub fn release_log_alarms(sink: &dyn AlarmSink, d: box_freshness::follower::DrainedAlarms) {
     for a in &d.high {
@@ -354,7 +354,7 @@ impl BootPorts for RealBoot {
             )
             .map_err(|e| format!("install {name}: {e}"))?;
         }
-        // §63.6 first boot: the managers register this (public) login CA as the Roles Anywhere anchor. The keys host
+        // On first boot, the managers register this (public) login CA as the Roles Anywhere anchor. The keys host
         // serves LoginAuthorityAttestation from now on, and the CA line stays for operators and the local stack
         // (`stack.sh box-anchor`). Base64url DER, unpadded.
         if let Some(f) = &self.on_login_ca {
@@ -364,7 +364,7 @@ impl BootPorts for RealBoot {
         let authority = keys
             .login_authority()
             .map_err(|e| format!("login authority: {e:?}"))?;
-        // §63.6: wait (never give up) until Roles Anywhere accepts the authority, i.e. the anchor is registered. The
+        // Wait (never give up) until Roles Anywhere accepts the authority, i.e. the anchor is registered. The
         // heartbeat keeps trusted time moving meanwhile; nothing else runs before this succeeds.
         let mut wait = ANCHOR_WAIT_FIRST;
         let mut tries: u64 = 0;
@@ -428,7 +428,7 @@ impl BootPorts for RealBoot {
     }
 
     async fn own_activation(&self) -> Result<(), String> {
-        // FORMATS §71.207: the same anonymous, trust-root-verified read as step 7, before anything is sealed.
+        // This is the same anonymous, trust-root-verified read as step 7, done before anything is sealed.
         self.release_log_fresh().await?;
         match self.release_log.activation_of(&self.pcr0) {
             Some(_) => Ok(()),
@@ -475,7 +475,7 @@ impl BootPorts for RealBoot {
         let r =
             box_awsrules::check::check_box_settings(&k.reads(), &k.sealed_s3(), &exp, &view, &ca)
                 .await;
-        // read_at: the trusted time once the check has finished (§43.6); no trusted time → treated as a failure.
+        // read_at: the trusted time once the check has finished; no trusted time → treated as a failure.
         let read_at = self.clock.trusted_now().map(|t| t.ms() as i64);
         match (r, read_at) {
             (Ok(report), Some(at)) => {
@@ -531,7 +531,7 @@ impl BootPorts for RealBoot {
             Ok(r) => Arc::new(r),
             Err(e) => return never(format!("recorder: {e:?}")),
         };
-        // §21.4: statements answer 503 until the replay set is open; open it for statements issued after this boot
+        // Statements answer 503 until the replay set is open; open it for statements issued after this boot
         // (replay_open's docs). No trusted time here can't happen after the boot's AWS calls; if it did, it stays
         // closed (fail closed) and every statement answers 503.
         match self.clock.trusted_now() {
@@ -608,7 +608,7 @@ mod tests {
         }
     }
 
-    // §63: the login-CA line has exactly the agreed form, with the DER as unpadded base64url that decodes back to it.
+    // The login-CA line has exactly the agreed form, with the DER as unpadded base64url that decodes back to it.
     #[test]
     fn login_ca_line_form() {
         let der = [0x30u8, 0x82, 0x01, 0xff, 0xfe];
@@ -618,7 +618,7 @@ mod tests {
         assert_eq!(pb_formats::B64u(b64.to_string()).decode().unwrap(), der);
     }
 
-    // §69.6: every kind of release-log alarm reaches operators: high, ordinary, each listed fork, a non-zero per-key
+    // Every kind of release-log alarm reaches operators: high, ordinary, each listed fork, a non-zero per-key
     // fork count (a later fork by an already reported key shows only there), and the total beyond what was listed.
     #[test]
     fn every_release_log_alarm_kind_is_raised() {

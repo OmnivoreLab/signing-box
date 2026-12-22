@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-test of the PRIMARY gate for the gated constructors (FORMATS §67.15, §71.13): the repository's clippy.toml
+# Self-test of the PRIMARY gate for the gated constructors: the repository's clippy.toml
 # `disallowed-methods`, run by clippy on a throwaway workspace with stand-in `box-records` and `pb-formats` crates
 # (same module paths as the real ones). Each case is a user crate; it must fail `cargo clippy -D warnings` with
 # clippy::disallowed_methods, or pass where an item-level allow (or no call) makes it legal.
@@ -99,7 +99,7 @@ case_ snapshot-fn-reference         refused 'pub fn f() -> fn(u64) -> box_record
 case_ trusted-now-call              refused 'pub fn f() -> pb_formats::TrustedNow { pb_formats::TrustedNow::from_trusted_clock(1) }'
 case_ trusted-now-const-context     refused 'pub const T: pb_formats::time::TrustedNow = pb_formats::time::TrustedNow::from_trusted_clock(1);'
 case_ trusted-now-static            refused 'pub static T: pb_formats::time::TrustedNow = pb_formats::time::TrustedNow::from_trusted_clock(1);'
-case_ item-level-allow              allowed '#[allow(clippy::disallowed_methods)] // §71.13: a listed file
+case_ item-level-allow              allowed '#[allow(clippy::disallowed_methods)] // a listed file
 pub fn f() -> box_records::VersionSnapshot { box_records::VersionSnapshot::new(1) }'
 case_ allow-covers-only-its-item    refused '#[allow(clippy::disallowed_methods)]
 pub fn f() -> box_records::VersionSnapshot { box_records::VersionSnapshot::new(1) }
@@ -135,7 +135,7 @@ grep -q VersionSnaphot "$W/ws/clippy.toml" || bad "misspelling sentinel: sed did
 case_ misspelled-config-path-detected config-warning 'pub fn f() {}'
 cp "$W/clippy.toml.real" "$W/ws/clippy.toml"
 
-# The defining crate is linted too: box-records' own helpers need the item-level allow (§71.13 owner list).
+# The defining crate is linted too: box-records' own helpers need the item-level allow (owner list).
 cat > "$W/ws/box-records/src/lib.rs" <<'EOS'
 pub mod signers {
     #[derive(Debug)]
@@ -161,7 +161,7 @@ cat > "$W/real/user/src/lib.rs" <<'EOS'
 pub fn f() -> (box_records::signers::VersionSnapshot, pb_formats::time::TrustedNow) {
     (box_records::signers::VersionSnapshot::new(1, Vec::<String>::new()), pb_formats::time::TrustedNow::from_trusted_clock(1))
 }
-// FORMATS §71.42: the docs gate's related-origin check, refused to every box crate (a fn reference suffices).
+// the docs gate's related-origin check, refused to every box crate (a fn reference suffices).
 pub fn g() { let _ = keys_passkeys::statement::verify_related_origin_assertion; }
 EOS
 rc=0; (cd "$W/real" && cargo clippy --offline -q -p user -- -D warnings) >"$W/out.txt" 2>&1 || rc=$?

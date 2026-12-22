@@ -1,6 +1,6 @@
-//! The release-log check before every order (FORMATS 45.2, 45.3, 45.5): read after the order
+//! The release-log check before every order: read after the order
 //! arrived, off switches covering the order, own version activated, fast lane against the trusted
-//! now (47).
+//! current time.
 
 mod common;
 
@@ -62,7 +62,7 @@ fn activated(f: &ReleaseLogFollower, fast_lane: bool) -> Option<(String, i64)> {
 }
 
 #[tokio::test]
-async fn formats_45_2_an_activated_version_may_trade() {
+async fn an_activated_version_may_trade() {
     let (f, store) = fresh("normal_release_to_activation.json").await;
     let (pcr0, _) = activated(&f, false).expect("a normal activation");
     let ids = ids();
@@ -73,7 +73,7 @@ async fn formats_45_2_an_activated_version_may_trade() {
 }
 
 #[tokio::test]
-async fn formats_45_5_a_version_the_log_never_activated_may_not_trade() {
+async fn a_version_the_log_never_activated_may_not_trade() {
     let (f, store) = fresh("normal_release_to_activation.json").await;
     let ids = ids();
     let e = f
@@ -85,7 +85,7 @@ async fn formats_45_5_a_version_the_log_never_activated_may_not_trade() {
 }
 
 #[tokio::test]
-async fn formats_45_2_fast_lane_version_waits_14_days_by_aws_time() {
+async fn fast_lane_version_waits_14_days_by_aws_time() {
     let (f, mut store) = fresh("fast_lane.json").await;
     let (pcr0, visible) = activated(&f, true).expect("a fast-lane activation");
     let ids = ids();
@@ -96,7 +96,7 @@ async fn formats_45_2_fast_lane_version_waits_14_days_by_aws_time() {
         Ok(())
     );
     // Refused for 14 days after the activation's visible time, measured by S3's own Date header
-    // on this check's listings (FORMATS 45.2, 47). The time only moves forward.
+    // on this check's listings. The time only moves forward.
     let o = order(&ids, &pcr0, false);
     store.now = Some(visible);
     assert_eq!(f.check_order(&store, &o).await, Err(Refusal::WaitingPeriod));
@@ -110,7 +110,7 @@ async fn formats_45_2_fast_lane_version_waits_14_days_by_aws_time() {
 }
 
 #[tokio::test]
-async fn formats_47_without_any_aws_time_a_fast_lane_refusal_stands() {
+async fn without_any_aws_time_a_fast_lane_refusal_stands() {
     let (_, s) = scenarios()
         .into_iter()
         .find(|(n, _)| n == "fast_lane.json")
@@ -165,7 +165,7 @@ async fn formats_47_without_any_aws_time_a_fast_lane_refusal_stands() {
 }
 
 #[test]
-fn formats_45_5_every_off_switch_scope_covers_exactly_its_orders() {
+fn every_off_switch_scope_covers_exactly_its_orders() {
     let ids = ids();
     let pcr0 = "a".repeat(96);
     let o = order(&ids, &pcr0, true);
@@ -209,7 +209,7 @@ fn formats_45_5_every_off_switch_scope_covers_exactly_its_orders() {
 }
 
 #[tokio::test]
-async fn formats_24_8_an_off_switch_in_any_scenario_refuses_exactly_the_orders_it_covers() {
+async fn an_off_switch_in_any_scenario_refuses_exactly_the_orders_it_covers() {
     // Every scenario that ends with an off switch in force: an order it covers is refused, one it
     // does not cover trades.
     let mut checked = 0;
@@ -266,7 +266,7 @@ async fn formats_24_8_an_off_switch_in_any_scenario_refuses_exactly_the_orders_i
 }
 
 #[tokio::test]
-async fn formats_45_3_every_order_reads_the_release_log_again() {
+async fn every_order_reads_the_release_log_again() {
     let (f, store) = fresh("normal_release_to_activation.json").await;
     let (pcr0, _) = activated(&f, false).unwrap();
     let counting = Counting {
@@ -286,7 +286,7 @@ async fn formats_45_3_every_order_reads_the_release_log_again() {
 }
 
 #[tokio::test]
-async fn formats_13_1_store_down_refuses_with_s3_unavailable() {
+async fn store_down_refuses_with_s3_unavailable() {
     struct Down;
     impl ObjectStore for Down {
         fn list_key(
@@ -306,7 +306,7 @@ async fn formats_13_1_store_down_refuses_with_s3_unavailable() {
             std::future::ready(Err(StoreError::NotFound))
         }
     }
-    // Even after a fresh read, a failing read at order time refuses (no reuse, 24.8).
+    // Even after a fresh read, a failing read at order time refuses (an earlier fresh read is never reused).
     let (f, _) = fresh("normal_release_to_activation.json").await;
     let (pcr0, _) = activated(&f, false).unwrap();
     let ids = ids();
@@ -327,14 +327,14 @@ async fn formats_13_1_store_down_refuses_with_s3_unavailable() {
 }
 
 #[tokio::test]
-async fn formats_27_2_refresh_now_gives_the_head_seq_after_a_read() {
+async fn refresh_now_gives_the_head_seq_after_a_read() {
     let (f, store) = fresh("normal_release_to_activation.json").await;
     assert_eq!(f.refresh_now(&store).await, f.head_seq());
     assert!(f.head_seq().is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn formats_45_3_concurrent_orders_each_read_the_log_and_agree() {
+async fn concurrent_orders_each_read_the_log_and_agree() {
     let (f, store) = fresh("normal_release_to_activation.json").await;
     let (pcr0, _) = activated(&f, false).expect("a normal activation");
     let f = std::sync::Arc::new(f);

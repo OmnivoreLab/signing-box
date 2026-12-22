@@ -1,5 +1,5 @@
-//! Keys-host configuration (FORMATS 13.5), /.well-known/webauthn (SPEC "docs.example.org",
-//! FORMATS 12) and registration challenges (FORMATS 4.1, 12).
+//! Keys-host configuration, /.well-known/webauthn (as documented on docs.example.org,
+//! and the box HTTP API) and registration challenges (single use, short expiry).
 
 mod common;
 use common::*;
@@ -23,7 +23,7 @@ fn spec_docs_well_known_webauthn_lists_docs_site() {
 }
 
 #[test]
-fn formats_13_5_keys_hosts_are_configuration() {
+fn keys_hosts_are_configuration() {
     let c = PasskeyConfig::new(
         &["keys.caphub.app", "keys.tenant-example.com"],
         &[DOCS_ORIGIN],
@@ -35,13 +35,13 @@ fn formats_13_5_keys_hosts_are_configuration() {
 }
 
 #[test]
-fn formats_13_5_refuses_related_origin_that_is_a_keys_host() {
+fn refuses_related_origin_that_is_a_keys_host() {
     let r = PasskeyConfig::new(&[HOST, "docs.example.org"], &[DOCS_ORIGIN]).unwrap_err();
     assert_eq!(r, ConfigError::RelatedOriginIsKeysHost(DOCS_ORIGIN.into()));
 }
 
 #[test]
-fn formats_13_5_refuses_bad_hosts_and_origins() {
+fn refuses_bad_hosts_and_origins() {
     for host in [
         "",
         "keys",
@@ -85,7 +85,7 @@ fn formats_13_5_refuses_bad_hosts_and_origins() {
 }
 
 #[test]
-fn formats_4_1_challenges_are_32_random_bytes_expiring_in_5_minutes() {
+fn challenges_are_32_random_bytes_expiring_in_5_minutes() {
     let store = ChallengeStore::new();
     let a = store.issue(&cfg(), HOST, tn(NOW)).unwrap();
     let b = store.issue(&cfg(), HOST, tn(NOW)).unwrap();
@@ -96,7 +96,7 @@ fn formats_4_1_challenges_are_32_random_bytes_expiring_in_5_minutes() {
 }
 
 #[test]
-fn formats_13_5_no_challenge_for_hosts_not_served() {
+fn no_challenge_for_hosts_not_served() {
     let store = ChallengeStore::new();
     assert_eq!(
         store
@@ -111,7 +111,7 @@ fn formats_13_5_no_challenge_for_hosts_not_served() {
 }
 
 #[test]
-fn formats_12_full_challenge_table_drops_the_oldest_and_keeps_issuing() {
+fn full_challenge_table_drops_the_oldest_and_keeps_issuing() {
     // Security review N5: a flood of challenge requests must never stop issuing altogether.
     use keys_passkeys::challenge::MAX_OUTSTANDING;
     let cfg = cfg();
@@ -150,7 +150,7 @@ fn formats_12_full_challenge_table_drops_the_oldest_and_keeps_issuing() {
 }
 
 #[test]
-fn formats_4_1_challenge_take_refuses_wrong_length_and_unknown() {
+fn challenge_take_refuses_wrong_length_and_unknown() {
     let store = ChallengeStore::new();
     let host = KeysHost::parse(HOST).unwrap();
     let ch = store
@@ -182,7 +182,7 @@ fn formats_4_1_challenge_take_refuses_wrong_length_and_unknown() {
 }
 
 #[test]
-fn formats_13_5_refuses_overlong_dns_names() {
+fn refuses_overlong_dns_names() {
     let label = |n: usize| "a".repeat(n);
     // 63-character labels and 253-character names are the DNS limits and are accepted.
     let max_name = format!("{}.{}.{}.{}", label(63), label(63), label(63), label(61));

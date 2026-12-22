@@ -34,7 +34,7 @@ impl fmt::Display for SessionError {
 
 impl std::error::Error for SessionError {}
 
-/// A new session: credentials plus this reply's request id and `Date` (FORMATS §47).
+/// A new session: credentials plus this reply's request id and `Date`.
 #[derive(Debug)]
 pub struct NewSession {
     pub credentials: login::Credentials,
@@ -53,7 +53,7 @@ impl From<&login::Credentials> for Credentials {
 }
 
 /// Create a session. `now_ms` signs the request and judges the credentials' expiry: the enclave
-/// clock before the trusted clock has a value, the trusted time after (FORMATS §47).
+/// clock before the trusted clock has a value, the trusted time after.
 pub async fn create_session<H: AwsHttp>(
     http: &H,
     cfg: &RolesAnywhereConfig,

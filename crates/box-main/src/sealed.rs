@@ -1,7 +1,7 @@
-//! The box's keys at boot: numbered sealed files (FORMATS §26, §53.8 as amended by §64.1, §64.5, §67.7;
+//! The box's keys at boot: numbered sealed files (the sealed-file rules and
 //! box-attest-seal's caller duties).
 //!
-//! 1. List `sealed/<pcr0>/box-keys-` (every page; no page cap, §64.1; a listing that makes no progress fails, §68.3).
+//! 1. List `sealed/<pcr0>/box-keys-` (every page; no page cap; a listing that makes no progress fails).
 //!    Names must be exactly `box-keys-<n:04>.json` with n ≥ 1 (`parse_sealed_object_key`); any other name is alarmed
 //!    and never tried. Pages are folded as they arrive ([`Listing`]), so planted names cost a counter, not memory.
 //! 2. A key with several S3 versions uses its **oldest** version (first written wins: genuine writes are create-only).
@@ -9,7 +9,7 @@
 //!    still used up.
 //! 3. Candidates are read **lazily, in number order**, one at a time, and the step stops at the first that opens, so
 //!    junk numbered above the genuine file is never read. Each read is classified by box-aws's `classify_sealed_fetch`,
-//!    the one owner of the §67.7 table:
+//!    the one owner of the fetch-outcome table:
 //!    - `ObjectFault` (S3 400 InvalidRequest, 404 NoSuchKey/NoSuchVersion, a declared size over the cap, an
 //!      unparseable body) is skipped with an alarm by `unseal_first`; the number is used up;
 //!    - `Transient` (anything else: 403, other 4xx, 5xx, a timeout, maybe-sent, a checksum mismatch) **stops** the
@@ -17,11 +17,11 @@
 //!      could seal a second key set.
 //!      Each parsed candidate goes through box-attest-seal's `unseal_first` (skip versus stop for content and KMS).
 //! 4. Only when nothing opened: `create_and_seal`, which dates the login-authority CA from its GenerateDataKey reply's
-//!    `Date` (§64.5; the host's clock never dates it), then a create-only write of the next free number. On a 412
+//!    `Date` (the host's clock never dates it), then a create-only write of the next free number. On a 412
 //!    another first boot won the race: list again and unseal again, never another number.
 //!
 //! Every KMS call made on the way, across all rounds and on every path, is returned for the recorder's unseal call list
-//! (§61 rule 13). box-attest-seal's calls are not cancel-safe: callers drive [`obtain_box_keys`] to completion.
+//! (lost answers included). box-attest-seal's calls are not cancel-safe: callers drive [`obtain_box_keys`] to completion.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -74,7 +74,7 @@ impl Listing {
         }
     }
 
-    /// The prefix to list (§64.1).
+    /// The prefix to list.
     pub fn prefix(&self) -> String {
         format!("sealed/{}/box-keys-", self.pcr0_hex)
     }
@@ -108,7 +108,7 @@ pub trait SealedStore: Send + Sync {
     /// Every entry under `into.prefix()`, all pages, pushed in S3's order. A failed or incomplete listing is an `Err`,
     /// never a shorter listing.
     fn list(&self, into: &mut Listing) -> impl Future<Output = Result<(), String>> + Send;
-    /// One version of one sealed file, classified for `unseal_first` (§67.7).
+    /// One version of one sealed file, classified for `unseal_first`.
     fn get(
         &self,
         key: &str,
@@ -157,7 +157,7 @@ impl<P: box_attest_seal::seal::KmsRecipientPort> SealEngine for AttestSeal<'_, P
     async fn create_and_seal(
         &self,
     ) -> Result<(SealedBoxKeys, BoxKeys, Vec<KmsCallMade>), SealFailure> {
-        // §64.5: box-attest-seal dates the login-authority CA from the GenerateDataKey reply's own `Date`.
+        // box-attest-seal dates the login-authority CA from the GenerateDataKey reply's own `Date`.
         box_attest_seal::boxkeys::create_and_seal(self.port, self.attester, self.sealing_key_arn)
             .await
     }
@@ -184,7 +184,7 @@ pub enum SealedAlarm {
 pub struct Obtained {
     pub n: SealedNumber,
     pub keys: BoxKeys,
-    /// The S3 version of the sealed file opened or written, for its retention check (§71.27): `None` only if S3 named
+    /// The S3 version of the sealed file opened or written, for its retention check: `None` only if S3 named
     /// none (an unversioned bucket, which box-awsrules refuses).
     pub version_id: Option<String>,
     /// This boot sealed the file (first boot of this version).
@@ -267,7 +267,7 @@ pub async fn obtain_box_keys<S: SealedStore, E: SealEngine>(
                     MAX_SEALED_FILE_BYTES,
                 )
                 .await;
-            // §67.7: a transient fault stops the step here, before any KMS call (`unseal_first` would stop on it too).
+            // A transient fault stops the step here, before any KMS call (`unseal_first` would stop on it too).
             // An object fault goes on to `unseal_first`, which skips it with an alarm.
             if let CandidateFile::Transient(e) = &file {
                 stop!(SealedStop::Store(e.clone()));
@@ -303,7 +303,7 @@ pub async fn obtain_box_keys<S: SealedStore, E: SealEngine>(
                 }
             }
         }
-        // Nothing opened: seal a new file (§64.5: box-attest-seal dates its CA from the GenerateDataKey reply).
+        // Nothing opened: seal a new file (box-attest-seal dates its CA from the GenerateDataKey reply).
         let numbers: Vec<SealedNumber> = listing.numbers.keys().copied().collect();
         let Some(n) = next_sealed_number(&numbers) else {
             stop!(SealedStop::NoFreeNumber);
@@ -351,7 +351,7 @@ impl<H: box_aws::http::AwsHttp, S: box_aws::client::Session> SealedStore
     for S3SealedStore<'_, H, S>
 {
     async fn list(&self, into: &mut Listing) -> Result<(), String> {
-        // The prefix is `sealed/<pcr0>/box-keys-` (§64.1): box-aws lists it as a key prefix.
+        // The prefix is `sealed/<pcr0>/box-keys-`: box-aws lists it as a key prefix.
         let prefix = into.prefix();
         let mut progress = crate::s3list::Progress::default();
         let mut from = None;
@@ -371,7 +371,7 @@ impl<H: box_aws::http::AwsHttp, S: box_aws::client::Session> SealedStore
             }
             match page.next {
                 None => return Ok(()),
-                // §68.3: a repeated marker or an empty truncated page fails the listing (the step stops, never seals).
+                // A repeated marker or an empty truncated page fails the listing (the step stops, never seals).
                 Some(m) => {
                     progress
                         .next(entries, &m.key_marker, &m.version_id_marker)
@@ -383,7 +383,7 @@ impl<H: box_aws::http::AwsHttp, S: box_aws::client::Session> SealedStore
     }
 
     async fn get(&self, key: &str, version_id: &str, max_bytes: usize) -> CandidateFile {
-        // §67.7: box-aws owns the skip/stop table (one classifier, so box-main and box-aws can't drift; A-3).
+        // box-aws owns the skip/stop table (one classifier, so box-main and box-aws can't drift; A-3).
         box_aws::ports::classify_sealed_fetch(self.s3.get(key, Some(version_id), max_bytes).await)
     }
 
@@ -400,7 +400,7 @@ impl<H: box_aws::http::AwsHttp, S: box_aws::client::Session> SealedStore
     }
 }
 
-/// The sealed-keys step's KMS calls as box-records' unseal call list (FORMATS §61.1, §61 rule 13, §63): every call that
+/// The sealed-keys step's KMS calls as box-records' unseal call list, lost answers included: every call that
 /// reached or may have reached KMS, in order, with its nonce. Answered → AWS's request id; `MaybeReached` → an empty
 /// request id (the watcher matches it by nonce); `NotReached` never left the box and is not listed.
 pub fn unseal_calls(made: &[KmsCallMade]) -> Vec<box_records::UnsealCall> {

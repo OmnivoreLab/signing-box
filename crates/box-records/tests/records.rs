@@ -1,5 +1,5 @@
-//! box-records tests. Each test names the SPEC / FORMATS rule it covers.
-//! SPEC = SPEC.md; FORMATS = crates/pb-formats/FORMATS.md.
+//! box-records tests: signing, the ledger gate, KMS call records and the
+//! cross-language vector. Each test name says which rule it covers.
 
 use box_records::testing::{block_on, FixedClock, MemoryLedger};
 use box_records::*;
@@ -9,7 +9,7 @@ use pb_formats::record::{BoxRecord, Decision, KmsOp, RecordBody};
 use pb_formats::{B64u, Decimal, Exchange, Hash32, FORMAT_VERSION};
 use std::sync::Arc;
 
-/// A rule-book KMS key ARN (FORMATS 71.14).
+/// A rule-book KMS key ARN.
 const RB_ARN: &str =
     "arn:aws:kms:eu-central-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
 
@@ -73,12 +73,12 @@ fn kms(r: &Recorder<Arc<MemoryLedger>, FixedClock>, id: &str) -> Result<Committe
 
 #[test]
 fn spec_box_keys_record_key_is_ml_dsa_65_and_rebuilds_from_sealed_seed() {
-    // SPEC "Its keys": record-signing key ML-DSA-65, sealed (seed hand-off to box-attest-seal).
+    // The record-signing key is ML-DSA-65 and sealed (seed hand-off to box-attest-seal).
     let a = RecordKey::from_seed(&SEED).unwrap();
     let b = RecordKey::from_seed(&SEED).unwrap();
     assert_eq!(a.public_key().len(), ML_DSA_65_PUBLIC_KEY_LEN);
     assert_eq!(a.public_key(), b.public_key());
-    // FORMATS 2: record_key_id = SHA-256(public key bytes).
+    // record_key_id = SHA-256(public key bytes).
     assert_eq!(*a.record_key_id(), Hash32::of(a.public_key()));
 }
 
@@ -104,7 +104,7 @@ fn record_key_debug_shows_only_the_key_id() {
 }
 
 #[test]
-fn formats_7_ml_dsa_signatures_verify_and_reject_wrong_message_or_key() {
+fn ml_dsa_signatures_verify_and_reject_wrong_message_or_key() {
     let k = RecordKey::from_seed(&SEED).unwrap();
     let other = RecordKey::from_seed(&[8u8; 32]).unwrap();
     let sig = box_records::testing::sign_raw(&k, b"msg").unwrap();
@@ -123,7 +123,7 @@ fn formats_7_ml_dsa_signatures_verify_and_reject_wrong_message_or_key() {
 // ---------- signing and verifying records ----------
 
 #[test]
-fn formats_8_record_signed_over_signing_bytes_with_empty_sig() {
+fn record_signed_over_signing_bytes_with_empty_sig() {
     let (r, _) = recorder();
     let c = kms(&r, "11111111-2222-3333-4444-555555555555").unwrap();
     let mut unsigned = c.record.clone();
@@ -146,7 +146,7 @@ fn formats_8_record_signed_over_signing_bytes_with_empty_sig() {
 }
 
 #[test]
-fn formats_8_tampered_record_is_refused() {
+fn tampered_record_is_refused() {
     let (r, _) = recorder();
     let c = kms(&r, "11111111-2222-3333-4444-555555555555").unwrap();
     let pk = r.record_public_key();
@@ -190,8 +190,8 @@ fn formats_8_tampered_record_is_refused() {
 }
 
 #[test]
-fn formats_8_forged_record_with_claimed_key_id_is_refused() {
-    // PB stores records but can never forge them (SPEC "Proof Ledger").
+fn forged_record_with_claimed_key_id_is_refused() {
+    // PB stores records but can never forge them.
     let (r, _) = recorder();
     let attacker = Recorder::with_clock(
         RecordKey::from_seed(&[9u8; 32]).unwrap(),
@@ -225,7 +225,7 @@ fn formats_8_forged_record_with_claimed_key_id_is_refused() {
 }
 
 #[test]
-fn formats_1_unknown_version_is_refused() {
+fn unknown_version_is_refused() {
     let (r, _) = recorder();
     let mut rec = kms(&r, "11111111-2222-3333-4444-555555555555")
         .unwrap()
@@ -251,7 +251,7 @@ fn spec_box_checks_1_record_from_other_box_version_is_refused_by_pinned_reader()
 
 #[test]
 fn spec_box_checks_1_debug_mode_box_never_records() {
-    // SPEC "Checks the box runs" 1: a debug-mode box (all-zero fingerprint) gets nothing.
+    // Box startup check: a debug-mode box (all-zero fingerprint) gets nothing.
     let zeros = "0".repeat(96);
     let e = Recorder::with_clock(
         RecordKey::from_seed(&SEED).unwrap(),
@@ -305,8 +305,8 @@ fn ml_dsa_signing_is_hedged_and_both_signatures_verify() {
 // ---------- the ledger gate ----------
 
 #[test]
-fn formats_8_failed_ledger_write_refuses_with_ledger_unavailable() {
-    // FORMATS 8 / SPEC "Proof Ledger": a failed write fails the action.
+fn failed_ledger_write_refuses_with_ledger_unavailable() {
+    // A failed ledger write fails the action.
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     let e = kms(&r, "11111111-2222-3333-4444-555555555555").unwrap_err();
@@ -327,7 +327,7 @@ fn formats_8_failed_ledger_write_refuses_with_ledger_unavailable() {
     .unwrap_err();
     assert_eq!(e.refusal(), RefusalReason::LedgerUnavailable);
 
-    // Both failed records stay queued (FORMATS 14: no permanent seq gap) and land first once the
+    // Both failed records stay queued (no permanent seq gap) and land first once the
     // ledger is back.
     assert_eq!(r.pending_len(), 2);
     ledger.set_failing(false);
@@ -340,7 +340,7 @@ fn formats_8_failed_ledger_write_refuses_with_ledger_unavailable() {
 }
 
 #[test]
-fn formats_8_committed_record_is_exactly_what_the_ledger_received() {
+fn committed_record_is_exactly_what_the_ledger_received() {
     let (r, ledger) = recorder();
     let c = kms(&r, "11111111-2222-3333-4444-555555555555").unwrap();
     let got = ledger.records();
@@ -392,8 +392,8 @@ fn spec_exchange_keys_every_kms_call_recorded_with_aws_request_id() {
 
 #[test]
 fn spec_watchers_kms_call_without_usable_request_id_is_refused_and_not_written() {
-    // A request id that is present must be AWS's (SPEC "Watchers"); empty is allowed only as a
-    // lost answer, matched by nonce (FORMATS 61.1, tested in v027).
+    // A request id that is present must be AWS's; empty is allowed only as a
+    // lost answer, matched by nonce (tested in v027).
     let (r, ledger) = recorder();
     for bad in [" ", "abc def", "id\n", &"a".repeat(129), "../../x", "ü"] {
         let e = kms(&r, bad).unwrap_err();
@@ -456,7 +456,7 @@ fn spec_proof_ledger_order_sent_record_and_response_share_record_hash() {
         }
         _ => panic!("wrong kind"),
     }
-    // Streams: tenant and client (SPEC "Proof Ledger" structure).
+    // The record lands in the tenant and client streams of the ledger.
     assert_eq!(c.record.tenant, Some(o.tenant.clone()));
     assert_eq!(c.record.identity, Some(owner));
     let resp = c.order_response().unwrap();
@@ -615,14 +615,14 @@ fn statement_with_bad_hash_is_refused() {
 
 #[test]
 fn vector_record_kms_call_signed_verifies() {
-    // FORMATS 8; cross-language vector (pb-ledger verifies the same file in Go).
+    // Cross-language vector (pb-ledger verifies the same file in Go).
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/vectors/record.kms_call.signed.json"
     );
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    // FORMATS 61.8: the vector holds public values only; the test seed is SHA-256 of a fixed label.
+    // The vector holds public values only; the test seed is SHA-256 of a fixed label.
     assert!(v.get("seed_hex").is_none(), "no seed in a committed vector");
     let seed: [u8; 32] = aws_lc_rs::digest::digest(
         &aws_lc_rs::digest::SHA256,
@@ -679,8 +679,8 @@ impl PinVerifier for NoPins {
 }
 
 #[test]
-fn formats_47_every_record_time_is_the_trusted_clock_at_signing() {
-    // FORMATS 47, 67.15: `at` is read from Clock::now when each record is signed, never cached at
+fn every_record_time_is_the_trusted_clock_at_signing() {
+    // `at` is read from Clock::now when each record is signed, never cached at
     // construction: the startup batch at T0, later records at T0 + the time that passed.
     let clock = Arc::new(FixedClock::at(T0));
     let ledger = Arc::new(MemoryLedger::new());
@@ -720,7 +720,7 @@ fn formats_47_every_record_time_is_the_trusted_clock_at_signing() {
 }
 
 #[test]
-fn formats_71_14_enforcing_version_records_its_rule_book_key_arn() {
+fn enforcing_version_records_its_rule_book_key_arn() {
     let (r, ledger) = recorder();
     let ev = block_on(r.enforcing_version(h("tenant"), 4, h("rulebook"), RB_ARN.into())).unwrap();
     assert!(matches!(
@@ -752,7 +752,7 @@ fn formats_71_14_enforcing_version_records_its_rule_book_key_arn() {
 }
 
 #[test]
-fn formats_71_14_an_older_record_without_the_arn_still_verifies_and_re_encodes_identically() {
+fn an_older_record_without_the_arn_still_verifies_and_re_encodes_identically() {
     // Sign a pre-v0.29 EnforcingVersion (no ARN) the way an older box did, then read it back.
     let (r, ledger) = recorder();
     block_on(r.enforcing_version(h("tenant"), 4, h("rulebook"), RB_ARN.into())).unwrap();

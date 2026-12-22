@@ -11,7 +11,7 @@ pub enum CanonicalError {
     Json(serde_json::Error),
     Float,
     /// An integer outside ±(2^53 − 1). JCS implementations in TypeScript and Go go through IEEE doubles,
-    /// so larger integers would canonicalise differently across languages (contracts-v0.27, FORMATS §1).
+    /// so larger integers would canonicalise differently across languages (contracts-v0.27).
     IntegerOutOfRange,
 }
 
@@ -87,7 +87,7 @@ fn write_value(v: &Value, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
     Ok(())
 }
 
-/// Parse external JSON into a contract type (contracts-v0.27, FORMATS §1). Refuses, at PARSE time:
+/// Parse external JSON into a contract type (contracts-v0.27). Refuses, at PARSE time:
 /// any integer outside ±(2^53 − 1), any float, and any object with a duplicate key, at any depth. The check
 /// streams over the bytes (no intermediate `Value`, which would silently keep the last duplicate), and then the
 /// target type is parsed directly from the same bytes. Every crate that accepts contract JSON from outside

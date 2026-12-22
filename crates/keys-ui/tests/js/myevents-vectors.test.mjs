@@ -1,4 +1,4 @@
-// FORMATS 71.146: pb-ledger's My events vectors (pb-ledger 8dc4605, vectors/my-events-vectors.json, a real pb-ledger
+// pb-ledger's My events vectors (pb-ledger 8dc4605, vectors/my-events-vectors.json, a real pb-ledger
 // run re-sealed with fixed randomness; the reference check order is Go myevents.CheckBundle), replayed through the
 // page's own path: core.hpkeOpen with the reader key, then verify.js under the vectors' pin.
 import { test } from "node:test";
@@ -78,7 +78,7 @@ test("my_events_vectors_an_explorer_pin_that_differs_from_the_image_is_refused",
   assert.ok(r.items.filter((i) => !i.pending).every((i) => !i.ok && /root/.test(i.reason)));
 });
 
-// 71.146 (f8a7362): checked records link the explorer epoch and the anchor tx; bases only as strict https prefixes.
+// Since f8a7362, checked records link the explorer epoch and the anchor tx; bases only as strict https prefixes.
 test("my_events_links_exact_hrefs_and_only_from_strict_https_bases", async () => {
   const EXPLORER = "https://ledger.example/explorer/epoch/";
   const TX = "https://amoy.polygonscan.com/tx/";

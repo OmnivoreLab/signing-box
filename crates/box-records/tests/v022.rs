@@ -1,4 +1,4 @@
-//! contracts-v0.22: key checks name the API key and KeyRecord seq they verified (FORMATS 39.4).
+//! contracts-v0.22: key checks name the API key and KeyRecord seq they verified.
 
 use box_records::testing::{block_on, test_pin, FixedClock, MemoryLedger};
 use box_records::*;
@@ -38,7 +38,7 @@ fn kv() -> KeyVerification {
 }
 
 #[test]
-fn formats_39_4_key_check_names_the_api_key_and_seq_it_verified() {
+fn key_check_names_the_api_key_and_seq_it_verified() {
     let (r, ledger) = recorder();
     block_on(r.key_check(h("key"), kv(), "XBAPIKEY-A", 3, None)).unwrap();
     let rec = &ledger.records()[0].0;
@@ -70,7 +70,7 @@ fn formats_39_4_key_check_names_the_api_key_and_seq_it_verified() {
 }
 
 #[test]
-fn formats_39_4_key_check_without_a_real_key_or_seq_is_refused() {
+fn key_check_without_a_real_key_or_seq_is_refused() {
     let (r, ledger) = recorder();
     for (exchange_key_id, seq) in [("", 1u64), ("XBAPIKEY-A", 0), ("bad\nid", 1)] {
         assert!(matches!(
@@ -82,7 +82,7 @@ fn formats_39_4_key_check_without_a_real_key_or_seq_is_refused() {
 }
 
 #[test]
-fn formats_39_4_exchange_key_id_is_bounded_to_256_bytes_without_control_characters() {
+fn exchange_key_id_is_bounded_to_256_bytes_without_control_characters() {
     let (r, ledger) = recorder();
     block_on(r.key_check(h("key"), kv(), &"a".repeat(256), 1, None)).unwrap();
     for bad in [
@@ -103,7 +103,7 @@ fn formats_39_4_exchange_key_id_is_bounded_to_256_bytes_without_control_characte
 }
 
 #[test]
-fn formats_39_4_readers_refuse_a_signed_key_check_with_seq_zero() {
+fn readers_refuse_a_signed_key_check_with_seq_zero() {
     let (r, ledger) = recorder();
     block_on(r.key_check(h("key"), kv(), "XBAPIKEY-A", 1, None)).unwrap();
     let key = RecordKey::from_seed(&SEED).unwrap();

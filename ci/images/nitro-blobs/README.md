@@ -71,8 +71,8 @@ When the bootstrap commit, the kernel version or the Nix image changes:
 
 Record of the current pins:
 
-- First build (with substitutes): 2026-12-07, 52 minutes.
-- From-source acceptance build: **pending**. First attempt, run 47948501218 (2026-12-07), failed at minute 3: git.savannah.gnu.org returned HTTP 502 for gnu-config, which led to the FOD rule above.
+- Build with binary-cache substitutes: done (about 52 minutes).
+- From-source acceptance build (no binary cache at all): **pending**; the source pins above are what it will use.
 
 ## Licence
 

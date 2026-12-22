@@ -1,6 +1,6 @@
 //! The shared test vectors, embedded for consumers that depend on pb-formats through git (contracts-v0.27,
-//! FORMATS §1). Opt in with the `vectors` feature, as a dev-dependency only; production builds never
-//! embed them. Every file is public values only (§61.8).
+//! the `vectors/` directory). Opt in with the `vectors` feature, as a dev-dependency only; production builds never
+//! embed them. Every file is public values only.
 
 /// `vectors/attestation.tls_spki_sha256.json`
 pub const ATTESTATION_TLS_SPKI_SHA256: &str =
@@ -33,7 +33,7 @@ pub const RECORD_KEY_CHECK_FAILING_REJECTED: &str =
 /// `vectors/record.key_check_failing.unavailable.json`
 pub const RECORD_KEY_CHECK_FAILING_UNAVAILABLE: &str =
     include_str!("../vectors/record.key_check_failing.unavailable.json");
-/// `vectors/record.read_grant.signed.json` (FORMATS §71.146)
+/// `vectors/record.read_grant.signed.json`
 pub const RECORD_READ_GRANT_SIGNED: &str = include_str!("../vectors/record.read_grant.signed.json");
 /// `vectors/record.kms_call.signed.json`
 pub const RECORD_KMS_CALL_SIGNED: &str = include_str!("../vectors/record.kms_call.signed.json");
@@ -52,7 +52,7 @@ pub const RELEASELOG_PCR0_ALLOW_LIST_V2_MULTI: &str =
     include_str!("../vectors/releaselog.pcr0_allow_list_v2.multi.json");
 /// `vectors/rulebook.v1.json`
 pub const RULEBOOK_V1: &str = include_str!("../vectors/rulebook.v1.json");
-/// `vectors/rulebook.v1_no_limits.json` (FORMATS §71.121)
+/// `vectors/rulebook.v1_no_limits.json`
 pub const RULEBOOK_V1_NO_LIMITS: &str = include_str!("../vectors/rulebook.v1_no_limits.json");
 /// `vectors/statement.connect_key_exchange_host.json`
 pub const STATEMENT_CONNECT_KEY_EXCHANGE_HOST: &str =
@@ -62,13 +62,13 @@ pub const STATEMENT_CONNECT_KEY_NEW_TENANT_EXCHANGE_HOST: &str =
     include_str!("../vectors/statement.connect_key_new_tenant_exchange_host.json");
 /// `vectors/statement.connect_key.json`
 pub const STATEMENT_CONNECT_KEY: &str = include_str!("../vectors/statement.connect_key.json");
-/// `vectors/statement.connect_key_byo.json` (FORMATS §71.125)
+/// `vectors/statement.connect_key_byo.json`
 pub const STATEMENT_CONNECT_KEY_BYO: &str =
     include_str!("../vectors/statement.connect_key_byo.json");
-/// `vectors/statement.connect_key_new_tenant.json` (FORMATS §71.121)
+/// `vectors/statement.connect_key_new_tenant.json`
 pub const STATEMENT_CONNECT_KEY_NEW_TENANT: &str =
     include_str!("../vectors/statement.connect_key_new_tenant.json");
-/// `vectors/statement.set_exchange_key_id.json` (FORMATS §71.125)
+/// `vectors/statement.set_exchange_key_id.json`
 pub const STATEMENT_SET_EXCHANGE_KEY_ID: &str =
     include_str!("../vectors/statement.set_exchange_key_id.json");
 

@@ -1,4 +1,4 @@
-//! box-awsrules' inputs from the measured config and the release log (FORMATS §43.1, §53, §71.32): one place that
+//! box-awsrules' inputs from the measured config and the release log: one place that
 //! builds them, for the boot's settings check, `find_sealing_key` and box-rulebook's per-use key check.
 
 use std::collections::BTreeSet;
@@ -9,8 +9,8 @@ use box_freshness::follower::ReleaseLogFollower;
 
 use crate::config::BoxConfig;
 
-/// The image's expectations. `sealing_key_arn` is `find_sealing_key`'s answer (§71.32), never configured. The mode A
-/// rule-book key checked here is the one that encrypts: the list's last entry (§71.17).
+/// The image's expectations. `sealing_key_arn` is `find_sealing_key`'s answer, never configured. The mode A
+/// rule-book key checked here is the one that encrypts: the list's last entry.
 pub fn expectations(cfg: &BoxConfig, sealing_key_arn: &str) -> Expectations {
     let a = &cfg.aws;
     let lock = &a.signing_bucket_lock;
@@ -76,7 +76,7 @@ pub fn release_view(log: &ReleaseLogFollower, own_pcr0: &str) -> Option<ReleaseV
 mod tests {
     use super::*;
 
-    // §43.1 + §71.17 + §71.32: expectations come from the config (never stored objects); the checked mode A key is the
+    // Expectations come from the config (never stored objects); the checked mode A key is the
     // list's last (encrypting) entry; the sealing key is the one found, not configured; the box role's name comes
     // from its ARN.
     #[test]

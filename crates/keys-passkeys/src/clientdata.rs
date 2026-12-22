@@ -1,4 +1,4 @@
-//! clientDataJSON checks (FORMATS 4.1 / 5.3): `type`, `challenge` and `origin` are compared
+//! clientDataJSON checks: `type`, `challenge` and `origin` are compared
 //! exactly. `crossOrigin` must be absent or `false`; `topOrigin` must be absent. Duplicate members
 //! are refused. Unknown members are ignored, as WebAuthn requires.
 
@@ -42,7 +42,7 @@ pub fn check(
     )
 }
 
-/// [`check`] with the expected origin given exactly (FORMATS 71.42: a related origin's assertion).
+/// [`check`] with the expected origin given exactly (a related origin's assertion).
 pub(crate) fn check_origin(
     client_data_json: &[u8],
     expected_type: &str,

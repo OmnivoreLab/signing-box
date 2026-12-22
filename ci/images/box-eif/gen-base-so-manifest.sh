@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generates ci/images/box-eif/base-so.<arch>.manifest (FORMATS §71.192, the EIF shared-object rule), one per EIF
+# Generates ci/images/box-eif/base-so.<arch>.manifest (the EIF shared-object rule), one per EIF
 # arch (the same Dockerfile builds linux/amd64 and linux/arm64; the EIF build picks base-so.$TARGETARCH.manifest):
 # every shared object of the EIF's pinned runtime base (the final FROM of ci/images/box-eif/Dockerfile), listed by
 # scripts/list-so.sh (path + sha256, symlinks by target). The pinned digest is a multi-arch index: it is resolved to
@@ -44,7 +44,7 @@ for a in "$@"; do
   [ -s "$tmp" ] || { echo "FAIL: no shared objects listed in $img; refusing to write an empty manifest" >&2; exit 1; }
   out="ci/images/box-eif/base-so.$a.manifest"
   {
-    echo "# Shared objects of the EIF's runtime base for linux/$a (FORMATS §71.192): path sha256 | path link:<target>."
+    echo "# Shared objects of the EIF's runtime base for linux/$a: path sha256 | path link:<target>."
     echo "# arch: $a"
     echo "# index: $base"
     echo "# platform image: $img"

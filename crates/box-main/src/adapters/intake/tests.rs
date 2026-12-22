@@ -1,4 +1,4 @@
-//! Unit tests for the keys-intake adapters. Each names the FORMATS rule it covers.
+//! Unit tests for the keys-intake adapters. Each states the rule it covers.
 
 use super::*;
 use box_aws::http::AwsError;
@@ -50,10 +50,10 @@ fn owner() -> IdentityId {
 // Replay claims
 // ---------------------------------------------------------------------------------------------------------------
 
-/// FORMATS 67.16: a claim is taken once; a second one is `NonceReused` (None); a released claim can be taken again;
+/// A claim is taken once; a second one is `NonceReused` (None); a released claim can be taken again;
 /// an unready replay state is `ReplayUnavailable` (503), never a pass.
 #[test]
-fn formats_67_16_replay_claim_is_single_use() {
+fn replay_claim_is_single_use() {
     let (r, _) = recorder();
     let replay = BoxReplayClaims::new(r.clone());
     assert_eq!(
@@ -76,9 +76,9 @@ fn formats_67_16_replay_claim_is_single_use() {
 // Records
 // ---------------------------------------------------------------------------------------------------------------
 
-/// FORMATS 52.1, 55.1, 61.1: the call log writes the intake's records in the owner's stream, each with its nonce.
+/// The call log writes the intake's records in the owner's stream, each with its nonce.
 #[test]
-fn formats_52_1_call_log_records_in_the_owner_stream() {
+fn call_log_records_in_the_owner_stream() {
     let (r, ledger) = recorder();
     // keys-intake mints the ClientNonce (no public constructor), so this drives the recorder port the log wraps.
     let log = BoxKmsCallLog::new(r.clone());
@@ -120,9 +120,9 @@ fn formats_52_1_call_log_records_in_the_owner_stream() {
     }
 }
 
-/// A recorder that can't confirm is `LedgerUnavailable`: no claim, so no KMS call (FORMATS 52.1).
+/// A recorder that can't confirm is `LedgerUnavailable`: no claim, so no KMS call.
 #[test]
-fn formats_52_1_no_claim_without_the_ledger() {
+fn no_claim_without_the_ledger() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     let log = BoxKmsCallLog::new(r);
@@ -142,9 +142,9 @@ fn aws(status: u16, code: &str, id: Option<&str>) -> CallError {
     })
 }
 
-/// FORMATS 61.1, 71.1: reach and kind of every box-aws error.
+/// Reach and kind of every box-aws error.
 #[test]
-fn formats_71_1_kms_error_mapping() {
+fn kms_error_mapping() {
     use keys_intake::ports::KmsReach;
     let e = kms_error(CallError::Transport(TransportError::NotSent("x".into())));
     assert_eq!(
@@ -187,9 +187,9 @@ fn formats_71_1_kms_error_mapping() {
     );
 }
 
-/// FORMATS 71.2: a malformed CreateKey answer may have made a key: lost, never "answered without a key".
+/// A malformed CreateKey answer may have made a key: lost, never "answered without a key".
 #[test]
-fn formats_71_2_malformed_create_key_is_lost() {
+fn malformed_create_key_is_lost() {
     use keys_intake::ports::KmsReach;
     let e = create_key_error(CallError::Malformed {
         request_id: Some(REQ.into()),
@@ -225,9 +225,9 @@ fn kms_key_arns_are_canonical() {
     assert_eq!(kms_key_arn_prefix(REGION, "1234"), None);
 }
 
-/// FORMATS 15.4, 50.8: the CreateKey policy is box-awsrules' compiled-in template, rendered.
+/// The CreateKey policy is box-awsrules' compiled-in template, rendered.
 #[test]
-fn formats_50_8_exchange_key_policy_renders() {
+fn exchange_key_policy_renders() {
     let role = "arn:aws:iam::111122223333:role/box";
     let admin = "arn:aws:iam::111122223333:role/key-admin";
     let p = exchange_key_policy(ACCOUNT, role, admin).unwrap();
@@ -328,7 +328,7 @@ fn kms_cfg(arn: &str) -> IntakeKmsConfig {
 
 /// The passphrase key must be a canonical key ARN of the box's account; the policy must not be empty.
 #[test]
-fn formats_42_1_box_kms_config_is_checked() {
+fn box_kms_config_is_checked() {
     assert!(BoxKms::new(NoKms, Checks, kms_cfg(ARN), REGION, ACCOUNT).is_ok());
     assert_eq!(
         BoxKms::new(NoKms, Checks, kms_cfg("alias/pass"), REGION, ACCOUNT).err(),
@@ -345,16 +345,16 @@ fn formats_42_1_box_kms_config_is_checked() {
 /// KmsPort over IntakeKms: the exchange-key checks are box-awsrules' and the re-drive reads the key state. (The
 /// KMS calls take keys-intake's ClientNonce, which only keys-intake mints; keys-intake's tests drive them.)
 #[test]
-fn formats_71_1_kms_port_maps_calls() {
+fn kms_port_maps_calls() {
     let k = BoxKms::new(NoKms, Checks, kms_cfg(ARN), REGION, ACCOUNT).unwrap();
     assert!(block_on(k.check_exchange_key_before_import(ARN)).is_err());
     assert!(block_on(k.check_exchange_key(ARN)).is_ok());
     assert_eq!(block_on(k.key_state(ARN)).unwrap(), "Enabled");
 }
 
-/// FORMATS 71.1: Internal alarms; Busy is ApiErrorCode::Busy without an alarm.
+/// Internal alarms; Busy is ApiErrorCode::Busy without an alarm.
 #[test]
-fn formats_71_1_outcomes_alarm_on_internal() {
+fn outcomes_alarm_on_internal() {
     let (api, alarm) = intake_outcome(&IntakeError::Refused(StatementRefusal::Internal));
     assert_eq!((api, alarm), (Ok(StatementRefusal::Internal), true));
     let (api, alarm) = intake_outcome(&IntakeError::Unavailable(ApiErrorCode::Busy, "x".into()));
@@ -410,7 +410,7 @@ fn begin(g: &G, s: &Hash32, intake: KeyIntake) -> Result<IntakeBegin<IntakeClaim
 
 /// Not seeded yet: Busy (and retiring Unavailable), never Fresh.
 #[test]
-fn formats_52_1_unseeded_guard_is_busy() {
+fn unseeded_guard_is_busy() {
     let (g, _, _) = guard();
     assert_eq!(begin(&g, &h("s"), KeyIntake::Pasted), Ok(IntakeBegin::Busy));
     assert!(matches!(
@@ -419,10 +419,10 @@ fn formats_52_1_unseeded_guard_is_busy() {
     ));
 }
 
-/// FORMATS 52.1, 61.12, 67.14: Fresh → creating → created → Resume on the same key; a held statement is Busy; a
+/// Fresh → creating → created → Resume on the same key; a held statement is Busy; a
 /// CreateKey in flight refuses; no_key → Retry under the same claim.
 #[test]
-fn formats_61_12_one_key_per_statement() {
+fn one_key_per_statement() {
     let (r, _) = recorder();
     let g = seeded();
     let s = h("s");
@@ -458,7 +458,7 @@ fn formats_61_12_one_key_per_statement() {
 
 /// `creating` refuses a claim for another statement or identity.
 #[test]
-fn formats_61_12_creating_checks_the_claim() {
+fn creating_checks_the_claim() {
     let (r, _) = recorder();
     let g = seeded();
     let s = h("s");
@@ -476,10 +476,10 @@ fn formats_61_12_creating_checks_the_claim() {
     ));
 }
 
-/// FORMATS 52.4: retiring fails while another attempt holds the statement, unless the caller is that attempt;
+/// Retiring fails while another attempt holds the statement, unless the caller is that attempt;
 /// once retired, the statement is refused for good and retiring is repeatable.
 #[test]
-fn formats_52_4_retiring() {
+fn retired_statement_is_refused_and_retiring_is_repeatable() {
     let (r, _) = recorder();
     let g = seeded();
     let s = h("s");
@@ -513,9 +513,9 @@ fn formats_52_4_retiring() {
     );
 }
 
-/// FORMATS 52.3, 54, 70.3: one unverified bring-your-own key per identity; Busy until the owner's keys are loaded.
+/// One unverified bring-your-own key per identity; Busy until the owner's keys are loaded.
 #[test]
-fn formats_52_3_one_pending_byo_key() {
+fn one_pending_byo_key() {
     let (r, _) = recorder();
     let (g, _, idx) = guard();
     g.seed(std::iter::empty(), &Versions::all_on().snap());
@@ -563,9 +563,9 @@ fn formats_52_3_one_pending_byo_key() {
     );
 }
 
-/// FORMATS 54: a stored PendingVerification key loaded from the index blocks a new bring-your-own key.
+/// A stored PendingVerification key loaded from the index blocks a new bring-your-own key.
 #[test]
-fn formats_54_loaded_pending_key_blocks() {
+fn loaded_pending_key_blocks() {
     let (g, _, idx) = guard();
     g.seed(std::iter::empty(), &Versions::all_on().snap());
     lock(&idx.pending).push(h("stored-key"));
@@ -580,10 +580,10 @@ fn formats_54_loaded_pending_key_blocks() {
     );
 }
 
-/// FORMATS 52.2: one pasted intake per identity at a time; 5 failed checks per trusted UTC day, then refused until
+/// One pasted intake per identity at a time; 5 failed checks per trusted UTC day, then refused until
 /// the next day.
 #[test]
-fn formats_52_2_pasted_budget() {
+fn pasted_budget() {
     let g = seeded();
     assert_eq!(
         begin(&g, &h("p0"), KeyIntake::Pasted),
@@ -630,11 +630,11 @@ fn verified(ledger: &MemoryLedger) -> Vec<VerifiedRecord> {
     .unwrap()
 }
 
-/// FORMATS 52.1, 61.12, 70.10: after a restart a statement with a key resumes on it, one with only a claim
+/// After a restart a statement with a key resumes on it, one with only a claim
 /// retries under it, one whose key had a ScheduleKeyDeletion is retired (and re-driven), and an owner-stream
 /// deletion is kept for the re-drive.
 #[test]
-fn formats_70_10_seed_from_records() {
+fn seed_from_records() {
     let (r, ledger) = recorder();
     let (resume, retry, retired) = (h("resume"), h("retry"), h("retired"));
     let c1 = claim(&r, &resume);
@@ -683,9 +683,9 @@ fn formats_70_10_seed_from_records() {
     );
 }
 
-/// FORMATS 61.4, 67.12: a switched-off version's claim and key are not resumed: the statement is refused for good.
+/// A switched-off version's claim and key are not resumed: the statement is refused for good.
 #[test]
-fn formats_67_12_switched_off_records_never_resume() {
+fn switched_off_records_never_resume() {
     let (r, ledger) = recorder();
     let s = h("s");
     let c = claim(&r, &s);
@@ -706,7 +706,7 @@ fn formats_67_12_switched_off_records_never_resume() {
 /// An owner-stream ScheduleKeyDeletion (RemoveKey) is re-driven through retire_removed; one naming a key with no
 /// known ARN is reported (alarm).
 #[test]
-fn formats_70_10_seed_removed_keys() {
+fn seed_removed_keys() {
     let (r, ledger) = recorder();
     let c = claim(&r, &h("s"));
     block_on(r.intake_create_key(Some(ARN), REQ, NONCE, &c)).unwrap();
@@ -760,10 +760,10 @@ impl Retire for Retirer {
     }
 }
 
-/// FORMATS 70.10: the re-drive skips keys already PendingDeletion or not found, retires the rest, and reports
+/// The re-drive skips keys already PendingDeletion or not found, retires the rest, and reports
 /// alarms and failures.
 #[test]
-fn formats_70_10_redrive() {
+fn deletion_redrive_reports_alarms_and_failures() {
     let (r, _) = recorder();
     let g = seeded();
     for (s, arn) in [(h("a"), ARN), (h("b"), ARN2)] {
@@ -808,7 +808,7 @@ async fn detached_runs_to_completion() {
 
 /// The image config fixture yields a valid KmsPort config: canonical passphrase key, rendered policy, own ARN prefix.
 #[test]
-fn formats_42_1_config_from_the_image() {
+fn config_from_the_image() {
     let cfg = crate::config::BoxConfig::from_json(include_bytes!(
         "../../../tests/fixtures/box-config.dev.json"
     ))
@@ -824,11 +824,11 @@ fn formats_42_1_config_from_the_image() {
     );
 }
 
-/// FORMATS 52.3 after a restart: a seeded key that was created but never stored still counts as pending, so a new
+/// After a restart, a seeded key that was created but never stored still counts as pending, so a new
 /// bring-your-own key is refused; once the store shows its chain, it doesn't, and its statement no longer resumes.
 /// A store read error is Busy.
 #[test]
-fn formats_52_3_seeded_unstored_key_is_pending() {
+fn seeded_unstored_key_is_pending() {
     let (r, ledger) = recorder();
     let a = h("a");
     let c = claim(&r, &a);
@@ -868,7 +868,7 @@ impl StoredKeys for DownStore {
 }
 
 #[test]
-fn formats_52_3_unreadable_store_is_busy() {
+fn unreadable_store_is_busy() {
     let (r, ledger) = recorder();
     let c = claim(&r, &h("a"));
     block_on(r.intake_create_key(Some(ARN), REQ, NONCE, &c)).unwrap();
@@ -880,7 +880,7 @@ fn formats_52_3_unreadable_store_is_busy() {
 
 /// A key being removed never resumes its intake statement.
 #[test]
-fn formats_52_4_removed_key_never_resumes() {
+fn removed_key_never_resumes() {
     let (r, _) = recorder();
     let g = seeded();
     let s = h("s");
@@ -903,10 +903,10 @@ impl StoredKeys for StoppedStore {
     }
 }
 
-/// FORMATS 19: a stopped key chain is a definite refusal (ChainStopped) for its own statement, not Busy forever,
+/// A stopped key chain is a definite refusal (ChainStopped) for its own statement, not Busy forever,
 /// and doesn't hold the owner's other intakes back.
 #[test]
-fn formats_19_stopped_chain_is_chain_stopped() {
+fn stopped_chain_is_chain_stopped() {
     let (r, ledger) = recorder();
     let a = h("a");
     let c = claim(&r, &a);
@@ -1083,10 +1083,10 @@ fn account(
     ))
 }
 
-/// FORMATS 42.1: an active, attached key with a sealed passphrase gives the Account; the Decrypt is recorded in the
+/// An active, attached key with a sealed passphrase gives the Account; the Decrypt is recorded in the
 /// tenant's stream with the order's request id and its nonce.
 #[test]
-fn formats_42_1_account_for_opens_the_passphrase() {
+fn account_for_opens_the_passphrase() {
     let (a, ledger) = accounts(0, Ok(Some(key_record(true))));
     let acct = account(&a).unwrap();
     assert_eq!(acct.api_key, "okx-key-1");
@@ -1136,7 +1136,7 @@ fn formats_42_1_account_for_opens_the_passphrase() {
 /// Refusals: not found / stopped / not active → KeyNotActive; another tenant → KeyNotAttached; unreadable →
 /// S3Unavailable; a record for another key → Internal.
 #[test]
-fn formats_67_6_account_for_refusals() {
+fn account_for_refusals() {
     let r = |rec| account(&accounts(0, rec).0).err();
     assert_eq!(r(Ok(None)), Some(RefusalReason::KeyNotActive));
     assert_eq!(
@@ -1161,11 +1161,11 @@ fn formats_67_6_account_for_refusals() {
     assert_eq!(r(Ok(Some(k))), Some(RefusalReason::Internal));
 }
 
-/// FORMATS 61.1, 67.6: a KMS refusal is Internal (AWS settings fault, alarm), throttling KmsUnavailable, both
+/// A KMS refusal is Internal (AWS settings fault, alarm), throttling KmsUnavailable, both
 /// recorded with the request id; a lost answer is recorded with "" and is KmsUnavailable; a failed record write is
 /// LedgerUnavailable and the passphrase is never returned.
 #[test]
-fn formats_61_1_account_for_kms_faults() {
+fn account_for_kms_faults() {
     for (mode, want, id) in [
         (1, RefusalReason::Internal, REQ),
         (2, RefusalReason::KmsUnavailable, REQ),
@@ -1199,10 +1199,10 @@ fn canonical_kms_key_arns_in_any_account() {
     }
 }
 
-/// A Decrypt that never left the box gets no record (FORMATS 61.1) and is KmsUnavailable; another tenant's key is
+/// A Decrypt that never left the box gets no record and is KmsUnavailable; another tenant's key is
 /// KeyNotAttached whatever its status.
 #[test]
-fn formats_61_1_account_for_unsent_decrypt_is_unrecorded() {
+fn account_for_unsent_decrypt_is_unrecorded() {
     let (a, ledger) = accounts(4, Ok(Some(key_record(true))));
     assert_eq!(account(&a).err(), Some(RefusalReason::KmsUnavailable));
     assert!(ledger.records().is_empty());
@@ -1216,11 +1216,11 @@ fn formats_61_1_account_for_unsent_decrypt_is_unrecorded() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// IntakeApi pieces: routing, settings-check errors, the §54 owner-key index
+// IntakeApi pieces: routing, settings-check errors, the owner-key index
 // ---------------------------------------------------------------------------------------------------------------
 
 #[test]
-fn formats_65_statements_route_by_body() {
+fn statements_route_by_body() {
     use pb_formats::statement::StatementBody as B;
     let k = h("k");
     assert_eq!(
@@ -1244,9 +1244,9 @@ fn formats_65_statements_route_by_body() {
     );
 }
 
-/// FORMATS §71.127: a canary identity may only connect and remove keys; everything else is refused up front.
+/// A canary identity may only connect and remove keys; everything else is refused up front.
 #[test]
-fn formats_71_127_canary_signs_only_connect_and_remove() {
+fn canary_signs_only_connect_and_remove() {
     use pb_formats::statement::{Statement, StatementBody as B};
     let k = h("k");
     let st = |body| Statement {
@@ -1298,9 +1298,9 @@ fn formats_71_127_canary_signs_only_connect_and_remove() {
     }
 }
 
-/// FORMATS 53.3, 67.6: a failed settings read is transient (503); a mismatch is a refusal (Internal + alarm).
+/// A failed settings read is transient (503); a mismatch is a refusal (Internal + alarm).
 #[test]
-fn formats_53_3_settings_check_errors() {
+fn settings_check_errors() {
     let e = aws_check_error(box_awsrules::check::Refusal::PolicyMismatch {
         kind: "exchange-key",
         arn: ARN.into(),
@@ -1371,9 +1371,9 @@ fn stored_as(store: &Store, k: &KeyRef, status: KeyStatus) {
     );
 }
 
-/// FORMATS 54: every page read and verified; only stored PendingVerification keys of this owner count.
+/// Every page is read and verified; only stored PendingVerification keys of this owner count.
 #[test]
-fn formats_54_owner_index_reads_every_page() {
+fn owner_index_reads_every_page() {
     let store = Arc::new(Store::default());
     let (a, b, c) = (h("a"), h("b"), h("c"));
     stored_as(&store, &a, KeyStatus::PendingVerification);
@@ -1391,7 +1391,7 @@ fn formats_54_owner_index_reads_every_page() {
 
 /// Fail closed (Busy): an HTTP error, an unverifiable page, a repeated cursor, an unreadable store.
 #[test]
-fn formats_54_owner_index_fails_closed() {
+fn owner_index_fails_closed() {
     let store = Arc::new(Store::default());
     let a = h("a");
     stored_as(&store, &a, KeyStatus::PendingVerification);
@@ -1424,7 +1424,7 @@ fn formats_54_owner_index_fails_closed() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// §71.55 seed loader
+// Seed loader
 // ---------------------------------------------------------------------------------------------------------------
 
 struct IntakeScript(Mutex<std::collections::VecDeque<Reply>>);
@@ -1464,10 +1464,10 @@ fn load(replies: Vec<Reply>) -> Result<(Vec<VerifiedRecord>, u32), String> {
     ))
 }
 
-/// FORMATS 71.55: records from several identity streams, over pages, each verified against its own stream, seed the
+/// Records from several identity streams, over pages, each verified against its own stream, seed the
 /// guard (Resume after a restart).
 #[test]
-fn formats_71_55_seed_loader_reads_every_page_per_stream() {
+fn seed_loader_reads_every_page_per_stream() {
     let (r, ledger) = recorder();
     let s = h("s");
     let c = claim(&r, &s);
@@ -1493,7 +1493,7 @@ fn formats_71_55_seed_loader_reads_every_page_per_stream() {
 /// Fail closed: HTTP error, a record filed in no identity stream, a record moved to another stream, an unknown
 /// signer, no progress.
 #[test]
-fn formats_71_55_seed_loader_fails_closed() {
+fn seed_loader_fails_closed() {
     let (r, ledger) = recorder();
     let _ = claim(&r, &h("s"));
     let rec: BoxRecord = ledger.records()[0].0.clone();
@@ -1518,10 +1518,10 @@ fn formats_71_55_seed_loader_fails_closed() {
     .is_err());
 }
 
-/// FORMATS 71.56: short and empty pages with a cursor are followed; skipped shredded streams are counted, never a
+/// Short and empty pages with a cursor are followed; skipped shredded streams are counted, never a
 /// failure; a ledger can't walk the box through fresh empty cursors forever.
 #[test]
-fn formats_71_56_paging_and_skipped_streams() {
+fn paging_and_skipped_streams() {
     let (r, ledger) = recorder();
     let _ = claim(&r, &h("s"));
     let rec: BoxRecord = ledger.records()[0].0.clone();
@@ -1537,9 +1537,9 @@ fn formats_71_56_paging_and_skipped_streams() {
     assert!(load(endless).is_err());
 }
 
-/// FORMATS 71.56 for the §54 owner index too: an empty page with a cursor is followed.
+/// For the owner index too: an empty page with a cursor is followed.
 #[test]
-fn formats_71_56_owner_index_follows_empty_pages() {
+fn owner_index_follows_empty_pages() {
     let store = Arc::new(Store::default());
     let a = h("a");
     stored_as(&store, &a, KeyStatus::PendingVerification);
@@ -1554,7 +1554,7 @@ fn formats_71_56_owner_index_follows_empty_pages() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// /v1/statements ordering (GEN-6) and repeats (FORMATS 21.4)
+// /v1/statements ordering (GEN-6) and repeats
 // ---------------------------------------------------------------------------------------------------------------
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1669,12 +1669,12 @@ fn formats_gen_6_key_statements_judge_the_assertion_first() {
     }
 }
 
-/// FORMATS 21.4: a passkey statement already in the chain (same statement, or a fresh assertion over it: the outcome
+/// A passkey statement already in the chain (same statement, or a fresh assertion over it: the outcome
 /// depends only on the statement) gets its original Accepted, head identity/<id>/<seq of its cause>. In
 /// submit_statement this answer returns before submit_passkey_statement (the replay claim) and append_identity (the
 /// write), right after the signature check.
 #[test]
-fn formats_21_4_a_resubmitted_passkey_statement_gets_its_original_outcome() {
+fn a_resubmitted_passkey_statement_gets_its_original_outcome() {
     let signed = signed_with(
         serde_json::json!({"kind": "add_passkey", "credential_id": "AQ",
         "cose_public_key": "AQ"}),
@@ -1714,10 +1714,10 @@ fn formats_21_4_a_resubmitted_passkey_statement_gets_its_original_outcome() {
     );
 }
 
-// FORMATS 71.63: the ±5 min issued_at check runs before the §21.4 repeat answer. A resubmission at exactly 5 min
+// The ±5 min issued_at check runs before the repeat answer. A resubmission at exactly 5 min
 // still gets its original outcome; past that, StatementExpired (also when it isn't in the chain), never Accepted.
 #[test]
-fn formats_71_63_an_old_resubmission_is_expired_never_its_original_outcome() {
+fn an_old_resubmission_is_expired_never_its_original_outcome() {
     let signed = signed_with(
         serde_json::json!({"kind": "add_passkey", "credential_id": "AQ",
         "cose_public_key": "AQ"}),
@@ -1746,7 +1746,7 @@ fn formats_71_63_an_old_resubmission_is_expired_never_its_original_outcome() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// §39.4 key checks
+// Key checks
 // ---------------------------------------------------------------------------------------------------------------
 
 const DOOR: &str = "203.0.113.10";
@@ -1887,10 +1887,10 @@ fn checks(answer: pb_formats::keys::KeyVerification) -> FakeChecks {
     }
 }
 
-/// FORMATS 39.4, 52.7: a pending key whose exchange reports trade-only, withdrawals off and the door IP lock becomes
+/// A pending key whose exchange reports trade-only, withdrawals off and the door IP lock becomes
 /// Active through a box-signed KeyCheck naming the checked seq; a re-check with the same answer writes nothing more.
 #[test]
-fn formats_39_4_a_good_check_activates_the_key() {
+fn a_good_check_activates_the_key() {
     let f = checks(verification(true, true));
     let k = keys_intake::records::key_ref_of(ARN);
     let got = block_on(key_check_once(&f, &k, now())).unwrap();
@@ -1924,7 +1924,7 @@ fn formats_39_4_a_good_check_activates_the_key() {
 /// A key whose exchange reports withdrawals enabled is written Refused (with the reason); Refused and Removed keys are
 /// never asked again.
 #[test]
-fn formats_52_7_a_bad_check_refuses_the_key_and_stops_checking() {
+fn a_bad_check_refuses_the_key_and_stops_checking() {
     let f = checks(verification(true, false));
     let k = keys_intake::records::key_ref_of(ARN);
     match block_on(key_check_once(&f, &k, now())).unwrap() {
@@ -1961,11 +1961,11 @@ impl FakeChecks {
     }
 }
 
-/// FORMATS 39.4, 71.57: the rounds' rule. Pending keys every minute, Active keys re-checked every
+/// The rounds' rule. Pending keys every minute, Active keys re-checked every
 /// 15 minutes (withdrawals switched on later are caught), Refused/Removed and missing keys leave, failures back off
 /// exponentially to an hour and leave (with an alarm) after MAX_CHECK_FAILURES; a concurrent write's status wins.
 #[test]
-fn formats_71_57_check_rounds() {
+fn check_rounds() {
     use std::time::Duration;
     let written = |s: KeyStatus| {
         Ok(KeyCheckOutcome::Written {
@@ -2138,7 +2138,7 @@ fn a_key_whose_checks_really_fail_leaves_after_24() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// FORMATS 71.75: the live canary
+// The live canary
 // ---------------------------------------------------------------------------------------------------------------
 
 fn canary_checks(answer: pb_formats::keys::KeyVerification, status: KeyStatus) -> FakeChecks {
@@ -2158,7 +2158,7 @@ fn refused() -> KeyStatus {
 
 /// A canary key's refused report is written once (its first check), then only recorded; the key keeps being checked.
 #[test]
-fn formats_71_75_a_canary_key_is_refused_then_rechecked() {
+fn a_canary_key_is_refused_then_rechecked() {
     let f = canary_checks(verification(true, false), KeyStatus::PendingVerification);
     let k = keys_intake::records::key_ref_of(ARN);
     assert!(matches!(
@@ -2181,7 +2181,7 @@ fn formats_71_75_a_canary_key_is_refused_then_rechecked() {
 /// A canary key reported ACCEPTABLE is never written (never Active), whether it was refused or still pending; the
 /// KeyCheck is still recorded, in the canary identity's stream.
 #[test]
-fn formats_71_75_an_accepted_canary_key_is_never_written() {
+fn an_accepted_canary_key_is_never_written() {
     for status in [refused(), KeyStatus::PendingVerification] {
         let f = canary_checks(verification(true, true), status.clone());
         let k = keys_intake::records::key_ref_of(ARN);
@@ -2206,7 +2206,7 @@ fn formats_71_75_an_accepted_canary_key_is_never_written() {
 
 /// An ordinary identity never gets canary handling: its refused key is not checked again.
 #[test]
-fn formats_71_75_a_non_canary_refused_key_is_never_rechecked() {
+fn a_non_canary_refused_key_is_never_rechecked() {
     let f = checks(verification(true, true));
     *lock(&f.current) = Some(pb_formats::keys::KeyRecord {
         canary_role: None,
@@ -2236,7 +2236,7 @@ fn formats_71_75_a_non_canary_refused_key_is_never_rechecked() {
 /// The rounds keep a canary forever: refused, accepted, or failing (never dropped, capped at 15 minutes); only a
 /// definite end (no such key, a stopped chain) drops it.
 #[test]
-fn formats_71_75_canary_rounds() {
+fn canary_rounds() {
     let every15 = NextCheck::Again {
         after: ACTIVE_RECHECK_INTERVAL,
         failures: 0,
@@ -2283,7 +2283,7 @@ fn formats_71_75_canary_rounds() {
 
 /// A canary key never signs an order, whatever its status (even Active).
 #[test]
-fn formats_71_75_a_canary_key_cannot_place_an_order() {
+fn a_canary_key_cannot_place_an_order() {
     let k = key_record(false);
     assert!(
         account(&accounts(0, Ok(Some(k.clone()))).0).is_ok(),
@@ -2298,7 +2298,7 @@ fn formats_71_75_a_canary_key_cannot_place_an_order() {
 /// canary; through 40 failing rounds it is never dropped, never waits more than 15 minutes, and is past the
 /// blind-alarm threshold.
 #[test]
-fn formats_71_75_a_failing_canary_stays_in_the_rounds() {
+fn a_failing_canary_stays_in_the_rounds() {
     let e: Result<KeyCheckOutcome, String> = Err("exchange check: Unavailable".into());
     let is = |o: &IdentityId| *o == owner();
     assert!(
@@ -2323,7 +2323,7 @@ fn formats_71_75_a_failing_canary_stays_in_the_rounds() {
 
 /// keys-intake's "acceptable at connect" refusal for a canary is what box-main alarms on.
 #[test]
-fn formats_71_75_canary_accepted_at_connect_is_recognised() {
+fn canary_accepted_at_connect_is_recognised() {
     assert!(is_canary_accepted_at_connect(&IntakeError::key_check(
         keys_intake::CANARY_ACCEPTED
     )));
@@ -2360,10 +2360,10 @@ fn a_5xx_detail_names_a_fixed_cause_code() {
     assert!(!d.contains("secret"));
 }
 
-/// FORMATS §71.121 (contracts-v0.52): the v1 goes exactly with a first-key statement, checked against it before any
+/// Since contracts-v0.52 the v1 goes exactly with a first-key statement, checked against it before any
 /// KMS work; a first-key statement routes like ConnectKey. Uses the contract vectors.
 #[test]
-fn spec_71_121_the_rulebook_field_goes_exactly_with_a_first_key_statement() {
+fn the_rulebook_field_goes_exactly_with_a_first_key_statement() {
     use box_rulebook::RuleBookError as E;
     let obj = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap()["object"].clone();
     let v1: pb_formats::rulebook::RuleBook = serde_json::from_value(obj(include_str!(
@@ -2410,10 +2410,10 @@ fn spec_71_121_the_rulebook_field_goes_exactly_with_a_first_key_statement() {
     assert!(genesis_rulebook(&req(&signed, Some(changed))).is_err());
 }
 
-/// FORMATS 71.140: G is the good-key canary: an acceptable G is written Active with no alarm; a refused or failing G
-/// alarms HIGH; W/X/N (and a connect without a role) keep the 71.75 must-be-refused handling.
+/// G is the good-key canary: an acceptable G is written Active with no alarm; a refused or failing G
+/// alarms HIGH; W/X/N (and a connect without a role) keep the rule that they are always refused, with a HIGH alarm if one is ever accepted.
 #[test]
-fn formats_71_140_g_canary_must_be_active() {
+fn g_canary_must_be_active() {
     use pb_formats::keys::CanaryRole;
     let g_key = |status: KeyStatus| pb_formats::keys::KeyRecord {
         status,
@@ -2456,7 +2456,7 @@ fn formats_71_140_g_canary_must_be_active() {
     )
     .unwrap();
     assert!(a.contains("did not conclude"), "{a}");
-    // W/X/N and no role: no G alarm; an acceptable one is still CanaryAccepted (71.75).
+    // W/X/N and no role: no G alarm; an acceptable one is still CanaryAccepted.
     for role in [
         None,
         Some(CanaryRole::W),
@@ -2486,11 +2486,11 @@ fn formats_71_140_g_canary_must_be_active() {
     }
 }
 
-/// FORMATS §71.125 with §52.3: a bring-your-own key awaiting its id is unverified, so a second bring-your-own connect is
+/// A bring-your-own key awaiting its id is unverified, so a second bring-your-own connect is
 /// refused KeyPending until the first is verified; SetExchangeKeyId routes to its key; nothing is checked while a key
 /// awaits its id (step 2 schedules the check).
 #[test]
-fn spec_71_125_a_key_awaiting_its_id_blocks_a_second_byo_and_is_not_checked() {
+fn a_key_awaiting_its_id_blocks_a_second_byo_and_is_not_checked() {
     use pb_formats::statement::StatementBody as B;
     let g = seeded();
     assert_eq!(
@@ -2535,11 +2535,11 @@ fn spec_71_125_a_key_awaiting_its_id_blocks_a_second_byo_and_is_not_checked() {
     );
 }
 
-/// FORMATS 71.139: a failed check's class is "unavailable", "rejected:<numeric code>" or "internal", never exchange
+/// A failed check's class is "unavailable", "rejected:<numeric code>" or "internal", never exchange
 /// text; a KeyCheckFailing is due on the first failure of a streak, on a class change and when leaving the rounds
 /// only, and the next concluded check ends the streak.
 #[test]
-fn formats_71_139_failing_checks_are_recorded_per_transition() {
+fn failing_checks_are_recorded_per_transition() {
     let rej =
         |code: &str| IntakeError::Refused(StatementRefusal::ExchangeRejected { code: code.into() });
     assert_eq!(exchange_failure_class(&rej("10010")), "rejected:10010");
@@ -2608,11 +2608,11 @@ fn formats_71_139_failing_checks_are_recorded_per_transition() {
     );
 }
 
-/// FORMATS 71.138: a source-IP refusal is a recorded refusal ("not locked to the box's IPs only"), for an ordinary
+/// A source-IP refusal is a recorded refusal ("not locked to the box's IPs only"), for an ordinary
 /// key and for canary X alike; it is not sticky: the key stays checkable and in the rounds, and a corrected lock
 /// makes it Active.
 #[test]
-fn formats_71_138_source_ip_refusal_is_recorded_and_not_sticky() {
+fn source_ip_refusal_is_recorded_and_not_sticky() {
     let ip_refused = pb_formats::keys::KeyVerification::source_ip_refused(T0);
     let reason = KeyStatus::Refused {
         reason: "the key is not locked to the box's IPs only".into(),

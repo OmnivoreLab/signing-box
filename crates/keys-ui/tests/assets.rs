@@ -1,4 +1,4 @@
-//! The keys page is self-contained and static (SPEC "Exchange keys": static assets only, no
+//! The keys page is self-contained and static (static assets only, no
 //! framework runtime in the enclave). Test names carry the rule they cover.
 
 use keys_ui::{asset, index_in, Theme, CONTENT_SECURITY_POLICY, PATHS};
@@ -35,7 +35,7 @@ fn spec_keys_page_serves_exactly_its_assets_with_their_types() {
 
 #[test]
 fn spec_keys_page_loads_nothing_from_elsewhere() {
-    // No absolute URL anywhere: PB's callbacks come only from the box's config (FORMATS 71.41).
+    // No absolute URL anywhere: PB's callbacks come only from the box's config.
     for p in PATHS
         .into_iter()
         .filter(|p| !p.ends_with(".png") && !p.ends_with(".woff2"))
@@ -99,7 +99,7 @@ fn spec_keys_page_works_under_a_strict_csp() {
 }
 
 #[test]
-fn formats_65_1_the_page_never_sends_a_label_and_never_stores_a_secret() {
+fn the_page_never_sends_a_label_and_never_stores_a_secret() {
     let core = text("/core.js");
     assert!(core.contains("label: null"));
     let app = text("/app.js");
@@ -118,7 +118,7 @@ fn formats_65_1_the_page_never_sends_a_label_and_never_stores_a_secret() {
 }
 
 #[test]
-fn formats_71_44_referrer_policy() {
+fn referrer_policy() {
     assert_eq!(keys_ui::REFERRER_POLICY, "no-referrer");
     assert!(text("/").contains("<meta name=\"referrer\" content=\"no-referrer\">"));
 }
@@ -192,7 +192,7 @@ fn the_recovery_code_can_be_copied_with_icon_buttons() {
     assert!(text("/style.css").contains("button:focus-visible {"));
 }
 
-/// FORMATS 71.41: the page loads PB's callback URLs only from the box (/.well-known/keys-page), before it reads a
+/// The page loads PB's callback URLs only from the box (/.well-known/keys-page), before it reads a
 /// link. It has no list of its own: none from the box refuses every link.
 #[test]
 fn link_callbacks_come_from_the_box_before_start() {
@@ -301,7 +301,7 @@ fn the_connect_form_shows_the_door_ip_from_the_box_config_only() {
     assert!(app.contains("$(\"copy-door-ip\").addEventListener(\"click\", copyDoorIps);"));
 }
 
-/// The page offers no "My events" and no "Back to PB without a change" (keys-page ruling): neither the
+/// The page offers no "My events" and no "Back to PB without a change": neither the
 /// elements, nor their handlers, nor the #my-events route. "← Back to PB" stays the one way back.
 #[test]
 fn no_my_events_and_no_back_without_a_change() {
@@ -332,7 +332,7 @@ fn no_my_events_and_no_back_without_a_change() {
     assert!(index.contains(r#"<a id="pb-home" rel="noreferrer">← Back to PB</a>"#));
 }
 
-/// No password field anywhere (keys-page ruling): secrets are text fields shown as dots, never offered for saving
+/// No password field anywhere: secrets are text fields shown as dots, never offered for saving
 /// by the browser, never spell-checked or auto-capitalised.
 #[test]
 fn no_password_inputs_and_secrets_are_masked_text() {

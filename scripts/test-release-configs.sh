@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PERMANENT negative tests for scripts/check-release-configs.sh (FORMATS §71.192): one case per
+# PERMANENT negative tests for scripts/check-release-configs.sh: one case per
 # rule a staging/prod box config must meet (attestation = {root_pem} with the AWS Nitro root, aws.roots_pem = exactly
 # Amazon Root CA 1-4, *.amazonaws.com hosts, vsock only, no standin key), with no exempt file name. Each case writes a
 # tiny release/ directory and runs the check on it. Needs bash, jq (1.6+) and coreutils; no cargo, no network. Run from

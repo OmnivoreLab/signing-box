@@ -1,6 +1,6 @@
 # caphub-door — the door server
 
-The AWS server the box runs on (SPEC "The door", FORMATS §71.24). It holds no keys, takes no commands, and has no
+The AWS server the box runs on. It holds no keys, takes no commands, and has no
 shell path (no sshd, no SSM agent). Everything it does follows the release log.
 
 - **Inbound relay:** TCP 443 → the keys page's vsock port, TCP 8443 → the order API's vsock port (mTLS ends in the
@@ -10,10 +10,10 @@ shell path (no sshd, no SSM agent). Everything it does follows the release log.
 - **Installer:** every 60 s it reads the release log (box-freshness → pb-releaselog) and runs the newest activation
   visible before the last 00:00 UTC that has no off switch. Before it starts a version, it checks:
   1. `eif/<pcr0>.build.json` (BuildManifest): PCR0–2 equal the activation's, and the trust root is the door's own;
-  2. `eif/<pcr0>.box-config.json`: SHA-256 equals the `box_config_sha256` the activated release SIGNS (FORMATS §71.205; the unsigned manifest must agree);
+  2. `eif/<pcr0>.box-config.json`: SHA-256 equals the `box_config_sha256` the activated release SIGNS (the unsigned manifest must agree);
   3. `eif/<pcr0>.eif`: `nitro-cli describe-eif` PCR0–2 equal the activation's.
 
-  `eif/` is readable only by the door role (§71.30): those reads are SigV4-signed with the instance role's IMDSv2
+  `eif/` is readable only by the door role: those reads are SigV4-signed with the instance role's IMDSv2
   credentials. The release log stays an anonymous public read.
 
   It stops the old box before starting the new one. A box counts as healthy when it is RUNNING (not debug mode) and
@@ -30,16 +30,16 @@ shell path (no sshd, no SSM agent). Everything it does follows the release log.
 | `DOOR_OPS_HOST`, `DOOR_OPS_ACCOUNT` | ops bucket host (virtual-hosted) and its 12-digit owner account |
 | `DOOR_OPS_PATH_STYLE_BUCKET` | path-style bucket name (local stack only) |
 | `DOOR_PB_HOST_CIDRS` | PB's pinned host CIDRs (comma-separated), exempt from the :443 per-IP meter; infra renders it from the same `pbHostCidrs` as the :8443 security group. Missing or bad: nobody exempt, plus an ALARM |
-| `DOOR_SERVER_ID` | this door's server id in the release log; break-glass entries naming it become journal alarms (§71.24). Must not be empty. After a restart, past entries alarm again: loud, never missed. |
-| `DOOR_ROLE_NAME` | the door instance role; its IMDS credentials sign `eif/` reads (§71.30) |
-| `DOOR_IMDS_ADDR`, `DOOR_BOX_CONFIG`, `DOOR_AWS_PLAIN_ADDR` | Retired (FORMATS §71.192): a door with any of them set refuses to start. IMDS is always `169.254.169.254:80`; S3 is always TLS 1.3 with `DOOR_ROOTS_PEM`. |
+| `DOOR_SERVER_ID` | this door's server id in the release log; break-glass entries naming it become journal alarms. Must not be empty. After a restart, past entries alarm again: loud, never missed. |
+| `DOOR_ROLE_NAME` | the door instance role; its IMDS credentials sign `eif/` reads |
+| `DOOR_IMDS_ADDR`, `DOOR_BOX_CONFIG`, `DOOR_AWS_PLAIN_ADDR` | Retired: a door with any of them set refuses to start. IMDS is always `169.254.169.254:80`; S3 is always TLS 1.3 with `DOOR_ROOTS_PEM`. |
 | `DOOR_ROOTS_PEM` | Amazon root CAs (PEM) for the S3 TLS connection |
 | `DOOR_ENCLAVE_CID` / `_CPUS` / `_MEMORY_MIB` | defaults 16 / 1 / 2048 (c7g.large: 2 vCPUs, 4 GiB; must match the allocator) |
 | `DOOR_EIF_DIR`, `DOOR_ALLOWLIST` | `/var/lib/caphub-door`, `/var/lib/caphub-door/vsock-proxy.yaml` |
 | `DOOR_NITRO_CLI`, `DOOR_VSOCK_PROXY` | binary names |
 
 infra: the security group allows 443 from anywhere and 8443 only from PB host IPs, with no port 22.
-`OnlyThePublisherWrites` (§71.16) covers the ops bucket's `eif/` prefix.
+`OnlyThePublisherWrites` covers the ops bucket's `eif/` prefix.
 
 ## Install (infra user data)
 

@@ -1,4 +1,4 @@
-//! SPEC-TLS-11 1-lite, FORMATS 71.84: the box's answer to an ACME tls-alpn-01 validation (RFC 8737) for its keys host.
+//! SPEC-TLS-11 1-lite: the box's answer to an ACME tls-alpn-01 validation (RFC 8737) for its keys host.
 //!
 //! The ACME client runs outside the box (caphub-edge's helper). It posts the challenge's key authorization to
 //! `POST /.well-known/acme-challenge`; for [`CHALLENGE_TTL`] the box then answers a ClientHello on `:443` that offers
@@ -287,7 +287,7 @@ mod tests {
         "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA.9jg46WB3rR_AHD-EBXdN7cBkH1WOu0tA3M9fm21mqTI";
     const THUMB: &str = "9jg46WB3rR_AHD-EBXdN7cBkH1WOu0tA3M9fm21mqTI";
 
-    // covers: FORMATS-71.84
+    // A challenge is answered only for the keys host, while pending.
     #[test]
     fn a_challenge_is_answered_only_for_the_keys_host_while_pending() {
         let c = AcmeChallenges::new(HOST, Some(THUMB.into()));
@@ -303,7 +303,7 @@ mod tests {
         assert!(c.answer(HOST, t0).is_none(), "and cleared");
     }
 
-    // covers: FORMATS-71.84
+    // The challenge certificate carries the critical acmeIdentifier extension.
     #[test]
     fn the_challenge_cert_carries_the_critical_acme_identifier() {
         let c = AcmeChallenges::new(HOST, Some(THUMB.into()));
@@ -324,7 +324,7 @@ mod tests {
         assert_eq!(san.value.general_names.len(), 1);
     }
 
-    // covers: FORMATS-71.84
+    // Only our ACME account's key authorization is ever answered.
     #[test]
     fn only_our_accounts_key_authorization_is_ever_answered() {
         let c = AcmeChallenges::new(HOST, Some(THUMB.into()));
@@ -416,7 +416,7 @@ mod tests {
 
     const NOW: u64 = 1_800_000_000_000;
 
-    // covers: FORMATS-71.84
+    // Only a fresh JWS from our ACME account sets the challenge.
     #[test]
     fn only_a_fresh_jws_from_our_account_sets_the_challenge() {
         let ours = Account::new();

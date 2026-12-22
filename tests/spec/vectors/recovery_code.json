@@ -1,5 +1,5 @@
 {
-  "rule": "SPEC-PK-25 / FORMATS §13.3: remove ASCII spaces (U+0020) and '-', ASCII-lowercase, then SHA-256 of the UTF-8 bytes. Tabs and no-break spaces are NOT removed. No Crockford symbol substitution (o, i, l are not mapped).",
+  "rule": "SPEC-PK-25: remove ASCII spaces (U+0020) and '-', ASCII-lowercase, then SHA-256 of the UTF-8 bytes. Tabs and no-break spaces are NOT removed. No Crockford symbol substitution (o, i, l are not mapped).",
   "normalised": "abcdefghjkmnpqrstvwxyz0123",
   "normalised_sha256": "c4f9500a4cb930da4ac743cbed6b9f9df782f47eb3ac145412f939be1c2e8e1a",
   "equivalent_inputs": [

@@ -1,18 +1,18 @@
-//! box-main's [`OrderPorts`] (the order path's steps, FORMATS §14 as refined by §23) over the box crates.
+//! box-main's [`OrderPorts`] (the order path's steps) over the box crates.
 //!
 //! Owner: caphub-box-rulebook-3b. See [`super`] for the rules.
 //!
 //! - `refresh`: box-rulebook's freshness listing for the tenant (`RuleBookService::refresh`), with the `Date` of the
-//!   S3 answer that listing brought (§47).
+//!   S3 answer that listing brought.
 //! - `check`: the key's account and owner (keys-intake), the enforced rule book, the release-log off switches
-//!   (box-freshness `check_order`, §13.1, §45), the exchange's single reference price and plan (box-ex, §56.6), then
-//!   box-limits' `check` on the account index rebuilt from every ledger page (§40.4) with the order's
-//!   [`super::limits::OrderSwitches`] (§67.12, §71.7; never `NoHistory`) and the band from `band_for` the notional was
+//!   (box-freshness `check_order`), the exchange's single reference price and plan (box-ex), then
+//!   box-limits' `check` on the account index rebuilt from every ledger page with the order's
+//!   [`super::limits::OrderSwitches`] (never `NoHistory`) and the band from `band_for` the notional was
 //!   priced on (F7).
-//! - §71.6: `check` and `record_approved` assume the caller's per-tenant lock (orders.rs) is held from `check` through
+//! - Locking: `check` and `record_approved` assume the caller's per-tenant lock (orders.rs) is held from `check` through
 //!   `record_approved`; every account belongs to one tenant, so two orders can never both pass the cap. Each takes
 //!   the account's own guard only inside its call (never stored between calls, so nothing can leak). If the tenant
-//!   lock is ever narrowed, that change must re-own §71.6.
+//!   lock is ever narrowed, that change must re-own this guarantee.
 //! - Records go through the recorder: `approved`/`refused`/`sent` (`order_decision`), a refusal after an approval
 //!   (`order_refused_after_approval`, must-keep), and every KMS receipt before the first request leaves (rank 13).
 //!   `writes_settled` is the recorder's `health().drained`.
@@ -22,7 +22,7 @@
 //!   new orders and amends are refused `UnrecordedFill`, cancels are not. A fill without a box id says nothing. The
 //!   exchange lists the fills of the whole account, so the approval may be on record under another key of the same fund
 //!   at the same exchange, one since removed included (a replaced key). Never under another fund's.
-//! - `prior` answers from the account index (box-limits' answer rule, §61.4) and the record hash of that decision.
+//! - `prior` answers from the account index (box-limits' answer rule) and the record hash of that decision.
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
@@ -51,7 +51,7 @@ use crate::orders::{LedgerDown, OrderKey, OrderPorts, Prior, Refreshed, Sent, Si
 // Seams (production implementations below; tests use fakes).
 
 /// The exchange key behind an order: box-ex's account (API key, KMS signing key, passphrase) and the identity that owns
-/// the key (its ledger stream, §19.7).
+/// the key (its ledger stream).
 pub struct KeyAccount {
     pub account: Account,
     pub owner: IdentityId,
@@ -127,7 +127,7 @@ pub const AMEND_SIZE_UNKNOWN: &str = "the order to amend could not be read at th
 /// box-ex: one exchange's order steps.
 pub trait OrderExchange: Send + Sync + 'static {
     type Prepared: Send + 'static;
-    /// The single reference price (§56.6) and the plan priced on it, with the band in bps.
+    /// The single reference price and the plan priced on it, with the band in bps.
     fn plan(
         &self,
         to: &KeyServer,
@@ -206,7 +206,7 @@ pub trait OffSwitches: Send + Sync + 'static {
 }
 
 /// The box's AWS settings as the last check found them (box-awsrules `check_box_settings` at boot and its periodic
-/// re-check, box-transport). `Err` refuses the order with that reason; it is never a tenant stop (§67.6).
+/// re-check, box-transport). `Err` refuses the order with that reason; it is never a tenant stop.
 pub trait AwsSettings: Send + Sync + 'static {
     fn usable(&self) -> Result<(), RefusalReason>;
 }
@@ -1021,8 +1021,8 @@ where
         kept.has_room(&key.tenant, total, self.max_kept)
     }
 
-    /// Record `entry` in the account index after its record was written (§71.6: under the caller's tenant lock), then
-    /// drop per-order memory that has left the request_id window (§40.2).
+    /// Record `entry` in the account index after its record was written (under the caller's tenant lock), then
+    /// drop per-order memory that has left the request_id window.
     async fn apply(&self, req: &OrderRequest, entry: IndexEntry) {
         let mut ix = self
             .indexes
@@ -1088,7 +1088,7 @@ where
     }
 
     /// One decision record per key and kind (orders.rs: writes are idempotent; box-records: a queued record is never
-    /// signed again). `after_approval`: a refusal of an approved order (must-keep, §14.7).
+    /// signed again). `after_approval`: a refusal of an approved order (must-keep).
     async fn write(
         &self,
         req: &OrderRequest,
@@ -1249,7 +1249,7 @@ where
         let notional = box_limits::exact::render(plan.notional_usd);
         let size = box_limits::exact::render(plan.size_usd);
         let now = self.source.now().ok_or(RefusalReason::Internal)?;
-        // FORMATS §71.152: turnover is counted (index rebuilt, switches known) only when the rule book sets a cap.
+        // Turnover is counted (index rebuilt, switches known) only when the rule book sets a cap.
         let counts_turnover = box_limits::check::daily_cap_for(&rulebook, req)?.is_some();
         let switches = if counts_turnover {
             Some(
@@ -1376,7 +1376,7 @@ where
         }
     }
 
-    /// Assumes the caller's per-tenant lock (orders.rs), held until `record_approved` returns (§71.6).
+    /// Assumes the caller's per-tenant lock (orders.rs), held until `record_approved` returns.
     async fn check(&self, req: &OrderRequest, version: u64) -> Result<Decimal, RefusalReason> {
         let (notional, pending) = self.checks(req, version).await?;
         let mut p = lock(&self.pending);
@@ -1399,7 +1399,7 @@ where
         lock(&self.pending).remove(&key_of(req));
         lock(&self.asked).remove(&key_of(req));
         // After an approval (this boot's, or an earlier boot's still in the index: a resumed order), the refusal is
-        // the must-keep kind (§14.7, §23.2).
+        // the must-keep kind.
         let approved = lock(&self.written)
             .get(&key_of(req))
             .is_some_and(|w| w.approved.is_some())
@@ -1415,7 +1415,7 @@ where
             .await
     }
 
-    /// Assumes the caller's per-tenant lock (orders.rs), held since `check` (§71.6).
+    /// Assumes the caller's per-tenant lock (orders.rs), held since `check`.
     async fn record_approved(
         &self,
         req: &OrderRequest,
@@ -1711,7 +1711,7 @@ where
         };
         let (r, date) =
             super::rulebook::with_s3_date(self.service.refresh(&order.tenant, now)).await;
-        // §71.121: no rule book (NoRuleBook) is refused RuleBookUnavailable on every log; absence grants nothing.
+        // A tenant with no rule book (NoRuleBook) is refused RuleBookUnavailable on every log; absence grants nothing.
         (r.map_err(|e| e.refusal()), date)
     }
     async fn enforced(&self, order: &OrderRequest) -> Result<RuleBook, RefusalReason> {
@@ -2062,7 +2062,7 @@ use crate::session::BoxSession;
 use box_freshness::follower::{FundIntegration, ReleaseLogFollower};
 use pb_releaselog::IntegrationInForce;
 
-/// The record-key pin verifier at the time of use: box-main's attestation check (§25) against the release log's
+/// The record-key pin verifier at the time of use: box-main's attestation check against the release log's
 /// activations as they are now (pin.rs `AttestPinVerifierSource`), so a version activated after boot is admitted.
 pub struct LivePins {
     pub source: crate::pin::AttestPinVerifierSource,
@@ -2143,7 +2143,7 @@ pub type ProductionPorts<G> = BoxOrderPorts<
 >;
 
 /// Builds everything the order path needs from the box's handles. `anchor`: this build's attestation trust anchor
-/// (main.rs). `sealing_key_arn`: from §71.32's `find_sealing_key` at boot (box-awsrules' expectations).
+/// (main.rs). `sealing_key_arn`: from `find_sealing_key` at boot (box-awsrules' expectations).
 /// `exchange_call_timeout`: box-ex's per-call limit.
 ///
 /// The KMS/S3 handles borrow the box's handles; ports must be `'static`, so one copy of `BoxDeps` and of the KMS
@@ -2164,7 +2164,7 @@ pub fn production<G: AwsSettings>(
         log: d.release_log.clone(),
     };
     let index_pins = Arc::new(live(anchor.clone()));
-    // FORMATS §71.158: activations (switched-off ones included) tell a stranded signer from a transient failure.
+    // Activations (switched-off ones included) tell a stranded signer from a transient failure.
     let activations_log = d.release_log.clone();
     let pins = Arc::new(
         Pins::new(d.ledger.clone(), live(anchor)).with_activations(Box::new(move |p: &str| {
@@ -2320,7 +2320,7 @@ mod tests {
         }
     }
 
-    /// A lowercase UUIDv7 for `ms` (the request id window is judged on it, §40.2).
+    /// A lowercase UUIDv7 for `ms` (the request id window is judged on it).
     fn uuid7(ms: i64, n: u16) -> String {
         let h = format!("{ms:012x}");
         format!("{}-{}-7000-8000-{:012x}", &h[..8], &h[8..], n)
@@ -2723,7 +2723,7 @@ mod tests {
 
     #[tokio::test]
     async fn two_concurrent_orders_cannot_both_pass_the_cap() {
-        // §71.6: daily turnover 1000, each order 600: exactly one is approved.
+        // Daily turnover 1000, each order 600: exactly one is approved.
         let log: Log = Arc::default();
         let o = orders(&log);
         let (a, b) = tokio::join!(o.handle(caller(), order(1)), o.handle(caller(), order(2)));
@@ -3146,7 +3146,7 @@ mod tests {
         assert!(log.lock().unwrap().is_empty(), "nothing written");
     }
 
-    /// §71.121: a tenant with no rule book, as ServiceBooks reports it (NoRuleBook → its refusal, on every log).
+    /// A tenant with no rule book, as ServiceBooks reports it (NoRuleBook → its refusal, on every log).
     struct NoBooks;
     impl RuleBookSource for NoBooks {
         async fn refresh(
@@ -3973,8 +3973,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn spec_71_121_a_no_rulebook_tenants_order_is_refused_on_dev_and_on_prod() {
-        // The §71.89 version-0 path is gone: ServiceBooks maps NoRuleBook to its refusal and reads no log setting,
+    async fn a_no_rulebook_tenants_order_is_refused_on_dev_and_on_prod() {
+        // The version-0 path is gone: ServiceBooks maps NoRuleBook to its refusal and reads no log setting,
         // so every log setting answers the same.
         assert_eq!(
             box_rulebook::RuleBookError::NoRuleBook(Hash32::of(b"tenant")).refusal(),
@@ -4058,7 +4058,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn spec_71_121_a_rulebook_with_no_caps_trades_without_box_limits() {
+    async fn a_rulebook_with_no_caps_trades_without_box_limits() {
         // Leverage 20× is over the test rule book's 10×…
         let log: Log = Arc::default();
         let mut o = order(1);
@@ -4067,7 +4067,7 @@ mod tests {
             ports_books(&log, Books).check(&o, 1).await.unwrap_err(),
             RefusalReason::LeverageTooHigh
         );
-        // …and approved under the silent v1's rules: every cap None (§71.121).
+        // …and approved under the silent v1's rules: every cap None.
         let mut rb = rulebook();
         rb.accept_fast_lane = true;
         rb.defaults = AccountRules {
@@ -4077,7 +4077,7 @@ mod tests {
             daily_turnover_usd: None,
             price_band_bps: None,
         };
-        // §71.151: no band is no band check: the market order is approved (it goes out as the exchange's own market
+        // No band means no band check: the market order is approved (it goes out as the exchange's own market
         // order).
         assert_eq!(o.order_type, OrderType::Market);
         assert!(ports_books(&log, BooksWith(rb.clone()))

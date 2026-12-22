@@ -1,7 +1,7 @@
-//! The box's own attestation verifier (FORMATS §10, §19.5, §25).
+//! The box's own attestation verifier.
 //!
 //! Used for every attestation document the box did not just get from its own NSM: documents the
-//! ledger returns with pinned record keys (§19.5). The root is pinned by configuration ([`TrustAnchor::from_pem`]).
+//! ledger returns with pinned record keys. The root is pinned by configuration ([`TrustAnchor::from_pem`]).
 //! Rules: ciborium only, an explicit COSE_Sign1 ES384 check, a
 //! byte-equal pinned root and an X.509 chain; unknown or duplicate keys are refused. Never
 //! serde_cbor or nsm-api types on this path.
@@ -17,13 +17,13 @@ use std::fmt;
 use x509_parser::certificate::X509Certificate;
 use x509_parser::time::ASN1Time;
 
-/// AWS Nitro Enclaves root G1, DER, downloaded from AWS's official URL (FORMATS §25.3).
+/// AWS Nitro Enclaves root G1, DER, downloaded from AWS's official URL.
 pub const AWS_NITRO_ROOT_G1_DER: &[u8] = include_bytes!("../roots/aws-nitro-enclaves-root-g1.der");
 /// SHA-256 of [`AWS_NITRO_ROOT_G1_DER`]: the fingerprint in AWS's Nitro Enclaves documentation,
 /// byte-equal with caphub's independent pin.
 pub const AWS_NITRO_ROOT_G1_SHA256: &str =
     "641a0321a3e244efe456463195d606317ed7cdcc3c1756e09893f3c68f79bb5b";
-/// [`AWS_NITRO_ROOT_G1_DER`] as PEM, compiled in (FORMATS §71.197). box-main pins it for every log except `dev`
+/// [`AWS_NITRO_ROOT_G1_DER`] as PEM, compiled in. box-main pins it for every log except `dev`
 /// (their `attestation.root_pem` is absent or this root).
 pub const AWS_NITRO_ROOT_PEM: &str = "-----BEGIN CERTIFICATE-----
 MIICETCCAZagAwIBAgIRAPkxdWgbkK/hHUbMtOTn+FYwCgYIKoZIzj0EAwMwSTEL
@@ -61,7 +61,7 @@ const KNOWN_KEYS: [&str; 9] = [
 ];
 
 /// Which root a document must chain to: one pinned root. box-main pins the compiled [`AWS_NITRO_ROOT_PEM`]
-/// ([`TrustAnchor::aws_nitro`]); only the `capdev` log (`dev-log` builds) pins a root from its config (FORMATS §71.197).
+/// ([`TrustAnchor::aws_nitro`]); only the `capdev` log (`dev-log` builds) pins a root from its config.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrustAnchor {
     /// The pinned root certificate, DER.
@@ -123,7 +123,7 @@ impl TrustAnchor {
 pub enum CheckTime {
     /// A live document: now, in Unix milliseconds.
     At(i64),
-    /// A stored document: its own signed `timestamp` (FORMATS §25.2).
+    /// A stored document: its own signed `timestamp`.
     DocumentTimestamp,
 }
 
@@ -390,7 +390,7 @@ pub fn verify_document(
     })
 }
 
-/// Why a pinned record key was refused (FORMATS §16, §19.5).
+/// Why a pinned record key was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinError {
     Document(VerifyError),
@@ -443,7 +443,7 @@ pub fn verify_pin(
     Ok(v)
 }
 
-/// Why a login-authority attestation was refused (FORMATS §37.3).
+/// Why a login-authority attestation was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginAuthorityError {
     Document(VerifyError),
@@ -465,7 +465,7 @@ pub fn verify_login_authority(
     expected_nonce: &[u8; 32],
     activated_pcr0s: &[&str],
     // `None` only before the managers have registered the anchor (activation tooling preparing
-    // the registration). Watchers and box-awsrules MUST pass the registered bundle (§37.3).
+    // the registration). Watchers and box-awsrules MUST pass the registered bundle.
     registered_bundle_der: Option<&[u8]>,
     now_ms: i64,
 ) -> Result<VerifiedAttestation, LoginAuthorityError> {
@@ -536,7 +536,7 @@ mod login_authority_tests {
         )
     }
 
-    // FORMATS §37.3: attested CA == registered trust anchor, PCR0 activated, nonce fresh.
+    // Attested CA == registered trust anchor, PCR0 activated, nonce fresh.
     #[test]
     fn accepts_matching_authority() {
         let (f, a) = setup(b"ca-der");
@@ -567,7 +567,7 @@ mod login_authority_tests {
         let mut b = a.clone();
         b.nonce = B64u::encode(&[0x43; 32]);
         assert_eq!(run(&f, &b, None, &act), Err(LoginAuthorityError::Nonce));
-        // A §10-style document (64-byte user_data) is never accepted as a login-authority proof.
+        // A box attestation document (64-byte user_data) is never accepted as a login-authority proof.
         let mut p = f.payload(5, now_ms());
         p[7].1 = Value::Bytes(vec![0xaa; 64]);
         let mut b = a.clone();
@@ -626,7 +626,7 @@ mod pin_tests {
         )
     }
 
-    // FORMATS §16/§19.5: a pin is trusted only through a verified attestation naming its key.
+    // A pin is trusted only through a verified attestation naming its key.
     #[test]
     fn valid_pin_accepted() {
         let (f, doc, pin) = setup(b"record-pk");
@@ -634,7 +634,7 @@ mod pin_tests {
         run(&f, &doc, &pin, &[&pcr0]).unwrap();
     }
 
-    // FORMATS §25.2: a pin is judged at its document's own signed time, so
+    // A pin is judged at its document's own signed time, so
     // it still verifies a day after the AWS leaf (valid for hours) has expired.
     #[test]
     fn old_pin_verifies_after_leaf_expiry() {
@@ -881,7 +881,7 @@ mod tests {
         verify_document(doc, &anchor(f), at)
     }
 
-    // FORMATS §25.3: the pinned AWS root is exactly AWS's documented fingerprint.
+    // The pinned AWS root is exactly AWS's documented fingerprint.
     #[test]
     fn aws_root_pin_matches_documented_fingerprint() {
         assert_eq!(
@@ -910,7 +910,7 @@ mod tests {
         assert!(TrustAnchor::from_pem(&format!("junk{AWS_NITRO_ROOT_PEM}")).is_err());
     }
 
-    // FORMATS §10/§25: a document chained to any other root is refused under the AWS anchor.
+    // A document chained to any other root is refused under the AWS anchor.
     #[test]
     fn aws_anchor_refuses_foreign_root() {
         let f = Forge::new(true, 3600);
@@ -1069,7 +1069,7 @@ mod tests {
             );
         }
 
-        // FORMATS §25.2: stored documents at their own timestamp; leaf expired at that time is refused.
+        // Stored documents are judged at their own timestamp; a leaf expired at that time is refused.
         #[test]
         fn expiry_is_judged_at_the_check_time() {
             let f = Forge::new(false, 3600);
@@ -1093,7 +1093,7 @@ mod tests {
             );
         }
 
-        // SPEC sealed box check 1: zero release PCRs refused even when correctly signed.
+        // Sealed-box check: zero release PCRs refused even when correctly signed.
         #[test]
         fn zero_pcr_refused() {
             let f = Forge::new(false, 3600);
@@ -1204,7 +1204,7 @@ mod tests {
     }
 }
 
-/// Shared vectors for pb-formats/vectors/attestation.* (FORMATS §25.1). Each case carries its own
+/// Shared vectors for pb-formats/vectors/attestation.*. Each case carries its own
 /// ephemeral root (public only) and is judged at the document's own timestamp, so the file stays
 /// valid forever. Regenerate with:
 /// `scripts/cargo.sh test -p box-attest-seal -- --ignored write_attestation_vectors` (writes vectors/attestation/)
@@ -1213,7 +1213,7 @@ mod shared_vectors {
     use super::*;
     use pb_formats::B64u;
 
-    /// The shared copy in pb-formats (FORMATS §28.4) is what implementations are judged against.
+    /// The shared copy in pb-formats is what implementations are judged against.
     const FILE: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../pb-formats/vectors/attestation.vectors.json"
@@ -1332,7 +1332,7 @@ mod strictness_tests {
         out
     }
 
-    // FORMATS §25.3: the pinned AWS root itself passes the ecdsa-with-SHA384 rule.
+    // The pinned AWS root itself passes the ecdsa-with-SHA384 rule.
     #[test]
     fn aws_root_is_ecdsa_sha384() {
         parse_cert(AWS_NITRO_ROOT_G1_DER).unwrap();
@@ -1427,8 +1427,8 @@ mod strictness_tests {
         (f, doc, pin)
     }
 
-    // FORMATS §25.2 / §19.5: a pin whose document's leaf was not valid at its signed timestamp is refused,
-    // and so is a document whose user_data is not the 64-byte §10 layout.
+    // A pin whose document's leaf was not valid at its signed timestamp is refused,
+    // and so is a document whose user_data is not the 64-byte box attestation layout.
     #[test]
     fn pin_expired_or_wrong_user_data_refused() {
         let pcr0 = hex::encode([5u8; 48]);
@@ -1469,7 +1469,7 @@ mod strictness_tests {
         (f, att)
     }
 
-    // §10 / §37.3: an old document replayed under a fresh outer nonce is refused by the signed nonce.
+    // An old document replayed under a fresh outer nonce is refused by the signed nonce.
     #[test]
     fn replayed_signed_nonce_refused() {
         let pcr0 = hex::encode([5u8; 48]);

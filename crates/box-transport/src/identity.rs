@@ -3,7 +3,7 @@
 //! One TLS key per box version, from box-attest-seal (ECDSA P-256, sealed). It is used by two certificates:
 //! - the keys-page certificate (ACME, keys host), served to browsers;
 //! - a self-issued certificate for mutual-TLS links (PB → box, box → ledger). Peers pin its SPKI hash from a
-//!   verified attestation (`AttestationResponse.tls_spki_sha256`, FORMATS §10) instead of chaining it to a CA.
+//!   verified attestation (`AttestationResponse.tls_spki_sha256`) instead of chaining it to a CA.
 //!
 //! Both carry the same SubjectPublicKeyInfo, so both match the attested hash.
 //!
@@ -38,7 +38,7 @@ impl fmt::Debug for TlsIdentity {
 }
 
 /// SHA-256 over the leaf's whole SubjectPublicKeyInfo DER (the SEQUENCE TLV, AlgorithmIdentifier included).
-/// This is `AttestationResponse.tls_spki_sha256` and `user_data[0..32]` (FORMATS §10).
+/// This is `AttestationResponse.tls_spki_sha256` and `user_data[0..32]`.
 pub fn spki_sha256(cert: &CertificateDer<'_>) -> Result<Hash32, Error> {
     let (rest, parsed) = x509_parser::parse_x509_certificate(cert.as_ref())
         .map_err(|e| Error::BadCertificate(format!("parse: {e}")))?;

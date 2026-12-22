@@ -1,5 +1,5 @@
-//! Each test names the rule it covers: SPEC = SPEC.md "Rule books" / "Passkeys and identity" /
-//! "Checks the box runs"; FORMATS §n = crates/pb-formats/FORMATS.md section n.
+//! Each test names the rule it covers: rule books, passkeys and identity, and the checks the box runs
+//! (before every order and on restart).
 
 use crate::accept::tenant_of;
 use crate::env::Env;
@@ -48,7 +48,7 @@ struct World {
     ledger: MemLedger<'static>,
     switches: FakeSwitches<'static>,
     box_keys: FakeBoxKeys,
-    /// Mode C keys host → rule-book key ARN (§27.1) for the next boots.
+    /// Mode C keys host → rule-book key ARN for the next boots.
     mode_c_keys: std::sync::Mutex<BTreeMap<String, String>>,
 }
 
@@ -77,7 +77,7 @@ impl World {
     fn boot(&self) -> Rb<'_> {
         self.boot_with_hosts(hosts())
     }
-    /// A box start configured with these keys hosts (FORMATS §13.5).
+    /// A box start configured with these keys hosts.
     fn boot_with_hosts(&self, keys_hosts: BTreeSet<String>) -> Rb<'_> {
         RuleBooks::new(
             Env::new(
@@ -252,7 +252,7 @@ fn stop_detail(e: RuleBookError) -> String {
     }
 }
 
-/// The trusted now of a test time (§67.15). Tests stand in for box-main's trusted clock.
+/// The trusted now of a test time. Tests stand in for box-main's trusted clock.
 #[allow(clippy::disallowed_methods)]
 fn tn(ms: i64) -> TrustedNow {
     TrustedNow::from_trusted_clock(u64::try_from(ms).unwrap())
@@ -266,7 +266,7 @@ fn fw(f: &IdentityRecordFile, accepted: RecordBody) -> FakeIdentityWrite {
     }
 }
 
-/// A chain file signed by this box's record key (§29), as another honest box would write it.
+/// A chain file signed by this box's record key, as another honest box would write it.
 fn box_sign<F: crate::records::ChainFile>(w: &World, f: &F) -> F {
     let sig = w
         .box_keys
@@ -275,7 +275,7 @@ fn box_sign<F: crate::records::ChainFile>(w: &World, f: &F) -> F {
     f.with_box_signature(Some(sig))
 }
 
-/// A rule-book file signed by this box's record key (§29).
+/// A rule-book file signed by this box's record key.
 fn box_sign_rb(w: &World, f: &RuleBookFile) -> RuleBookFile {
     let mut u = f.clone();
     u.box_signature = None;
@@ -288,7 +288,7 @@ fn box_sign_rb(w: &World, f: &RuleBookFile) -> RuleBookFile {
 }
 
 /// `plaintext` sealed as `rulebooks/<t>/<n>` under KMS key `arn` by another box: a canonical,
-/// unsigned `RuleBookFile` is box-signed first (§29); anything else is sealed as given.
+/// unsigned `RuleBookFile` is box-signed first; anything else is sealed as given.
 fn sealed(w: &World, t: &TenantId, n: u64, arn: &str, plaintext: &[u8]) -> Vec<u8> {
     let plaintext = match serde_json::from_slice::<RuleBookFile>(plaintext) {
         Ok(f) if f.box_signature.is_none() && canonical(&f) == plaintext => {
@@ -353,11 +353,11 @@ fn s3_at(w: &World, key: &str) -> i64 {
     v[0].last_modified
 }
 
-// ================================================================ acceptance (FORMATS §6)
+// ================================================================ acceptance
 
 #[test]
 fn spec_rulebook_genesis_signed_by_tenant_passkey_is_accepted_and_enforced() {
-    // SPEC Rule books "Signed by the tenant", "Enforced version published"; FORMATS §6, §15 (mode A key created at v1)
+    // A rule book signed by the tenant is accepted and its enforced version published; mode A key created at v1
     let w = World::new();
     let (c, r) = w.person(1);
     let rb = genesis(&[&r], 1);
@@ -367,9 +367,9 @@ fn spec_rulebook_genesis_signed_by_tenant_passkey_is_accepted_and_enforced() {
     assert_eq!(
         acc.tenant,
         rb.hash().unwrap(),
-        "FORMATS §2: tenant id = hash of version 1"
+        "tenant id = hash of version 1"
     );
-    // §67.1: mode A uses the one image-pinned key; the box creates no key, alias or tag.
+    // Mode A uses the one image-pinned key; the box creates no key, alias or tag.
     let b = w.ledger.bodies();
     assert!(!b.iter().any(|x| matches!(
         x,
@@ -395,7 +395,7 @@ fn spec_rulebook_genesis_signed_by_tenant_passkey_is_accepted_and_enforced() {
         .unwrap();
     assert!(
         sa < ev,
-        "§21.1: the approval's head record precedes EnforcingVersion"
+        "the approval's head record precedes EnforcingVersion"
     );
     assert_eq!(acc.version, 1);
     assert_eq!(
@@ -411,7 +411,7 @@ fn spec_rulebook_genesis_signed_by_tenant_passkey_is_accepted_and_enforced() {
 
 #[test]
 fn spec_rulebook_chain_successor_is_accepted_and_survives_restart() {
-    // SPEC Rule books "Chained"; FORMATS §6.1; §17.2 stored approvals re-verify after restart
+    // Rule books are chained: the successor is accepted, and stored approvals re-verify after restart
     let w = World::new();
     let (t, rb, _, _) = tenant_with(&w, 3);
     assert_eq!(w.refresh(&w.boot(), &t).unwrap(), rb);
@@ -419,7 +419,7 @@ fn spec_rulebook_chain_successor_is_accepted_and_survives_restart() {
 
 #[test]
 fn spec_rulebook_threshold_needs_distinct_current_approvers() {
-    // FORMATS §6.2
+    // Approvals must come from distinct current approvers, at least `threshold` of them.
     let w = World::new();
     let (c1, r1) = w.person(1);
     let (c2, r2) = w.person(2);
@@ -451,7 +451,7 @@ fn spec_rulebook_threshold_needs_distinct_current_approvers() {
 
 #[test]
 fn spec_rulebook_refuses_bad_signature_and_writes_nothing() {
-    // SPEC Rule books "Signed by the tenant"; FORMATS §5.5
+    // A rule book must be signed by the tenant; a bad signature is refused and nothing is written
     let w = World::new();
     let (c, r) = w.person(1);
     let rb = genesis(&[&r], 1);
@@ -466,7 +466,7 @@ fn spec_rulebook_refuses_bad_signature_and_writes_nothing() {
 
 #[test]
 fn spec_rulebook_refuses_expired_statement() {
-    // FORMATS §5.6 issued_at within ±5 minutes
+    // The statement's `issued_at` must be within ±5 minutes.
     let w = World::new();
     let (c, r) = w.person(1);
     let rb = genesis(&[&r], 1);
@@ -479,7 +479,7 @@ fn spec_rulebook_refuses_expired_statement() {
 
 #[test]
 fn spec_rulebook_approval_for_one_version_cannot_approve_another() {
-    // FORMATS §6.2 + §13.2: an approval binds version and hash
+    // An approval binds version and hash
     let w = World::new();
     let (_, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -495,7 +495,7 @@ fn spec_rulebook_approval_for_one_version_cannot_approve_another() {
 
 #[test]
 fn spec_rulebook_resubmission_returns_original_outcome() {
-    // FORMATS §21.4
+    // Resubmitting the version in force returns its outcome again.
     let w = World::new();
     let (c, r) = w.person(1);
     let rb = genesis(&[&r], 1);
@@ -519,7 +519,7 @@ fn spec_rulebook_resubmission_returns_original_outcome() {
 
 #[test]
 fn spec_rulebook_refuses_wrong_number_prev_hash_host_and_key() {
-    // FORMATS §6.1, §6.3, §13.5, §15
+    // Successor checks: version, previous hash, keys host and key.
     let w = World::new();
     let (_, v1, c, r) = tenant_with(&w, 1);
     let b = w.boot();
@@ -554,7 +554,7 @@ fn spec_rulebook_refuses_wrong_number_prev_hash_host_and_key() {
 
 #[test]
 fn spec_rulebook_refuses_non_approver_and_changed_content() {
-    // FORMATS §6.2 current approvers; SPEC Passkeys "the signed hash equals the exact change"
+    // Signers must be current approvers, and the signed hash must equal the exact change
     let w = World::new();
     let (_, v1, c, r) = tenant_with(&w, 1);
     let (c2, r2) = w.person(2);
@@ -614,7 +614,7 @@ fn spec_rulebook_caps_approvers_and_approvals() {
 
 #[test]
 fn spec_rulebook_kms_unavailable_or_bad_key_policy() {
-    // SPEC Rule books "Encrypted"; FORMATS §15 key checked (tag + policy) before use
+    // Rule books are encrypted; the key is checked (tag + policy) before use
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     w.kms.down.store(true, Ordering::SeqCst);
@@ -624,7 +624,7 @@ fn spec_rulebook_kms_unavailable_or_bad_key_policy() {
         Err(RuleBookError::KmsUnavailable(_))
     ));
     w.kms.down.store(false, Ordering::SeqCst);
-    // §67.6: a key that fails its template check is never used, and that is an AWS settings
+    // A key that fails its template check is never used, and that is an AWS settings
     // fault: refused and retried, never a tenant stop.
     w.kms.key_check_fails.store(true, Ordering::SeqCst);
     assert!(
@@ -649,11 +649,11 @@ fn spec_rulebook_kms_unavailable_or_bad_key_policy() {
     );
 }
 
-// ================================================================ before every order (SPEC check 3)
+// ================================================================ before every order (freshness check)
 
 #[test]
 fn spec_box_check3_finds_newer_version_written_elsewhere() {
-    // SPEC "Checks the box runs" 3: withholding a newer version is impossible
+    // Freshness check before every order: withholding a newer version is impossible
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let a = w.boot();
@@ -666,7 +666,7 @@ fn spec_box_check3_finds_newer_version_written_elsewhere() {
 
 #[test]
 fn spec_box_check3_s3_unreachable_refuses_without_stopping() {
-    // SPEC "Checks the box runs" 3: S3 unreachable means stop the order, not the tenant
+    // Freshness check before every order: S3 unreachable means stop the order, not the tenant
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
     let b = w.boot();
@@ -681,7 +681,7 @@ fn spec_box_check3_s3_unreachable_refuses_without_stopping() {
 
 #[test]
 fn spec_box_check3_delete_marker_on_next_version_stops_tenant() {
-    // FORMATS §13.1: a delete marker hiding N+1 is seen by the version listing
+    // A delete marker hiding N+1 is seen by the version listing
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let a = w.boot();
@@ -693,7 +693,7 @@ fn spec_box_check3_delete_marker_on_next_version_stops_tenant() {
     assert_eq!(stop_of(w.refresh(&a, &t).unwrap_err()), StopReason::Deleted);
 }
 
-// ================================================================ stops (SPEC Rule books, FORMATS §3, §13.13, §19)
+// ================================================================ stops (rule books)
 
 #[test]
 fn spec_rulebook_gap_duplicate_deleted_replaced_stop_tenant() {
@@ -718,14 +718,14 @@ fn spec_rulebook_gap_duplicate_deleted_replaced_stop_tenant() {
         assert_eq!(stop_of(w.refresh(&b, &t).unwrap_err()), want, "{case}");
         assert!(
             matches!(w.stops().last(), Some(RecordBody::TenantStopped { reason, version: 3, .. }) if *reason == want),
-            "{case}: stop recorded (§19.1)"
+            "{case}: stop recorded"
         );
     }
 }
 
 #[test]
 fn spec_rulebook_forged_next_version_stops_tenant() {
-    // SPEC Rule books "stops a tenant whose rule book shows ... bad signature"
+    // A tenant whose rule book shows a bad signature is stopped
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let b = w.boot();
@@ -742,7 +742,7 @@ fn spec_rulebook_forged_next_version_stops_tenant() {
 
 #[test]
 fn spec_rulebook_tampered_or_relabelled_objects_stop_tenant() {
-    // SPEC Testing "a tampered rule book"; FORMATS §3 context binding, §13.13
+    // A tampered or relabelled rule book stops the tenant: the encryption context binds each object to its name
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let mut obj: pb_formats::envelope::EncryptedObject =
@@ -770,7 +770,7 @@ fn spec_rulebook_tampered_or_relabelled_objects_stop_tenant() {
 
 #[test]
 fn spec_rulebook_stop_persists_across_restart_until_on_switch() {
-    // FORMATS §19.1–19.2: recorded stop holds after restart; only a later on_switch for the tenant clears it
+    // A recorded stop holds after restart; only a later on_switch for the tenant clears it
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let k2 = rulebook_key(&t, 2);
@@ -802,7 +802,7 @@ fn spec_rulebook_stop_persists_across_restart_until_on_switch() {
 
 #[test]
 fn spec_rulebook_stop_refuses_even_if_stop_record_write_fails() {
-    // FORMATS §19.1: "if the write fails, keep refusing and retry"
+    // If the stop record's write fails, the box keeps refusing and retries the write.
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let b = w.boot();
@@ -817,11 +817,11 @@ fn spec_rulebook_stop_refuses_even_if_stop_record_write_fails() {
     assert_eq!(w.stops().len(), 1, "written on retry");
 }
 
-// ================================================================ rollback (FORMATS §17.3, §21)
+// ================================================================ rollback
 
 #[test]
 fn spec_rulebook_rollback_hidden_newest_version_stops_tenant_after_restart() {
-    // FORMATS §17.3: S3 head behind the box's own EnforcingVersion → Rollback
+    // S3 head behind the box's own EnforcingVersion → Rollback
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 3);
     w.store.purge(&rulebook_key(&t, 3));
@@ -833,7 +833,7 @@ fn spec_rulebook_rollback_hidden_newest_version_stops_tenant_after_restart() {
 
 #[test]
 fn spec_rulebook_rollback_swapped_head_with_other_valid_version_stops_tenant() {
-    // FORMATS §17.3: the head's hash must equal what the box enforced
+    // The head's hash must equal what the box enforced
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -852,7 +852,7 @@ fn spec_rulebook_rollback_swapped_head_with_other_valid_version_stops_tenant() {
 
 #[test]
 fn spec_rulebook_s3_ahead_of_ledger_is_adopted_and_backfilled() {
-    // FORMATS §21.1/§21.3: S3 written, ledger down → not "accepted"; next start adopts and writes the head
+    // S3 written, ledger down → not "accepted"; next start adopts and writes the head
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -873,7 +873,7 @@ fn spec_rulebook_s3_ahead_of_ledger_is_adopted_and_backfilled() {
 
 #[test]
 fn spec_rulebook_pending_approval_records_are_retried() {
-    // FORMATS §21.1 must-keep ledger records
+    // Must-keep ledger records are retried until they land.
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let b = w.boot();
@@ -893,7 +893,7 @@ fn spec_rulebook_pending_approval_records_are_retried() {
 
 #[test]
 fn spec_rulebook_ambiguous_put_settled_by_reread() {
-    // FORMATS §21.1: no reply → re-read; identical bytes = written
+    // No reply → re-read; identical bytes = written
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let b = w.boot();
@@ -914,11 +914,11 @@ fn spec_rulebook_ambiguous_put_settled_by_reread() {
     assert_eq!(w.refresh(&b, &t).unwrap().version, 2);
 }
 
-// ================================================================ approval time from S3 (FORMATS §17.2)
+// ================================================================ approval time from S3
 
 #[test]
 fn spec_rulebook_client_clock_skew_does_not_stop_tenant_after_restart() {
-    // FORMATS §17.2 (fixes the test-review bug): approval checked at the object's S3 time, not issued_at
+    // Fixes the test-review bug: the approval is checked at the object's S3 time, not issued_at
     let w = World::new();
     let (c, r) = w.person(1);
     let rb = genesis(&[&r], 1);
@@ -932,7 +932,7 @@ fn spec_rulebook_client_clock_skew_does_not_stop_tenant_after_restart() {
 
 #[test]
 fn spec_rulebook_removed_passkey_cannot_backdate_an_approval() {
-    // FORMATS §17.2: a passkey removed before the object's S3 time cannot approve
+    // A passkey removed before the object's S3 time cannot approve
     let w = World::new();
     let (c1, r1) = w.person(1);
     let rb = genesis(&[&r1], 1);
@@ -956,7 +956,7 @@ fn spec_rulebook_removed_passkey_cannot_backdate_an_approval() {
     );
 }
 
-// ================================================================ identity chains (FORMATS §17.1, §20)
+// ================================================================ identity chains
 
 fn next_record(
     prev: &IdentityRecord,
@@ -1057,7 +1057,7 @@ fn remove_passkey(
 
 #[test]
 fn spec_identity_first_registration_only_once_and_needs_possession() {
-    // FORMATS §4.3, §20.1
+    // One first registration per identity.
     let w = World::new();
     let c = passkey(1);
     let f = first_identity(&c, HOST, "code", w.now());
@@ -1091,7 +1091,7 @@ fn spec_identity_first_registration_only_once_and_needs_possession() {
 
 #[test]
 fn spec_identity_add_passkey_needs_co_signature() {
-    // FORMATS §20.1
+    // Adding a passkey needs a co-signature from the identity's existing passkey.
     let w = World::new();
     let (c1, r1) = w.person(1);
     let f = add_passkey_file(&w, &c1, &r1, &passkey(2), false);
@@ -1104,7 +1104,7 @@ fn spec_identity_add_passkey_needs_co_signature() {
 
 #[test]
 fn spec_identity_forged_append_in_s3_stops_identity_and_its_tenants() {
-    // Security review BLOCKER / FORMATS §17.1: an attacker with S3 write adds their own passkey to an approver
+    // Security review BLOCKER: an attacker with S3 write adds their own passkey to an approver
     let w = World::new();
     let (t, v1, _, r1) = tenant_with(&w, 1);
     let attacker = passkey(66);
@@ -1180,7 +1180,7 @@ fn spec_identity_replayed_proof_is_refused() {
 
 #[test]
 fn spec_identity_rollback_and_delete_marker_stop_identity() {
-    // FORMATS §17.3 / §13.1 for identity chains
+    // The rollback and delete-marker checks apply to identity chains too.
     let w = World::new();
     let (c1, r1) = w.person(1);
     add_passkey(&w, &c1, &r1, &passkey(2));
@@ -1200,7 +1200,7 @@ fn spec_identity_rollback_and_delete_marker_stop_identity() {
 
 #[test]
 fn spec_identity_recovery_with_code() {
-    // FORMATS §13.3–13.4, §20.4
+    // Recovering an identity with its recovery code; the recovery sets a new code.
     let w = World::new();
     let (_, r1) = w.person(1);
     let newc = passkey(9);
@@ -1240,7 +1240,7 @@ fn spec_identity_recovery_with_code() {
     append(&w, &f).unwrap();
 }
 
-// FORMATS §20.4, §21.1, §21.3: a recovery whose identity file lands in S3 while the ledger step fails. The stored file
+// Covers a recovery whose identity file lands in S3 while the ledger step fails. The stored file
 // carries the old code in its proof, so that code must be dead from then on: the chain read from S3 is current (the
 // missing head record is backfilled, never ignored), its record holds the NEW code hash, and a second recovery with
 // the OLD code is refused, both while the ledger is still down and after it is back.
@@ -1311,7 +1311,7 @@ fn spec_recovery_written_to_s3_with_ledger_down_kills_the_old_code() {
             "{old:?}"
         );
     }
-    // The head record was backfilled once the ledger was back (§21.3), and the new code still works.
+    // The head record was backfilled once the ledger was back, and the new code still works.
     assert!(w.ledger.bodies().iter().any(|b| matches!(b, RecordBody::StatementAccepted { head: Some(h), .. } if h.chain == "identity" && h.seq == 2)));
     let ok = recovery("new-code", &passkey(11), head, "third-code");
     append(&w, &ok).unwrap();
@@ -1319,7 +1319,7 @@ fn spec_recovery_written_to_s3_with_ledger_down_kills_the_old_code() {
 
 #[test]
 fn spec_identity_ledger_down_after_write_then_backfilled() {
-    // FORMATS §21.1 / §21.3 for identity chains
+    // Writing S3 first and backfilling the ledger head later apply to identity chains too.
     let w = World::new();
     let (c1, r1) = w.person(1);
     let f = add_passkey_file(&w, &c1, &r1, &passkey(2), true);
@@ -1340,7 +1340,7 @@ fn spec_identity_ledger_down_after_write_then_backfilled() {
 
 #[test]
 fn spec_records_head_record_must_name_the_write() {
-    // FORMATS §17.3: the ledger record must name exactly this chain and seq
+    // The ledger record must name exactly this chain and seq
     let w = World::new();
     let c = passkey(1);
     let f = first_identity(&c, HOST, "code", w.now());
@@ -1360,7 +1360,7 @@ fn spec_records_head_record_must_name_the_write() {
     ));
 }
 
-// ================================================================ key chains (FORMATS §17.1)
+// ================================================================ key chains
 
 const ARN: &str = "arn:aws:kms:eu-central-1:000000000000:key/k1";
 
@@ -1398,7 +1398,7 @@ fn key_put(w: &World, f: &KeyRecordFile) -> Result<(), RuleBookError> {
     if f.record.seq == 1 {
         block_on(b.env().create_key(f, acc, tn(w.now())))
     } else {
-        // keys-intake's apply path claims the statement before any KMS work (§67.16).
+        // keys-intake's apply path claims the statement before any KMS work.
         let claimed = match &f.proof {
             KeyProof::Statement { signed } => match w.verifier.claim(signed) {
                 Some(c) => Some(c),
@@ -1450,7 +1450,7 @@ fn connect_body() -> StatementBody {
 
 #[test]
 fn spec_keys_chain_connect_attach_detach_and_replay() {
-    // FORMATS §17.1 key chains; a replayed attach statement is refused
+    // Key chains: a replayed attach statement is refused
     let w = World::new();
     let (c, r) = w.person(1);
     let f1 = key_file(
@@ -1513,7 +1513,7 @@ fn spec_keys_chain_connect_attach_detach_and_replay() {
 
 #[test]
 fn spec_keys_chain_statement_must_be_by_the_owner() {
-    // FORMATS §17.1: key statements are signed by the identity that owns the key
+    // Key statements are signed by the identity that owns the key
     let w = World::new();
     let (_, r) = w.person(1);
     let (c2, r2) = w.person(2);
@@ -1529,7 +1529,7 @@ fn spec_keys_chain_statement_must_be_by_the_owner() {
 
 #[test]
 fn spec_api_outcomes_for_rulebook_errors() {
-    // FORMATS §12
+    // Each rule-book error maps to its API outcome and error code.
     use pb_formats::api::ApiErrorCode;
     assert_eq!(
         RuleBookError::ThresholdNotMet { need: 1, got: 0 }.to_api(),
@@ -1592,14 +1592,14 @@ fn box_main_can_spawn_the_futures() {
 // Same names and rule tags. Dropped (rule gone): the two clock-skew reproductions (fixed, see
 // spec_rulebook_client_clock_skew_does_not_stop_tenant_after_restart) and their sibling
 // spec_rulebook_passkey_removed_after_skewed_approval_survives_restart; StatementAccepted-before-S3
-// and replay-after-failed-write (inverted by §21.1); stale resubmission (§21.4); issued_at-based
-// back-dating (§17.2); identity credential/derivation rules (keys-passkeys, behind the verifier).
+// and replay-after-failed-write (inverted: S3 is now written first); stale resubmission; issued_at-based
+// back-dating; identity credential/derivation rules (keys-passkeys, behind the verifier).
 
 const HOST2: &str = "keys.example.com";
 
 #[test]
 fn spec_rulebook_chain_successor_is_accepted() {
-    // SPEC Rule books "Chained"; FORMATS §6.1 (same box, no restart)
+    // Rule books are chained: the successor is accepted (same box, no restart)
     let w = World::new();
     let (c, r) = w.person(1);
     let b = w.boot();
@@ -1620,7 +1620,7 @@ fn spec_rulebook_chain_successor_is_accepted() {
 
 #[test]
 fn spec_rulebook_stored_encrypted_with_tenant_key_and_kms_calls_recorded() {
-    // SPEC Rule books "Encrypted"; FORMATS §8 every KMS call recorded with AWS's request id
+    // Rule books are stored encrypted with the tenant key; every KMS call is recorded with AWS's request id
     let w = World::new();
     let (t, rb, _, _) = tenant_with(&w, 1);
     let stored = w.store.read(&rulebook_key(&t, 1)).unwrap();
@@ -1637,7 +1637,7 @@ fn spec_rulebook_stored_encrypted_with_tenant_key_and_kms_calls_recorded() {
 
 #[test]
 fn spec_rulebook_two_of_two_threshold_needs_distinct_approvers() {
-    // FORMATS §6.2 at least `threshold` distinct approvals
+    // At least `threshold` distinct approvals
     let w = World::new();
     let (c1, r1) = w.person(1);
     let (c2, r2) = w.person(2);
@@ -1672,7 +1672,7 @@ fn spec_rulebook_two_of_two_threshold_needs_distinct_approvers() {
 
 #[test]
 fn spec_rulebook_refuses_bad_signature() {
-    // SPEC Rule books "Signed by the tenant"; FORMATS §5.5; §21.2 a refused statement leaves no record
+    // A rule book must be signed by the tenant; a refused statement leaves no record
     let w = World::new();
     let (c, r) = w.person(1);
     let rb = genesis(&[&r], 1);
@@ -1693,7 +1693,7 @@ fn spec_rulebook_refuses_bad_signature() {
 
 #[test]
 fn spec_rulebook_refuses_replayed_statement() {
-    // FORMATS §6.1 + §6.2: an accepted approval replayed (a) in its now-stale file and (b) attached
+    // An accepted approval replayed (a) in its now-stale file and (b) attached
     // to a later version are both refused
     let w = World::new();
     let (_, v1, c, r) = tenant_with(&w, 1);
@@ -1722,7 +1722,7 @@ fn spec_rulebook_refuses_replayed_statement() {
 
 #[test]
 fn spec_rulebook_refuses_stale_statement_time() {
-    // FORMATS §5.6 issued_at within ±5 minutes (of box time at submission)
+    // The statement's `issued_at` must be within ±5 minutes of box time at submission.
     let w = World::new();
     let (c, r) = w.person(1);
     let rb = genesis(&[&r], 1);
@@ -1738,7 +1738,7 @@ fn spec_rulebook_refuses_stale_statement_time() {
 
 #[test]
 fn spec_rulebook_refuses_gap_or_repeat_in_submitted_number() {
-    // SPEC Rule books "Chained"; FORMATS §6.1 version == current + 1
+    // Rule books are chained: a submitted version must be current + 1
     let w = World::new();
     let (_, v1, c, r) = tenant_with(&w, 1);
     let b = w.boot();
@@ -1768,7 +1768,7 @@ fn spec_rulebook_refuses_gap_or_repeat_in_submitted_number() {
 
 #[test]
 fn spec_rulebook_refuses_wrong_prev_hash() {
-    // FORMATS §6.1 prev_hash == hash(current)
+    // prev_hash == hash(current)
     let w = World::new();
     let (_, v1, c, r) = tenant_with(&w, 1);
     let mut v2 = successor(&v1);
@@ -1781,7 +1781,7 @@ fn spec_rulebook_refuses_wrong_prev_hash() {
 
 #[test]
 fn spec_rulebook_refuses_changed_keys_host() {
-    // FORMATS §6.3 keys_host unchanged (even to another host this box serves, §13.5)
+    // keys_host unchanged (even to another host this box serves)
     let w = World::new();
     let (_, v1, c, r) = tenant_with(&w, 1);
     let b = w.boot_with_hosts(BTreeSet::from([HOST.to_string(), HOST2.to_string()]));
@@ -1795,7 +1795,7 @@ fn spec_rulebook_refuses_changed_keys_host() {
 
 #[test]
 fn spec_rulebook_refuses_approval_by_non_approver() {
-    // FORMATS §6.2 signed by identities in the CURRENT version's approvers
+    // Signed by identities in the CURRENT version's approvers
     let w = World::new();
     let (_, v1, _, _) = tenant_with(&w, 1);
     let (c2, r2) = w.person(2);
@@ -1815,7 +1815,7 @@ fn spec_rulebook_refuses_approval_by_non_approver() {
 
 #[test]
 fn spec_rulebook_refuses_approval_for_other_hash() {
-    // SPEC Passkeys "signed hash equals the exact change"; FORMATS §6.2 rulebook_hash == RuleBook::hash()
+    // The signed hash must equal the exact change: rulebook_hash == RuleBook::hash()
     let w = World::new();
     let (_, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -1831,7 +1831,7 @@ fn spec_rulebook_refuses_approval_for_other_hash() {
 
 #[test]
 fn spec_rulebook_refuses_malformed_limits() {
-    // FORMATS §1 decimals are strings; shape checks
+    // Decimals are strings; shape checks
     let w = World::new();
     let (c, r) = w.person(1);
     let b = w.boot();
@@ -1862,8 +1862,8 @@ fn spec_rulebook_refuses_malformed_limits() {
 
 #[test]
 fn spec_rulebook_ledger_down_refuses_before_s3_write() {
-    // SPEC Proof Ledger "a failed write fails the action"; FORMATS §8 KmsCall recorded before the
-    // object is written (the §5 StatementAccepted-first order is replaced by §21.1)
+    // A failed ledger write fails the action; KmsCall recorded before the
+    // object is written (S3 is written before StatementAccepted, not after)
     let w = World::new();
     let (c, r) = w.person(1);
     let rb = genesis(&[&r], 1);
@@ -1885,7 +1885,7 @@ fn spec_rulebook_ledger_down_refuses_before_s3_write() {
 
 #[test]
 fn spec_rulebook_kms_down_refuses() {
-    // SPEC Rule books "Encrypted"
+    // Rule books are encrypted: KMS down means the submit is refused
     let w = World::new();
     let (c, r) = w.person(1);
     let rb = genesis(&[&r], 1);
@@ -1899,7 +1899,7 @@ fn spec_rulebook_kms_down_refuses() {
 
 #[test]
 fn spec_rulebook_if_none_match_race_is_refused() {
-    // SPEC Rule books "writes are accepted only when the name is new": another box wrote a
+    // Writes are accepted only when the object name is new: another box wrote a
     // different v2 after our last order; our submit sees it first and refuses as stale
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
@@ -1923,7 +1923,7 @@ fn spec_rulebook_if_none_match_race_is_refused() {
 
 #[test]
 fn spec_box_check3_s3_unreachable_refuses() {
-    // SPEC "Checks the box runs" 3: S3 unreachable means stop (refuse the order); FORMATS §12 503
+    // Freshness check before every order: S3 unreachable means refuse the order; the API answers 503
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
     let b = w.boot();
@@ -1943,7 +1943,7 @@ fn spec_box_check3_s3_unreachable_refuses() {
 
 #[test]
 fn spec_rulebook_unknown_tenant_refuses() {
-    // FORMATS §13.13: RuleBookUnavailable when there is nothing to enforce
+    // RuleBookUnavailable when there is nothing to enforce
     let w = World::new();
     let nobody = Hash32::of(b"nobody");
     let e = w.refresh(&w.boot(), &nobody).unwrap_err();
@@ -1966,7 +1966,7 @@ fn invented_funds_and_identities_leave_nothing_behind() {
 
 #[test]
 fn spec_rulebook_gap_stops_tenant() {
-    // SPEC Rule books "stops a tenant whose rule book shows a gap"; FORMATS §3, §19.1
+    // A tenant whose rule book shows a gap is stopped
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 3);
     w.store.purge(&rulebook_key(&t, 2));
@@ -1987,7 +1987,7 @@ fn spec_rulebook_gap_stops_tenant() {
 
 #[test]
 fn spec_rulebook_duplicate_number_stops_tenant() {
-    // SPEC Rule books "or two copies of one number"; FORMATS §3
+    // A tenant whose rule book shows two copies of one number is stopped
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let s = w.boot();
@@ -2016,7 +2016,7 @@ fn spec_rulebook_duplicate_number_stops_tenant() {
 
 #[test]
 fn spec_rulebook_tampered_object_stops_tenant() {
-    // SPEC Testing "a tampered ... rule book"; FORMATS §13.13
+    // A tampered rule book object stops the tenant
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     w.store.tamper(&rulebook_key(&t, 2), b"garbage");
@@ -2028,7 +2028,7 @@ fn spec_rulebook_tampered_object_stops_tenant() {
 
 #[test]
 fn spec_rulebook_object_moved_to_other_number_stops_tenant() {
-    // FORMATS §3/§6: version inside must equal the name; context binds tenant + version
+    // The version inside must equal the name; context binds tenant + version
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let v1 = w.store.read(&rulebook_key(&t, 1)).unwrap();
@@ -2041,7 +2041,7 @@ fn spec_rulebook_object_moved_to_other_number_stops_tenant() {
 
 #[test]
 fn spec_rulebook_restart_reloads_and_verifies_chain() {
-    // SPEC "Checks the box runs" (restart): state comes only from S3, re-verified
+    // On restart, state comes only from S3 and the chain is re-verified
     let w = World::new();
     let (t, v3, _, _) = tenant_with(&w, 3);
     assert_eq!(
@@ -2054,7 +2054,7 @@ fn spec_rulebook_restart_reloads_and_verifies_chain() {
 
 #[test]
 fn spec_rulebook_removed_passkey_keeps_old_approvals_valid() {
-    // FORMATS §17.2: stored approvals are checked against the record in force at the object's S3 time
+    // Stored approvals are checked against the record in force at the object's S3 time
     let w = World::new();
     let (t, v1, c1, r1) = tenant_with(&w, 1);
     let c9 = passkey(9);
@@ -2065,7 +2065,7 @@ fn spec_rulebook_removed_passkey_keeps_old_approvals_valid() {
 
 #[test]
 fn spec_identity_first_registration_only_once() {
-    // SPEC Passkeys "The passkey is the identity"; FORMATS §4.3 one first registration per identity
+    // The passkey is the identity: one first registration per identity
     let w = World::new();
     let (c, r) = w.person(1);
     let again = first_identity(&c, HOST, "another code", w.now() + 1);
@@ -2089,7 +2089,7 @@ fn spec_identity_first_registration_only_once() {
 
 #[test]
 fn spec_identity_chain_append_and_link_checks() {
-    // SPEC Passkeys "Identity records sit in S3, locked, numbered and chained". The transition rules
+    // Identity records sit in S3, locked, numbered and chained. The transition rules
     // belong to keys-passkeys; the box refuses whatever it refuses and writes nothing.
     let w = World::new();
     let (c1, r1) = w.person(1);
@@ -2124,7 +2124,7 @@ fn spec_identity_chain_append_and_link_checks() {
 
 #[test]
 fn spec_identity_gap_duplicate_tamper_detected() {
-    // FORMATS §3 gap / duplicate / unreadable → stop that identity (§19.1 ChainStopped)
+    // Gap / duplicate / unreadable → stop that identity (ChainStopped)
     for (case, want) in [
         ("dup", (StopReason::Duplicate, 1)),
         ("tamper", (StopReason::Unreadable, 1)),
@@ -2162,7 +2162,7 @@ fn spec_identity_gap_duplicate_tamper_detected() {
 
 #[test]
 fn spec_box_check3_delete_marker_hiding_next_version_stops_tenant() {
-    // FORMATS §13.1: a delete marker on N+1 hides a newer version from HEAD; the listing sees it
+    // A delete marker on N+1 hides a newer version from HEAD; the listing sees it
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let s = w.boot();
@@ -2179,7 +2179,7 @@ fn spec_box_check3_delete_marker_hiding_next_version_stops_tenant() {
 
 #[test]
 fn spec_rulebook_delete_marker_on_current_version_stops_tenant() {
-    // FORMATS §13.1 + SPEC Rule books "deletes are refused" (not relied on: LocalStack ignores the policy)
+    // Deletes are refused by the bucket policy (not relied on: LocalStack ignores the policy)
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let s = w.boot();
@@ -2198,7 +2198,7 @@ fn spec_rulebook_delete_marker_on_current_version_stops_tenant() {
 
 #[test]
 fn spec_rulebook_write_after_delete_marker_stops_tenant() {
-    // FORMATS §3 + §13.1: a delete marker (plus a second object version) on one key → stop
+    // A delete marker (plus a second object version) on one key → stop
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
     let bytes = w.store.read(&rulebook_key(&t, 1)).unwrap();
@@ -2212,7 +2212,7 @@ fn spec_rulebook_write_after_delete_marker_stops_tenant() {
 
 #[test]
 fn spec_identity_delete_marker_breaks_chain() {
-    // FORMATS §3/§13.1 for identity records
+    // Delete markers break identity record chains too.
     let w = World::new();
     let (c, r1) = w.person(1);
     w.store.delete(&identity_key(&r1.identity, 1));
@@ -2243,7 +2243,7 @@ fn spec_identity_delete_marker_breaks_chain() {
 
 #[test]
 fn spec_rulebook_envelope_shape_and_context() {
-    // FORMATS §3 rule-book encryption: EncryptedObject, AES-256-GCM, context = {rulebook, tenant, seq}
+    // Rule-book encryption: EncryptedObject, AES-256-GCM, context = {rulebook, tenant, seq}
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let obj = envelope(&w, &t, 2);
@@ -2266,7 +2266,7 @@ fn spec_rulebook_envelope_shape_and_context() {
 
 #[test]
 fn spec_rulebook_envelope_tampered_ciphertext_stops_tenant() {
-    // SPEC Testing "a tampered rule book": AES-GCM authentication
+    // A tampered rule book ciphertext stops the tenant: AES-GCM authentication
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
     let mut obj = envelope(&w, &t, 1);
@@ -2282,7 +2282,7 @@ fn spec_rulebook_envelope_tampered_ciphertext_stops_tenant() {
 
 #[test]
 fn spec_rulebook_envelope_relabelled_context_is_refused() {
-    // FORMATS §3: context bound into KMS and AAD; relabelling the context to the new name fails
+    // The context is bound into KMS and AAD; relabelling the context to the new name fails
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let mut obj = envelope(&w, &t, 1);
@@ -2296,7 +2296,7 @@ fn spec_rulebook_envelope_relabelled_context_is_refused() {
 
 #[test]
 fn spec_rulebook_kms_down_on_read_refuses_without_stopping() {
-    // KMS unreachable is a refusal, not a broken chain (FORMATS §13.13)
+    // KMS unreachable is a refusal, not a broken chain
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
     w.kms.down.store(true, Ordering::SeqCst);
@@ -2311,8 +2311,8 @@ fn spec_rulebook_kms_down_on_read_refuses_without_stopping() {
 
 #[test]
 fn spec_keys_records_chain_and_owner_fixed() {
-    // FORMATS §3 keys/<key_ref>/<seq>: numbered, chained, plain canonical JSON; owner never changes;
-    // removed is final (§17.1)
+    // Key records at keys/<key_ref>/<seq> are numbered, chained, plain canonical JSON; owner never changes;
+    // removed is final
     let w = World::new();
     let (c, r) = w.person(1);
     let k1 = key_file(
@@ -2383,7 +2383,7 @@ fn spec_keys_records_chain_and_owner_fixed() {
 
 #[test]
 fn spec_api_outcomes_for_dependency_race_and_stop_errors() {
-    // FORMATS §12: decided refusals are 200 + StatementRefusal; unreachable dependency is 503 ApiError
+    // Decided refusals are 200 + StatementRefusal; unreachable dependency is 503 ApiError
     use pb_formats::api::ApiErrorCode;
     let t = Hash32::of(b"t");
     let stopped = RuleBookError::TenantStopped {
@@ -2425,7 +2425,7 @@ fn spec_api_outcomes_for_dependency_race_and_stop_errors() {
 
 #[test]
 fn spec_rulebook_enforcing_version_retried_after_ledger_failure() {
-    // FORMATS §6.4 / §21.1 "must-keep, retried until it lands"; SPEC Proof Ledger "a failed write fails the action"
+    // Must-keep records are retried until they land; a failed ledger write fails the action
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let s = w.boot();
@@ -2460,7 +2460,7 @@ fn spec_rulebook_enforcing_version_retried_after_ledger_failure() {
 
 #[test]
 fn spec_rulebook_if_none_match_412_is_version_taken() {
-    // SPEC Rule books "writes are accepted only when the name is new"; FORMATS §6.4 If-None-Match: *
+    // Writes are accepted only when the object name is new; If-None-Match: *
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -2505,7 +2505,7 @@ fn spec_rulebook_if_none_match_412_is_version_taken() {
 
 #[test]
 fn spec_rulebook_s3_put_unreachable_refuses_without_stopping() {
-    // FORMATS §12 unreachable dependency → 503 ApiError (refuse), not a stop; §21.1 nothing re-read = not written
+    // Unreachable dependency → 503 ApiError (refuse), not a stop; nothing re-read = not written
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let s = w.boot();
@@ -2530,7 +2530,7 @@ fn spec_rulebook_s3_put_unreachable_refuses_without_stopping() {
 
 #[test]
 fn spec_box_check3_adopts_several_new_versions_and_publishes_newest() {
-    // SPEC "Checks the box runs" 3 + Rule books "Enforced version published"; FORMATS §6 N+1 probe
+    // Freshness check before every order, and the newest enforced version is published; N+1 probe
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let a = w.boot();
@@ -2557,7 +2557,7 @@ fn spec_box_check3_adopts_several_new_versions_and_publishes_newest() {
 
 #[test]
 fn spec_box_check3_ledger_down_while_adopting_refuses_without_stopping() {
-    // SPEC Proof Ledger "a failed write fails the action"; FORMATS §8 KMS calls recorded; not a stop
+    // A failed ledger write fails the action; KMS calls recorded; not a stop
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let a = w.boot();
@@ -2577,7 +2577,7 @@ fn spec_box_check3_ledger_down_while_adopting_refuses_without_stopping() {
 
 #[test]
 fn spec_box_check3_current_version_vanished_stops_tenant() {
-    // FORMATS §3 gap → stop: the enforced version disappears (governance bypass / unversioned bucket)
+    // A gap → stop: the enforced version disappears (governance bypass / unversioned bucket)
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let s = w.boot();
@@ -2591,7 +2591,7 @@ fn spec_box_check3_current_version_vanished_stops_tenant() {
 
 #[test]
 fn spec_rulebook_stored_broken_link_stops_tenant() {
-    // FORMATS §6.1/§6.3 re-checked on stored versions; SPEC Rule books "Chained": approved but mis-linked N+1
+    // The link checks are re-run on stored versions; rule books are chained: approved but mis-linked N+1
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let s = w.boot();
@@ -2620,7 +2620,7 @@ fn spec_rulebook_stored_broken_link_stops_tenant() {
 
 #[test]
 fn spec_rulebook_stored_approval_reused_or_by_non_approver_stops_tenant() {
-    // SPEC Rule books "bad signature" stops; FORMATS §6.2 approval binds version + hash, signer ∈ current approvers
+    // A bad signature stops the tenant; approval binds version + hash, signer ∈ current approvers
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -2646,7 +2646,7 @@ fn spec_rulebook_stored_approval_reused_or_by_non_approver_stops_tenant() {
 
 #[test]
 fn spec_rulebook_stored_object_with_other_version_inside_stops_tenant() {
-    // FORMATS §3 rulebooks/<tenant>/<version>: the version inside must equal the name (correctly encrypted for the name)
+    // Under rulebooks/<tenant>/<version>, the version inside must equal the name (correctly encrypted for the name)
     let w = World::new();
     let (t, _, c, r) = tenant_with(&w, 2);
     let v1 = genesis(&[&r], 1);
@@ -2666,7 +2666,7 @@ fn spec_rulebook_stored_object_with_other_version_inside_stops_tenant() {
 
 #[test]
 fn spec_rulebook_stored_non_canonical_plaintext_stops_tenant() {
-    // FORMATS §1 canonical JSON; §3 only the box writes rule books (always canonical); §13.13
+    // Canonical JSON; only the box writes rule books (always canonical)
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -2681,7 +2681,7 @@ fn spec_rulebook_stored_non_canonical_plaintext_stops_tenant() {
 
 #[test]
 fn spec_rulebook_unexpected_object_name_stops_tenant_on_load() {
-    // FORMATS §3 layout <version:012>.json: anything else under the prefix is unreadable → stop
+    // The layout is <version:012>.json: anything else under the prefix is unreadable → stop
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
     let odd = format!("rulebooks/{}/2.json", t.0);
@@ -2693,7 +2693,7 @@ fn spec_rulebook_unexpected_object_name_stops_tenant_on_load() {
 
 #[test]
 fn spec_rulebook_genesis_under_other_tenant_prefix_stops_tenant() {
-    // FORMATS §2 TenantId = hash of version 1; §3 rulebooks/<tenant>/: a valid genesis filed under another id
+    // TenantId = hash of version 1; rulebooks/<tenant>/: a valid genesis filed under another id
     let w = World::new();
     let (t, _, c, r) = tenant_with(&w, 1);
     let v1 = genesis(&[&r], 1);
@@ -2708,15 +2708,15 @@ fn spec_rulebook_genesis_under_other_tenant_prefix_stops_tenant() {
     w.store.force_put(&rulebook_key(&other, 1), &bytes);
     assert_eq!(
         stop_at(w.refresh(&w.boot(), &other).unwrap_err()),
-        // §67.1: every mode A tenant shares the one key, so it decrypts under the other tenant's
-        // context; the tenant-id check (§2) stops it.
+        // Every mode A tenant shares the one key, so it decrypts under the other tenant's
+        // context; the tenant-id check stops it.
         (StopReason::BrokenChain, 1)
     );
 }
 
 #[test]
 fn spec_rulebook_ciphertext_copied_to_other_tenant_is_unreadable() {
-    // FORMATS §3 EncryptionContext binds pb:tenant: an object copied byte-for-byte to another tenant fails
+    // EncryptionContext binds pb:tenant: an object copied byte-for-byte to another tenant fails
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
     let other: TenantId = Hash32::of(b"another tenant");
@@ -2732,7 +2732,7 @@ fn spec_rulebook_ciphertext_copied_to_other_tenant_is_unreadable() {
 
 #[test]
 fn spec_rulebook_stopped_tenant_refuses_submit_and_writes_nothing() {
-    // SPEC Rule books stop on duplicate; FORMATS §12 decided refusal TenantStopped; §19.1 only the stop is recorded
+    // A duplicate stops the tenant; decided refusal TenantStopped; only the stop is recorded
     let w = World::new();
     let (t, v2, c, r) = tenant_with(&w, 2);
     w.store.force_put(
@@ -2770,7 +2770,7 @@ fn spec_rulebook_stopped_tenant_refuses_submit_and_writes_nothing() {
 
 #[test]
 fn spec_rulebook_stop_is_per_tenant() {
-    // FORMATS §3 "→ stop (that tenant ...)": another tenant keeps working
+    // A stop covers only that tenant: another tenant keeps working
     let w = World::new();
     let (a, _, _, _) = tenant_with(&w, 1);
     let (c2, r2) = w.person(2);
@@ -2798,7 +2798,7 @@ fn spec_rulebook_stop_is_per_tenant() {
 
 #[test]
 fn spec_rulebook_approver_change_takes_effect_from_next_version() {
-    // FORMATS §6.2 signed by identities in the CURRENT version's approvers
+    // Signed by identities in the CURRENT version's approvers
     let w = World::new();
     let (t, v1, c1, r1) = tenant_with(&w, 1);
     let (c2, r2) = w.person(2);
@@ -2826,7 +2826,7 @@ fn spec_rulebook_approver_change_takes_effect_from_next_version() {
 
 #[test]
 fn spec_rulebook_threshold_lowering_needs_the_current_threshold() {
-    // FORMATS §6.2 at least `threshold` of the CURRENT version
+    // At least `threshold` approvals by the CURRENT version's approvers
     let w = World::new();
     let (c1, r1) = w.person(1);
     let (c2, r2) = w.person(2);
@@ -2861,7 +2861,7 @@ fn spec_rulebook_threshold_lowering_needs_the_current_threshold() {
 
 #[test]
 fn spec_rulebook_one_invalid_approval_refuses_whole_file() {
-    // FORMATS §6.2 "each a valid RuleBookVersion statement": a forged extra approval is not ignored
+    // Each approval must be a valid RuleBookVersion statement: a forged extra approval is not ignored
     let w = World::new();
     let (c1, r1) = w.person(1);
     let (c2, r2) = w.person(2);
@@ -2880,7 +2880,7 @@ fn spec_rulebook_one_invalid_approval_refuses_whole_file() {
 
 #[test]
 fn spec_rulebook_approval_by_unregistered_approver_refused() {
-    // FORMATS §5.1 the identity's newest IdentityRecord must exist
+    // The identity's newest IdentityRecord must exist
     let w = World::new();
     let c = passkey(3);
     let r = first_identity(&c, HOST, "code-3", w.now()).record; // never written to S3
@@ -2894,7 +2894,7 @@ fn spec_rulebook_approval_by_unregistered_approver_refused() {
 
 #[test]
 fn spec_rulebook_approval_keys_host_kind_and_tenant_must_match() {
-    // FORMATS §5.1 keys_host; §6.2 a RuleBookVersion statement with the same tenant (None in version 1)
+    // The approval's keys_host must match, and it must be a RuleBookVersion statement with the same tenant (None in version 1)
     let w = World::new();
     let (c, r) = w.person(1);
     let rb = genesis(&[&r], 1);
@@ -2937,7 +2937,7 @@ fn spec_rulebook_approval_keys_host_kind_and_tenant_must_match() {
 
 #[test]
 fn spec_rulebook_tenant_field_none_only_in_version_1() {
-    // FORMATS §6.1 `tenant` is the tenant id (None only in version 1)
+    // `tenant` is the tenant id (None only in version 1)
     let w = World::new();
     let (c, r) = w.person(1);
     let mut rb = genesis(&[&r], 1);
@@ -2958,7 +2958,7 @@ fn spec_rulebook_tenant_field_none_only_in_version_1() {
 
 #[test]
 fn spec_rulebook_removed_passkey_cannot_approve_new_version() {
-    // FORMATS §5.1/§5.2 live statements are checked against the NEWEST identity record
+    // Live statements are checked against the NEWEST identity record
     let w = World::new();
     let (t, v1, c_old, r1) = tenant_with(&w, 1);
     let c_new = passkey(9);
@@ -2979,7 +2979,7 @@ fn spec_rulebook_removed_passkey_cannot_approve_new_version() {
 
 #[test]
 fn spec_rulebook_broken_approver_identity_chain_stops_tenant() {
-    // SPEC Passkeys "identity records ... numbered and chained"; FORMATS §3 duplicate → stop; §17.1
+    // Identity records are numbered and chained; duplicate → stop, for the identity
     // "and every tenant it approves for"
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
@@ -3015,7 +3015,7 @@ fn spec_rulebook_broken_approver_identity_chain_stops_tenant() {
 
 #[test]
 fn spec_envelope_round_trip_with_fresh_nonce_per_write() {
-    // FORMATS §3 AES-256-GCM with a 12-byte RANDOM nonce and a fresh GenerateDataKey per object
+    // AES-256-GCM with a 12-byte RANDOM nonce and a fresh GenerateDataKey per object
     let w = World::new();
     let t: TenantId = Hash32::of(b"tenant");
     let cipher = EnvelopeCipher::new(&w.kms);
@@ -3025,7 +3025,7 @@ fn spec_envelope_round_trip_with_fresh_nonce_per_write() {
     assert_eq!(
         arn_a,
         crate::testing::MODE_A_ARN,
-        "the one image-pinned mode A key (§67.1)"
+        "the one image-pinned mode A key"
     );
     for r in [&ra, &rb] {
         assert_eq!(
@@ -3055,7 +3055,7 @@ fn spec_envelope_round_trip_with_fresh_nonce_per_write() {
 
 #[test]
 fn spec_envelope_rejects_wrong_name_key_alg_or_data_key() {
-    // FORMATS §3 context {pb:kind, pb:tenant, pb:seq} bound; envelope names the tenant's KMS key and alg
+    // The context {pb:kind, pb:tenant, pb:seq} is bound; envelope names the tenant's KMS key and alg
     let w = World::new();
     let t: TenantId = Hash32::of(b"tenant");
     let cipher = EnvelopeCipher::new(&w.kms);
@@ -3133,7 +3133,7 @@ fn spec_envelope_rejects_wrong_name_key_alg_or_data_key() {
 
 #[test]
 fn spec_records_if_none_match_race_on_create_and_append() {
-    // FORMATS §3 writes only with If-None-Match: *; §4.3 one first registration per identity
+    // Writes only with If-None-Match: *; one first registration per identity
     let w = World::new();
     let c1 = passkey(1);
     let f1 = first_identity(&c1, HOST, "code-1", w.now());
@@ -3172,7 +3172,7 @@ fn spec_records_if_none_match_race_on_create_and_append() {
 
 #[test]
 fn spec_records_first_is_seq1_and_append_needs_existing_subject() {
-    // FORMATS §3 numbered chains start at 1; append only to an existing chain
+    // Numbered chains start at 1; append only to an existing chain
     let w = World::new();
     let c = passkey(1);
     let f1 = first_identity(&c, HOST, "code-1", w.now());
@@ -3205,7 +3205,7 @@ fn spec_records_first_is_seq1_and_append_needs_existing_subject() {
 
 #[test]
 fn spec_records_record_filed_under_other_subject_or_non_canonical_detected() {
-    // FORMATS §3 identities/<identity>/<seq>: object must belong to its name; canonical JSON (§1)
+    // Under identities/<identity>/<seq>, the object must belong to its name; canonical JSON
     let w = World::new();
     let (c1, ra) = w.person(1);
     let other: IdentityId = Hash32::of(b"other identity");
@@ -3230,7 +3230,7 @@ fn spec_records_record_filed_under_other_subject_or_non_canonical_detected() {
 
 #[test]
 fn spec_records_s3_unreachable_refuses() {
-    // FORMATS §12 unreachable dependency → 503 (refuse), never a broken-chain verdict
+    // An unreachable dependency → 503 (refuse), never a broken-chain verdict
     let w = World::new();
     let (c1, r1) = w.person(1);
     let kf = key_file(
@@ -3267,7 +3267,7 @@ fn spec_records_s3_unreachable_refuses() {
 
 #[test]
 fn spec_records_time_never_goes_backwards() {
-    // FORMATS §3 chained records: `at` is monotonic per subject (key records; identity records are
+    // Chained records: `at` is monotonic per subject (key records; identity records are
     // checked by keys-passkeys behind the verifier)
     let w = World::new();
     let (c, r) = w.person(1);
@@ -3340,7 +3340,7 @@ fn box_check_at(
         identity: None,
         body: RecordBody::KeyCheck {
             key_ref: key_ref.clone(),
-            // §39.4: the version it checked.
+            // The key check names the version it checked.
             exchange_key_id: of.exchange_key_id.clone().unwrap(),
             checked_seq: of.seq,
             verification,
@@ -3390,7 +3390,7 @@ fn connected(w: &World, c: &Credential, r: &IdentityRecord) -> KeyRecordFile {
 
 #[test]
 fn spec_rulebook_on_switch_stored_before_the_stop_does_not_clear_it() {
-    // FORMATS §19.2: only an on_switch whose S3 stored time is later than the stop record's `at` clears it
+    // Only an on_switch whose S3 stored time is later than the stop record's `at` clears it
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     w.switches
@@ -3422,7 +3422,7 @@ fn spec_rulebook_on_switch_stored_before_the_stop_does_not_clear_it() {
 
 #[test]
 fn spec_rulebook_switch_reader_unreachable_refuses_stopped_tenant() {
-    // FORMATS §19.2: clearing is decided by the release log; unreachable → refuse, never clear
+    // Clearing is decided by the release log; unreachable → refuse, never clear
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let k2 = rulebook_key(&t, 2);
@@ -3454,7 +3454,7 @@ fn spec_rulebook_switch_reader_unreachable_refuses_stopped_tenant() {
 
 #[test]
 fn spec_identity_stop_cleared_only_by_identity_scope_on_switch_after_stop() {
-    // FORMATS §19.1–19.2, SwitchScope::Identity (contracts-v0.7)
+    // SwitchScope::Identity (contracts-v0.7)
     let w = World::new();
     let (_, r1) = w.person(1);
     let id = r1.identity.clone();
@@ -3496,7 +3496,7 @@ fn spec_identity_stop_cleared_only_by_identity_scope_on_switch_after_stop() {
 
 #[test]
 fn spec_rulebook_ambiguous_put_with_other_bytes_is_version_taken() {
-    // FORMATS §21.1: no reply, the re-read finds different bytes → not written; no ledger record;
+    // No reply: the re-read finds different bytes → not written; no ledger record;
     // ports::StatementVerifier::release for the approvals
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
@@ -3529,8 +3529,8 @@ fn spec_rulebook_ambiguous_put_with_other_bytes_is_version_taken() {
 
 #[test]
 fn spec_rulebook_failed_write_releases_replay_claims() {
-    // ports::StatementVerifier::release; FORMATS §21.2 a statement that was not written never gets
-    // StatementAccepted, so the same signed file may be submitted again (§13.2 replay = recorded)
+    // ports::StatementVerifier::release; a statement that was not written never gets
+    // StatementAccepted, so the same signed file may be submitted again (replay = recorded)
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let s = w.boot();
@@ -3565,7 +3565,7 @@ fn spec_rulebook_failed_write_releases_replay_claims() {
 
 #[test]
 fn spec_rulebook_refused_file_gives_back_replay_claims_of_its_valid_approvals() {
-    // FORMATS §13.2, §20.3, §21.2; ports::StatementVerifier::release
+    // A refused file gives back the replay claims of its valid approvals; ports::StatementVerifier::release
     let w = World::new();
     let (c1, r1) = w.person(1);
     let (c2, r2) = w.person(2);
@@ -3585,7 +3585,7 @@ fn spec_rulebook_refused_file_gives_back_replay_claims_of_its_valid_approvals() 
 
 #[test]
 fn spec_rulebook_s3_written_before_head_records() {
-    // FORMATS §21.1: S3 first, then StatementAccepted { head }, then EnforcingVersion (same clock)
+    // S3 first, then StatementAccepted { head }, then EnforcingVersion (same clock)
     let w = World::new();
     let (t, _, c1, r1) = tenant_with(&w, 2);
     let s3 = s3_at(&w, &rulebook_key(&t, 2));
@@ -3610,7 +3610,7 @@ fn spec_rulebook_s3_written_before_head_records() {
 
 #[test]
 fn spec_keys_rollback_hidden_newest_record_stops_key() {
-    // FORMATS §17.3 / §21.2 for key chains: an S3 head behind the ledger's head → Rollback stop
+    // Rollback for key chains: an S3 head behind the ledger's head → Rollback stop
     for restart in [true, false] {
         let w = World::new();
         let (c, r) = w.person(1);
@@ -3659,7 +3659,7 @@ fn spec_keys_rollback_hidden_newest_record_stops_key() {
 
 #[test]
 fn spec_keys_box_check_proofs() {
-    // FORMATS §17.1 key chains: a box-signed KeyCheck under a pinned record key; Active only if the key
+    // Key chains: a box-signed KeyCheck under a pinned record key; Active only if the key
     // is trade-only, withdrawals are disabled and it is IP-locked
     let w = World::new();
     let (c, r) = w.person(1);
@@ -3792,7 +3792,7 @@ fn spec_keys_box_check_proofs() {
 
 #[test]
 fn spec_keys_replace_and_remove_transitions_and_removed_is_final() {
-    // FORMATS §17.1 key chains; SPEC Passkeys 3 "replacing or removing a key ... signed statements"
+    // Key chains: replacing or removing a key takes signed statements
     let w = World::new();
     let (c, r) = w.person(1);
     let k1 = connected(&w, &c, &r);
@@ -3881,7 +3881,7 @@ fn spec_keys_replace_and_remove_transitions_and_removed_is_final() {
         KeyStatus::Active,
     );
     stale.record.at = k3.record.at + 1;
-    // §39.4: it names the old version (k2), so it is refused by the binding (before the time check).
+    // It names the old version (k2), so the key-check binding refuses it (before the time check).
     assert_eq!(
         key_put(&w, &stale),
         Err(RuleBookError::InvalidRecord(
@@ -3962,12 +3962,12 @@ fn spec_keys_replace_and_remove_transitions_and_removed_is_final() {
 
 #[test]
 fn spec_rulebook_mode_c_key_is_used_exactly() {
-    // FORMATS §15 (contracts-v0.5) / RuleBook::rulebook_kms_key_arn: the mode C ARN set in version 1
+    // RuleBook::rulebook_kms_key_arn (contracts-v0.5): the mode C ARN set in version 1
     // encrypts every version; the box creates no key of its own
     const MODE_C: &str = "arn:aws:kms:eu-west-1:111122223333:key/tenant-own";
     let w = World::new();
     let (c, r) = w.person(1);
-    // §27.1: mode C keys come from configuration, per keys host.
+    // Mode C keys come from configuration, per keys host.
     w.mode_c_keys
         .lock()
         .unwrap()
@@ -4027,8 +4027,8 @@ fn kms_decrypts(w: &World) -> usize {
 
 #[test]
 fn spec_rulebook_version_1_under_a_foreign_mode_a_key_stops_tenant() {
-    // FORMATS §15: a mode A version 1 must be under the box's key for this tenant (alias, checked);
-    // §26.3: the key never comes from the unsigned envelope, so KMS is not even asked
+    // A mode A version 1 must be under the box's key for this tenant (alias, checked);
+    // the key never comes from the unsigned envelope, so KMS is not even asked
     let foreign = "arn:aws:kms:eu-central-1:000000000000:key/a-someone-else";
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
@@ -4072,7 +4072,7 @@ fn spec_rulebook_version_1_under_a_foreign_mode_a_key_stops_tenant() {
 
 #[test]
 fn spec_rulebook_ledger_reader_unreachable_at_first_use_refuses_without_stopping() {
-    // FORMATS §17.3 "before using a chain for the first time", §19.4 LedgerReader; SPEC check 3
+    // The ledger head is checked before a chain's first use (LedgerReader); as in the freshness check
     // (a dependency outage refuses, never stops)
     let w = World::new();
     let (t, _, _, r) = tenant_with(&w, 1);
@@ -4093,7 +4093,7 @@ fn spec_rulebook_ledger_reader_unreachable_at_first_use_refuses_without_stopping
 
 #[test]
 fn spec_box_check3_concurrent_refresh_never_regresses_version() {
-    // SPEC "Checks the box runs" 3; service.rs: a result is committed only if it moves the tenant forward
+    // Freshness check before every order; service.rs: a result is committed only if it moves the tenant forward
     use std::sync::atomic::AtomicBool;
     const LAST: u64 = 6;
     let w = World::new();
@@ -4144,7 +4144,7 @@ fn spec_box_check3_concurrent_refresh_never_regresses_version() {
 
 #[test]
 fn spec_identity_recreate_after_hard_delete_is_rollback() {
-    // FORMATS §4.3 one first registration per identity, ever; §17.3 a subject the box's ledger
+    // One first registration per identity, ever; a subject the box's ledger
     // names but S3 no longer holds was hard-deleted → Rollback, not a new identity
     let w = World::new();
     let (c, r1) = w.person(1);
@@ -4165,7 +4165,7 @@ fn spec_identity_recreate_after_hard_delete_is_rollback() {
 
 #[test]
 fn spec_records_head_record_must_name_cause_and_owner() {
-    // FORMATS §17.3 / §21.1: the head record names exactly this write: chain, seq, cause and owner
+    // The head record names exactly this write: chain, seq, cause and owner
     let w = World::new();
     let f = first_identity(&passkey(1), HOST, "code", w.now());
     let want = Err(RuleBookError::InvalidRecord(
@@ -4228,7 +4228,7 @@ fn spec_rulebook_refusal_releases_only_claims_this_call_made() {
 
 #[test]
 fn spec_keys_stop_and_rollback_survive_restart_via_owner_stream() {
-    // Security re-review High #1 / FORMATS §19.7: key heads and stops live in the owner's
+    // Security re-review High #1: key heads and stops live in the owner's
     // ledger stream; after a restart the box must still see them.
     let w = World::new();
     let (c, r) = w.person(1);
@@ -4280,7 +4280,7 @@ fn spec_keys_stop_and_rollback_survive_restart_via_owner_stream() {
 
 #[test]
 fn spec_box_files_unsigned_or_switched_off_are_refused() {
-    // FORMATS §29.1 / §34.3: only files the box signed, under a version not switched off when stored
+    // Only files the box signed, under a version not switched off when stored
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -4316,7 +4316,7 @@ fn spec_box_files_unsigned_or_switched_off_are_refused() {
 
 #[test]
 fn spec_box_files_signature_history_unreachable_refuses_without_stopping() {
-    // FORMATS §29 / §34.3: if the switch history can't be read, refuse now; never stop
+    // If the switch history can't be read, refuse now; never stop
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
     w.box_keys.down.store(true, Ordering::SeqCst);
@@ -4329,7 +4329,7 @@ fn spec_box_files_signature_history_unreachable_refuses_without_stopping() {
 
 #[test]
 fn spec_box_signs_every_file_it_writes() {
-    // FORMATS §29.1: identity, key and rule-book files carry the box's signature
+    // Identity, key and rule-book files carry the box's signature
     let w = World::new();
     let (t, _, c, r) = tenant_with(&w, 1);
     let id: IdentityRecordFile =
@@ -4357,7 +4357,7 @@ fn spec_box_signs_every_file_it_writes() {
 
 #[test]
 fn spec_stop_carries_fresh_log_seq_and_clears_only_after_it() {
-    // FORMATS §27.2: log_seq from a fresh release-log read after the decision; on_switch seq > log_seq
+    // log_seq from a fresh release-log read after the decision; on_switch seq > log_seq
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     w.switches.other_entry();
@@ -4380,7 +4380,7 @@ fn spec_stop_carries_fresh_log_seq_and_clears_only_after_it() {
 
 #[test]
 fn spec_stop_enforced_while_release_log_down_and_recorded_later() {
-    // FORMATS §27.2: enforced in memory at once; the record is written once the read succeeds
+    // The stop is enforced in memory at once; the record is written once the read succeeds
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let b = w.boot();
@@ -4400,7 +4400,7 @@ fn spec_stop_enforced_while_release_log_down_and_recorded_later() {
 
 #[test]
 fn spec_stop_with_log_seq_zero_is_not_clearable() {
-    // FORMATS §32.2: a stop record with log_seq 0 must not let any old on_switch clear it
+    // A stop record with log_seq 0 must not let any old on_switch clear it
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
     block_on(RecordWriter::write(
@@ -4436,7 +4436,7 @@ fn spec_stop_with_log_seq_zero_is_not_clearable() {
 
 #[test]
 fn spec_mode_c_keys_only_from_configuration() {
-    // FORMATS §27.1: Decrypt only on a configured ARN; refused before KMS; v1 checked at submission
+    // Decrypt only on a configured ARN; refused before KMS; v1 checked at submission
     const MODE_C: &str = "arn:aws:kms:eu-west-1:111122223333:key/tenant-own";
     let w = World::new();
     let (c, r) = w.person(1);
@@ -4494,7 +4494,7 @@ fn spec_mode_c_keys_only_from_configuration() {
 #[test]
 fn spec_queued_head_records_are_not_resent_dropped_ones_are() {
     // box-records outcomes: queued lands unchanged (not resent); dropped never lands, so it is
-    // written again (§21.1)
+    // written again
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let b = w.boot();
@@ -4527,7 +4527,7 @@ fn spec_queued_head_records_are_not_resent_dropped_ones_are() {
 
 #[test]
 fn spec_backfilled_head_records_are_marked() {
-    // FORMATS §29.3: head records written while adopting an S3 head ahead of the ledger
+    // Head records written while adopting an S3 head ahead of the ledger
     let w = World::new();
     let (c1, r1) = w.person(1);
     let f = add_passkey_file(&w, &c1, &r1, &passkey(2), true);
@@ -4543,7 +4543,7 @@ fn spec_backfilled_head_records_are_marked() {
 
 #[test]
 fn spec_keys_write_path_checks_statement_live() {
-    // Security review round 3 #1 / FORMATS §29.2: the box signs a key record only after the live
+    // Security review round 3 #1: the box signs a key record only after the live
     // check (±5 min, replay claim); a stale ConnectKey (refused earlier, or held back) is refused.
     let w = World::new();
     let (c, r) = w.person(1);
@@ -4696,7 +4696,7 @@ fn spec_records_refused_write_releases_replay_claim() {
 
 #[test]
 fn spec_keys_box_check_names_the_version_it_checked() {
-    // FORMATS §39.4: a BoxCheck proof for seq N+1 counts only if checked_seq == N and
+    // A BoxCheck proof for seq N+1 counts only if checked_seq == N and
     // exchange_key_id equals seq N's (closes the check-vs-ReplaceKey race)
     let w = World::new();
     let (c, r) = w.person(1);
@@ -4762,7 +4762,7 @@ fn sealed_passphrase(key_ref: &KeyRef, tag: &[u8]) -> pb_formats::envelope::Seal
 
 #[test]
 fn spec_keys_passphrase_lifecycle() {
-    // FORMATS §42.1: set at ConnectKey / ReplaceKey, carried unchanged by every other transition,
+    // The passphrase is set at ConnectKey / ReplaceKey, carried unchanged by every other transition,
     // cleared by RemoveKey; anything else is an invalid transition
     let w = World::new();
     let (c, r) = w.person(1);
@@ -4853,7 +4853,7 @@ fn spec_keys_passphrase_lifecycle() {
 
 #[test]
 fn spec_keys_planted_passphrase_change_stops_key() {
-    // FORMATS §42.1 on read: a stored transition that changes the passphrase outside ConnectKey /
+    // On read: a stored transition that changes the passphrase outside ConnectKey /
     // ReplaceKey is an invalid proof (even box-signed, e.g. by a buggy box)
     let w = World::new();
     let (c, r) = w.person(1);
@@ -4881,13 +4881,13 @@ fn spec_keys_planted_passphrase_change_stops_key() {
     );
 }
 
-// ================================================================ retention (FORMATS §51)
+// ================================================================ retention
 
 const TEN_Y: i64 = crate::retention::TEN_YEARS_MS;
 
 #[test]
 fn spec_retention_replaced_version_and_head_extended_on_submit() {
-    // FORMATS §51(b): accepting N+1 extends N to now + 10y; a head with < 1 year left is extended
+    // Accepting N+1 extends N to now + 10y; a head with < 1 year left is extended
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -4906,7 +4906,7 @@ fn spec_retention_replaced_version_and_head_extended_on_submit() {
 
 #[test]
 fn spec_retention_adoption_extends_replaced_version() {
-    // FORMATS §51(b): adopting an N+1 written elsewhere extends N
+    // Adopting an N+1 written elsewhere extends N
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let a = w.boot();
@@ -4915,13 +4915,13 @@ fn spec_retention_adoption_extends_replaced_version() {
     let v2 = successor(&v1);
     plant(&w, &t, v2.clone(), vec![approve(&w, &c, &r, &v2)]);
     assert_eq!(w.refresh(&a, &t).unwrap(), v2);
-    block_on(a.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
+    block_on(a.retention_pass(tn(w.now()))); // Retention runs at the walk's next pass, not in refresh
     assert!(w.store.retention_of(&rulebook_key(&t, 1)).unwrap() >= w.now() - 10 + TEN_Y);
 }
 
 #[test]
 fn spec_retention_failure_keeps_new_version_and_is_retried() {
-    // FORMATS §51(c): N+1 stays in force; retried at every retention pass (§71.158: the walk's, not a refresh)
+    // N+1 stays in force; retried at every retention pass (the walk's, not a refresh)
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let b = w.boot();
@@ -4939,14 +4939,14 @@ fn spec_retention_failure_keeps_new_version_and_is_retried() {
     assert!(b.env().retention_backlog() >= 1);
     w.store.retention_down.store(false, Ordering::SeqCst);
     w.refresh(&b, &t).unwrap();
-    block_on(b.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
+    block_on(b.retention_pass(tn(w.now()))); // Retention runs at the walk's next pass, not in refresh
     assert!(w.store.retention_of(&rulebook_key(&t, 1)).unwrap() >= w.now() - 10 + TEN_Y);
     assert_eq!(b.env().retention_backlog(), 0);
 }
 
 #[test]
 fn spec_retention_never_shortens_and_long_heads_are_left_alone() {
-    // FORMATS §51: extension takes the max; a head with ≥ 1 year left is not touched
+    // Extension takes the max; a head with ≥ 1 year left is not touched
     let w = World::new();
     w.store
         .default_retention_ms
@@ -4964,9 +4964,9 @@ fn spec_retention_never_shortens_and_long_heads_are_left_alone() {
     let calls = w.store.retention_calls.load(Ordering::SeqCst);
     let b = w.boot();
     w.refresh(&b, &t).unwrap();
-    block_on(b.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
+    block_on(b.retention_pass(tn(w.now()))); // Retention runs at the walk's next pass, not in refresh
     w.refresh(&b, &t).unwrap();
-    block_on(b.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
+    block_on(b.retention_pass(tn(w.now()))); // Retention runs at the walk's next pass, not in refresh
     assert!(
         w.store.retention_calls.load(Ordering::SeqCst) <= calls + 1,
         "a long head is not re-extended on every pass"
@@ -4975,7 +4975,7 @@ fn spec_retention_never_shortens_and_long_heads_are_left_alone() {
 
 #[test]
 fn spec_retention_identity_and_key_chains_extended_on_append() {
-    // FORMATS §51(b) for identity and key chains
+    // Extending retention on append applies to identity and key chains too.
     let w = World::new();
     let (c1, r1) = w.person(1);
     add_passkey(&w, &c1, &r1, &passkey(2));
@@ -5010,9 +5010,9 @@ fn spec_retention_identity_and_key_chains_extended_on_append() {
 
 #[test]
 fn spec_keys_ip_lock_as_reported() {
-    // FORMATS §52.7: refuse ip_restricted == Some(false) or a reported list ≠ exactly the door IPs;
+    // The IP lock: refuse ip_restricted == Some(false) or a reported list ≠ exactly the door IPs;
     // no IP data at all (None + empty) is allowed ("not verifiable")
-    // The shared implementation (contracts-v0.26, FORMATS §55.3), as box-rulebook calls it.
+    // The shared implementation (contracts-v0.26), as box-rulebook calls it.
     use pb_formats::keys::ip_lock_acceptable;
     let door = vec!["203.0.113.7".to_string()];
     let v = |restricted: Option<bool>, ips: &[&str]| KeyVerification {
@@ -5038,7 +5038,7 @@ fn spec_keys_ip_lock_as_reported() {
     );
     assert!(
         ip_lock_acceptable(&v(Some(true), &[]), &door),
-        "restricted, list not reported (Binance ipRestrict, FORMATS §52.7)"
+        "restricted, list not reported (Binance ipRestrict)"
     );
     assert!(
         !ip_lock_acceptable(&v(Some(true), &["198.51.100.1"]), &door),
@@ -5089,7 +5089,7 @@ fn spec_keys_ip_lock_as_reported() {
 
 #[test]
 fn spec_door_ips_configuration_is_validated() {
-    // FORMATS §52.7: door egress IPs come from the image configuration and must be IP addresses
+    // Door egress IPs come from the image configuration and must be IP addresses
     let w = World::new();
     let env = || {
         Env::new(
@@ -5115,7 +5115,7 @@ fn spec_door_ips_configuration_is_validated() {
         .is_ok());
 }
 
-// ================================================================ contracts v0.27 (FORMATS §61.1)
+// ================================================================ contracts v0.27
 
 fn kms_calls(w: &World) -> Vec<(KmsOp, String, String)> {
     w.ledger
@@ -5135,7 +5135,7 @@ fn kms_calls(w: &World) -> Vec<(KmsOp, String, String)> {
 
 #[test]
 fn spec_kms_calls_carry_a_fresh_client_nonce() {
-    // FORMATS §61.1: every KmsCall record carries the call's 32-lowercase-hex nonce, a fresh one each
+    // Every KmsCall record carries the call's 32-lowercase-hex nonce, a fresh one each
     let w = World::new();
     tenant_with(&w, 2);
     let calls = kms_calls(&w);
@@ -5149,7 +5149,7 @@ fn spec_kms_calls_carry_a_fresh_client_nonce() {
 
 #[test]
 fn spec_kms_call_with_lost_answer_is_still_recorded() {
-    // FORMATS §61.1: a call that may have reached AWS (answer lost) is recorded with an empty
+    // A call that may have reached AWS (answer lost) is recorded with an empty
     // aws_request_id and its nonce; the action is refused
     let w = World::new();
     let (_, v1, c, r) = tenant_with(&w, 1);
@@ -5170,7 +5170,7 @@ fn spec_kms_call_with_lost_answer_is_still_recorded() {
 
 #[test]
 fn spec_kms_call_that_reached_aws_is_recorded_even_when_the_operation_fails() {
-    // FORMATS §52.5: a Decrypt that AWS answered is recorded although the object then fails
+    // A Decrypt that AWS answered is recorded although the object then fails
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let mut obj: EncryptedObject =
@@ -5199,7 +5199,7 @@ fn spec_kms_call_that_reached_aws_is_recorded_even_when_the_operation_fails() {
 
 #[test]
 fn spec_keys_replacement_passphrase_is_bound_to_its_key() {
-    // FORMATS §65.6: a ReplaceKey whose SealedPassphrase.context.key_ref is another key's is
+    // A ReplaceKey whose SealedPassphrase.context.key_ref is another key's is
     // refused; one sealed for this key, or none, is accepted.
     let w = World::new();
     let (c, r) = w.person(1);
@@ -5259,8 +5259,8 @@ fn spec_keys_replacement_passphrase_is_bound_to_its_key() {
 
 #[test]
 fn spec_retention_predecessor_checked_at_every_load_and_refresh() {
-    // FORMATS §67.4: the head's predecessor (N−1) is checked and, when short, extended
-    // at every load and retention pass (§71.158: the walk's pass, not a reader's refresh), so a failed extension is
+    // The head's predecessor (N−1) is checked and, when short, extended
+    // at every load and retention pass (the walk's pass, not a reader's refresh), so a failed extension is
     // retried with nothing persisted; a
     // retain-until that cannot be read is extended anyway (compliance only lengthens).
     let w = World::new();
@@ -5272,7 +5272,7 @@ fn spec_retention_predecessor_checked_at_every_load_and_refresh() {
     w.store.set_retention(&rulebook_key(&t, 1), w.now() + 1000);
     let b = w.boot();
     w.refresh(&b, &t).unwrap();
-    block_on(b.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
+    block_on(b.retention_pass(tn(w.now()))); // Retention runs at the walk's next pass, not in refresh
     assert!(
         w.store.retention_of(&rulebook_key(&t, 1)).unwrap() >= w.now() - 10 + TEN_Y,
         "extended at the next load"
@@ -5283,7 +5283,7 @@ fn spec_retention_predecessor_checked_at_every_load_and_refresh() {
     w.store.retention_read_down.store(true, Ordering::SeqCst);
     let b2 = w.boot();
     w.refresh(&b2, &t).unwrap();
-    block_on(b2.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
+    block_on(b2.retention_pass(tn(w.now()))); // Retention runs at the walk's next pass, not in refresh
     assert!(
         w.store.retention_of(&rulebook_key(&t, 1)).unwrap() >= w.now() - 10 + TEN_Y,
         "N−1 extended blind"
@@ -5303,7 +5303,7 @@ fn spec_retention_predecessor_checked_at_every_load_and_refresh() {
 
 #[test]
 fn spec_identity_unsigned_but_valid_append_is_refused() {
-    // Audit rank 5 / G2, §29.2: a genuine AddPasskey the box never accepted, planted unsigned, is
+    // Audit rank 5 / G2: a genuine AddPasskey the box never accepted, planted unsigned, is
     // refused by the box-signature check alone; the same file box-signed is adopted.
     let w = World::new();
     let (c1, r1) = w.person(1);
@@ -5334,7 +5334,7 @@ fn spec_identity_unsigned_but_valid_append_is_refused() {
 
 #[test]
 fn spec_identity_box_signed_forged_append_still_stops_identity_and_tenants() {
-    // Audit rank 5 / G3, §17.1: a buggy or compromised box version signs a transition whose proof
+    // Audit rank 5 / G3: a buggy or compromised box version signs a transition whose proof
     // is forged; the proof check at load stops it (not the missing-signature path).
     let w = World::new();
     let (t, _, _, r1) = tenant_with(&w, 1);
@@ -5379,7 +5379,7 @@ fn spec_identity_box_signed_forged_append_still_stops_identity_and_tenants() {
 
 #[test]
 fn spec_box_signature_stripped_from_head_stops_tenant_at_load() {
-    // Audit rank 5, §29: an unsigned version found at load (not only at adoption) stops the tenant.
+    // Audit rank 5: an unsigned version found at load (not only at adoption) stops the tenant.
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -5394,7 +5394,7 @@ fn spec_box_signature_stripped_from_head_stops_tenant_at_load() {
 
 #[test]
 fn spec_stop_log_seq_is_read_after_the_decision() {
-    // Audit rank 18, §27.2: an on_switch that landed before the stop decision never clears it.
+    // Audit rank 18: an on_switch that landed before the stop decision never clears it.
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     let b = w.boot();
@@ -5424,7 +5424,7 @@ fn spec_stop_log_seq_is_read_after_the_decision() {
 
 #[test]
 fn spec_rulebook_marker_only_next_key_stops_tenant() {
-    // Audit rank 19, §45.1: a delete marker where N+1 would be is never read as "no N+1".
+    // Audit rank 19: a delete marker where N+1 would be is never read as "no N+1".
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
     w.store.delete(&rulebook_key(&t, 2));
@@ -5448,7 +5448,7 @@ fn spec_rulebook_marker_only_next_key_stops_tenant() {
 
 #[test]
 fn spec_envelope_ciphertext_under_other_aad_is_refused() {
-    // Audit rank 20, §3: the GCM AAD alone binds the context (the KMS binding is satisfied here).
+    // Audit rank 20: the GCM AAD alone binds the context (the KMS binding is satisfied here).
     use crate::envelope::{kms_context, TenantKms, ALG, KIND_RULEBOOK};
     use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
     let w = World::new();
@@ -5497,7 +5497,7 @@ fn spec_envelope_ciphertext_under_other_aad_is_refused() {
 
 #[test]
 fn stored_file_with_duplicate_key_or_2_53_is_refused_at_parse() {
-    // Audit rank 12 / G4, §1: stored rule books are parsed with from_slice_checked.
+    // Audit rank 12 / G4: stored rule books are parsed with from_slice_checked.
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -5528,7 +5528,7 @@ fn stored_file_with_duplicate_key_or_2_53_is_refused_at_parse() {
 
 #[test]
 fn spec_identity_stop_reaches_its_tenants_within_a_process() {
-    // Review L3, §17.1: once an approver's chain stops, a cached tenant stops at its next refresh.
+    // Review L3: once an approver's chain stops, a cached tenant stops at its next refresh.
     let w = World::new();
     let (t, _, c1, r1) = tenant_with(&w, 1);
     let b = w.boot();
@@ -5549,7 +5549,7 @@ fn spec_identity_stop_reaches_its_tenants_within_a_process() {
     );
 }
 
-// ======================================== §67.4, §67.6, §71.15
+// ======================================== rule-book key checks and Decrypt calls
 
 fn decrypt_calls(w: &World) -> usize {
     w.ledger
@@ -5600,7 +5600,7 @@ fn spec_cleared_approver_stop_never_restops_its_tenant_in_the_same_process() {
 
 #[test]
 fn spec_retention_predecessor_rechecked_in_a_long_running_process() {
-    // §67.4: N−1 is checked at every pass of the same process, not only at a fresh boot.
+    // N−1 is checked at every pass of the same process, not only at a fresh boot.
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let v2 = successor(&v1);
@@ -5609,7 +5609,7 @@ fn spec_retention_predecessor_rechecked_in_a_long_running_process() {
         .unwrap();
     w.clock.advance(2 * crate::retention::ONE_YEAR_MS);
     w.refresh(&b, &t).unwrap();
-    block_on(b.retention_pass(tn(w.now()))); // §71.158: retention runs at the walk's next pass, not in refresh
+    block_on(b.retention_pass(tn(w.now()))); // Retention runs at the walk's next pass, not in refresh
     let later = w.store.retention_of(&rulebook_key(&t, 1)).unwrap();
     assert!(
         later >= w.now() - 10 + TEN_Y,
@@ -5655,7 +5655,7 @@ fn spec_retention_repeated_chain_reads_cost_no_extra_calls() {
 
 #[test]
 fn spec_retention_identity_predecessor_extended_after_a_failed_pass() {
-    // §67.4: a failed extension of an identity chain's N−1 is retried at the next pass.
+    // A failed extension of an identity chain's N−1 is retried at the next pass.
     let w = World::new();
     let (_, _, c1, r1) = tenant_with(&w, 1);
     let f = add_passkey_file(&w, &c1, &r1, &passkey(2), true);
@@ -5684,7 +5684,7 @@ fn spec_retention_identity_predecessor_extended_after_a_failed_pass() {
 
 #[test]
 fn spec_rulebook_decrypt_settings_fault_refuses_never_stops() {
-    // §67.6: AccessDenied from Decrypt is an AWS settings fault: refused and recorded, no stop.
+    // AccessDenied from Decrypt is an AWS settings fault: refused and recorded, no stop.
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 2);
     w.kms.decrypt_settings.store(true, Ordering::SeqCst);
@@ -5702,7 +5702,7 @@ fn spec_rulebook_decrypt_settings_fault_refuses_never_stops() {
 
 #[test]
 fn spec_rulebook_key_check_comes_before_decrypt_and_never_stops() {
-    // Review L2 / §67.6: with the key check failing no Decrypt is made, on load and on adoption.
+    // Review L2: with the key check failing no Decrypt is made, on load and on adoption.
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     let b = w.boot();
@@ -5751,7 +5751,7 @@ fn spec_rulebook_submit_with_key_check_failing_is_refused_not_stopped() {
 
 #[test]
 fn spec_rulebook_mode_a_version_1_under_a_mode_c_key_stops() {
-    // §27.1: a mode A rule book (no rulebook_kms_key_arn) sealed under a configured mode C key.
+    // A mode A rule book (no rulebook_kms_key_arn) sealed under a configured mode C key stops the tenant.
     const MODE_C: &str = "arn:aws:kms:eu-west-1:111122223333:key/tenant-own";
     let w = World::new();
     w.mode_c_keys
@@ -5820,7 +5820,7 @@ fn spec_rulebook_mode_c_key_equal_to_a_mode_a_key_is_refused_at_configuration() 
 
 #[test]
 fn spec_rulebook_mode_a_key_list_is_checked_at_construction() {
-    // §71.15 / §71.17: refused in every build.
+    // A bad mode A key list (empty, repeated, wrong last entry, or not key ARNs) is refused in every build.
     use crate::env::check_mode_a_keys;
     let a = |s: &str| format!("arn:aws:kms:eu-central-1:000000000000:key/{s}");
     assert!(check_mode_a_keys(&[], &a("x"))
@@ -5860,7 +5860,7 @@ fn spec_rulebook_mode_a_key_list_is_checked_at_construction() {
 
 #[test]
 fn spec_rulebook_retired_mode_a_keys_stay_readable() {
-    // §71.15: a version 1 under a retired mode A key loads while the image lists that key; the next
+    // A version 1 under a retired mode A key loads while the image lists that key; the next
     // version is encrypted under the newest key and is adopted and loaded. Off the list: object fault.
     const OLD: &str = "arn:aws:kms:eu-central-1:000000000000:key/rulebook-mode-a-2025";
     let w = World::new();
@@ -5956,7 +5956,7 @@ fn spec_rulebook_duplicate_map_key_is_refused_by_the_checked_parser() {
 
 #[test]
 fn spec_keys_connect_passphrase_is_bound_to_its_key() {
-    // FORMATS §65.6 for ConnectKey: sealed for another key → refused.
+    // The same binding for ConnectKey: a passphrase sealed for another key is refused.
     let w = World::new();
     let (c, r) = w.person(1);
     let mut k = new_key(&r, w.now());
@@ -5972,7 +5972,7 @@ fn spec_keys_connect_passphrase_is_bound_to_its_key() {
 
 #[test]
 fn spec_rulebook_mode_c_tenant_never_takes_a_mode_a_key() {
-    // §71.15 (QA of 4ca2da4): tenant_keys never merges the mode A list into a mode C tenant's keys.
+    // QA of 4ca2da4: tenant_keys never merges the mode A list into a mode C tenant's keys.
     const MODE_C: &str = "arn:aws:kms:eu-west-1:111122223333:key/tenant-own";
     let w = World::new();
     let (c, r) = w.person(1);
@@ -6011,7 +6011,7 @@ fn spec_rulebook_mode_c_tenant_never_takes_a_mode_a_key() {
 
 #[test]
 fn spec_rulebook_mode_a_tenant_may_use_any_listed_key_in_any_order() {
-    // §71.15: a later version under an OLDER listed mode A key than its predecessor still loads.
+    // A later version under an OLDER listed mode A key than its predecessor still loads.
     const OLD: &str = "arn:aws:kms:eu-central-1:000000000000:key/rulebook-mode-a-2025";
     let w = World::new();
     w.kms.retired_mode_a.lock().unwrap().push(OLD.into());
@@ -6060,11 +6060,11 @@ fn spec_retention_displaced_predecessor_is_still_extended() {
     );
 }
 
-// ======================================== §71.14: version 1's key is bound through the ledger
+// ======================================== version 1's key is bound through the ledger
 
 #[test]
 fn spec_rulebook_v1_under_another_key_than_the_ledger_recorded_stops_before_kms() {
-    // §71.14: a mode C tenant's EnforcingVersion records its key; a planted v1 under any other key
+    // A mode C tenant's EnforcingVersion records its key; a planted v1 under any other key
     // (here the mode A key, which the box could decrypt) is an object fault, with no Decrypt.
     const MODE_C: &str = "arn:aws:kms:eu-west-1:111122223333:key/tenant-own";
     let w = World::new();
@@ -6105,7 +6105,7 @@ fn spec_rulebook_v1_under_another_key_than_the_ledger_recorded_stops_before_kms(
 
 #[test]
 fn spec_rulebook_unledgered_mode_c_version_1_is_refused_then_loads() {
-    // §71.14: a mode C v1 with no ledger record yet is refused (retry + alarm), never decrypted and
+    // A mode C v1 with no ledger record yet is refused (retry + alarm), never decrypted and
     // never a stop. Once its EnforcingVersion lands, the same process loads it.
     const MODE_C: &str = "arn:aws:kms:eu-west-1:111122223333:key/tenant-own";
     let w = World::new();
@@ -6149,7 +6149,7 @@ fn spec_rulebook_unledgered_mode_c_version_1_is_refused_then_loads() {
 
 #[test]
 fn spec_rulebook_unledgered_v1_under_an_unknown_key_still_stops() {
-    // §71.14 keeps §26.3: a v1 under a key that is neither mode A nor configured mode C is an
+    // A v1 under a key that is neither mode A nor configured mode C is an
     // object fault even with no ledger head (never decrypted).
     let w = World::new();
     let (c, r) = w.person(1);
@@ -6174,7 +6174,7 @@ fn spec_rulebook_unledgered_v1_under_an_unknown_key_still_stops() {
     assert_eq!(decrypt_calls(&w), before);
 }
 
-// ======================================== §71.14 recovery by re-submission; review hardenings
+// ======================================== version 1 recovery by re-submission; review hardenings
 
 const MODE_C_OWN: &str = "arn:aws:kms:eu-west-1:111122223333:key/tenant-own";
 
@@ -6198,7 +6198,7 @@ fn unledgered_v1(w: &World, arn: &str) -> (TenantId, RuleBookFile, Credential, I
 
 #[test]
 fn spec_rulebook_identical_resubmission_ledgers_an_unledgered_mode_c_v1() {
-    // §71.14 (extends §21.1): the same v1 submitted again recovers it: decrypted under the keys
+    // The same v1 submitted again recovers it: decrypted under the keys
     // host's configured key, identical content, EnforcingVersion recorded; every box then loads it.
     let w = World::new();
     let (t, f, _, _) = unledgered_v1(&w, MODE_C_OWN);
@@ -6221,7 +6221,7 @@ fn spec_rulebook_identical_resubmission_ledgers_an_unledgered_mode_c_v1() {
 
 #[test]
 fn spec_rulebook_different_resubmission_of_an_unledgered_v1_is_refused() {
-    // §71.14: other content under the same name (here: another approval statement) is the normal
+    // Other content under the same name (here: another approval statement) is the normal
     // "version taken" refusal: nothing ledgered, nothing stopped.
     let w = World::new();
     let (_, f, c, r) = unledgered_v1(&w, MODE_C_OWN);
@@ -6242,7 +6242,7 @@ fn spec_rulebook_different_resubmission_of_an_unledgered_v1_is_refused() {
 
 #[test]
 fn spec_rulebook_resubmission_never_decrypts_under_another_key() {
-    // §71.14: the recovery decrypts only when the envelope names exactly the key configured for
+    // The recovery decrypts only when the envelope names exactly the key configured for
     // the submission's keys host. A v1 under ANOTHER tenant's configured mode C key (another keys
     // host) is refused as unledgered on load and as "version taken" on re-submission: no Decrypt
     // under the victim's key, no stop.
@@ -6323,7 +6323,7 @@ fn spec_rulebook_a_keyless_record_never_unbinds_the_tenant_key() {
 
 #[test]
 fn spec_rulebook_recovery_runs_before_freshness_and_claims() {
-    // §71.23: the watcher alarms only after the retry window, so
+    // The watcher alarms only after the retry window, so
     // the identical re-submission comes long after its approvals' ±5 minutes, and their replay
     // slots were taken by the crashed box. It still recovers: approvals are checked as stored, not
     // live, and nothing is claimed again. A DIFFERENT submission reusing one of those statements
@@ -6375,7 +6375,7 @@ fn spec_rulebook_recovery_records_a_fault_in_the_tenants_own_object() {
     assert!(!w.stops().is_empty(), "the stop is recorded");
 }
 
-// ---- §67.16: apply-path key statements arrive with keys-intake's replay claim ----
+// ---- apply-path key statements arrive with keys-intake's replay claim ----
 
 fn remove_of(w: &World, c: &Credential, r: &IdentityRecord, k1: &KeyRecordFile) -> KeyRecordFile {
     let remove = key_stmt(
@@ -6574,7 +6574,7 @@ fn box_verdicts_vouch_for_exact_bytes_only() {
 
 #[test]
 fn spec_keys_claim_is_kept_when_written_but_head_pending() {
-    // QA: in S3 with the ledger record still pending (§21.1) is written; the claim stays used.
+    // QA: a file in S3 whose ledger record is still pending counts as written; the claim stays used.
     let w = World::new();
     let (c, r) = w.person(1);
     let k1 = connected(&w, &c, &r);
@@ -6623,11 +6623,11 @@ fn spec_identity_claim_is_kept_when_s3_may_have_written() {
     assert!(w.verifier.released.lock().unwrap().is_empty(), "kept");
 }
 
-// ======================================== §71.38: the recorded key comes only from a keyed EnforcingVersion
+// ======================================== the recorded key comes only from a keyed EnforcingVersion
 
 #[test]
 fn spec_rulebook_a_head_without_a_recorded_key_takes_the_no_head_rule() {
-    // §71.38: a ledger head that is only a StatementAccepted (its EnforcingVersion not landed) records
+    // A ledger head that is only a StatementAccepted (its EnforcingVersion not landed) records
     // no key. That is never "pre-v0.29, any configured key": a mode C v1 is refused and retried with
     // no KMS call, exactly as with no head.
     let w = World::new();
@@ -6670,7 +6670,7 @@ fn spec_rulebook_a_head_without_a_recorded_key_takes_the_no_head_rule() {
 
 #[test]
 fn spec_rulebook_a_dropped_enforcing_version_is_rewritten_with_its_key_by_the_next_load() {
-    // §71.38 re-drive: a box that loads the S3 head while the ledger's newest EnforcingVersion is
+    // Re-drive: a box that loads the S3 head while the ledger's newest EnforcingVersion is
     // older (here: dropped) writes it, with its key, even after a restart.
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
@@ -6716,8 +6716,8 @@ fn spec_rulebook_an_unavailable_replay_check_is_a_503_never_a_refusal() {
 }
 
 #[test]
-fn spec_71_89_rulebook_deleted_from_s3_is_a_stop_never_no_limits() {
-    // §71.89 makes "no rule book" mean "no box limits", so a tenant whose versions all vanish from S3 must never
+fn rulebook_deleted_from_s3_is_a_stop_never_no_limits() {
+    // "No rule book" means "no box limits", so a tenant whose versions all vanish from S3 must never
     // read as having none: the ledger's enforced head proves one existed, and a fresh boot stops the tenant.
     let w = World::new();
     let (t, _, _, _) = tenant_with(&w, 1);
@@ -6731,11 +6731,11 @@ fn spec_71_89_rulebook_deleted_from_s3_is_a_stop_never_no_limits() {
         "never \"no rule book\""
     );
     assert_eq!(stop_of(e), StopReason::Rollback);
-    assert!(b.stopped(&t).is_some(), "the tenant is stopped (§19.1)");
+    assert!(b.stopped(&t).is_some(), "the tenant is stopped");
 }
 
 #[test]
-fn spec_71_89_enforced_checked_never_reads_a_stop_as_no_rulebook() {
+fn enforced_checked_never_reads_a_stop_as_no_rulebook() {
     let w = World::new();
     let nobody = Hash32::of(b"nobody");
     let b = w.boot();
@@ -6764,7 +6764,7 @@ fn spec_71_89_enforced_checked_never_reads_a_stop_as_no_rulebook() {
 }
 
 #[test]
-fn spec_71_121_none_caps_are_accepted_and_bad_some_values_still_refused() {
+fn none_caps_are_accepted_and_bad_some_values_still_refused() {
     use crate::accept::validate_shape;
     let w = World::new();
     let (_, r) = w.person(1);
@@ -6799,7 +6799,7 @@ fn spec_71_121_none_caps_are_accepted_and_bad_some_values_still_refused() {
     }
 }
 
-// ---- FORMATS §71.121: every tenant gets a rule book with its first key ----
+// ---- every tenant gets a rule book with its first key ----
 
 fn silent_v1(owner: &IdentityRecord) -> RuleBook {
     let mut rb = genesis(&[owner], 1);
@@ -6856,7 +6856,7 @@ fn no_rulebook(w: &World, t: &TenantId) -> bool {
 }
 
 #[test]
-fn spec_71_121_first_key_writes_the_silent_v1_then_the_key_attached_to_it() {
+fn first_key_writes_the_silent_v1_then_the_key_attached_to_it() {
     let w = World::new();
     let (c, r) = w.person(1);
     let v1 = silent_v1(&r);
@@ -6866,7 +6866,7 @@ fn spec_71_121_first_key_writes_the_silent_v1_then_the_key_attached_to_it() {
     assert_eq!(w.refresh(&w.boot(), &t).unwrap(), v1);
     let k1 = format!("keys/{}/000000000001.json", f.record.key_ref.0);
     assert!(w.store.keys().contains(&k1), "the key's seq 1 is written");
-    // A later limit is an ordinary v2 approved by the owner (§71.64), None caps counted as unbounded.
+    // A later limit is an ordinary v2 approved by the owner, None caps counted as unbounded.
     let mut v2 = successor(&v1);
     v2.defaults.max_leverage = Some(Decimal("2".into()));
     let file = RuleBookFile {
@@ -6878,7 +6878,7 @@ fn spec_71_121_first_key_writes_the_silent_v1_then_the_key_attached_to_it() {
 }
 
 #[test]
-fn spec_71_121_a_replayed_first_key_statement_is_refused() {
+fn a_replayed_first_key_statement_is_refused() {
     let w = World::new();
     let (c, r) = w.person(1);
     let v1 = silent_v1(&r);
@@ -6891,7 +6891,7 @@ fn spec_71_121_a_replayed_first_key_statement_is_refused() {
 }
 
 #[test]
-fn spec_71_121_a_retry_with_the_same_v1_is_idempotent() {
+fn a_retry_with_the_same_v1_is_idempotent() {
     let w = World::new();
     let (c, r) = w.person(1);
     let v1 = silent_v1(&r);
@@ -6906,7 +6906,7 @@ fn spec_71_121_a_retry_with_the_same_v1_is_idempotent() {
 }
 
 #[test]
-fn spec_71_121_every_bad_v1_is_refused_before_anything_is_written() {
+fn every_bad_v1_is_refused_before_anything_is_written() {
     let w = World::new();
     let (c, r) = w.person(1);
     let (_, other) = w.person(2);
@@ -6961,7 +6961,7 @@ fn spec_71_121_every_bad_v1_is_refused_before_anything_is_written() {
 }
 
 #[test]
-fn spec_71_121_the_key_must_be_attached_to_the_new_tenant() {
+fn the_key_must_be_attached_to_the_new_tenant() {
     let w = World::new();
     let (c, r) = w.person(1);
     let v1 = silent_v1(&r);
@@ -6973,7 +6973,7 @@ fn spec_71_121_the_key_must_be_attached_to_the_new_tenant() {
 }
 
 #[test]
-fn spec_71_121_a_first_key_statement_goes_only_with_its_key_and_v1() {
+fn a_first_key_statement_goes_only_with_its_key_and_v1() {
     let w = World::new();
     let (c, r) = w.person(1);
     let v1 = silent_v1(&r);
@@ -7004,11 +7004,11 @@ fn spec_71_121_a_first_key_statement_goes_only_with_its_key_and_v1() {
     assert!(key_put(&w, &key_file(None, k, key_stmt(&w, &r, &c, connect_body()))).is_err());
 }
 
-// ---------------------------------------------------------------- FORMATS §71.127/128: box-config canaries
+// ---------------------------------------------------------------- box-config canaries
 
 /// The config record wins over anything in S3 under the same identity, and is never written to.
 #[test]
-fn formats_71_127_canary_identity_resolves_from_config_and_is_never_written() {
+fn canary_identity_resolves_from_config_and_is_never_written() {
     let w = World::new();
     let (c, r) = w.person(1);
     let mut cfg = r.clone();
@@ -7033,7 +7033,7 @@ fn formats_71_127_canary_identity_resolves_from_config_and_is_never_written() {
 
 /// A canary identity never approves a rule book, not even one it was named in before.
 #[test]
-fn formats_71_127_canary_never_approves_a_rule_book() {
+fn canary_never_approves_a_rule_book() {
     let w = World::new();
     let (t, v1, c, r) = tenant_with(&w, 1);
     w.verifier.config_identities.lock().unwrap().push(r.clone());
@@ -7044,11 +7044,11 @@ fn formats_71_127_canary_never_approves_a_rule_book() {
     assert!(w.store.read(&rulebook_key(&t, 2)).is_none());
 }
 
-/// FORMATS §71.153: at adoption, a tenant whose newest `EnforcingVersion` another box signed (before an upgrade) gets
+/// At adoption, a tenant whose newest `EnforcingVersion` another box signed (before an upgrade) gets
 /// this box's own `EnforcingVersion` for the SAME version, hash and key; a record this box signed itself is never
 /// re-signed (negative), and once re-attested the next adoption writes nothing.
 #[test]
-fn formats_71_153_adoption_re_attests_an_enforcing_record_another_box_signed() {
+fn adoption_re_attests_an_enforcing_record_another_box_signed() {
     use std::sync::atomic::Ordering;
     let w = World::new();
     let (t, rb, _, _) = tenant_with(&w, 2);
@@ -7080,11 +7080,11 @@ fn formats_71_153_adoption_re_attests_an_enforcing_record_another_box_signed() {
     assert_eq!(enforcing(&w).len(), after.len());
 }
 
-/// FORMATS §71.153: the ledger stand-in serves an EnforcingVersion as pb-ledger does, the
+/// The ledger stand-in serves an EnforcingVersion as pb-ledger does, the
 /// first-arrived content at a version, then a pinned (this box's) row of that content, then arrival. A
 /// stand-in serving the LAST row at a version would hide that the real ledger keeps the old box's row.
 #[test]
-fn formats_71_153_ledger_serves_the_first_arrived_content_then_this_boxs_row() {
+fn ledger_serves_the_first_arrived_content_then_this_boxs_row() {
     use crate::ports::LedgerReader;
     use pb_formats::api::HeadOwner;
     use std::sync::atomic::Ordering;
@@ -7123,12 +7123,12 @@ fn formats_71_153_ledger_serves_the_first_arrived_content_then_this_boxs_row() {
     assert_eq!(v.enforced_key_arn.as_deref(), Some(arn));
 }
 
-/// Boot carry-over (FORMATS §71.153): one pass refreshes every tenant in the store. Each tenant whose
+/// Boot carry-over: one pass refreshes every tenant in the store. Each tenant whose
 /// enforcing record another box signed gets this box's re-attestation once; a stopped tenant is counted as stopped;
 /// a tenant that can't be refreshed now is listed as failing without stopping the pass; and the next boot of the same
 /// box writes nothing.
 #[test]
-fn formats_71_153_carry_over_re_attests_every_tenant_once_and_skips_stopped() {
+fn carry_over_re_attests_every_tenant_once_and_skips_stopped() {
     use std::sync::atomic::Ordering;
     let w = World::new();
     let make = |n: u8| {
@@ -7195,11 +7195,11 @@ fn formats_71_153_carry_over_re_attests_every_tenant_once_and_skips_stopped() {
     assert_eq!(evs(&t2).len(), before[1].len() + 1);
 }
 
-/// FORMATS §71.158: when the box enforces a version, the same `EnforcingVersion` is filed in the identity stream of
+/// When the box enforces a version, the same `EnforcingVersion` is filed in the identity stream of
 /// EVERY listed approver, including one who never signed; a successor version gets its own copies; the carry-over
 /// re-sign writes them too.
 #[test]
-fn formats_71_158_enforcing_is_copied_to_every_listed_approver_even_one_who_never_signed() {
+fn enforcing_is_copied_to_every_listed_approver_even_one_who_never_signed() {
     use std::sync::atomic::Ordering;
     let w = World::new();
     let (c1, r1) = w.person(1);
@@ -7249,11 +7249,11 @@ fn formats_71_158_enforcing_is_copied_to_every_listed_approver_even_one_who_neve
     assert_eq!(copies(&w).len(), 4, "nothing re-signed twice");
 }
 
-/// FORMATS §71.158: an approver whose identity stream the ledger refuses for good (a shredded
+/// An approver whose identity stream the ledger refuses for good (a shredded
 /// identity's closed stream) doesn't block publishing. The version is enforced and published once; later refreshes
 /// write nothing more, so a closed stream can't make every refresh re-sign forever.
 #[test]
-fn formats_71_158_a_closed_approver_stream_never_blocks_publishing() {
+fn a_closed_approver_stream_never_blocks_publishing() {
     let w = World::new();
     let (c1, r1) = w.person(1);
     let (_, r2) = w.person(2);
@@ -7284,11 +7284,11 @@ fn formats_71_158_a_closed_approver_stream_never_blocks_publishing() {
     assert_eq!(w.ledger.approver_copies().len(), 1);
 }
 
-/// FORMATS §71.158: a stranded tenant (its served head signed by a box version absent from this
+/// A stranded tenant (its served head signed by a box version absent from this
 /// boot's release report) is terminal for the boot: attempted exactly once, counted as stranded, never retried, and
 /// the walk is done with it. A transient failure is still retried.
 #[test]
-fn formats_71_158_a_stranded_tenant_is_attempted_once_and_the_walk_is_done() {
+fn a_stranded_tenant_is_attempted_once_and_the_walk_is_done() {
     use std::sync::atomic::Ordering;
     let w = World::new();
     let make = |n: u8| {
@@ -7319,7 +7319,7 @@ fn formats_71_158_a_stranded_tenant_is_attempted_once_and_the_walk_is_done() {
     assert!(matches!(e, RuleBookError::Stranded(_)), "{e:?}");
 }
 
-// ---- FORMATS §71.158: retention is inside "no other tenant is ever touched" ----
+// ---- retention is inside "no other tenant is ever touched" ----
 
 /// A tenant at version `n` approved by person `seed` (distinct seeds = distinct tenants and identities).
 fn tenant_by(w: &World, seed: u8, n: u64) -> (TenantId, RuleBook, Credential, IdentityRecord) {
@@ -7349,9 +7349,9 @@ fn touches(w: &World, prefixes: &[String]) -> Vec<String> {
     prefixes.iter().flat_map(|p| w.store.ops_under(p)).collect()
 }
 
-// covers: FORMATS-71.158
+// A reader's refresh leaves other tenants alone even when their retention fails.
 #[test]
-fn formats_71_158_a_readers_refresh_touches_no_other_tenant_even_when_its_retention_fails() {
+fn a_readers_refresh_touches_no_other_tenant_even_when_its_retention_fails() {
     let w = World::new();
     let (a, _, _, ra) = tenant_by(&w, 1, 2);
     let (bt, _, _, rb) = tenant_by(&w, 2, 2);
@@ -7398,9 +7398,9 @@ fn formats_71_158_a_readers_refresh_touches_no_other_tenant_even_when_its_retent
     );
 }
 
-// covers: FORMATS-71.158, FORMATS-67.4
+// The walk's retention pass retries a failed extension with the floors.
 #[test]
-fn formats_71_158_the_walks_retention_pass_retries_a_failed_extension_with_the_floors() {
+fn the_walks_retention_pass_retries_a_failed_extension_with_the_floors() {
     let w = World::new();
     let (bt, _, _, rb) = tenant_by(&w, 2, 2);
     let pred = rulebook_key(&bt, 1);
@@ -7423,9 +7423,9 @@ fn formats_71_158_the_walks_retention_pass_retries_a_failed_extension_with_the_f
     assert!(w.store.retention_of(&head).unwrap() >= w.now() - 10 + TEN_Y);
 }
 
-// covers: FORMATS-71.158
+// The carry-over pass itself extends short objects.
 #[test]
-fn formats_71_158_the_carry_over_pass_itself_extends_short_objects() {
+fn the_carry_over_pass_itself_extends_short_objects() {
     let w = World::new();
     let (bt, _, _, _) = tenant_by(&w, 2, 2);
     let head = rulebook_key(&bt, 2);
@@ -7438,9 +7438,9 @@ fn formats_71_158_the_carry_over_pass_itself_extends_short_objects() {
     );
 }
 
-// covers: FORMATS-71.158 (the submit path is noted only, unchanged)
+// A tenant's own submit still extends its replaced version (submit path unchanged).
 #[test]
-fn formats_71_158_a_tenants_own_submit_still_extends_its_replaced_version() {
+fn a_tenants_own_submit_still_extends_its_replaced_version() {
     let w = World::new();
     let (t, v1, c, r) = tenant_by(&w, 1, 1);
     let v2 = successor(&v1);

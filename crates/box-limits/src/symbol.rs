@@ -1,5 +1,5 @@
-//! Order symbols name their category (FORMATS §57.4): `<category>:<native symbol>`. The supported
-//! categories are listed per exchange (§61.7); anything else is `Malformed`.
+//! Order symbols name their category: `<category>:<native symbol>`. The supported
+//! categories are listed per exchange; anything else is `Malformed`.
 
 use crate::exact::malformed;
 use pb_formats::order::RefusalReason;
@@ -8,7 +8,7 @@ use pb_formats::Exchange;
 /// Longest native symbol accepted.
 pub const MAX_NATIVE_LEN: usize = 64;
 
-/// The supported categories of each exchange (FORMATS §61.7).
+/// The supported categories of each exchange.
 pub fn supported_categories(exchange: Exchange) -> &'static [&'static str] {
     match exchange {
         Exchange::Bybit => &["spot", "linear", "inverse", "option"],

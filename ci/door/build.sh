@@ -2,7 +2,7 @@
 # Cross-builds the aarch64 door binary (caphub-door) for the door AMI on x86 (no paid arm runners) and
 # writes the artifact infra's AMI build consumes (the door's spec).
 # Usage: ci/door/build.sh <prod|dev|capdev> <out-dir>
-#   The baked trust root is a declared per-log build input (FORMATS §71.24, §16): prod -> release/trust-root.sha256,
+#   The baked trust root is a declared per-log build input: prod -> release/trust-root.sha256,
 #   `dev` -> release/trust-root.dev.sha256 (staging continues it), capdev -> release/trust-root.capdev.sha256 (the
 #   capdev door only, never a staging/prod door).
 #   Runs inside the pinned rust image with the aarch64 cross toolchain installed (.github/workflows/door.yml):
@@ -10,7 +10,7 @@
 # Writes to <out-dir>: caphub-door, caphub-door.service, caphub-door-nftables.service, caphub-door-nftables,
 #   SHA256SUMS (sha256sum format, for provision.sh's `sha256sum -c`; covers COMMIT too), COMMIT (40 hex),
 #   door-<log>.sha256.json ({commit, log, files: {name: sha256}}).
-# Fails, building nothing, when the trust root for <log> is missing or malformed (FORMATS §16), when a systemd file
+# Fails, building nothing, when the trust root for <log> is missing or malformed, when a systemd file
 # is missing, when the tree is dirty, when a `prod`/`dev` door would carry the capdev root, when any crate declares a
 # stand-in feature or the release set carries a test-only feature, when the binary holds stand-in, shim or capdev-root
 # material (scripts/check-binary-no-standin.sh), or when the binary needs a glibc newer than 2.34
@@ -26,15 +26,15 @@ cd "$(git rev-parse --show-toplevel)"
 # The trust root baked in via option_env!: exactly 64 lowercase hex + newline at HEAD; passed without the newline.
 content="$(git show "HEAD:$root" 2>/dev/null)" && [[ "$content" =~ ^[0-9a-f]{64}$ ]] \
   && [ "$(git cat-file -s "HEAD:$root")" = 65 ] \
-  || { echo "FAIL: $root must exist at HEAD as exactly 64 lowercase hex + newline (FORMATS §16); nothing built" >&2; exit 1; }
-# FORMATS §71.192: a staging/prod door never carries the capdev root. The refusal is keyed on LOG: only
+  || { echo "FAIL: $root must exist at HEAD as exactly 64 lowercase hex + newline; nothing built" >&2; exit 1; }
+# A staging/prod door never carries the capdev root. The refusal is keyed on LOG: only
 # LOG=capdev bakes it. The door has no stand-in mode: what it follows is exactly the baked root, which
 # DOOR_EXPECT_TRUST_ROOT must equal.
 capdev="$(git show HEAD:release/trust-root.capdev.sha256 2>/dev/null || true)"
 [[ "$capdev" =~ ^[0-9a-f]{64}$ ]] \
   || { echo "FAIL: release/trust-root.capdev.sha256 must exist at HEAD (64 lowercase hex); nothing built" >&2; exit 1; }
 if [ "$log" != capdev ] && [ "$content" = "$capdev" ]; then
-  echo "FAIL: $root (LOG=$log) is the capdev log's trust root; a staging/prod door never carries it (§71.192)" >&2; exit 1
+  echo "FAIL: $root (LOG=$log) is the capdev log's trust root; a staging/prod door never carries it" >&2; exit 1
 fi
 UNITS=(door/systemd/caphub-door.service door/systemd/caphub-door-nftables.service door/systemd/caphub-door-nftables)
 for u in "${UNITS[@]}"; do
@@ -42,9 +42,9 @@ for u in "${UNITS[@]}"; do
 done
 mkdir -p "$out"; [ -z "$(ls -A "$out")" ] || { echo "FAIL: $out is not empty" >&2; exit 1; }
 
-# The release set: no stand-in feature or module anywhere (FORMATS §71.192), no test-only
+# The release set: no stand-in feature or module anywhere, no test-only
 # crate or feature in the door's own subtree; release profile checks.
-# FORMATS §71.197/§71.205: only the capdev door is a `dev-log` build (pb-releaselog reads the capdev log, with its
+# Only the capdev door is a `dev-log` build (pb-releaselog reads the capdev log, with its
 # box-fields ceiling, only under that feature; its root is the build input CAPHUB_BOX_DEV_LOG_ROOT). A staging/prod
 # door has no `dev-log`, no such input in its environment, and the release-set check refuses the feature.
 feats=(); devallow=0

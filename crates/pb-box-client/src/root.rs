@@ -1,8 +1,8 @@
-//! The attestation root the sidecar trusts (FORMATS §10, §13.8, §71.197).
+//! The attestation root the sidecar trusts.
 //!
 //! The sidecar follows one release log, whose trust root is baked in at build time (`CAPHUB_PBBC_TRUST_ROOT`, like
 //! the door's; ci/pb-box-client/build.sh <prod|dev|capdev>). Which attestation root it trusts is decided by the BUILD,
-//! never by anything a deployment sets (§71.197); a staging/prod build holds no `dev-log` code path and no capdev constant:
+//! never by anything a deployment sets; a staging/prod build holds no `dev-log` code path and no capdev constant:
 //! - default build (LOG=`prod|dev`, staging and prod): the compiled AWS Nitro Enclaves root ONLY.
 //!   `PBBC_ATTESTATION_ROOT_PEM` being set at all, even to the AWS root, is a boot error;
 //! - `dev-log` feature (LOG=capdev only; the build refuses it for `prod`/`dev` and requires it for capdev):
@@ -19,8 +19,8 @@ pub const MAX_ROOT_PEM_BYTES: usize = 64 * 1024;
 /// The environment variable naming the attestation root PEM file (`dev-log` builds only).
 pub const ENV_ROOT_PEM: &str = "PBBC_ATTESTATION_ROOT_PEM";
 
-/// FORMATS §71.197, `dev-log` builds only: printed at startup. scripts/check-binary-no-standin.sh refuses its text
-/// (`dev-log build (FORMATS 71.197)`, as in box-main's marker) in a binary unless ALLOW_DEV_LOG=1 (capdev builds), so
+/// `dev-log` builds only: printed at startup. scripts/check-binary-no-standin.sh refuses its text
+/// (`dev-log build`, as in box-main's marker) in a binary unless ALLOW_DEV_LOG=1 (capdev builds), so
 /// a `dev-log` build is visible in the artefact. No default-build string holds it.
 #[cfg(feature = "dev-log")]
 pub const DEV_LOG_BUILD_MARKER: &str =
@@ -41,7 +41,7 @@ pub fn baked_trust_root(baked: Option<&str>) -> Result<Hash32, String> {
     Ok(h)
 }
 
-/// FORMATS §71.197, default (staging/prod) build: the compiled AWS Nitro root only. `env_set` says whether
+/// Default (staging/prod) build: the compiled AWS Nitro root only. `env_set` says whether
 /// `PBBC_ATTESTATION_ROOT_PEM` is set: if so, refuse to start. `read_pem` is never called.
 #[cfg(not(feature = "dev-log"))]
 pub fn select(
@@ -57,7 +57,7 @@ pub fn select(
     Ok(AttestationRoot::aws())
 }
 
-/// FORMATS §71.197, `dev-log` (capdev) build only: the capdev attestation root's DER SHA-256 baked into this build
+/// `dev-log` (capdev) build only: the capdev attestation root's DER SHA-256 baked into this build
 /// (`option_env!("CAPHUB_PBBC_CAPDEV_ATTESTATION_ROOT")` in main.rs, from release/standin-attestation-root.capdev.sha256):
 /// required, exactly 64 lowercase hex. A `dev-log` binary built without one never starts. A staging/prod build has
 /// neither this constant nor this code.
@@ -75,7 +75,7 @@ pub fn baked_capdev_attestation_root(baked: Option<&str>) -> Result<Hash32, Stri
     Ok(h)
 }
 
-/// FORMATS §71.197, `dev-log` (capdev) build: `PBBC_ATTESTATION_ROOT_PEM` is required; `read_pem` reads it. It must
+/// `dev-log` (capdev) build: `PBBC_ATTESTATION_ROOT_PEM` is required; `read_pem` reads it. It must
 /// hold exactly one certificate whose DER SHA-256 is `pinned` (the baked capdev attestation root): any other root is
 /// refused, so the deployment never chooses the root a capdev sidecar trusts.
 #[cfg(feature = "dev-log")]
@@ -177,7 +177,7 @@ mod tests {
 
     // A release binary without a well-formed baked root never starts.
     #[test]
-    fn formats_71_197_baked_trust_root_is_required() {
+    fn baked_trust_root_is_required() {
         assert!(baked_trust_root(None).is_err());
         assert!(baked_trust_root(Some("")).is_err());
         assert!(baked_trust_root(Some(&STAGING_ROOT.to_uppercase())).is_err());
@@ -189,10 +189,10 @@ mod tests {
     }
 
     // Staging/prod build + PBBC_ATTESTATION_ROOT_PEM set (whatever it holds, even the AWS root): refuse to start,
-    // naming §71.197, without reading the file.
+    // naming the rule and the variable, without reading the file.
     #[cfg(not(feature = "dev-log"))]
     #[test]
-    fn formats_71_197_release_build_with_env_root_refuses_to_start() {
+    fn release_build_with_env_root_refuses_to_start() {
         let e = select(true, never_read).unwrap_err();
         assert!(e.contains("71.197") && e.contains(ENV_ROOT_PEM), "{e}");
     }
@@ -200,14 +200,14 @@ mod tests {
     // Staging/prod build without env root: the compiled AWS Nitro root only.
     #[cfg(not(feature = "dev-log"))]
     #[test]
-    fn formats_71_197_release_build_uses_aws_nitro_only() {
+    fn release_build_uses_aws_nitro_only() {
         assert_eq!(select(false, never_read).unwrap(), AttestationRoot::aws());
     }
 
     // `dev-log` (capdev) build + env root whose DER sha256 is the pinned one: pinned; a bad file is refused.
     #[cfg(feature = "dev-log")]
     #[test]
-    fn formats_71_197_dev_log_build_with_the_pinned_root_is_pinned() {
+    fn dev_log_build_with_the_pinned_root_is_pinned() {
         let pem = root_pem();
         let pin = AttestationRoot::from_pem(&pem).unwrap().sha256;
         let got = select(true, &pin, || Ok(pem.clone())).unwrap();
@@ -216,11 +216,11 @@ mod tests {
         assert!(select(true, &pin, || Ok("not a pem".into())).is_err());
     }
 
-    // FORMATS §71.197: `dev-log` build + a root other than the pinned one (another self-signed root, the
+    // `dev-log` build + a root other than the pinned one (another self-signed root, the
     // AWS root, or the pinned root followed by a second certificate): refuse to start, naming both hashes.
     #[cfg(feature = "dev-log")]
     #[test]
-    fn formats_71_197_dev_log_build_refuses_any_other_root() {
+    fn dev_log_build_refuses_any_other_root() {
         let pem = root_pem();
         let pin = AttestationRoot::from_pem(&pem).unwrap().sha256;
         let other = root_pem();
@@ -244,7 +244,7 @@ mod tests {
     // The baked capdev attestation root: required, exactly 64 lowercase hex.
     #[cfg(feature = "dev-log")]
     #[test]
-    fn formats_71_197_dev_log_baked_attestation_root_is_required() {
+    fn dev_log_baked_attestation_root_is_required() {
         const CAPDEV: &str = "7606e40948475b72b289c17532d0037f180be95b6f3691e492354ec771edbd48";
         assert!(baked_capdev_attestation_root(None).is_err());
         assert!(baked_capdev_attestation_root(Some("")).is_err());
@@ -259,7 +259,7 @@ mod tests {
     // `dev-log` (capdev) build without env root: refuse to start.
     #[cfg(feature = "dev-log")]
     #[test]
-    fn formats_71_197_dev_log_build_without_env_root_refuses_to_start() {
+    fn dev_log_build_without_env_root_refuses_to_start() {
         let pin = AttestationRoot::aws().sha256;
         let e = select(false, &pin, || panic!("not set, not read")).unwrap_err();
         assert!(e.contains(ENV_ROOT_PEM) && e.contains("71.197"), "{e}");
@@ -268,7 +268,7 @@ mod tests {
     // `dev-log` build: its startup marker holds the text the binary scan refuses in a `prod`/`dev` binary.
     #[cfg(feature = "dev-log")]
     #[test]
-    fn formats_71_197_dev_log_build_marker_is_scanned() {
+    fn dev_log_build_marker_is_scanned() {
         let scan = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../scripts/check-binary-no-standin.sh"
@@ -276,7 +276,7 @@ mod tests {
         .unwrap();
         const TEXT: &str = "dev-log build (FORMATS 71.197)";
         assert!(DEV_LOG_BUILD_MARKER.contains(TEXT));
-        // FORMATS §71.197: the scan honours ALLOW_CAPDEV_ATTESTATION_ROOT=1 only for a binary holding this
+        // The scan honours ALLOW_CAPDEV_ATTESTATION_ROOT=1 only for a binary holding this
         // build's own marker, so the scan's copy must stay a prefix of it.
         const SIDECAR: &str = "pb-box-client: dev-log build (FORMATS 71.197)";
         assert!(DEV_LOG_BUILD_MARKER.starts_with(SIDECAR));

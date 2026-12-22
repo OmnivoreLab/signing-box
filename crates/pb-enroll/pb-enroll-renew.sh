@@ -1,5 +1,5 @@
 #!/bin/sh
-# pb-enroll-renew.sh: an enrolled server's certificate client (FORMATS §71.26, §71.33). Runs ON the server, from
+# pb-enroll-renew.sh: an enrolled server's certificate client. Runs ON the server, from
 # its enrolled IP, as its own user. Keeps OpenBao logins out of the service process: the service only reads files.
 #
 #   pb-enroll-renew.sh keygen <dir>          make <dir>/tls.key (P-256, PKCS#8, 0600) once; print the SPKI
@@ -46,7 +46,7 @@ key="$dir/tls.key"; crt="$dir/tls.crt"
 
 case "$cmd" in
   keygen)
-    [ ! -e "$key" ] && [ ! -L "$key" ] || die "$key exists; re-keying is server_revoke, then a new server_enroll (FORMATS §71.26)"
+    [ ! -e "$key" ] && [ ! -L "$key" ] || die "$key exists; re-keying is server_revoke, then a new server_enroll"
     t="$(mktemp "$dir/.tls.key.XXXXXX")" || die "cannot create a temp file in $dir"
     openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$t" 2>/dev/null || { rm -f "$t"; die "key generation failed"; }
     chmod 600 "$t"

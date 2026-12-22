@@ -1,6 +1,6 @@
-//! Public root CAs the box trusts (FORMATS §71.29, §71.192, §71.197).
+//! Public root CAs the box trusts.
 //!
-//! §71.197: no `dev-log` config can change what staging or prod trust. Their trust anchors come only from code (compiled
+//! No `dev-log` config can change what staging or prod trust. Their trust anchors come only from code (compiled
 //! in, so measured in PCR0) and never from config data a `dev-log` build's config could rewrite:
 //!
 //! - AWS endpoints: Amazon Trust Services Root CA 1–4. The PEM bundle is committed in `roots/` and compiled into the
@@ -35,7 +35,7 @@ pub const AMAZON_ROOT_FINGERPRINTS: [&str; 4] = [
     "e35d28419ed02025cfa69038cd623962458da5c695fbdea3c22b0bfb25897092",
 ];
 
-/// FORMATS §71.197, `dev-log` builds only: the `capdev` log's trust root, a build input (the compile-time environment
+/// Only in `dev-log` builds: the `capdev` log's trust root, a build input (the compile-time environment
 /// value `CAPHUB_BOX_DEV_LOG_ROOT`, release/trust-root.capdev.sha256; the rehearsal forks the capdev log, so it has the
 /// same root). Checked at compile time to be 64 lowercase hex.
 #[cfg(feature = "dev-log")]
@@ -47,11 +47,11 @@ const _: () = assert!(
     "CAPHUB_BOX_DEV_LOG_ROOT must be 64 lowercase hex (release/trust-root.capdev.sha256)"
 );
 
-/// FORMATS §71.197, `dev-log` builds only: the release logs on the `dev-log` path, by trust root: exactly the build input.
+/// Only in `dev-log` builds: the release logs on the `dev-log` path, by trust root: exactly the build input.
 #[cfg(feature = "dev-log")]
 pub const DEV_LOG_TRUST_ROOTS: [&str; 1] = [DEV_LOG_TRUST_ROOT];
 
-/// FORMATS §71.197, `dev-log` builds only: printed at startup. scripts/check-binary-no-standin.sh refuses the text
+/// Only in `dev-log` builds: printed at startup. scripts/check-binary-no-standin.sh refuses the text
 /// `dev-log` in a `prod`/`dev` binary, so this string marks a `dev-log` build in the artefact (no other box-main string holds it).
 #[cfg(feature = "dev-log")]
 pub const DEV_LOG_BUILD_MARKER: &str =
@@ -73,7 +73,7 @@ const fn is_hex64(s: &str) -> bool {
     true
 }
 
-/// FORMATS §71.197: whether this config is on the `dev-log` path. Only in a `dev-log` build, and only when its trust root
+/// Whether this config is on the `dev-log` path. Only in a `dev-log` build, and only when its trust root
 /// is in `DEV_LOG_TRUST_ROOTS`; a build without `dev-log` has no `dev-log` path (always false). Only then does the
 /// config supply its own AWS and attestation roots.
 pub fn is_dev_log(cfg: &crate::config::BoxConfig) -> bool {
@@ -111,7 +111,7 @@ pub fn aws_roots() -> RootCertStore {
     store
 }
 
-/// The root store for every AWS endpoint ([`crate::aws_http::BoxAwsHttp`]), §71.197: off the `dev-log` path exactly the
+/// The root store for every AWS endpoint ([`crate::aws_http::BoxAwsHttp`]): off the `dev-log` path exactly the
 /// compiled Amazon roots (the config's `aws.roots_pem` was checked absent or byte-equal at load, and is re-checked
 /// here); on the `capdev` log (`dev-log` builds only) exactly the config's `aws.roots_pem`.
 pub fn aws_roots_for_config(cfg: &crate::config::BoxConfig) -> Result<RootCertStore, String> {
@@ -132,7 +132,7 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
 
-    // §71.29: the compiled-in bundle is exactly the committed one, and holds exactly Amazon Root CA 1–4 by their
+    // The compiled-in bundle is exactly the committed one, and holds exactly Amazon Root CA 1–4 by their
     // published fingerprints (a changed or added root fails here).
     #[test]
     fn aws_roots_are_amazon_root_ca_1_to_4() {
@@ -148,7 +148,7 @@ mod tests {
         assert_eq!(aws_roots().len(), 4);
     }
 
-    // §71.29: the release check's fixture (tests/fixtures at the repo root) is byte-identical to the compiled bundle.
+    // The release check's fixture (tests/fixtures at the repo root) is byte-identical to the compiled bundle.
     #[test]
     fn amazon_fixture_is_the_compiled_bundle() {
         assert_eq!(
@@ -157,7 +157,7 @@ mod tests {
         );
     }
 
-    // §71.197 (`dev-log` builds; the test run sets CAPHUB_BOX_DEV_LOG_ROOT from release/trust-root.capdev.sha256): the
+    // In `dev-log` builds (the test run sets CAPHUB_BOX_DEV_LOG_ROOT from release/trust-root.capdev.sha256): the
     // `dev-log` path is exactly the capdev log's root, nothing else; staging's root is not on it.
     #[cfg(feature = "dev-log")]
     #[test]
@@ -177,7 +177,7 @@ mod tests {
         assert!(!is_dev_log_root(&format!("{}\n", DEV_LOG_TRUST_ROOTS[0])));
     }
 
-    // §71.197: off the `dev-log` path the AWS root store is the compiled Amazon four whatever the config says (absent or
+    // Off the `dev-log` path the AWS root store is the compiled Amazon four whatever the config says (absent or
     // equal); in a `dev-log` build, on the capdev log, it is exactly the config's bundle. Without `dev-log` even the capdev
     // root is not on the `dev-log` path.
     #[test]

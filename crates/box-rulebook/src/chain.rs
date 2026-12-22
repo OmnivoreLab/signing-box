@@ -1,6 +1,6 @@
-//! Reading a tenant's rule-book chain from S3 (FORMATS §3, §6, §13.1, §15, §17.2, §17.3). Any gap,
+//! Reading a tenant's rule-book chain from S3. Any gap,
 //! duplicate, delete marker, unreadable object, broken link, bad approval, rollback or replaced
-//! object comes back as `Detected(Tenant)`; the public entry points record the stop (§19.1).
+//! object comes back as `Detected(Tenant)`; the public entry points record the stop.
 
 use crate::accept::{approval_identities, check_version, tenant_of};
 use crate::env::{Env, Subject};
@@ -63,7 +63,7 @@ pub(crate) struct Head {
     pub hash: Hash32,
     /// S3 version id of the object holding it (pinned: a replaced object stops the tenant).
     pub version_id: String,
-    /// The tenant's rule-book KMS key ARN (§15).
+    /// The tenant's rule-book KMS key ARN.
     pub key_arn: String,
     /// Newest version the ledger already names in an `EnforcingVersion` (hash checked at load).
     pub published: u64,
@@ -105,8 +105,8 @@ where
         Ok(())
     }
 
-    /// A failed cipher call: record every KMS call it reached (or may have reached) first (§52.5,
-    /// §61.1), then return (unavailable?, detail). A failed record write is `LedgerUnavailable`.
+    /// A failed cipher call: record every KMS call it reached (or may have reached) first,
+    /// then return (unavailable?, detail). A failed record write is `LedgerUnavailable`.
     pub(crate) async fn kms_error(
         &self,
         tenant: &TenantId,
@@ -173,7 +173,7 @@ where
         self.record_kms(tenant, receipts).await?;
         let file: RuleBookFile = pb_formats::canonical::from_slice_checked(&pt)
             .map_err(|e| unreadable(format!("json: {e}")))?;
-        // Only the box writes these, always canonical; anything else was not written by a box (§13.13).
+        // Only the box writes these, always canonical; anything else was not written by a box.
         match canonical_bytes(&file) {
             Ok(c) if c == pt => {}
             _ => return Err(unreadable("not canonical JSON".into())),
@@ -186,7 +186,7 @@ where
                 format!("object holds version {}", file.rulebook.version),
             ));
         }
-        // §29: only rule books the box itself accepted and signed exist.
+        // Only rule books the box itself accepted and signed exist.
         let sig = file.box_signature.clone().ok_or_else(|| {
             detected(tenant, StopReason::InvalidProof, slot.n, "no box signature")
         })?;
@@ -209,7 +209,7 @@ where
         Ok((file, arn))
     }
 
-    /// The key ARN a stored envelope names, read without any KMS call (§71.14). `None` when the
+    /// The key ARN a stored envelope names, read without any KMS call. `None` when the
     /// object is gone or not an envelope: [`Self::read_slot`] then decides the fault.
     pub(crate) async fn envelope_arn(&self, slot: &Slot) -> Result<Option<String>, RuleBookError> {
         let stored = self
@@ -223,7 +223,7 @@ where
     }
 
     /// The keys a version after 1 may be encrypted under, given the tenant's key from version 1:
-    /// a mode A tenant may use any mode A key the image has ever listed (§71.15: new versions use
+    /// a mode A tenant may use any mode A key the image has ever listed (new versions use
     /// the newest), a mode C tenant exactly its own key. Mode A and mode C never mix.
     pub(crate) fn tenant_keys(&self, tenant_key: &str) -> Vec<String> {
         let mode_a = self.cipher.mode_a_arns();
@@ -234,8 +234,8 @@ where
         }
     }
 
-    /// Version 1: the key the envelope names must be the tenant's key (§15): mode C = the ARN in
-    /// the rule book; mode A = the one image-pinned rule-book key (§67.1).
+    /// Version 1: the key the envelope names must be the tenant's key: mode C = the ARN in
+    /// the rule book; mode A = the one image-pinned rule-book key.
     pub(crate) async fn genesis_key(
         &self,
         tenant: &TenantId,
@@ -243,7 +243,7 @@ where
         envelope_arn: &str,
     ) -> Result<String, RuleBookError> {
         let expected = match &rb.rulebook_kms_key_arn {
-            // §27.1: mode C = the ARN the rule book names, which must also be the one configured
+            // Mode C = the ARN the rule book names, which must also be the one configured
             // for its keys host.
             Some(a) => {
                 if self.mode_c_rulebook_keys.get(&rb.keys_host) != Some(a) {
@@ -256,7 +256,7 @@ where
                 }
                 a.clone()
             }
-            // §71.15: any mode A key the image has ever used.
+            // Any mode A key the image has ever used.
             None if self.cipher.mode_a_arns().iter().any(|a| a == envelope_arn) => {
                 envelope_arn.to_string()
             }
@@ -281,7 +281,7 @@ where
         cache: &mut ChainCache<V::Chain>,
     ) -> Result<(), RuleBookError> {
         for id in approval_identities(file)? {
-            // FORMATS §71.127: a canary identity never approves a rule book.
+            // A canary identity never approves a rule book.
             if self.verifier.config_identity(&id).is_some() {
                 return Err(RuleBookError::NotApprover(id));
             }
@@ -294,7 +294,7 @@ where
     }
 
     /// Check a stored version against its predecessor; failures are tenant stops. Each approval
-    /// is checked against the approver's record newest at the object's S3 time `at` (§17.2).
+    /// is checked against the approver's record newest at the object's S3 time `at`.
     pub(crate) async fn check_stored(
         &self,
         tenant: &TenantId,
@@ -342,7 +342,7 @@ where
         }
     }
 
-    /// Read and check the whole chain, and compare it with the box's own ledger (§17.3).
+    /// Read and check the whole chain, and compare it with the box's own ledger.
     pub(crate) async fn load_chain(&self, tenant: &TenantId) -> Result<Head, RuleBookError> {
         let view = self.first_view(&Subject::Tenant(tenant.clone())).await?;
         let slots = scan_chain(&self.store, &rulebook_prefix(tenant))
@@ -365,23 +365,23 @@ where
             return Err(RuleBookError::NoRuleBook(tenant.clone()));
         }
         let mut prev: Option<RuleBook> = None;
-        // §26.3: a KMS key never comes from the unsigned envelope. Version 1 may name only the image's
-        // mode A key or a configured mode C key (§27.1, §67.1); anything else is refused before KMS is
-        // asked. The key itself is checked by the cipher before every Decrypt (§15.1).
+        // A KMS key never comes from the unsigned envelope. Version 1 may name only the image's
+        // mode A key or a configured mode C key; anything else is refused before KMS is
+        // asked. The key itself is checked by the cipher before every Decrypt.
         let mode_a = self.cipher.mode_a_arns();
         let mut key_arn: Option<String> = None;
         let mut cache = ChainCache::new();
         let mut head = None;
         for slot in &slots {
-            // Version 1: the key bound through the ledger (§71.14, §71.38), else the no-head rule;
+            // Version 1: the key bound through the ledger, else the no-head rule;
             // later versions: the tenant's keys.
             let allowed: Vec<String> = match (&key_arn, &view.enforced_key_arn) {
                 (Some(k), _) => self.tenant_keys(k),
-                // §71.14: with a recorded key (the newest keyed EnforcingVersion, §71.38), v1 must be
-                // under it (a mode A tenant: any listed mode A key, §71.15). Anything else is refused
+                // With a recorded key (the newest keyed EnforcingVersion), v1 must be
+                // under it (a mode A tenant: any listed mode A key). Anything else is refused
                 // before KMS.
                 (None, Some(recorded)) => self.tenant_keys(recorded),
-                // §71.14, §71.38: no recorded key (no ledger head, or only a StatementAccepted or a
+                // No recorded key (no ledger head, or only a StatementAccepted or a
                 // pre-v0.29 key-less record): a mode C v1 is refused and retried, never decrypted and
                 // never a stop; mode A loads as before.
                 (None, None) => {
@@ -417,7 +417,7 @@ where
                 .rulebook
                 .hash()
                 .map_err(|e| RuleBookError::Internal(e.to_string()))?;
-            // §29.4: the hash check uses the newest EnforcingVersion only.
+            // The hash check uses the newest EnforcingVersion only.
             if view
                 .enforced
                 .as_ref()
@@ -436,8 +436,8 @@ where
                 version_id: slot.version_id.clone(),
                 key_arn: key_arn.clone().unwrap_or_default(),
                 // Only an EnforcingVersion counts as published; a head from StatementAccepted alone
-                // still needs one (§21.3).
-                // §71.153: an EnforcingVersion signed by another box's key counts as not yet published by THIS
+                // still needs one.
+                // An EnforcingVersion signed by another box's key counts as not yet published by THIS
                 // box, so `publish` re-attests the same version and hash under this box's key.
                 published: match &view.enforced {
                     Some((v, _)) if view.enforced_by_other_key => v.saturating_sub(1),
@@ -447,7 +447,7 @@ where
             });
             prev = Some(file.rulebook);
         }
-        // §51: the version in force, and the one it replaced (idempotent: extension takes the max).
+        // The version in force, and the one it replaced (idempotent: extension takes the max).
         if let [.., prev, last] = &slots[..] {
             self.note_pred(&prev.key, &prev.version_id);
             self.note_head(&rulebook_prefix(tenant), &last.key, &last.version_id);

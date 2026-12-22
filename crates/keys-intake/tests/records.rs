@@ -1,4 +1,4 @@
-//! Key-record transitions (FORMATS 3, 15.3, 17.1, 39.4, 41, 42.1). Every file built here is also
+//! Key-record transitions. Every file built here is also
 //! checked by box-rulebook's own `check_key_transition`. Test names carry the rule they cover.
 
 mod common;
@@ -28,7 +28,7 @@ fn sealed(key_ref: &Hash32, tag: u8) -> SealedPassphrase {
     }
 }
 
-/// Seq 1 for `o`: a Binance pasted HMAC key (pending verification with its id; §71.125 bring-your-own keys start
+/// Seq 1 for `o`: a Binance pasted HMAC key (pending verification with its id; bring-your-own keys start
 /// AwaitingKeyId and have their own tests).
 fn seq1(o: &Owner) -> KeyRecord {
     let signed = o.sign(
@@ -41,7 +41,7 @@ fn seq1(o: &Owner) -> KeyRecord {
 }
 
 #[test]
-fn formats_15_3_connect_record_is_seq_1_pending_and_named_by_arn_hash() {
+fn connect_record_is_seq_1_pending_and_named_by_arn_hash() {
     let o = owner(1);
     let signed = o.sign(
         connect_body(Exchange::Okx, KeyIntake::Pasted, KeySpec::HmacSha256),
@@ -57,15 +57,18 @@ fn formats_15_3_connect_record_is_seq_1_pending_and_named_by_arn_hash() {
     assert_eq!(
         r.exchange_key_id.as_deref(),
         Some("XKEYID-1"),
-        "FORMATS 41: exchange_key_id"
+        "exchange_key_id is recorded"
     );
     assert_eq!(r.status, KeyStatus::PendingVerification);
     assert!(r.tenant.is_none() && r.verification.is_none());
     assert_eq!(r.cause, canonical_hash(&signed.statement).unwrap());
-    assert!(r.passphrase.is_some(), "FORMATS 42.1: set at ConnectKey");
+    assert!(
+        r.passphrase.is_some(),
+        "the passphrase is set at ConnectKey"
+    );
     assert!(
         file.box_signature.is_none(),
-        "FORMATS 29: box-rulebook's store signs it"
+        "box-rulebook's store signs it"
     );
     assert_eq!(
         head,
@@ -85,7 +88,7 @@ fn formats_15_3_connect_record_is_seq_1_pending_and_named_by_arn_hash() {
 }
 
 #[test]
-fn formats_17_1_connect_refuses_other_bodies_and_empty_ids() {
+fn connect_refuses_other_bodies_and_empty_ids() {
     let o = owner(1);
     let remove = o.sign(
         StatementBody::RemoveKey {
@@ -111,7 +114,7 @@ fn formats_17_1_connect_refuses_other_bodies_and_empty_ids() {
 }
 
 #[test]
-fn formats_17_1_replace_changes_only_the_exchange_key_id_and_passphrase() {
+fn replace_changes_only_the_exchange_key_id_and_passphrase() {
     let o = owner(1);
     let r1 = seq1(&o);
     let signed = o.sign(
@@ -131,7 +134,10 @@ fn formats_17_1_replace_changes_only_the_exchange_key_id_and_passphrase() {
     assert_eq!(r2.exchange_key_id.as_deref(), Some("XKEYID-2"));
     assert_eq!(r2.kms_key_arn, r1.kms_key_arn, "the KMS key stays");
     assert_eq!(r2.status, KeyStatus::PendingVerification);
-    assert!(r2.passphrase.is_some(), "FORMATS 42.1: set at ReplaceKey");
+    assert!(
+        r2.passphrase.is_some(),
+        "the passphrase is set at ReplaceKey"
+    );
     assert!(
         matches!(head, RecordBody::StatementAccepted { ref statement_kind, .. } if statement_kind == "replace_key")
     );
@@ -141,7 +147,7 @@ fn formats_17_1_replace_changes_only_the_exchange_key_id_and_passphrase() {
 }
 
 #[test]
-fn formats_17_1_replace_cannot_change_the_key_type_or_intake() {
+fn replace_cannot_change_the_key_type_or_intake() {
     let o = owner(1);
     let r1 = seq1(&o);
     for (intake, spec) in [
@@ -166,7 +172,7 @@ fn formats_17_1_replace_cannot_change_the_key_type_or_intake() {
 }
 
 #[test]
-fn formats_42_1_remove_is_final_and_clears_the_passphrase() {
+fn remove_is_final_and_clears_the_passphrase() {
     let o = owner(1);
     let mut r1 = seq1(&o);
     r1.passphrase = Some(sealed(&r1.key_ref, 1));
@@ -194,7 +200,7 @@ fn formats_42_1_remove_is_final_and_clears_the_passphrase() {
 }
 
 #[test]
-fn formats_17_1_attach_and_detach_change_only_the_tenant() {
+fn attach_and_detach_change_only_the_tenant() {
     let o = owner(1);
     let r1 = seq1(&o);
     let tenant = Hash32("cd".repeat(32));
@@ -244,7 +250,7 @@ fn formats_17_1_attach_and_detach_change_only_the_tenant() {
 }
 
 #[test]
-fn formats_17_1_only_the_owner_and_only_this_key() {
+fn only_the_owner_and_only_this_key() {
     let o = owner(1);
     let stranger = owner(2);
     let r1 = seq1(&o);
@@ -282,7 +288,7 @@ fn formats_17_1_only_the_owner_and_only_this_key() {
 }
 
 #[test]
-fn formats_17_1_versions_never_date_before_their_predecessor() {
+fn versions_never_date_before_their_predecessor() {
     let o = owner(1);
     let r1 = seq1(&o);
     let tenant = Hash32("cd".repeat(32));
@@ -299,10 +305,10 @@ fn formats_17_1_versions_never_date_before_their_predecessor() {
     rulebook_accepts(Some(&r1), &f2, &o.record).unwrap();
 }
 
-// ------------------------------------------------------------------ key checks (39.4)
+// ------------------------------------------------------------------ key checks
 
 #[test]
-fn formats_39_4_a_passing_check_activates_the_key() {
+fn a_passing_check_activates_the_key() {
     let o = owner(1);
     let r1 = seq1(&o);
     let check = key_check(&r1, good_verification(NOW + 5), NOW + 5);
@@ -360,7 +366,7 @@ fn spec_exchange_keys_inactive_unless_trade_only_no_withdrawals_and_locked_to_th
 }
 
 #[test]
-fn formats_39_4_a_check_of_another_version_vouches_for_nothing() {
+fn a_check_of_another_version_vouches_for_nothing() {
     let o = owner(1);
     let r1 = seq1(&o);
     // The check started on seq 1 / XKEYID-1, then the key was replaced (seq 2, XKEYID-2).
@@ -477,7 +483,7 @@ fn tenant() -> Hash32 {
 }
 
 #[test]
-fn formats_15_3_connect_record_refuses_an_empty_kms_key_arn() {
+fn connect_record_refuses_an_empty_kms_key_arn() {
     let o = owner(1);
     let signed = o.sign(
         connect_body(Exchange::Binance, KeyIntake::BringYourOwn, KeySpec::Ed25519),
@@ -493,7 +499,7 @@ fn formats_15_3_connect_record_refuses_an_empty_kms_key_arn() {
 }
 
 #[test]
-fn formats_17_1_replace_must_name_this_key_and_a_non_blank_exchange_key_id() {
+fn replace_must_name_this_key_and_a_non_blank_exchange_key_id() {
     let o = owner(1);
     let r1 = seq1(&o);
     assert_eq!(
@@ -514,7 +520,7 @@ fn formats_17_1_replace_must_name_this_key_and_a_non_blank_exchange_key_id() {
 }
 
 #[test]
-fn formats_17_1_replace_of_an_active_attached_key_resets_verification_and_keeps_the_tenant() {
+fn replace_of_an_active_attached_key_resets_verification_and_keeps_the_tenant() {
     let o = owner(1);
     let r1 = seq1(&o);
     let (f2, _) = next_record(
@@ -553,7 +559,7 @@ fn formats_17_1_replace_of_an_active_attached_key_resets_verification_and_keeps_
 }
 
 #[test]
-fn formats_17_1_attach_refuses_another_key_and_an_invalid_tenant_id() {
+fn attach_refuses_another_key_and_an_invalid_tenant_id() {
     let o = owner(1);
     let r1 = seq1(&o);
     assert_eq!(
@@ -575,7 +581,7 @@ fn formats_17_1_attach_refuses_another_key_and_an_invalid_tenant_id() {
 }
 
 #[test]
-fn formats_17_1_detach_refuses_another_key_and_a_key_that_is_not_attached() {
+fn detach_refuses_another_key_and_a_key_that_is_not_attached() {
     let o = owner(1);
     let r1 = seq1(&o);
     assert_eq!(
@@ -598,7 +604,7 @@ fn formats_17_1_detach_refuses_another_key_and_a_key_that_is_not_attached() {
 }
 
 #[test]
-fn formats_17_1_statement_kinds_that_are_not_key_transitions_are_not_allowed() {
+fn statement_kinds_that_are_not_key_transitions_are_not_allowed() {
     let o = owner(1);
     let r1 = seq1(&o);
     let bodies = [
@@ -626,7 +632,7 @@ fn formats_17_1_statement_kinds_that_are_not_key_transitions_are_not_allowed() {
 }
 
 #[test]
-fn formats_42_1_attach_detach_and_checks_carry_the_passphrase_and_take_no_new_one() {
+fn attach_detach_and_checks_carry_the_passphrase_and_take_no_new_one() {
     let o = owner(1);
     let mut r1 = seq1(&o);
     r1.passphrase = Some(sealed(&r1.key_ref, 1));
@@ -672,11 +678,11 @@ fn formats_42_1_attach_detach_and_checks_carry_the_passphrase_and_take_no_new_on
 
 /// box-rulebook (pre-v0.24) has no passphrase rule yet: its `carried()` copies the previous
 /// passphrase into the expected record, so it refuses a ReplaceKey that sets a new passphrase and a
-/// RemoveKey that clears it, both of which FORMATS 42.1 requires. keys-intake builds what 42.1 says.
-/// This fails until box-rulebook's `check_key_transition` implements 42.1. It is a cross-crate
+/// RemoveKey that clears it, both of which the passphrase rules require. keys-intake builds what it says.
+/// This fails until box-rulebook's `check_key_transition` implements that rule. It is a cross-crate
 /// contract break, not a keys-intake bug: an OKX-style key could never be removed.
 #[test]
-fn formats_42_1_rulebook_accepts_the_passphrase_set_at_replace_and_cleared_at_remove() {
+fn rulebook_accepts_the_passphrase_set_at_replace_and_cleared_at_remove() {
     let o = owner(1);
     let mut r1 = seq1(&o);
     r1.passphrase = Some(sealed(&r1.key_ref, 1));
@@ -702,7 +708,7 @@ fn formats_42_1_rulebook_accepts_the_passphrase_set_at_replace_and_cleared_at_re
 }
 
 #[test]
-fn formats_17_1_seq_overflow_is_refused_not_wrapped() {
+fn seq_overflow_is_refused_not_wrapped() {
     let o = owner(1);
     let mut r = seq1(&o);
     r.seq = u64::MAX;
@@ -721,10 +727,10 @@ fn formats_17_1_seq_overflow_is_refused_not_wrapped() {
     )));
 }
 
-// ------------------------------------------------------------------ audit: key checks (39.4)
+// ------------------------------------------------------------------ audit: key checks
 
 #[test]
-fn formats_39_4_a_check_on_a_removed_key_is_not_allowed() {
+fn a_check_on_a_removed_key_is_not_allowed() {
     let o = owner(1);
     let r1 = seq1(&o);
     let remove = o.sign(
@@ -743,7 +749,7 @@ fn formats_39_4_a_check_on_a_removed_key_is_not_allowed() {
 }
 
 #[test]
-fn formats_39_4_key_ref_exchange_key_id_and_checked_seq_each_bind_the_check() {
+fn key_ref_exchange_key_id_and_checked_seq_each_bind_the_check() {
     let o = owner(1);
     let r1 = seq1(&o);
     let door = [DOOR_IP.to_string()];
@@ -786,7 +792,7 @@ fn formats_39_4_key_ref_exchange_key_id_and_checked_seq_each_bind_the_check() {
 }
 
 #[test]
-fn formats_39_4_a_check_dated_before_the_version_is_refused_by_either_clock() {
+fn a_check_dated_before_the_version_is_refused_by_either_clock() {
     let o = owner(1);
     let r1 = seq1(&o);
     let door = [DOOR_IP.to_string()];
@@ -809,7 +815,7 @@ fn formats_39_4_a_check_dated_before_the_version_is_refused_by_either_clock() {
 }
 
 #[test]
-fn formats_17_1_versions_are_stamped_at_box_time_and_checks_strictly_after_their_predecessor() {
+fn versions_are_stamped_at_box_time_and_checks_strictly_after_their_predecessor() {
     let o = owner(1);
     let r1 = seq1(&o);
     let door = [DOOR_IP.to_string()];
@@ -838,9 +844,9 @@ fn formats_17_1_versions_are_stamped_at_box_time_and_checks_strictly_after_their
 }
 
 #[test]
-fn formats_52_7_ip_lock_must_be_exactly_the_doors_ips() {
+fn ip_lock_must_be_exactly_the_doors_ips() {
     // Security review: a lock list that merely includes a door IP leaves a leaked secret usable
-    // from elsewhere. FORMATS 52.7: a reported list must be exactly the door's egress IPs.
+    // from elsewhere. A reported list must be exactly the door's egress IPs.
     let o = owner(1);
     let r1 = seq1(&o);
     let doors = ["192.0.2.1".to_string(), DOOR_IP.to_string()];
@@ -882,7 +888,7 @@ fn formats_52_7_ip_lock_must_be_exactly_the_doors_ips() {
     assert!(
         matches!(&f.record.status, KeyStatus::Refused { reason } if reason.contains("not IP-restricted"))
     );
-    // Restricted, list not reported (e.g. Binance ipRestrict): active (FORMATS 52.7 as clarified).
+    // Restricted, list not reported (e.g. Binance ipRestrict): active (an unreported list is accepted).
     let f = status(Some(true), &[], &doors);
     assert_eq!(f.record.status, KeyStatus::Active);
     rulebook_accepts_with(Some(&r1), &f, &o.record, &doors).unwrap();
@@ -892,7 +898,7 @@ fn formats_52_7_ip_lock_must_be_exactly_the_doors_ips() {
     let v = f.record.verification.as_ref().unwrap();
     assert!(v.ip_restricted.is_none() && v.ip_locked_to.is_empty());
     rulebook_accepts_with(Some(&r1), &f, &o.record, &doors).unwrap();
-    // With no door IP configured nothing is ever active: no version is built at all (FORMATS 55.3).
+    // With no door IP configured nothing is ever active: no version is built at all.
     let c = key_check(&r1, good_verification(NOW), NOW);
     assert_eq!(
         checked_record(&r1, &c, &[], tn(NOW)).unwrap_err(),
@@ -900,7 +906,7 @@ fn formats_52_7_ip_lock_must_be_exactly_the_doors_ips() {
     );
 }
 
-/// FORMATS 52.7 / 55.3: spec-tests' table for `ip_lock_acceptable` (tests/spec/tests/contract.rs),
+/// The spec-tests table for `ip_lock_acceptable` (tests/spec/tests/contract.rs),
 /// with the door IPs of each case.
 fn ip_lock_cases() -> Vec<(&'static str, KeyVerification, Vec<String>, bool)> {
     let kv = |restricted: Option<bool>, list: &[&str]| KeyVerification {
@@ -1039,7 +1045,7 @@ fn ip_lock_cases() -> Vec<(&'static str, KeyVerification, Vec<String>, bool)> {
 }
 
 #[test]
-fn formats_55_3_keys_intake_agrees_with_ip_lock_acceptable_on_every_case() {
+fn keys_intake_agrees_with_ip_lock_acceptable_on_every_case() {
     use keys_intake::records::{door_ips_usable, verification_status};
     use pb_formats::keys::ip_lock_acceptable;
     let o = owner(1);
@@ -1076,7 +1082,7 @@ fn formats_55_3_keys_intake_agrees_with_ip_lock_acceptable_on_every_case() {
 }
 
 #[test]
-fn formats_55_3_a_misconfigured_door_list_is_named_as_such_never_blamed_on_the_key() {
+fn a_misconfigured_door_list_is_named_as_such_never_blamed_on_the_key() {
     use keys_intake::records::verification_status;
     let v = good_verification(NOW);
     for doors in [vec![], vec![DOOR_IP.to_string(), DOOR_IP.to_string()]] {
@@ -1097,10 +1103,10 @@ fn formats_55_3_a_misconfigured_door_list_is_named_as_such_never_blamed_on_the_k
     }
 }
 
-/// FORMATS §71.121: a first-key statement's seq 1 is the same record as ConnectKey's, attached to the tenant its v1
+/// A first-key statement's seq 1 is the same record as ConnectKey's, attached to the tenant its v1
 /// creates (T = rulebook_hash), and box-rulebook's own check accepts it.
 #[test]
-fn spec_71_121_first_key_seq_1_is_attached_to_the_new_tenant() {
+fn first_key_seq_1_is_attached_to_the_new_tenant() {
     let o = owner(1);
     let t = tenant();
     let signed = o.sign(
@@ -1122,7 +1128,7 @@ fn spec_71_121_first_key_seq_1_is_attached_to_the_new_tenant() {
     rulebook_accepts(None, &file, &o.record).unwrap();
 }
 
-// ------------------------------------------------------------------ FORMATS §71.125: bring-your-own in two steps
+// ------------------------------------------------------------------ Bring-your-own in two steps
 
 fn spki() -> Option<B64u> {
     Some(B64u::encode(b"spki-der"))
@@ -1164,7 +1170,7 @@ fn forged_set(o: &Owner, prev: &KeyRecord, n: u8) -> pb_formats::keys::KeyRecord
 }
 
 #[test]
-fn spec_71_125_records_bind_the_id_rules_and_the_public_key() {
+fn records_bind_the_id_rules_and_the_public_key() {
     let o = owner(1);
     let r1 = awaiting(&o);
     assert_eq!(
@@ -1212,7 +1218,7 @@ fn spec_71_125_records_bind_the_id_rules_and_the_public_key() {
 }
 
 #[test]
-fn spec_71_125_byo_replace_awaits_a_new_id_with_the_same_public_key_and_remove_works() {
+fn byo_replace_awaits_a_new_id_with_the_same_public_key_and_remove_works() {
     let o = owner(1);
     let r1 = awaiting(&o);
     let set = o.sign(
@@ -1275,8 +1281,8 @@ fn spec_71_125_byo_replace_awaits_a_new_id_with_the_same_public_key_and_remove_w
 /// The contract vectors: connect_key_byo and set_exchange_key_id are accepted shapes; the old connect_key (bring-your-own
 /// with an id) is refused since v0.53.
 #[test]
-fn spec_71_125_contract_vectors() {
-    // The vectors pin encoding only and carry a label; the box refuses labels (§65.1), so it is cleared here.
+fn contract_vectors() {
+    // The vectors pin encoding only and carry a label; the box refuses labels, so it is cleared here.
     let body = |s: &str| -> StatementBody {
         let mut v: serde_json::Value = serde_json::from_str(s).unwrap();
         if v["object"]["body"].get("label").is_some() {

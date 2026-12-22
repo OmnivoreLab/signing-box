@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-description = "PB spec test suite: every rule in SPEC.md mapped to tests (positives and negatives). See RULES.md."
+description = "PB spec test suite: every rule in the specification mapped to tests (positives and negatives). See RULES.md."
 
 [dependencies]
 pb-test-client = { path = "../pb-test-client", version = "0.1.0" }
