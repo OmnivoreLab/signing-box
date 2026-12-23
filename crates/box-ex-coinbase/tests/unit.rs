@@ -1,5 +1,5 @@
 //! box-ex-coinbase against scripted HTTP answers: JWTs that verify (ES256 raw r‖s, EdDSA), the exact
-//! order body, the send mapping (FORMATS §23.4, §57.3), status paging, key permissions (§52.7), rules.
+//! order body, the send mapping, status paging, key permissions, rules.
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
@@ -76,7 +76,7 @@ impl KmsSigner for NoKms {
     }
 }
 
-/// A pasted key (signs locally, FORMATS §52.2) and its public key.
+/// A pasted key (signs locally) and its public key.
 fn ec_account() -> (Account, Vec<u8>) {
     let pkcs8 = EcdsaKeyPair::generate_pkcs8(
         &signature::ECDSA_P256_SHA256_ASN1_SIGNING,
@@ -181,7 +181,7 @@ fn check_jwt(r: &HttpRequest, method: &str, path: &str, verify: impl Fn(&[u8], &
     );
 }
 
-/// FORMATS §35.5, §57.5: a limit buy is `limit_limit_gtc` at its own price, a market buy `market_market_ioc` with no
+/// A limit buy is `limit_limit_gtc` at its own price, a market buy `market_market_ioc` with no
 /// price; the client id the canonical request UUID, signed with an ES256 JWT (raw r‖s) that verifies.
 #[tokio::test]
 async fn limit_and_market_buys_es256() {
@@ -230,7 +230,7 @@ async fn limit_and_market_buys_es256() {
         json!({"client_order_id": REQ_ID, "product_id": "BTC-USD", "side": "BUY",
         "order_configuration": {"limit_limit_gtc": {"base_size": "0.00123", "limit_price": "64960.37", "post_only": false}}})
     );
-    // FORMATS §71.151: no band → Coinbase's own market order, sized in the base asset.
+    // No band → Coinbase's own market order, sized in the base asset.
     let native = a
         .plan(
             &order("spot:BTC-USD", "buy", "market", "0.00123", None, false),
@@ -350,7 +350,7 @@ fn der_signatures_become_raw() {
     }
 }
 
-/// FORMATS §23.4, §57.3: only listed failures are Rejected; unspecific failures, 403 WAF pages, 429,
+/// Only listed failures are Rejected; unspecific failures, 403 WAF pages, 429,
 /// 5xx and unclear answers are Unknown.
 #[test]
 fn send_mapping() {
@@ -446,7 +446,7 @@ fn send_mapping() {
     }
 }
 
-/// FORMATS §23.4, §52.6: List Orders has no client-id filter: pages are read until the order is found
+/// List Orders has no client-id filter: pages are read until the order is found
 /// or no page is left; only then NotFound. Errors are never NotFound.
 #[tokio::test]
 async fn order_status_pages() {
@@ -547,7 +547,7 @@ async fn order_status_pages() {
     assert_eq!(sent[1].url, "https://api.coinbase.test:443/api/v3/brokerage/orders/historical/batch?product_ids=BTC-USD&limit=1000&cursor=1000");
 }
 
-/// FORMATS §52.7: trade-only = can_trade and not can_transfer; no IP data.
+/// Trade-only = can_trade and not can_transfer; no IP data.
 #[test]
 fn key_permissions() {
     let v = |t: bool, x: bool| {
@@ -569,7 +569,7 @@ fn key_permissions() {
     assert!(key_verification(&json!({"can_trade": true}), 4).is_err());
 }
 
-/// FORMATS §56.6, §57.5: public product price; bad product data refused.
+/// The public product price is read exactly; bad product data is refused.
 #[tokio::test]
 async fn reference_and_rules() {
     let http = Script::new(vec![
@@ -619,7 +619,7 @@ async fn reference_and_rules() {
     }
 }
 
-/// Test review pass on ab5b2ae (and the FORMATS §47 clock): the JWT, DER, send / status /
+/// Test review pass on ab5b2ae (and the trusted clock): the JWT, DER, send / status /
 /// key-check / product / prepare edges the first tests leave out, to box-ex-binance's depth.
 mod review_gaps {
     use super::*;
@@ -935,7 +935,7 @@ mod review_gaps {
         }
     }
 
-    /// A trusted clock and an enclave clock that disagree (FORMATS §47).
+    /// A trusted clock and an enclave clock that disagree.
     struct Split(Option<i64>, i64);
     impl Clock for Split {
         fn trusted_now_ms(&self) -> Option<i64> {
@@ -1088,7 +1088,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §47: request time is min(enclave clock, trusted now + slack); nbf is its whole
+    /// Request time is min(enclave clock, trusted now + slack); nbf is its whole
     /// seconds (floored, never rounded up into the future) and exp = nbf + JWT_LIFETIME_S.
     #[tokio::test]
     async fn nbf_is_the_floored_request_time_and_exp_its_lifetime() {
@@ -1135,7 +1135,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §47: no trusted time → no request. `new()` alone (NoClock) or a clock that has no
+    /// No trusted time → no request. `new()` alone (NoClock) or a clock that has no
     /// trusted time yet refuses every signed request with NoTrustedTime before any KMS call or send;
     /// the public product (reference price, rules) needs no request time.
     #[tokio::test]
@@ -1198,7 +1198,7 @@ mod review_gaps {
 
     // ---- KMS ----
 
-    /// FORMATS §57.1: KMS Sign is asked for exactly the JWT signing input with the key's algorithm
+    /// KMS Sign is asked for exactly the JWT signing input with the key's algorithm
     /// (ECDSA_SHA_256 / ED25519) and ARN, once per request, and each receipt is returned. KMS's DER
     /// ECDSA signature goes out as the JWS raw r‖s and verifies with the key's public key.
     #[tokio::test]
@@ -1290,7 +1290,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §61.1: a KMS call whose answer was lost (or that AWS refused) stops the request and
+    /// A KMS call whose answer was lost (or that AWS refused) stops the request and
     /// its receipt is kept; a call that never reached AWS leaves none. Nothing is sent.
     #[tokio::test]
     async fn kms_failures_stop_and_keep_the_receipt() {
@@ -1549,7 +1549,7 @@ mod review_gaps {
 
     // ---- send ----
 
-    /// FORMATS §23.4, §57.3: every listed failure (success: false) is Rejected with its code; the
+    /// Every listed failure (success: false) is Rejected with its code; the
     /// list has no duplicates and none of the unspecific values. Unlisted, misspelt, non-string and
     /// missing errors are Unknown, as are specific reasons given only in the preview / new-order
     /// fields, and anything mentioning a duplicate (the order may exist).
@@ -1661,7 +1661,7 @@ mod review_gaps {
         );
     }
 
-    /// FORMATS §23.4, §57.3: the mapping per status, body shape and order id shape. Accepted only
+    /// The mapping per status, body shape and order id shape. Accepted only
     /// for 200 + success true + a non-empty string order id (verbatim); Rejected only for a listed
     /// failure under 200, a listed HTTP code under 400/403, or 401; everything else is Unknown.
     #[test]
@@ -1891,7 +1891,7 @@ mod review_gaps {
 
     // ---- order status ----
 
-    /// FORMATS §23.4, §52.6: pages are read in order until the order turns up; each page is its own
+    /// Pages are read in order until the order turns up; each page is its own
     /// signed GET (fresh nonce, uri without the query) with the previous cursor verbatim. Found on
     /// the last allowed page (10) still counts; ten pages without it and more to come is an error
     /// and an eleventh is never read; NotFound only on has_next false.
@@ -1981,7 +1981,7 @@ mod review_gaps {
 
     /// The client order id is matched exactly: other strings (case, dashes, whitespace, Coinbase's
     /// empty id for orders placed elsewhere) are other orders; an order whose client_order_id is not
-    /// a string cannot be ruled out, so it is an error, never NotFound.
+    /// a string cannot be excluded, so it is an error, never NotFound.
     #[tokio::test]
     async fn order_status_matches_the_client_order_id_exactly() {
         let (acct, _) = ec_account();
@@ -2020,7 +2020,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §23.4, §52.6: every Coinbase order status maps to a state; unknown, miscased,
+    /// Every Coinbase order status maps to a state; unknown, miscased,
     /// missing or non-string statuses are errors (never a guess).
     #[tokio::test]
     async fn order_status_maps_every_coinbase_status() {
@@ -2083,7 +2083,7 @@ mod review_gaps {
         ));
     }
 
-    /// FORMATS §23.4: errors are never NotFound. Answers the adapter cannot read (no orders array, a
+    /// Errors are never NotFound. Answers the adapter cannot read (no orders array, a
     /// found order without an order id, has_next that is not a boolean, a cursor missing or not
     /// URL-safe), HTTP errors (a 404 included), rate limits, 5xx and transport failures are errors,
     /// on the first page or a later one; nothing more is read after one.
@@ -2321,7 +2321,7 @@ mod review_gaps {
 
     // ---- key check ----
 
-    /// FORMATS §52.7: Get API Key Permissions shapes. can_view is not needed; can_trade and
+    /// Get API Key Permissions shapes. can_view is not needed; can_trade and
     /// can_transfer must be booleans; any other can_* flag that is true means not trade-only; IP data
     /// is never claimed.
     #[test]
@@ -2380,7 +2380,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §52.7, §55.2: a key check that cannot be read is an error, never a verification.
+    /// A key check that cannot be read is an error, never a verification.
     /// Every attempt is one signed GET of key_permissions (no query, no body); a pasted key makes no
     /// KMS call.
     #[tokio::test]
@@ -2505,7 +2505,7 @@ mod review_gaps {
 
     // ---- product: rules and reference ----
 
-    /// FORMATS §57.5: a product is tradable only if online, not trading-disabled, not disabled, not
+    /// A product is tradable only if online, not trading-disabled, not disabled, not
     /// cancel-only, SPOT, and not an alias of another product; every flag must be exactly right
     /// (missing or another type refuses). A refused product is not cached.
     #[tokio::test]
@@ -2560,7 +2560,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §57.5: price_increment is the tick (not quote_increment), base_increment the lot step
+    /// The tick is price_increment (not quote_increment), the lot step base_increment,
     /// and base_min_size the minimum: a limit price must be on the tick, and a market order is counted
     /// at the reference. Increments that are zero or negative refuse (Malformed);
     /// ones that are not plain decimal strings are unreadable (Protocol); trailing zeros are fine.
@@ -2728,7 +2728,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §57.5: rules are read once per symbol and cached for the boot; failed or refused reads
+    /// Rules are read once per symbol and cached for the boot; failed or refused reads
     /// are not cached; each read is a public GET (no JWT, no body). The reference price is never
     /// cached.
     #[tokio::test]
@@ -2784,7 +2784,7 @@ mod review_gaps {
         assert_eq!(http.sent().len(), 3);
     }
 
-    /// FORMATS §56.6: the reference is the product's own positive plain-decimal price, never a
+    /// The reference is the product's own positive plain-decimal price, never a
     /// made-up one; symbols outside spot or with URL-significant characters are refused before any
     /// request.
     #[tokio::test]
@@ -2893,7 +2893,7 @@ mod review_gaps {
         assert!(receipts.is_empty() && kms.calls().is_empty() && http.sent().is_empty());
     }
 
-    /// FORMATS §35.5, §57.5: the exact body for each side and type: market → market_market_ioc with no
+    /// The exact body for each side and type: market → market_market_ioc with no
     /// price, limit → limit_limit_gtc at its own price with post_only false; quantities and prices as
     /// plain decimals (no exponent, no trailing zeros).
     #[tokio::test]

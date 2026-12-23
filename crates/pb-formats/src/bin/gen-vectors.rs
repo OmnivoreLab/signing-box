@@ -79,7 +79,7 @@ fn main() {
     };
     write(&dir, "rulebook.v1", &rb1);
 
-    // §71.121: the silent "no limits" genesis v1 and the one-approval first-key statement over it.
+    // The silent "no limits" genesis v1 and the one-approval first-key statement over it.
     let no_caps = rulebook::AccountRules {
         markets: None,
         max_order_notional_usd: None,
@@ -123,7 +123,7 @@ fn main() {
     };
     write(&dir, "statement.connect_key_new_tenant", &st_genesis);
 
-    // FORMATS §71.125: the two-step bring-your-own. Step 1 connects with no exchange key id; step 2 sets it.
+    // The two-step bring-your-own. Step 1 connects with no exchange key id; step 2 sets it.
     let st_byo = statement::Statement {
         v: FORMAT_VERSION,
         identity: identity.clone(),
@@ -250,7 +250,7 @@ fn main() {
     };
     write(&dir, "order.request", &req);
 
-    // FORMATS §31.5: Pcr0AllowList v2 (v1's vectors in crates/pb-releaselog/vectors keep their bytes).
+    // Pcr0AllowList v2 (v1's vectors in crates/pb-releaselog/vectors keep their bytes).
     let allowed = |pcr0: &str, activation_seq| releaselog::Pcr0Allowed {
         pcr0: pcr0.repeat(48),
         activation_seq,

@@ -1,5 +1,5 @@
 //! Outbound: AWS's vsock-proxy, one process per allowed destination, with an allow-list file holding exactly the
-//! box's outbound routes (SPEC "The door": "AWS's vsock-proxy outbound, to a fixed list of addresses").
+//! box's outbound routes, so outbound traffic reaches only a fixed list of addresses.
 
 use crate::config::ProxyRoute;
 

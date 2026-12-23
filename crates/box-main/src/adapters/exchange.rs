@@ -1,4 +1,4 @@
-//! box-ex adapters (box-ex-core WIRING.md; FORMATS §23, §47, §57, §61, §71.29).
+//! box-ex adapters (box-ex-core WIRING.md).
 //!
 //! Owner: caphub-local-stack-5c (box-ex). See [`super`] for the rules.
 //!
@@ -7,7 +7,7 @@
 //!   `Unknown`); nothing is retried; only the server the key's signed connect statement names, while the integration
 //!   entry in force lists it ([`KeyServer`]), is dialled, through the door's exchange port, with that entry's roots. On the
 //!   development log, until its first entry for the exchange is activated, the roots are the config's. Error text is fixed wording: never the URL, query string, header values or an inner error's
-//!   text. Exchange responses never feed the trusted clock (only AWS does, §47).
+//!   text. Exchange responses never feed the trusted clock (only AWS does).
 //! - [`TrustedNowClock`]: the adapters' `.with_trusted_clock`, read only through [`BoxDeps::trusted_now`]. Request
 //!   time is the trusted now itself, never the enclave clock: it can only lag real time, so an exchange's acceptance
 //!   window can only get shorter (a lagging time is refused by the exchange as a definite refusal, e.g. Bybit `10002`,
@@ -24,7 +24,7 @@
 //!     trusted now from when `send` returns.
 //! - KMS calls made while an order is resolved (signed status queries) are recorded by [`RecordingKms`] as soon as
 //!   the call ends, before the adapter gets the signature: answered calls with AWS's request id, refused ones with
-//!   theirs, lost ones (`MaybeReached`) with an empty id and the call's nonce (§61.1). If that record is not written,
+//!   theirs, lost ones (`MaybeReached`) with an empty id and the call's nonce. If that record is not written,
 //!   the signature is withheld, so nothing is sent with it.
 
 use std::collections::HashSet;
@@ -67,7 +67,7 @@ pub const MAX_EXCHANGE_RESPONSE_BYTES: usize = 4 << 20;
 // Clock
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The adapters' clock (`.with_trusted_clock`), read only through [`BoxDeps::trusted_now`] (§67.15).
+/// The adapters' clock (`.with_trusted_clock`), read only through [`BoxDeps::trusted_now`].
 pub struct TrustedNowClock(Box<dyn Fn() -> Option<TrustedNow> + Send + Sync>);
 
 impl TrustedNowClock {
@@ -410,7 +410,7 @@ impl OrderCtx {
 pub enum RecordTarget {
     /// A query an order needs (its status, the account's fills): the tenant's stream, with the order's request id.
     Order(OrderCtx),
-    /// A key check (keys-intake `check_key`) or a regular read of the key's fills: the key owner's identity stream (FORMATS 8, 52).
+    /// A key check (keys-intake `check_key`) or a regular read of the key's fills: the key owner's identity stream.
     Key { owner: IdentityId, key_ref: KeyRef },
 }
 
@@ -771,7 +771,7 @@ impl<K: KmsSigner, H: ApprovedHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
         Ok(a)
     }
 
-    /// The band reference (WIRING "band reference", §56.6): the mark price where the instrument has one, else the last
+    /// The band reference (WIRING "band reference"): the mark price where the instrument has one, else the last
     /// trade, exactly as the adapter read it. One exchange call; pass the value to [`Self::plan_at`] and to box-limits
     /// (one reference per order). `Err` → `ExchangeUnavailable` (`Malformed` for an unknown symbol).
     pub async fn reference_price(
@@ -838,7 +838,7 @@ impl<K: KmsSigner, H: ApprovedHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
     }
 
     /// Signs the plan. Every KMS call's receipt comes back, whatever the outcome, for `record_kms_call` before
-    /// [`Self::send`] (§23 step 2, §61.1; rank 13). A signed order with no receipt is never possible with a KMS key.
+    /// [`Self::send`] (rank 13). A signed order with no receipt is never possible with a KMS key.
     pub async fn sign(
         &self,
         to: &KeyServer,
@@ -1041,7 +1041,7 @@ impl<K: KmsSigner, H: ApprovedHttp, S: KmsCallSink> ExchangeOrders<K, H, S> {
         each!(a, x => x.client_order_id(request_id))
     }
 
-    /// The settle window at `to` (§23.4, §57.6): the longer of the adapter's own and its integration's, clamped to
+    /// The settle window at `to`: the longer of the adapter's own and its integration's, clamped to
     /// box-main's bounds; an unconfigured exchange gets the longest.
     pub fn settle_window(&self, to: &KeyServer) -> Duration {
         self.adapter(to)
@@ -1072,10 +1072,10 @@ impl<K: KmsSigner, S: KmsCallSink> ExchangeOrders<K, BoxExchangeHttp, S> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// keys-intake's ExchangePort (FORMATS §42, §52, §55)
+// keys-intake's ExchangePort
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// What each exchange accepts (FORMATS §42.2: bring-your-own wherever the exchange takes a user-supplied public key;
+/// What each exchange accepts (bring-your-own wherever the exchange takes a user-supplied public key;
 /// pasted only for exchange-issued secrets). From the adapters' own key kinds (box-ex-core WIRING.md):
 /// - Bybit: HMAC (pasted); RSA (bring-your-own, the user registers the public key).
 /// - Binance: HMAC (pasted); Ed25519 and RSA (bring-your-own).
@@ -1264,7 +1264,7 @@ impl<K: KmsSigner, H: ApprovedHttp, S: KmsCallSink> keys_intake::ports::Exchange
         pasted_key_material(exchange, spec, secret)
     }
 
-    /// §52.2: signed in the enclave with the plaintext, no KMS key exists. Run with no KMS scope: an adapter that tried
+    /// Signed in the enclave with the plaintext; no KMS key exists yet. Run with no KMS scope: an adapter that tried
     /// KMS here would fail closed (`NotReached`).
     async fn check_pasted(
         &self,
@@ -1311,7 +1311,7 @@ impl<K: KmsSigner, H: ApprovedHttp, S: KmsCallSink> keys_intake::ports::Exchange
     ) -> Result<pb_formats::keys::KeyVerification, keys_intake::ports::ExchangeError> {
         use box_ex_core::SigningKey;
         use keys_intake::ports::{ExchangeError, Passphrase};
-        // §71.57: keys-intake opens the key's sealed passphrase into the request (and answers Internal itself when an
+        // The keys-intake crate opens the key's sealed passphrase into the request (and answers Internal itself when an
         // exchange needs one and it's missing or won't open). An exchange that signs with one (OKX) is still refused,
         // distinctly and never as Unavailable, if none arrived: a guard, it doesn't clear by retrying.
         let required = exchange_profile(req.exchange).passphrase == Passphrase::Required;
@@ -1348,7 +1348,7 @@ impl<K: KmsSigner, H: ApprovedHttp, S: KmsCallSink> keys_intake::ports::Exchange
 }
 
 /// box-ex's send outcome as box-main's [`Sent`]. `NotSent` (nothing left the box) is `Sent::NotSent`: refused as
-/// ExchangeUnavailable at once (§55.2), with no status polling.
+/// ExchangeUnavailable at once, with no status polling.
 pub fn order_sent(s: ExSent) -> Sent {
     match s {
         ExSent::Accepted { exchange_order_id } => Sent::Accepted { exchange_order_id },
@@ -1387,7 +1387,7 @@ mod tests {
     type Log = Arc<Mutex<Vec<String>>>;
     type KmsAnswer = Result<(Vec<u8>, KmsReceipt), KmsError>;
 
-    // §71.13: test stand-in for box-main's trusted clock.
+    // Test stand-in for box-main's trusted clock.
     #[allow(clippy::disallowed_methods)]
     fn tn(ms: u64) -> TrustedNow {
         TrustedNow::from_trusted_clock(ms)
@@ -1617,7 +1617,7 @@ mod tests {
         }
     }
 
-    /// §47 / adapter rule 2: request time is the trusted now itself (never the enclave clock); no trusted time → no
+    /// Adapter rule 2: request time is the trusted now itself (never the enclave clock); no trusted time → no
     /// request.
     #[test]
     fn clock_is_trusted_now_only() {
@@ -1659,7 +1659,7 @@ mod tests {
         assert!(r.log().is_empty());
     }
 
-    /// Rank 13 (§23 step 2): `sign` hands back every receipt for box-main to record before `send`, and records
+    /// Rank 13 (the order path's sign step): `sign` hands back every receipt for box-main to record before `send`, and records
     /// nothing itself (no double record).
     #[tokio::test]
     async fn sign_returns_every_receipt() {
@@ -1680,7 +1680,7 @@ mod tests {
         assert_eq!(r.log(), ["kms"], "no record and no request from sign");
     }
 
-    /// §61.1: a KMS call whose answer was lost comes back as a receipt with an empty request id and its nonce.
+    /// A KMS call whose answer was lost comes back as a receipt with an empty request id and its nonce.
     #[tokio::test]
     async fn sign_lost_answer_is_a_receipt_by_nonce() {
         let r = rig(false, Some(T));
@@ -1744,7 +1744,7 @@ mod tests {
             Sign::Signed(p, _) => p,
             Sign::Failed(_) => panic!("signing failed"),
         };
-        // FORMATS §71.152: no per-boot order count. With 200 000 ids already sent, the 200 001st still goes out.
+        // There is no per-boot order count. With 200 000 ids already sent, the 200 001st still goes out.
         {
             let mut sent = r.orders.sent.lock().unwrap();
             for i in 0..200_000 {
@@ -1860,7 +1860,7 @@ mod tests {
         );
     }
 
-    /// §61.1: a lost KMS answer during a status query is recorded by nonce (empty request id); the query is not sent
+    /// A lost KMS answer during a status query is recorded by nonce (empty request id); the query is not sent
     /// and the answer is "keep asking".
     #[tokio::test]
     async fn status_lost_kms_answer_recorded_by_nonce() {
@@ -2021,7 +2021,7 @@ mod tests {
         assert_eq!(s, Status::Unreachable);
     }
 
-    /// §56.6 one reference per order: `plan_order` gives the reference it priced the plan on (one ticker read), and
+    /// One reference per order: `plan_order` gives the reference it priced the plan on (one ticker read), and
     /// `plan_at` with that reference prices the same plan without reading the ticker again.
     #[tokio::test]
     async fn plan_carries_its_single_reference() {
@@ -2130,7 +2130,7 @@ mod tests {
         );
     }
 
-    /// §23.4, §57.6: each adapter's own window, clamped to box-main's bounds.
+    /// Each adapter has its own window, clamped to box-main's bounds.
     #[test]
     fn settle_windows_per_adapter() {
         let r = rig(false, Some(T));
@@ -2204,7 +2204,7 @@ mod tests {
         base64::engine::general_purpose::STANDARD.encode(b)
     }
 
-    /// FORMATS §42.2: every spec offered maps to a key kind its adapter signs with; OKX alone needs a passphrase.
+    /// Every spec offered maps to a key kind its adapter signs with; OKX alone needs a passphrase.
     #[test]
     fn profiles_match_the_adapters() {
         for ex in [
@@ -2388,7 +2388,7 @@ mod tests {
     #[test]
     fn coinbase_ed25519_key_material() {
         use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
-        // A test key derived from a fixed label at test time (FORMATS §44.8: no key material in git).
+        // A test key derived from a fixed label at test time (no key material in git).
         let seed =
             aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, b"pb box-ex ed25519 test key");
         let kp = Ed25519KeyPair::from_seed_unchecked(seed.as_ref()).unwrap();
@@ -2412,7 +2412,7 @@ mod tests {
         }
     }
 
-    /// §52.2: a pasted check signs in the enclave (no KMS call), refuses a spec or passphrase the exchange doesn't
+    /// A pasted check signs in the enclave (no KMS call), refuses a spec or passphrase the exchange doesn't
     /// take before asking it, and reports an unreachable exchange as Unavailable.
     #[tokio::test]
     async fn pasted_checks() {
@@ -2528,7 +2528,7 @@ mod tests {
             )
             .await,
             Err(ExchangeError::Rejected("passphrase_unavailable".into())),
-            "§71.57: without a passphrase, a distinct refusal, never Unavailable"
+            "without a passphrase, a distinct refusal, never Unavailable"
         );
         assert!(r.log().is_empty());
         // With the opened passphrase the guard lets it through (this rig has no OKX adapter: refused as malformed).
@@ -2934,7 +2934,7 @@ mod http_tests {
         assert_eq!(seen.connections.load(Ordering::SeqCst), 0);
     }
 
-    /// §71.29: only the exchange's own roots; a certificate from another CA fails before anything is written.
+    /// Only the exchange's own roots are trusted; a certificate from another CA fails before anything is written.
     #[tokio::test]
     async fn other_roots_are_not_trusted() {
         let (ca, other) = (Ca::new(), Ca::new());

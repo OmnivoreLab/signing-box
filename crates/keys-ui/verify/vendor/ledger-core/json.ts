@@ -21,7 +21,7 @@ export function parseStrict(input: string | Uint8Array): unknown {
  * parsed, so the tree never grows past the cap; past it, JSONValuesError.
  */
 /**
- * parseStrict for pb-formats types (FORMATS §49.6 EpochRoot, LedgerRootKeyPin): integers only in canonical form
+ * parseStrict for pb-formats types (EpochRoot, LedgerRootKeyPin): integers only in canonical form
  * (0 or -?[1-9][0-9]*; never 1.0, 1e0 or -0), as Rust serde and the Go root package refuse them.
  */
 export function parseStrictCanonical(input: string | Uint8Array): unknown {

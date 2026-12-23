@@ -2,24 +2,24 @@
 //! here, over [`BootPorts`]; the real ports (built in `main.rs` from the adapters) do the work.
 //!
 //! 1. Heartbeat: trusted time starts moving with the first AWS reply and keeps moving.
-//! 2. The door's bootstrap session from IMDS (§63). IMDS never feeds trusted time (§67.5).
-//!    Then (FORMATS §71.207) the release log, read anonymously and verified against the trust root, must activate
+//! 2. The door's bootstrap session from IMDS. IMDS never feeds trusted time.
+//!    Then the release log, read anonymously and verified against the trust root, must activate
 //!    this box's own PCR0. Otherwise, and when the log can't be read or verified, the boot stops here: nothing is
 //!    generated, sealed, unsealed or emitted for an unactivated PCR0 (no KMS call, no S3 PUT, no Roles Anywhere).
-//! 3. The sealing key's ARN from `find_sealing_key` (§71.32), checked through the door's reads. That ARN, never the
+//! 3. The sealing key's ARN from `find_sealing_key`, checked through the door's reads. That ARN, never the
 //!    alias, is used from here on.
 //! 4. The sealed-keys step (`sealed::obtain_box_keys`), driven to completion. The door session is finished afterwards
 //!    on every path, and its alarms go to the sink.
-//! 5. Install the box's keys: TLS certificates and the box's own AWS session (Roles Anywhere, §37).
-//! 6. §71.27 F2: the retention of the sealed version opened or written must be COMPLIANCE ≥ write + 10 years. If it
+//! 5. Install the box's keys: TLS certificates and the box's own AWS session (Roles Anywhere).
+//! 6. The retention of the sealed version opened or written must be COMPLIANCE ≥ write + 10 years. If it
 //!    isn't, or can't be read, an alarm is raised; the step itself already passed, so it never stops the boot.
 //! 7. The release log is fresh (box-freshness): a re-check of step 2's read.
-//! 8. The box's AWS settings pass box-awsrules' check (§53), with the sealing key from step 3.
-//! 9. The recorder starts: box-attest (§64.11), box-boots/latest (§64.3), then the Startup record with the unseal's
-//!    KMS calls (§61 rule 13).
+//! 8. The box's AWS settings pass box-awsrules' check, with the sealing key from step 3.
+//! 9. The recorder starts: box-attest, box-boots/latest, then the Startup record with the unseal's
+//!    KMS calls, including those whose answer was lost.
 //!
 //! Any stop before step 9 means never serve. The box raises an alarm and restarts, and a later boot retries. Nothing
-//! is sealed anew by a retry (§67.7).
+//! is sealed anew by a retry.
 
 use std::future::Future;
 
@@ -38,7 +38,7 @@ pub trait BootPorts: Send + Sync {
     fn start_heartbeat(&self);
     /// Step 2.
     fn door(&self) -> impl Future<Output = Result<Self::Door, String>> + Send;
-    /// Step 2, second half (FORMATS §71.207): refresh the release log (anonymous read, verified against the trust
+    /// Step 2, second half: refresh the release log (anonymous read, verified against the trust
     /// root) and require an activation of this box's own PCR0. Called before anything is sealed or unsealed.
     fn own_activation(&self) -> impl Future<Output = Result<(), String>> + Send;
     /// Step 3: the sealing key's ARN for this box's PCR0.
@@ -81,9 +81,9 @@ pub trait BootPorts: Send + Sync {
 #[derive(Debug, PartialEq, Eq)]
 pub enum BootAlarm {
     Sealed(SealedAlarm),
-    /// §71.27 F2: the sealed version is not locked as it must be (or its retention couldn't be read).
+    /// Retention: the sealed version is not locked as it must be (or its retention couldn't be read).
     SealedRetention(String),
-    /// §64.3: box-boots/latest gave no usable answer; started as "no previous boot, unverified".
+    /// box-boots/latest gave no usable answer; started as "no previous boot, unverified".
     LatestUnavailable,
 }
 
@@ -91,7 +91,7 @@ pub enum BootAlarm {
 #[derive(Debug)]
 pub enum BootStop {
     Door(String),
-    /// §71.207: the release log does not activate this box's PCR0, or could not be read or verified.
+    /// The release log does not activate this box's PCR0, or could not be read or verified.
     NotActivated(String),
     SealingKey(String),
     /// The sealed-keys step stopped. Its KMS calls are kept for the operators: no recorder exists to record them.
@@ -318,7 +318,7 @@ mod tests {
         "start",
     ];
 
-    // The boot order (module docs, §63, §71.32, §71.27, §53, §64.11): every step once, in order, and the sealed step's
+    // The boot order (module docs): every step once, in order, and the sealed step's
     // alarms reach the sink.
     #[tokio::test]
     async fn boots_in_order() {
@@ -331,7 +331,7 @@ mod tests {
         );
     }
 
-    // FORMATS §71.207 permanent negative: an unactivated PCR0 (even with a KMS policy that wrongly allows it) or a
+    // A permanent negative test: an unactivated PCR0 (even with a KMS policy that wrongly allows it) or a
     // release log that can't be read or verified stops the boot right after the door: no sealing-key lookup, no
     // unseal (no GenerateDataKey/Decrypt, no sealed PUT), no install (no login-CA line, no Roles Anywhere), no start.
     // Anchor: boots_in_order (activated → the full chain to Serve).
@@ -352,7 +352,7 @@ mod tests {
         }
     }
 
-    // §63 + §71.32: the door session is finished on every path once it exists, including a failed sealing-key
+    // The door session is finished on every path once it exists, including a failed sealing-key
     // lookup and a stopped sealed step; no later step runs after a stop.
     #[tokio::test]
     async fn the_door_is_always_finished_and_stops_end_the_boot() {
@@ -392,7 +392,7 @@ mod tests {
         );
     }
 
-    // §71.27 F2: a sealed file not locked as it must be, or whose retention can't be read, raises an alarm; the boot
+    // Retention: a sealed file not locked as it must be, or whose retention can't be read, raises an alarm; the boot
     // goes on (the sealed-keys step itself already passed).
     #[tokio::test]
     async fn weak_sealed_retention_alarms_but_boots() {
@@ -420,7 +420,7 @@ mod tests {
         }
     }
 
-    // §53: failed AWS settings never reach the ledger; §64.11/§27.3: a start that never serves stops the boot; §64.3:
+    // Failed AWS settings never reach the ledger; a start that never serves stops the boot; and
     // an unusable box-boots/latest serves with an alarm.
     #[tokio::test]
     async fn settings_and_start_decide() {

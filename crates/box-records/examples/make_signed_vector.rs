@@ -1,4 +1,4 @@
-//! Regenerate `vectors/record.kms_call.signed.json` (FORMATS.md section 8) from pb-formats'
+//! Regenerate `vectors/record.kms_call.signed.json` from pb-formats'
 //! `record.kms_call.unsigned.json`. Test-only seed; never a real key.
 //! Run: scripts/cargo.sh run -q -p box-records --example make_signed_vector > crates/box-records/vectors/record.kms_call.signed.json
 use box_records::RecordKey;
@@ -20,7 +20,7 @@ fn main() {
         serde_json::from_str(&std::fs::read_to_string(unsigned_path).unwrap()).unwrap();
     let mut rec: BoxRecord = serde_json::from_value(v["object"].clone()).unwrap();
 
-    // FORMATS 61.8: committed vectors hold public values only, even for test keys. The test seed is
+    // Committed vectors hold public values only, even for test keys. The test seed is
     // SHA-256 of a fixed label, derived here and never written to the vector.
     let digest =
         aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, VECTOR_SEED_LABEL.as_bytes());
@@ -36,7 +36,7 @@ fn main() {
     tampered.at += 1;
 
     let out = serde_json::json!({
-        "description": "BoxRecord kms_call signed with ML-DSA-65 (FIPS 204, pure mode, empty context, hedged). Built from pb-formats record.kms_call.unsigned with box_pcr0 set non-zero and record_key_id = SHA-256(public_key). Test key: its seed is SHA-256 of a fixed label in box-records' make_signed_vector example and is not in this file (FORMATS 61.8).",
+        "description": "BoxRecord kms_call signed with ML-DSA-65 (FIPS 204, pure mode, empty context, hedged). Built from pb-formats record.kms_call.unsigned with box_pcr0 set non-zero and record_key_id = SHA-256(public_key). Test key: its seed is SHA-256 of a fixed label in box-records' make_signed_vector example and is not in this file.",
         "public_key_b64u": B64u::encode(key.public_key()).0,
         "record_key_id": key.record_key_id().0,
         "object": rec,

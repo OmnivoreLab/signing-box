@@ -23,8 +23,8 @@ pub struct AttestationResponse {
     pub attestation_root_sha256: Hash32,
 }
 
-/// GET /.well-known/attestation/login-authority?nonce=<base64url 32 bytes> on the keys host (contracts-v0.20,
-/// FORMATS §37). The document's `user_data` = SHA-256(`LOGIN_AUTHORITY_PREFIX` || ca_cert_der), 32 bytes.
+/// GET /.well-known/attestation/login-authority?nonce=<base64url 32 bytes> on the keys host (contracts-v0.20):
+/// attests the box's login CA certificate. The document's `user_data` = SHA-256(`LOGIN_AUTHORITY_PREFIX` || ca_cert_der), 32 bytes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LoginAuthorityAttestation {
@@ -35,10 +35,10 @@ pub struct LoginAuthorityAttestation {
     pub ca_cert_der: B64u,
 }
 
-/// Domain separation for the login-authority `user_data` (distinct from §10's 64-byte layout).
+/// Domain separation for the login-authority `user_data` (distinct from the main attestation's 64-byte layout).
 pub const LOGIN_AUTHORITY_PREFIX: &[u8] = b"caphub-login-authority-v1\n";
 
-/// GET /.well-known/aws-settings?nonce=<base64url 32 bytes> on the keys host (contracts-v0.24, FORMATS §43.6):
+/// GET /.well-known/aws-settings?nonce=<base64url 32 bytes> on the keys host (contracts-v0.24):
 /// what the box read from AWS at its last settings check. `user_data` = SHA-256(`AWS_SETTINGS_PREFIX` ||
 /// canonical bytes of `AwsSettingsBody`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

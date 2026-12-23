@@ -3,7 +3,7 @@
 //!
 //! Nothing read here is trusted because of TLS: release-log entries are signature-checked (pb-releaselog), the build
 //! manifest is compared with the activation, the box config with the manifest's hash, and the EIF's PCRs are measured
-//! by nitro-cli and compared with the activation (FORMATS §71.24). TLS only keeps the reads private and current.
+//! by nitro-cli and compared with the activation. TLS only keeps the reads private and current.
 
 use std::sync::Arc;
 use std::time::Duration;

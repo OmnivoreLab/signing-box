@@ -1,5 +1,5 @@
 //! contracts-v0.3 behaviour: per-boot sequence, approved-before-send, pending retries, and the
-//! box → ledger ingest protocol. Each test names the FORMATS / SPEC rule it covers.
+//! box → ledger ingest protocol. Each test names the rule it covers.
 
 use box_records::testing::{block_on, FixedClock, MemoryLedger};
 use box_records::*;
@@ -72,7 +72,7 @@ fn resign(rec: &mut BoxRecord) {
 // ---------- sequence ----------
 
 #[test]
-fn formats_14_seq_starts_at_1_and_is_gap_free_within_a_boot() {
+fn seq_starts_at_1_and_is_gap_free_within_a_boot() {
     let (r, ledger) = recorder();
     for _ in 0..5 {
         block_on(r.kms_call(
@@ -97,14 +97,14 @@ fn formats_14_seq_starts_at_1_and_is_gap_free_within_a_boot() {
 }
 
 #[test]
-fn formats_14_each_box_start_gets_a_new_boot_id() {
+fn each_box_start_gets_a_new_boot_id() {
     let (a, _) = recorder();
     let (b, _) = recorder();
     assert_ne!(a.boot_id(), b.boot_id());
 }
 
 #[test]
-fn formats_14_invalid_input_does_not_consume_a_seq() {
+fn invalid_input_does_not_consume_a_seq() {
     let (r, ledger) = recorder();
     block_on(r.kms_call(
         KmsOp::Sign,
@@ -141,7 +141,7 @@ fn formats_14_invalid_input_does_not_consume_a_seq() {
 }
 
 #[test]
-fn formats_14_verifier_refuses_bad_boot_id_or_seq_zero() {
+fn verifier_refuses_bad_boot_id_or_seq_zero() {
     let (r, ledger) = recorder();
     block_on(r.kms_call(
         KmsOp::Sign,
@@ -192,7 +192,7 @@ fn formats_14_verifier_refuses_bad_boot_id_or_seq_zero() {
 }
 
 #[test]
-fn formats_14_check_sequences_finds_withheld_and_repeated_records() {
+fn check_sequences_finds_withheld_and_repeated_records() {
     let (r, ledger) = recorder();
     for _ in 0..5 {
         block_on(r.kms_call(
@@ -246,7 +246,7 @@ fn formats_14_check_sequences_finds_withheld_and_repeated_records() {
 // ---------- order path ----------
 
 #[test]
-fn formats_14_1_approved_record_carries_notional_and_is_not_an_answer() {
+fn approved_record_carries_notional_and_is_not_an_answer() {
     let (r, _) = recorder();
     let c = block_on(r.order_decision(&order("pb-1"), None, 3, approved())).unwrap();
     assert!(
@@ -257,7 +257,7 @@ fn formats_14_1_approved_record_carries_notional_and_is_not_an_answer() {
 }
 
 #[test]
-fn formats_14_1_approved_with_negative_or_malformed_notional_is_refused() {
+fn approved_with_negative_or_malformed_notional_is_refused() {
     let (r, ledger) = recorder();
     for bad in ["-1", "", "1e5", "abc"] {
         let d = Decision::Approved {
@@ -275,7 +275,7 @@ fn formats_14_1_approved_with_negative_or_malformed_notional_is_refused() {
 }
 
 #[test]
-fn formats_14_1_and_14_7_failed_approved_write_refuses_and_queues_compensating_refusal() {
+fn and_14_7_failed_approved_write_refuses_and_queues_compensating_refusal() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     let e = block_on(r.order_decision(&order("pb-1"), None, 3, approved())).unwrap_err();
@@ -310,7 +310,7 @@ fn formats_14_1_and_14_7_failed_approved_write_refuses_and_queues_compensating_r
 }
 
 #[test]
-fn formats_14_5_sent_record_after_live_order_is_kept_and_retried_until_written() {
+fn sent_record_after_live_order_is_kept_and_retried_until_written() {
     let (r, ledger) = recorder();
     let o = order("pb-2");
     let a = block_on(r.order_decision(&o, None, 3, approved())).unwrap();
@@ -334,7 +334,7 @@ fn formats_14_5_sent_record_after_live_order_is_kept_and_retried_until_written()
         },
     ))
     .unwrap_err();
-    // Caller answers PB `sent` with the approved record's hash (FORMATS 14.5); the sent record is queued.
+    // Caller answers PB `sent` with the approved record's hash; the sent record is queued.
     assert!(matches!(e, RecordError::Ledger { .. }));
     assert_eq!(r.pending_len(), 1);
     assert!(block_on(r.flush_pending()).is_err());
@@ -352,7 +352,7 @@ fn formats_14_5_sent_record_after_live_order_is_kept_and_retried_until_written()
 }
 
 #[test]
-fn formats_14_backlog_refuses_optional_records_but_keeps_kms_calls_and_final_decisions() {
+fn backlog_refuses_optional_records_but_keeps_kms_calls_and_final_decisions() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     for _ in 0..MAX_PENDING_OPTIONAL {
@@ -472,7 +472,7 @@ fn calls(w: &HttpLedgerWriter<MockTransport>) -> usize {
 }
 
 #[test]
-fn formats_8_ledger_ingest_200_with_matching_receipt_is_a_durable_write() {
+fn ledger_ingest_200_with_matching_receipt_is_a_durable_write() {
     let (rec, hash) = signed();
     let dup = format!(
         r#"{{"v":1,"record_hash":"{}","receipts":[],"duplicate":true}}"#,
@@ -493,7 +493,7 @@ fn formats_8_ledger_ingest_200_with_matching_receipt_is_a_durable_write() {
 }
 
 #[test]
-fn formats_8_ledger_ingest_200_with_wrong_or_unreadable_receipt_is_a_failed_write() {
+fn ledger_ingest_200_with_wrong_or_unreadable_receipt_is_a_failed_write() {
     let (rec, hash) = signed();
     let wrong_v = format!(r#"{{"v":2,"record_hash":"{}"}}"#, hash.0).into_bytes();
     for body in [receipt(&h("other")), b"not json".to_vec(), wrong_v] {
@@ -504,7 +504,7 @@ fn formats_8_ledger_ingest_200_with_wrong_or_unreadable_receipt_is_a_failed_writ
 }
 
 #[test]
-fn formats_1_a_receipt_outside_the_contract_json_rules_is_a_failed_write() {
+fn a_receipt_outside_the_contract_json_rules_is_a_failed_write() {
     // Parsed with from_slice_checked: a duplicate key (whichever copy a lenient parser keeps), a
     // float or an integer beyond 2^53 - 1 anywhere in the answer refuses it.
     let (rec, hash) = signed();
@@ -548,7 +548,7 @@ fn formats_1_a_receipt_outside_the_contract_json_rules_is_a_failed_write() {
 }
 
 #[test]
-fn formats_8_receipt_size_cap_boundary() {
+fn receipt_size_cap_boundary() {
     let (rec, hash) = signed();
     let pad = |n: usize| {
         let mut b = receipt(&hash);
@@ -562,7 +562,7 @@ fn formats_8_receipt_size_cap_boundary() {
 }
 
 #[test]
-fn formats_8_record_over_32_kib_is_refused_without_sending() {
+fn record_over_32_kib_is_refused_without_sending() {
     let (mut rec, _) = signed();
     let size = |r: &BoxRecord| pb_formats::canonical::canonical_bytes(r).unwrap().len();
     let fit = |r: &mut BoxRecord, target: usize| {
@@ -591,7 +591,7 @@ fn formats_8_record_over_32_kib_is_refused_without_sending() {
 }
 
 #[test]
-fn formats_8_ledger_ingest_503_and_transport_errors_are_retried_with_identical_bytes() {
+fn ledger_ingest_503_and_transport_errors_are_retried_with_identical_bytes() {
     let (rec, hash) = signed();
     let w = HttpLedgerWriter::new(
         MockTransport::new(vec![
@@ -633,7 +633,7 @@ fn formats_8_ledger_ingest_503_and_transport_errors_are_retried_with_identical_b
 }
 
 #[test]
-fn formats_8_ledger_ingest_final_refusals_are_not_retried_and_echo_no_ledger_text() {
+fn ledger_ingest_final_refusals_are_not_retried_and_echo_no_ledger_text() {
     let (rec, hash) = signed();
     let cases = [
         (409u16, LedgerError::StreamClosed),
@@ -656,7 +656,7 @@ fn formats_8_ledger_ingest_final_refusals_are_not_retried_and_echo_no_ledger_tex
 }
 
 #[test]
-fn formats_8_ledger_refusal_through_recorder_refuses_and_halts_new_actions() {
+fn ledger_refusal_through_recorder_refuses_and_halts_new_actions() {
     let w = HttpLedgerWriter::new(MockTransport::new(vec![Ok((422, b"{}".to_vec()))]), 1);
     let r = Recorder::with_clock(
         RecordKey::from_seed(&SEED).unwrap(),

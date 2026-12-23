@@ -197,7 +197,7 @@
       "type": "boolean"
     },
     "request_id": {
-      "description": "Lowercase canonical UUIDv7 chosen by PB (anything else is `Malformed`; FORMATS §40.2). The exchange client order id is derived from it (FORMATS §23.4).",
+      "description": "Lowercase canonical UUIDv7 chosen by PB (anything else is `Malformed`). The exchange client order id is derived from it, so a retry with the same request_id cannot place a second order.",
       "type": "string"
     },
     "rulebook_version_seen": {
@@ -217,7 +217,7 @@
       ]
     },
     "symbol": {
-      "description": "`<category>:<native symbol>` (contracts-v0.26, FORMATS §57.4), e.g. `linear:BTCUSDT`, `spot:BTC-USDT`.",
+      "description": "`<category>:<native symbol>` (contracts-v0.26), e.g. `linear:BTCUSDT`, `spot:BTC-USDT`.",
       "type": "string"
     },
     "take_profit": {

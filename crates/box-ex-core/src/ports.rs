@@ -1,4 +1,4 @@
-//! The ports an adapter uses (FORMATS §57): KMS signing, plaintext signing for the pasted-secret check,
+//! The ports an adapter uses: KMS signing, plaintext signing for the pasted-secret check,
 //! and one HTTPS request. Implementations live elsewhere: box-attest-seal's AWS client (KMS), box-main
 //! over box-transport (HTTP). Test-only plain HTTP and host clock live in `tests/support/mock_http.rs`,
 //! outside the library.
@@ -9,8 +9,8 @@ use std::future::Future;
 use zeroize::Zeroizing;
 
 /// One KMS call that reached (or may have reached) AWS: the caller writes the `KmsCall` record
-/// (FORMATS §57.1). Every call carries a fresh 128-bit client nonce in its User-Agent, which CloudTrail
-/// logs; the watcher matches by request id, else by nonce (FORMATS §61, contracts-v0.27).
+/// for it. Every call carries a fresh 128-bit client nonce in its User-Agent, which CloudTrail
+/// logs; the watcher matches by request id, else by nonce (contracts-v0.27).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KmsReceipt {
     pub op: KmsOp,
@@ -33,7 +33,7 @@ pub enum KmsError {
     #[error("KMS not reached: {0}")]
     NotReached(String),
     /// The request may have reached AWS but no answer came back (timeout or reset after writing
-    /// began). Recorded with an empty request id and the call's nonce (FORMATS §61).
+    /// began). Recorded with an empty request id and the call's nonce.
     #[error("KMS answer lost (nonce {}): {reason}", receipt.client_nonce)]
     MaybeReached { receipt: KmsReceipt, reason: String },
     /// AWS answered with an error; the receipt still gets a `KmsCall` record.
@@ -115,7 +115,7 @@ impl KeyKind {
 }
 
 /// A key held in enclave memory only while a pasted secret is verified, before any KMS key exists
-/// (FORMATS §52.2). Zeroized on drop.
+/// (the pasted-secret check). Zeroized on drop.
 pub enum PlainKey {
     Hmac(Zeroizing<Vec<u8>>),
     /// A PKCS#8 DER private key (pasted exchange-made RSA / Ed25519 / ECDSA P-256 key).
@@ -129,7 +129,7 @@ pub enum PlainKey {
 pub enum SigningKey {
     /// The account's KMS key (the normal case).
     Kms { key_arn: String, kind: KeyKind },
-    /// The pasted secret being verified (FORMATS §52.2).
+    /// The pasted secret being verified.
     Plaintext(PlainKey),
 }
 
@@ -338,7 +338,7 @@ pub enum HttpError {
     MaybeSent(String),
 }
 
-/// Implemented by box-main over box-transport's public PQ streams (FORMATS §57.3). One call sends the
+/// Implemented by box-main over box-transport's public PQ streams. One call sends the
 /// request once: no redirects are followed (a signed request must not go to another host) and nothing
 /// is retried at any layer (a resent order is a second order). Error reasons follow [`HttpError`].
 pub trait ExchangeHttp: Send + Sync {
@@ -407,7 +407,7 @@ mod tests {
         }
     }
 
-    /// FORMATS §52.2: a pasted HMAC secret signs in enclave memory, with no KMS call and no receipt.
+    /// A pasted HMAC secret signs in enclave memory, with no KMS call and no receipt.
     #[tokio::test]
     async fn plaintext_hmac_needs_no_kms() {
         let key = SigningKey::Plaintext(PlainKey::Hmac(Zeroizing::new(b"secret".to_vec())));
@@ -420,7 +420,7 @@ mod tests {
         assert!(receipts.is_empty());
     }
 
-    /// FORMATS §57.1: every KMS call that reached AWS leaves a receipt, failed ones included.
+    /// Every KMS call that reached AWS leaves a receipt, failed ones included.
     #[tokio::test]
     async fn kms_receipts_are_collected_for_success_and_failure() {
         let mut receipts = vec![];
@@ -678,7 +678,7 @@ mod tests {
         assert!(kms.calls().is_empty() && receipts.is_empty());
     }
 
-    /// FORMATS §57.1 for `Sign`: a failed call that reached AWS keeps its receipt and its error code;
+    /// For `Sign`: a failed call that reached AWS keeps its receipt and its error code;
     /// one that never reached AWS, or a local failure, leaves none.
     #[tokio::test]
     async fn failed_sign_calls_keep_their_receipt() {
@@ -728,7 +728,7 @@ mod tests {
         assert_eq!(ids, ["earlier", "rid-9"], "appended, never replaced");
     }
 
-    /// FORMATS §52.2: a pasted RSA key signs RSASSA-PKCS1-v1_5 SHA-256 locally (the same scheme as KMS
+    /// A pasted RSA key signs RSASSA-PKCS1-v1_5 SHA-256 locally (the same scheme as KMS
     /// `RSASSA_PKCS1_V1_5_SHA_256`): verifiable with the public key, modulus-length, deterministic.
     #[tokio::test]
     async fn pasted_rsa_keys_sign_pkcs1_v1_5_sha256() {
@@ -757,7 +757,7 @@ mod tests {
         assert!(receipts.is_empty());
     }
 
-    /// FORMATS §52.2: a pasted ECDSA P-256 key signs SHA-256 locally with a DER signature, the same
+    /// A pasted ECDSA P-256 key signs SHA-256 locally with a DER signature, the same
     /// encoding KMS `ECDSA_SHA_256` returns (not fixed-width r‖s).
     #[tokio::test]
     async fn pasted_ecdsa_p256_keys_sign_der_sha256() {
@@ -899,7 +899,7 @@ mod tests {
         }
     }
 
-    /// FORMATS §61: a call whose answer was lost is still recorded, by nonce with an empty request id;
+    /// A call whose answer was lost is still recorded, by nonce with an empty request id;
     /// a call that never left records nothing.
     #[tokio::test]
     async fn lost_answers_are_recorded_by_nonce() {
@@ -923,7 +923,7 @@ mod tests {
         assert_eq!(receipts.len(), 1);
     }
 
-    /// FORMATS §61 for `Sign`: a lost answer is recorded by nonce with an empty request id for every
+    /// For `Sign`: a lost answer is recorded by nonce with an empty request id for every
     /// asymmetric key kind, appended after earlier receipts, and the error is passed through unchanged.
     #[tokio::test]
     async fn lost_sign_answers_are_recorded_by_nonce() {
@@ -966,7 +966,7 @@ mod tests {
             .contains("ffeeddccbbaa99887766554433221100"));
     }
 
-    /// FORMATS §61: nonces are fresh 128-bit values in lowercase hex.
+    /// Nonces are fresh 128-bit values in lowercase hex.
     #[test]
     fn client_nonces_are_fresh_hex() {
         let (a, b) = (new_client_nonce(), new_client_nonce());

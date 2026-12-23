@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Connecting exchange keys: KMS create/import behind ports, key-record transitions, exchange key checks (SPEC Exchange keys; FORMATS 15.3, 17, 21, 29, 39.4, 41)."
+description = "Connecting exchange keys: KMS create/import behind ports, key-record transitions, exchange key checks."
 
 [dependencies]
 pb-formats = { workspace = true }

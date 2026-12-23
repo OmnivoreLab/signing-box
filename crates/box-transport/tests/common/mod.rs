@@ -595,7 +595,7 @@ pub async fn read_ok<S: tokio::io::AsyncRead + Unpin>(s: &mut S) -> bool {
     ) && &b == b"ok"
 }
 
-/// The enclave clock as a rustls time provider (tests only: production passes the box's trusted clock, FORMATS §64.2).
+/// The enclave clock as a rustls time provider (tests only: production passes the box's trusted clock).
 pub fn sys() -> Arc<dyn rustls::time_provider::TimeProvider> {
     Arc::new(rustls::time_provider::DefaultTimeProvider)
 }

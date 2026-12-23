@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Negative tests for box-main's run-time config guards (FORMATS §71.192), one named
+# Negative tests for box-main's run-time config guards, one named
 # group per guard so CI shows each as its own step. There are no stand-in guards any more: no component holds
 # stand-in code, and every environment runs the same box-main. What keeps staging/prod safe at run time is the config
 # load refusing anything but one AWS-shaped, vsock-only config:
@@ -8,7 +8,7 @@
 #   aws-hosts    AWS hosts outside *.amazonaws.com are refused
 #   aws-roots    `aws.roots_pem` is absent or the compiled Amazon bundle (default build); required and valid on the
 #                `capdev` log in a `dev-log` build
-#   trust-71-197 FORMATS §71.197: no `dev-log` config can change what staging/prod trust. Only a config whose release log
+#   trust-71-197 No `dev-log` config can change what staging/prod trust. Only a config whose release log
 #                trust root is in the compiled DEV_LOG_TRUST_ROOTS (exactly capdev's) supplies its own AWS and
 #                attestation roots; every other config (staging, prod, unknown: fail closed) trusts exactly the
 #                compiled Amazon Root CA 1-4 and AWS Nitro root, and naming any other root refuses the config.
@@ -40,7 +40,7 @@ exact() {
   exit 1
 }
 
-# exact_dev <test path>: one box-main lib test in a `dev-log` build (FORMATS §71.197): `--features dev-log` with the build
+# exact_dev <test path>: one box-main lib test in a `dev-log` build: `--features dev-log` with the build
 # input CAPHUB_BOX_DEV_LOG_ROOT = release/trust-root.capdev.sha256 (64 lowercase hex, else refused).
 exact_dev() {
   local root
@@ -57,33 +57,33 @@ group() {
     aws-roots)   exact box-main --lib config::tests::aws_roots_pem_is_required_and_checked ;;
     reasons)     exact box-main --lib config::table_tests::each_rule_refuses_with_a_named_reason ;;
     trust-71-197)
-      exact box-main --lib config::tests::formats_71_197_staging_refuses_non_amazon_aws_roots
-      exact box-main --lib config::tests::formats_71_197_staging_refuses_non_nitro_attestation_root
-      exact box-main --lib config::tests::formats_71_197_unknown_log_refuses_config_roots
-      exact box-main --lib config::tests::formats_71_197_staging_without_roots_uses_compiled
-      exact box-main --lib config::tests::formats_71_197_capdev_root_refused_without_dev_log
+      exact box-main --lib config::tests::staging_refuses_non_amazon_aws_roots
+      exact box-main --lib config::tests::staging_refuses_non_nitro_attestation_root
+      exact box-main --lib config::tests::unknown_log_refuses_config_roots
+      exact box-main --lib config::tests::staging_without_roots_uses_compiled
+      exact box-main --lib config::tests::capdev_root_refused_without_dev_log
       exact box-main --lib roots::tests::aws_roots_are_amazon_root_ca_1_to_4
       exact box-main --lib roots::tests::aws_roots_compiled_off_dev_config_on_dev
       # box-main `dev-log` build (+ the capdev root as build input): the `dev-log` path, and the negatives still hold.
-      exact_dev config::tests::formats_71_197_capdev_uses_config_roots
-      exact_dev config::tests::formats_71_197_capdev_without_roots_is_refused
+      exact_dev config::tests::capdev_uses_config_roots
+      exact_dev config::tests::capdev_without_roots_is_refused
       exact_dev config::tests::committed_capdev_box_config_loads_in_a_dev_log_build
       exact_dev roots::tests::dev_log_trust_roots_are_exactly_capdev
       exact_dev roots::tests::aws_roots_compiled_off_dev_config_on_dev
       exact_dev config::tests::attestation_root_from_config
       exact_dev config::tests::aws_roots_pem_is_required_and_checked
-      exact_dev config::tests::formats_71_197_staging_refuses_non_amazon_aws_roots
-      exact_dev config::tests::formats_71_197_staging_refuses_non_nitro_attestation_root
-      exact_dev config::tests::formats_71_197_unknown_log_refuses_config_roots
+      exact_dev config::tests::staging_refuses_non_amazon_aws_roots
+      exact_dev config::tests::staging_refuses_non_nitro_attestation_root
+      exact_dev config::tests::unknown_log_refuses_config_roots
       # pb-box-client: the build decides the attestation root. Default (staging/prod) build: Nitro only, env root
       # refused; the `dev-log` (capdev) build: env root required and pinned, run with --features `dev-log`.
-      exact pb-box-client --lib root::tests::formats_71_197_baked_trust_root_is_required
-      exact pb-box-client --lib root::tests::formats_71_197_release_build_with_env_root_refuses_to_start
-      exact pb-box-client --lib root::tests::formats_71_197_release_build_uses_aws_nitro_only
-      exact pb-box-client "--test flow" formats_71_197_release_build_refuses_document_from_non_nitro_root
-      exact pb-box-client "--lib --features dev-log" root::tests::formats_71_197_dev_log_build_with_the_pinned_root_is_pinned
+      exact pb-box-client --lib root::tests::baked_trust_root_is_required
+      exact pb-box-client --lib root::tests::release_build_with_env_root_refuses_to_start
+      exact pb-box-client --lib root::tests::release_build_uses_aws_nitro_only
+      exact pb-box-client "--test flow" release_build_refuses_document_from_non_nitro_root
+      exact pb-box-client "--lib --features dev-log" root::tests::dev_log_build_with_the_pinned_root_is_pinned
       exact pb-box-client "--lib --features dev-log" \
-        root::tests::formats_71_197_dev_log_build_without_env_root_refuses_to_start ;;
+        root::tests::dev_log_build_without_env_root_refuses_to_start ;;
     nitro)
       echo "== box-attest-seal, nitro"
       cargo test --locked -p box-attest-seal --features nitro ;;

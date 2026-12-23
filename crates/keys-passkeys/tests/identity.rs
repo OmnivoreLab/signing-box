@@ -1,5 +1,5 @@
-//! Identity changes and stored chains: add/remove a passkey (13.7, 20.1), recovery (5 "Recovery",
-//! 13.3, 13.4, 20.4), self-proving chains (17.1), proof of possession (20.1). Test names carry the
+//! Identity changes and stored chains: adding and removing a passkey, recovery with a recovery code,
+//! self-proving chains and proof of possession. Test names carry the
 //! rule they cover.
 
 mod common;
@@ -68,7 +68,7 @@ fn then(ch: &IdentityChain, t: &Transition) -> IdentityChain {
 // ------------------------------------------------------------------ add / remove a passkey
 
 #[test]
-fn formats_20_1_add_passkey_signed_by_existing_and_co_signed_by_new() {
+fn add_passkey_signed_by_existing_and_co_signed_by_new() {
     for alg in ALL_ALGS {
         let phone = SoftKey::new(Alg::Es256);
         let f1 = register_file(&phone);
@@ -109,12 +109,12 @@ fn formats_20_1_add_passkey_signed_by_existing_and_co_signed_by_new() {
                         id: rec1.identity.clone(),
                         seq: 2
                     }),
-                    "FORMATS 17.3"
+                    "the record head is the identity chain's next seq"
                 );
             }
             other => panic!("{other:?}"),
         }
-        // FORMATS 17.1: the stored chain proves itself.
+        // The stored chain proves itself.
         let chain = verify_chain(&[f1.clone(), t.file().clone()]).unwrap();
         assert_eq!(chain.newest(), &rec2);
         // The new passkey now signs for the same identity, but not against the old version.
@@ -128,7 +128,7 @@ fn formats_20_1_add_passkey_signed_by_existing_and_co_signed_by_new() {
 }
 
 #[test]
-fn formats_20_1_add_passkey_refuses_missing_or_wrong_co_signature() {
+fn add_passkey_refuses_missing_or_wrong_co_signature() {
     let phone = SoftKey::new(Alg::Es256);
     let ch = register_chain(&phone);
     let rec = ch.newest().clone();
@@ -181,7 +181,7 @@ fn formats_20_1_add_passkey_refuses_missing_or_wrong_co_signature() {
 
 #[test]
 fn spec_b1_victims_passkey_cannot_join_an_attackers_identity() {
-    // Security review B1 / FORMATS 20.1. The victim's credential id and public key are public.
+    // Security review B1 (proof of possession). The victim's credential id and public key are public.
     // The attacker cannot produce the victim's signature, so every path that lists the victim's
     // passkey in an identity the attacker controls is refused.
     let victim = SoftKey::new(Alg::Es256);
@@ -219,7 +219,7 @@ fn spec_b1_victims_passkey_cannot_join_an_attackers_identity() {
         verify_registration(&cfg(), &store, &parts.build(), tn(NOW)).unwrap_err(),
         Refusal::ProofOfPossession("registration needs possession")
     );
-    // ...or by re-ordering the victim's COSE map to get a "new" identity (review N1, FORMATS 20.2).
+    // ...or by re-ordering the victim's COSE map to get a "new" identity (review N1).
     let mut parts = reg_parts(&store, &victim);
     let mut entries = victim.cose_entries();
     entries.swap(0, 1);
@@ -254,7 +254,7 @@ fn spec_b1_victims_passkey_cannot_join_an_attackers_identity() {
 }
 
 #[test]
-fn formats_13_7_add_passkey_refuses_duplicate_or_invalid_key() {
+fn add_passkey_refuses_duplicate_or_invalid_key() {
     let phone = SoftKey::new(Alg::Es256);
     let ch = register_chain(&phone);
     assert_eq!(
@@ -272,7 +272,7 @@ fn formats_13_7_add_passkey_refuses_duplicate_or_invalid_key() {
         submit(&phone, Some(&SoftKey::new(Alg::Es256)), &ch, bad, 2).unwrap_err(),
         Refusal::UnsupportedKey
     );
-    // A key listed in non-canonical order is a different byte string for the same key (FORMATS 20.2).
+    // A key listed in non-canonical order is a different byte string for the same key.
     let laptop = SoftKey::new(Alg::EdDsa);
     let mut entries = laptop.cose_entries();
     entries.swap(2, 3);
@@ -287,7 +287,7 @@ fn formats_13_7_add_passkey_refuses_duplicate_or_invalid_key() {
 }
 
 #[test]
-fn formats_13_7_at_most_20_credentials() {
+fn at_most_20_credentials() {
     let phone = SoftKey::new(Alg::EdDsa);
     let mut files = vec![register_file(&phone)];
     let mut ch = chain_of(&files);
@@ -305,7 +305,7 @@ fn formats_13_7_at_most_20_credentials() {
 }
 
 #[test]
-fn formats_13_7_remove_passkey_but_never_the_last() {
+fn remove_passkey_but_never_the_last() {
     let phone = SoftKey::new(Alg::Es256);
     let laptop = SoftKey::new(Alg::Rs256);
     let ch1 = register_chain(&phone);
@@ -343,7 +343,7 @@ fn formats_13_7_remove_passkey_but_never_the_last() {
 }
 
 #[test]
-fn formats_5_2_removed_passkey_cannot_add_a_key_after_its_removal() {
+fn removed_passkey_cannot_add_a_key_after_its_removal() {
     // The owner removes stolen credential C (signed by B) while the thief submits AddPasskey signed
     // by C. Both were valid against record N, but the thief's lands after the removal: the box
     // re-checks it against the newest record, where C is gone.
@@ -368,7 +368,7 @@ fn formats_5_2_removed_passkey_cannot_add_a_key_after_its_removal() {
 }
 
 #[test]
-fn formats_5_7_passkey_bodies_and_other_bodies_take_their_own_paths() {
+fn passkey_bodies_and_other_bodies_take_their_own_paths() {
     let phone = SoftKey::new(Alg::Es256);
     let ch = register_chain(&phone);
     let rec = ch.newest().clone();
@@ -400,7 +400,7 @@ fn formats_5_7_passkey_bodies_and_other_bodies_take_their_own_paths() {
 }
 
 #[test]
-fn formats_20_3_passkey_statement_is_claimed_once_and_refusals_hold_no_claim() {
+fn passkey_statement_is_claimed_once_and_refusals_hold_no_claim() {
     let phone = SoftKey::new(Alg::Es256);
     let ch = register_chain(&phone);
     let rec = ch.newest().clone();
@@ -417,7 +417,7 @@ fn formats_20_3_passkey_statement_is_claimed_once_and_refusals_hold_no_claim() {
     assert_eq!(
         ledger.asked.lock().unwrap()[0],
         NOW - 5 * 60 * 1000,
-        "FORMATS 20.3: look back from issued_at - 5 min"
+        "look back from issued_at - 5 min"
     );
     // A refused change (last credential) leaves no claim behind.
     let st = statement(&rec.identity, remove_body(&phone), 2);
@@ -433,13 +433,13 @@ fn formats_20_3_passkey_statement_is_claimed_once_and_refusals_hold_no_claim() {
 // ------------------------------------------------------------------ recovery
 
 #[test]
-fn formats_13_4_recovery_replaces_credentials_and_spends_the_code() {
+fn recovery_replaces_credentials_and_spends_the_code() {
     let lost = SoftKey::new(Alg::Es256);
     let f1 = register_file(&lost);
     let rec1 = f1.record.clone();
     let store = ChallengeStore::new();
     let new_key = SoftKey::new(Alg::EdDsa);
-    // Retyped in capitals with spaces instead of dashes (FORMATS 13.3 normalisation).
+    // Retyped in capitals with spaces instead of dashes (the code is normalised before it is hashed).
     let typed = RECOVERY_CODE.to_uppercase().replace('-', " ");
     let req = recovery_request(&rec1, &store, &new_key, &typed, NEW_CODE);
     let t = verify_recovery(
@@ -480,7 +480,7 @@ fn formats_13_4_recovery_replaces_credentials_and_spends_the_code() {
         }
         other => panic!("{other:?}"),
     }
-    // FORMATS 20.4: the spent code is stored in the proof, and the chain still proves itself.
+    // The spent code is stored in the proof, and the chain still proves itself.
     assert!(
         matches!(&t.file().proof, IdentityProof::Recovery { request } if request.recovery_code.0 == typed)
     );
@@ -514,7 +514,7 @@ fn formats_13_4_recovery_replaces_credentials_and_spends_the_code() {
 }
 
 #[test]
-fn formats_13_4_recovery_must_set_a_new_code() {
+fn recovery_must_set_a_new_code() {
     let ch = register_chain(&SoftKey::new(Alg::Es256));
     let rec = ch.newest().clone();
     let store = ChallengeStore::new();
@@ -531,7 +531,7 @@ fn formats_13_4_recovery_must_set_a_new_code() {
 }
 
 #[test]
-fn formats_20_4_recovery_code_is_never_printed() {
+fn recovery_code_is_never_printed() {
     let ch = register_chain(&SoftKey::new(Alg::Es256));
     let rec = ch.newest().clone();
     let store = ChallengeStore::new();
@@ -565,7 +565,7 @@ fn formats_20_4_recovery_code_is_never_printed() {
 }
 
 #[test]
-fn formats_13_3_refuses_wrong_recovery_code() {
+fn refuses_wrong_recovery_code() {
     let ch = register_chain(&SoftKey::new(Alg::Es256));
     let rec = ch.newest().clone();
     let store = ChallengeStore::new();
@@ -588,7 +588,7 @@ fn formats_13_3_refuses_wrong_recovery_code() {
 }
 
 #[test]
-fn formats_13_3_wrong_guess_spends_the_ceremony() {
+fn wrong_guess_spends_the_ceremony() {
     let ch = register_chain(&SoftKey::new(Alg::Es256));
     let rec = ch.newest().clone();
     let store = ChallengeStore::new();
@@ -611,7 +611,7 @@ fn formats_13_3_wrong_guess_spends_the_ceremony() {
 }
 
 #[test]
-fn formats_13_4_recovery_requires_a_valid_registration_for_the_same_host() {
+fn recovery_requires_a_valid_registration_for_the_same_host() {
     let ch = register_chain(&SoftKey::new(Alg::Es256));
     let rec = ch.newest().clone();
     let store = ChallengeStore::new();
@@ -652,7 +652,7 @@ fn formats_13_4_recovery_requires_a_valid_registration_for_the_same_host() {
         verify_recovery(&cfg(), &store, &ch, &req, tn(NOW)).unwrap_err(),
         Refusal::WrongOrigin
     );
-    // The new passkey without proof of possession (FORMATS 20.1).
+    // The new passkey without proof of possession.
     let mut parts = recovery_parts(&store, &new_key, &rec.identity);
     parts.pop = Pop::Omit;
     parts.recovery_code_hash = recovery_code_hash(NEW_CODE);
@@ -677,7 +677,7 @@ fn formats_13_4_recovery_requires_a_valid_registration_for_the_same_host() {
 }
 
 #[test]
-fn formats_13_3_recovery_code_normalisation_and_hash() {
+fn recovery_code_normalisation_and_hash() {
     let expected = Hash32(hex::encode(Sha256::digest(b"7k2m9q4x8vc3t6np1w5rh0jzbe")));
     assert_eq!(
         normalize_recovery_code(RECOVERY_CODE),
@@ -702,7 +702,7 @@ fn formats_13_3_recovery_code_normalisation_and_hash() {
     }
 }
 
-// ------------------------------------------------------------------ stored chains (FORMATS 17.1)
+// ------------------------------------------------------------------ stored chains
 
 /// phone registers, adds laptop, removes laptop. Returns the files and keys.
 fn three_versions() -> (Vec<IdentityRecordFile>, SoftKey, SoftKey) {
@@ -717,7 +717,7 @@ fn three_versions() -> (Vec<IdentityRecordFile>, SoftKey, SoftKey) {
 }
 
 #[test]
-fn formats_17_1_chain_verifies_and_reports_its_head() {
+fn chain_verifies_and_reports_its_head() {
     let (files, _, _) = three_versions();
     let chain = verify_chain(&files).unwrap();
     assert_eq!(chain.newest(), &files[2].record);
@@ -732,7 +732,7 @@ fn formats_17_1_chain_verifies_and_reports_its_head() {
     for f in &files {
         assert!(
             chain.contains_cause(&f.record.cause),
-            "FORMATS 21.4 resubmission lookup"
+            "the resubmission lookup finds every cause"
         );
     }
     // The whole chain verifies to its newest version (the write path, extend(), is tested with
@@ -742,7 +742,7 @@ fn formats_17_1_chain_verifies_and_reports_its_head() {
 }
 
 #[test]
-fn formats_17_1_refuses_a_record_that_does_not_match_its_proof() {
+fn refuses_a_record_that_does_not_match_its_proof() {
     let (mut files, _, laptop) = three_versions();
     // The stored record claims the laptop is still listed.
     let laptop_cred = files[1].record.credentials[1].clone();
@@ -773,7 +773,7 @@ fn formats_17_1_refuses_a_record_that_does_not_match_its_proof() {
 }
 
 #[test]
-fn formats_17_1_refuses_gaps_and_a_first_file_that_is_not_a_registration() {
+fn refuses_gaps_and_a_first_file_that_is_not_a_registration() {
     let (files, _, _) = three_versions();
     assert!(
         verify_chain(&[files[0].clone(), files[2].clone()]).is_err(),
@@ -797,7 +797,7 @@ fn formats_17_1_refuses_gaps_and_a_first_file_that_is_not_a_registration() {
 }
 
 #[test]
-fn formats_17_1_refuses_a_proof_used_twice() {
+fn refuses_a_proof_used_twice() {
     // add P (S1), remove P (S2), then a forged version 4 replays S1. It is signed by a credential
     // of version 3, within ±5 minutes, and time does not go backwards. Only the chain's memory of
     // causes catches it.
@@ -827,7 +827,7 @@ fn formats_17_1_refuses_a_proof_used_twice() {
 }
 
 #[test]
-fn formats_17_1_refuses_a_statement_proof_by_a_credential_not_in_the_previous_version() {
+fn refuses_a_statement_proof_by_a_credential_not_in_the_previous_version() {
     let (files, _, laptop) = three_versions();
     // The removed laptop signs a new AddPasskey for version 4.
     let rec3 = &files[2].record;
@@ -855,7 +855,7 @@ fn formats_17_1_refuses_a_statement_proof_by_a_credential_not_in_the_previous_ve
 }
 
 #[test]
-fn formats_17_1_refuses_time_going_backwards_and_stale_statements() {
+fn refuses_time_going_backwards_and_stale_statements() {
     let (files, phone, _) = three_versions();
     // Version 4 dated before version 3.
     let rec3 = &files[2].record;
@@ -889,7 +889,7 @@ fn formats_17_1_refuses_time_going_backwards_and_stale_statements() {
 }
 
 #[test]
-fn formats_17_1_refuses_a_stored_registration_or_recovery_that_does_not_verify() {
+fn refuses_a_stored_registration_or_recovery_that_does_not_verify() {
     // Stored registration whose possession was not signed by the registered key.
     let victim = SoftKey::new(Alg::Es256);
     let attacker = SoftKey::new(Alg::Es256);
@@ -954,7 +954,7 @@ fn formats_17_1_refuses_a_stored_registration_or_recovery_that_does_not_verify()
 }
 
 #[test]
-fn formats_17_1_stored_add_passkey_needs_its_co_signature() {
+fn stored_add_passkey_needs_its_co_signature() {
     let (files, _, _) = three_versions();
     let mut f = files.clone();
     if let IdentityProof::Statement { co_signature, .. } = &mut f[1].proof {
@@ -970,7 +970,7 @@ fn formats_17_1_stored_add_passkey_needs_its_co_signature() {
 }
 
 #[test]
-fn formats_19_3_stored_registration_mode_needs_no_live_challenge() {
+fn stored_registration_mode_needs_no_live_challenge() {
     // The registration's challenge is long spent; stored mode still verifies it, minus freshness.
     let key = SoftKey::new(Alg::Rs256);
     let store = ChallengeStore::new();
@@ -992,7 +992,7 @@ fn formats_19_3_stored_registration_mode_needs_no_live_challenge() {
 }
 
 #[test]
-fn formats_17_1_chain_copied_under_another_identity_is_refused() {
+fn chain_copied_under_another_identity_is_refused() {
     let (files, _, _) = three_versions();
     let id = files[0].record.identity.clone();
     IdentityChain::verify_for(&cfg(), &id, &stored(&files), &BoxChecked).unwrap();
@@ -1005,7 +1005,7 @@ fn formats_17_1_chain_copied_under_another_identity_is_refused() {
 }
 
 #[test]
-fn formats_17_1_writer_never_dates_a_version_before_the_current_one() {
+fn writer_never_dates_a_version_before_the_current_one() {
     // A box whose clock is behind the current version (overlap at a swap, or a clock step back)
     // still writes a version the reader accepts.
     let phone = SoftKey::new(Alg::Es256);
@@ -1059,7 +1059,7 @@ fn formats_17_1_writer_never_dates_a_version_before_the_current_one() {
 }
 
 #[test]
-fn formats_28_2_a_main_signature_never_stands_in_for_a_co_signature() {
+fn a_main_signature_never_stands_in_for_a_co_signature() {
     // The new passkey signs the AddPasskey statement on the generic screen (statement challenge).
     // That assertion is not a co-signature: co-signatures use their own challenge.
     let phone = SoftKey::new(Alg::Es256);
@@ -1098,7 +1098,7 @@ fn formats_28_2_a_main_signature_never_stands_in_for_a_co_signature() {
 }
 
 #[test]
-fn formats_28_1_registrations_name_their_purpose() {
+fn registrations_name_their_purpose() {
     // NF1: a registration stored in one identity's history cannot be replayed into another.
     let victim = SoftKey::new(Alg::Es256);
     let v1 = register_file(&victim);
@@ -1189,7 +1189,7 @@ fn formats_28_1_registrations_name_their_purpose() {
 }
 
 #[test]
-fn formats_28_1_a_recovery_may_not_reuse_a_code_hash_from_the_chain() {
+fn a_recovery_may_not_reuse_a_code_hash_from_the_chain() {
     // Codes h1 -> h2 -> h1: the second recovery returns to a code the chain already used.
     let f1 = register_file(&SoftKey::new(Alg::Es256));
     let store = ChallengeStore::new();
@@ -1238,7 +1238,7 @@ fn chain_of_err(files: &[IdentityRecordFile]) -> ChainError {
 }
 
 #[test]
-fn formats_21_4_contains_cause_only_for_causes_in_the_chain() {
+fn contains_cause_only_for_causes_in_the_chain() {
     let (files, phone, _) = three_versions();
     let ch = chain_of(&files);
     // A statement that never reached the chain is not "already applied".
@@ -1249,7 +1249,7 @@ fn formats_21_4_contains_cause_only_for_causes_in_the_chain() {
 }
 
 #[test]
-fn formats_29_3_identity_transitions_are_live_acceptances() {
+fn identity_transitions_are_live_acceptances() {
     // Every identity writer emits StatementAccepted with backfilled = false and no box signature
     // (box-rulebook's store signs the file).
     let phone = SoftKey::new(Alg::Es256);
@@ -1283,7 +1283,7 @@ fn formats_29_3_identity_transitions_are_live_acceptances() {
     }
 }
 
-// ------------------------------------------------------------------ box signatures (29, 65.3)
+// ------------------------------------------------------------------ box signatures (chain readers require them)
 
 /// Vouches for nothing: every signature is invalid, or the store couldn't vouch for it.
 struct Refuses;
@@ -1304,7 +1304,7 @@ impl BoxSignatureCheck for VouchesAll {
 const NO_SIG: Refusal = Refusal::BrokenRecordChain("no valid box signature");
 
 #[test]
-fn formats_65_3_a_chain_reader_refuses_a_file_without_a_valid_box_signature() {
+fn a_chain_reader_refuses_a_file_without_a_valid_box_signature() {
     let (files, _, _) = three_versions();
     // All signed over their own bytes and vouched for: verifies.
     IdentityChain::verify(&cfg(), &stored(&files), &BoxChecked).unwrap();
@@ -1341,7 +1341,7 @@ fn formats_65_3_a_chain_reader_refuses_a_file_without_a_valid_box_signature() {
 }
 
 #[test]
-fn formats_65_3_an_unsigned_file_is_refused_even_if_the_check_would_vouch_for_anything() {
+fn an_unsigned_file_is_refused_even_if_the_check_would_vouch_for_anything() {
     let (files, _, _) = three_versions();
     for k in 0..files.len() {
         let mut files = stored(&files);
@@ -1357,7 +1357,7 @@ fn formats_65_3_an_unsigned_file_is_refused_even_if_the_check_would_vouch_for_an
 }
 
 #[test]
-fn formats_29_2_a_genuine_signature_copied_onto_another_file_is_refused() {
+fn a_genuine_signature_copied_onto_another_file_is_refused() {
     // The check is asked about the bytes of the file being accepted, never just its signature.
     let (files, _, _) = three_versions();
     let mut copied = stored(&files);
@@ -1383,8 +1383,8 @@ fn formats_29_2_a_genuine_signature_copied_onto_another_file_is_refused() {
 }
 
 #[test]
-fn formats_29_2_a_planted_version_with_a_genuine_proof_needs_the_box_signature() {
-    // The 29.2 threat: someone with S3 write plants a version whose proof is a real, passkey-signed
+fn a_planted_version_with_a_genuine_proof_needs_the_box_signature() {
+    // The threat: someone with S3 write plants a version whose proof is a real, passkey-signed
     // statement the box never applied (here: the genuine RemovePasskey it would have produced).
     let (files, _, _) = three_versions();
     let mut planted = stored(&files[..2]);
@@ -1399,7 +1399,7 @@ fn formats_29_2_a_planted_version_with_a_genuine_proof_needs_the_box_signature()
 }
 
 #[test]
-fn formats_65_3_the_write_path_takes_only_this_crates_own_transitions() {
+fn the_write_path_takes_only_this_crates_own_transitions() {
     // first()/extend() take a Transition, which only keys-passkeys' write functions make, so a
     // file read from S3 can never take the write path (the type rules it out).
     let phone = SoftKey::new(Alg::Es256);
@@ -1419,14 +1419,14 @@ fn formats_65_3_the_write_path_takes_only_this_crates_own_transitions() {
     assert_eq!(stale.newest(), &t2.file().record);
 }
 
-// ---------------------------------------------------------------- FORMATS 71.52: PB-issued recovery challenges
+// ---------------------------------------------------------------- PB-issued recovery challenges
 
 fn challenge_of(req: &RecoveryRequest) -> Vec<u8> {
     req.new_registration.challenge.decode().unwrap()
 }
 
 #[test]
-fn formats_71_52_recovery_needs_a_pb_recovery_challenge() {
+fn recovery_needs_a_pb_recovery_challenge() {
     let ch = register_chain(&SoftKey::new(Alg::Es256));
     let rec = ch.newest().clone();
     let store = ChallengeStore::new();
@@ -1477,7 +1477,7 @@ fn formats_71_52_recovery_needs_a_pb_recovery_challenge() {
 }
 
 #[test]
-fn formats_71_52_a_wrong_recovery_code_spends_the_challenge() {
+fn a_wrong_recovery_code_spends_the_challenge() {
     let ch = register_chain(&SoftKey::new(Alg::Es256));
     let rec = ch.newest().clone();
     let store = ChallengeStore::new();
@@ -1502,7 +1502,7 @@ fn formats_71_52_a_wrong_recovery_code_spends_the_challenge() {
 }
 
 #[test]
-fn formats_71_52_one_recovery_in_flight_per_identity() {
+fn one_recovery_in_flight_per_identity() {
     let ch = register_chain(&SoftKey::new(Alg::Es256));
     let rec = ch.newest().clone();
     let store = ChallengeStore::new();
@@ -1536,7 +1536,7 @@ fn formats_71_52_one_recovery_in_flight_per_identity() {
 }
 
 #[test]
-fn formats_71_52_a_recovery_challenge_recovers_only_the_identity_it_was_issued_for() {
+fn a_recovery_challenge_recovers_only_the_identity_it_was_issued_for() {
     // An attacker's PB account plus a victim's stolen recovery code is not enough: the challenge names PB's user's
     // linked identity, never the victim's.
     let victim = register_chain(&SoftKey::new(Alg::Es256));
@@ -1558,10 +1558,10 @@ fn formats_71_52_a_recovery_challenge_recovers_only_the_identity_it_was_issued_f
     );
 }
 
-/// FORMATS 21.4: each cause maps to the seq of the version it produced, so a resubmission's original outcome can name
+/// Each cause maps to the seq of the version it produced, so a resubmission's original outcome can name
 /// its head.
 #[test]
-fn formats_21_4_seq_of_cause_names_the_version() {
+fn seq_of_cause_names_the_version() {
     let (files, _, _) = three_versions();
     let ch = chain_of(&files);
     for f in &files {

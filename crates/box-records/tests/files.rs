@@ -1,4 +1,4 @@
-//! FORMATS 29: the box signs every chain file it writes (identity, key, rule-book files) with its
+//! The box signs every chain file it writes (identity, key, rule-book files) with its
 //! record key, and verifies stored ones against a pinned key.
 
 use box_records::testing::{block_on, sign_raw, test_pin, FixedClock, MemoryLedger};
@@ -150,14 +150,14 @@ fn sign_verify<F: BoxSignedFile + std::fmt::Debug>(mut file: F) {
 // ---------- positives ----------
 
 #[test]
-fn formats_29_1_box_signs_and_verifies_every_chain_file_type() {
+fn box_signs_and_verifies_every_chain_file_type() {
     sign_verify(identity_file());
     sign_verify(key_file());
     sign_verify(rulebook_file());
 }
 
 #[test]
-fn formats_29_1_typed_and_payload_signatures_are_interchangeable() {
+fn typed_and_payload_signatures_are_interchangeable() {
     let r = recorder();
     let mut file = rulebook_file();
     let unsigned = canonical_bytes(&file).unwrap();
@@ -173,7 +173,7 @@ fn formats_29_1_typed_and_payload_signatures_are_interchangeable() {
 }
 
 #[test]
-fn formats_29_1_signing_replaces_an_existing_signature() {
+fn signing_replaces_an_existing_signature() {
     let r = recorder();
     let mut file = key_file();
     file.box_signature = Some(BoxFileSignature {
@@ -187,7 +187,7 @@ fn formats_29_1_signing_replaces_an_existing_signature() {
 // ---------- negatives ----------
 
 #[test]
-fn formats_29_1_unsigned_or_tampered_file_is_refused() {
+fn unsigned_or_tampered_file_is_refused() {
     let r = recorder();
     let file = identity_file();
     assert_eq!(
@@ -211,7 +211,7 @@ fn formats_29_1_unsigned_or_tampered_file_is_refused() {
 }
 
 #[test]
-fn formats_29_1_file_signed_by_another_key_or_under_a_bad_pin_is_refused() {
+fn file_signed_by_another_key_or_under_a_bad_pin_is_refused() {
     let mut file = rulebook_file();
     recorder_with([9u8; 32]).sign_box_file(&mut file).unwrap();
     assert_eq!(verify_box_file(&file, &pin()), Err(VerifyError::WrongKey));
@@ -235,7 +235,7 @@ fn formats_29_1_file_signed_by_another_key_or_under_a_bad_pin_is_refused() {
 }
 
 #[test]
-fn formats_29_1_a_signature_without_the_file_prefix_is_not_a_file_signature() {
+fn a_signature_without_the_file_prefix_is_not_a_file_signature() {
     // Domain separation: the same key signs records and files; a signature made without the file
     // prefix (e.g. lifted from a record) never verifies as a file signature.
     let r = recorder();
@@ -254,7 +254,7 @@ fn formats_29_1_a_signature_without_the_file_prefix_is_not_a_file_signature() {
 }
 
 #[test]
-fn formats_29_1_payload_signing_refuses_anything_but_an_unsigned_canonical_chain_file() {
+fn payload_signing_refuses_anything_but_an_unsigned_canonical_chain_file() {
     let r = recorder();
     let file = rulebook_file();
     let canonical = canonical_bytes(&file).unwrap();
@@ -289,7 +289,7 @@ fn formats_29_1_payload_signing_refuses_anything_but_an_unsigned_canonical_chain
 }
 
 #[test]
-fn formats_29_1_signing_writes_nothing_to_the_ledger() {
+fn signing_writes_nothing_to_the_ledger() {
     let ledger = Arc::new(MemoryLedger::new());
     let r = Recorder::with_clock(
         RecordKey::from_seed(&SEED).unwrap(),
@@ -318,7 +318,7 @@ fn payload_roundtrip<F: BoxSignedFile>(mut file: F) {
 }
 
 #[test]
-fn formats_29_1_payload_signing_accepts_every_chain_file_type() {
+fn payload_signing_accepts_every_chain_file_type() {
     payload_roundtrip(identity_file());
     payload_roundtrip(key_file());
     payload_roundtrip(rulebook_file());
@@ -336,7 +336,7 @@ fn prefixed_sig(bytes: &[u8]) -> BoxFileSignature {
 }
 
 #[test]
-fn formats_29_1_payload_verify_refuses_a_valid_signature_over_non_canonical_bytes() {
+fn payload_verify_refuses_a_valid_signature_over_non_canonical_bytes() {
     let file = rulebook_file();
     let mut trailing = canonical_bytes(&file).unwrap();
     trailing.push(b'\n');
@@ -356,7 +356,7 @@ fn formats_29_1_payload_verify_refuses_a_valid_signature_over_non_canonical_byte
 }
 
 #[test]
-fn formats_29_1_payload_signing_refuses_near_canonical_bytes() {
+fn payload_signing_refuses_near_canonical_bytes() {
     let r = recorder();
     let file = rulebook_file();
     let canonical = canonical_bytes(&file).unwrap();
@@ -380,7 +380,7 @@ fn formats_29_1_payload_signing_refuses_near_canonical_bytes() {
 }
 
 #[test]
-fn formats_29_1_dropping_an_approval_from_a_signed_rule_book_is_refused() {
+fn dropping_an_approval_from_a_signed_rule_book_is_refused() {
     let r = recorder();
     let mut file = rulebook_file();
     r.sign_box_file(&mut file).unwrap();

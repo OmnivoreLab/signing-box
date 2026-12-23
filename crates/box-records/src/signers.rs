@@ -1,4 +1,4 @@
-//! Ledger read results (FORMATS 19.5, 39, 40.4, 52.9, 54): every record pb-ledger returns is
+//! Ledger read results: every record pb-ledger returns is
 //! re-verified under a signer the box verified itself. pb-ledger lists each record key once per
 //! page with the attestation it was pinned from (`RecordSigner`); a ledger cannot produce a valid
 //! AWS attestation binding its own key to an activated PCR0, so a ledger-supplied key never counts.
@@ -21,12 +21,12 @@ pub struct VerifiedRecord {
     record: BoxRecord,
     /// PCR0 of the box version that signed it, from the attestation-verified pin.
     signer_pcr0: String,
-    /// The day it reached the ledger, on order pages only (FORMATS 71.7).
+    /// The day it reached the ledger, on order pages only.
     arrived_day_ms: Option<UnixMillis>,
 }
 
 /// One record of a ledger page: a bare record (`BoxKeysResponse`, box-heads results) or an order
-/// record with its ledger arrival day (`BoxOrdersResponse`, FORMATS 71.7).
+/// record with its ledger arrival day (`BoxOrdersResponse`).
 pub trait PageRecord {
     fn record(&self) -> &BoxRecord;
     /// UTC midnight (ms) of the day the record reached the ledger, where the page carries it.
@@ -55,7 +55,7 @@ impl PageRecord for OrderRecord {
 pub const DAY_MS: UnixMillis = 86_400_000;
 
 impl VerifiedRecord {
-    /// The day the record reached the ledger (UTC midnight, ms), from an order page (FORMATS 71.7);
+    /// The day the record reached the ledger (UTC midnight, ms), from an order page;
     /// `None` on other pages. It is pb-ledger's claim, not signed: [`verify_page`] only checks it
     /// is a UTC midnight. box-limits treats a record whose signer was switched off at its record
     /// time OR at any moment of this day as restrict-only.
@@ -73,9 +73,9 @@ impl VerifiedRecord {
         &self.signer_pcr0
     }
     /// Is the box version that signed it switched off in `now`, a snapshot taken when the answer
-    /// is USED (FORMATS 67.12): at each order, never frozen when an index was rebuilt, so an off
+    /// is USED: at each order, never frozen when an index was rebuilt, so an off
     /// switch that lands later applies at once. Such a version could backdate its own `at`, so its
-    /// records may only make the box MORE restrictive (FORMATS 61.4, 67.10): its approvals count
+    /// records may only make the box MORE restrictive: its approvals count
     /// and its request ids stay in the duplicate index, its refusals never reduce counted
     /// turnover. Keep [`Self::signer_pcr0`] with whatever is derived from the record and ask again.
     pub fn signer_switched_off(&self, now: &VersionSnapshot) -> bool {
@@ -90,14 +90,14 @@ impl std::ops::Deref for VerifiedRecord {
     }
 }
 
-/// The release log as box-freshness last read it (FORMATS 34, 61.4, 61.9). box-main answers from a
+/// The release log as box-freshness last read it. box-main answers from a
 /// fresh read: the head seq and every PCR0 a `BoxVersion` off switch in force names. `None` = not
 /// fresh (the read is refused).
 pub trait VersionStatus: Send + Sync {
     fn snapshot(&self) -> Option<VersionSnapshot>;
 }
 
-/// One view of the release log (FORMATS 34, 61.4, 67.12). Take one where a switched-off answer is
+/// One view of the release log. Take one where a switched-off answer is
 /// used (each order) and ask [`VerifiedRecord::signer_switched_off`] against it. A caller that
 /// must see one unchanged state across several steps checks [`VersionSnapshot::still_current`]
 /// after the last one.
@@ -162,7 +162,7 @@ impl SignerCache {
 }
 
 /// Why a page was refused. Every kind refuses the WHOLE page: the caller treats the result as not
-/// read (FORMATS 40.4 `TurnoverNotYetCounted`, 54 `Busy`).
+/// read (`TurnoverNotYetCounted` or `Busy`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageError {
     /// A signer's attestation did not verify, or the ledger's pin disagrees with it.
@@ -175,7 +175,7 @@ pub enum PageError {
     BadRecord { index: usize },
     /// A record outside the stream that was queried.
     WrongStream { index: usize },
-    /// A ledger arrival day that is not a UTC midnight (FORMATS 71.7).
+    /// A ledger arrival day that is not a UTC midnight.
     BadArrival { index: usize },
     /// More distinct signers than [`MAX_CACHED_SIGNERS`].
     TooManySigners,
@@ -197,7 +197,7 @@ impl std::error::Error for PageError {}
 /// Verify one ledger page. Every signer is checked (also one no record uses), then every record
 /// under its verified signer and against the queried stream. `Ok` holds every record, in order.
 /// `records` is a `BoxOrdersResponse`'s `&[OrderRecord]` (each arrival day carried through to
-/// [`VerifiedRecord::arrived_day_ms`], FORMATS 71.7) or another page's `&[BoxRecord]`.
+/// [`VerifiedRecord::arrived_day_ms`]) or another page's `&[BoxRecord]`.
 pub fn verify_page<R: PageRecord>(
     cache: &mut SignerCache,
     pins: &impl PinVerifier,
@@ -235,7 +235,7 @@ pub fn verify_page<R: PageRecord>(
         // The arrival day is pb-ledger's unsigned claim: only its shape is checked. No order check
         // against `at`: clocks at midnight may honestly put arrival a day before the record time.
         let arrived_day_ms = item.arrived_day_ms();
-        // Within the contract integer range (FORMATS 1), so a consumer adding a day cannot overflow.
+        // Within the contract integer range, so a consumer adding a day cannot overflow.
         let max = crate::validate::MAX_SAFE_INTEGER as UnixMillis;
         if arrived_day_ms.is_some_and(|d| !(0..=max).contains(&d) || d % DAY_MS != 0) {
             return Err(PageError::BadArrival { index });
@@ -282,8 +282,8 @@ fn doc_hash(s: &RecordSigner) -> Result<Hash32, PageError> {
         })
 }
 
-/// The ledger's pin counts only if it is exactly the pin the attestation yields for its key
-/// (FORMATS 19.5, 52.9): same comparison as [`crate::Recorder::start`].
+/// The ledger's pin counts only if it is exactly the pin the attestation yields for its
+/// key, the same comparison as [`crate::Recorder::start`].
 fn signer_verifies(pins: &impl PinVerifier, s: &RecordSigner) -> bool {
     let Ok(doc) = s.attestation_document.decode() else {
         return false;

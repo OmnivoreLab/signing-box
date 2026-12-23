@@ -1,5 +1,5 @@
 //! pb-enroll plan: prints the OpenBao writes that make the PKI and AppRole mounts match the release
-//! log's enrolled set (FORMATS §71.26), one per line (see `Op::line`). pb-enroll.sh applies them.
+//! log's enrolled set, one per line (see `Op::line`). pb-enroll.sh applies them.
 //!
 //! pb-enroll plan --listing FILE --trust-root HEX --cel-list FILE --approle-list FILE
 //!                --pki-mount M --approle-mount M --sign-policy P [--dns-suffix pb.internal] [--max-ttl 3600] [--max-age 600]

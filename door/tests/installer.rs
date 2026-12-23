@@ -1,4 +1,4 @@
-//! The door installer's decisions (FORMATS §71.24) against fake nitro-cli, S3, health and proxies.
+//! The door installer's decisions against fake nitro-cli, S3, health and proxies.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ fn act(seq: u64, c: char, stored_at: i64) -> Activation {
         stored_at,
     }
 }
-/// The config `publish(c, 5000 + (c - 'a'))` stores for version `c`: what its release SIGNS (FORMATS §71.205).
+/// The config `publish(c, 5000 + (c - 'a'))` stores for version `c`: what its release SIGNS.
 fn signed_cfg(pcr0: &str) -> Option<Hash32> {
     ('a'..='z')
         .find(|c| h(*c) == pcr0)
@@ -178,7 +178,7 @@ impl Enclaves for Fake {
         assert_eq!(r.cid, CID);
         let content = String::from_utf8(std::fs::read(eif).unwrap()).unwrap();
         let mut w = self.w();
-        assert!(w.running.is_none(), "§71.24: never two boxes at once");
+        assert!(w.running.is_none(), "never two boxes at once");
         let flags = if w.debug { "DEBUG_MODE" } else { "NONE" };
         w.running = Some((content.clone(), flags.into()));
         w.started_at = Some(tokio::time::Instant::now());
@@ -430,7 +430,7 @@ async fn s71_24_refuses_manifest_for_another_log() {
     assert!(t.fake.w().starts.is_empty());
 }
 
-// FORMATS §71.205 permanent negatives: the config is bound by the SIGNED release field, never by the unsigned
+// Permanent negatives: the config is bound by the SIGNED release field, never by the unsigned
 // build manifest. Positive anchor: every installing test above (report() signs the published config).
 
 #[tokio::test(start_paused = true)]
@@ -1191,7 +1191,7 @@ async fn s63_6_first_boot_that_exits_is_still_a_failure() {
 
 #[tokio::test(start_paused = true)]
 async fn s71_78_started_version_is_kept_next_tick_when_older_one_is_switched_off() {
-    // The sequence: seq 4 (yesterday) switched off by seq 8, seq 7 activated today. Nothing runs, so §71.78
+    // The sequence: seq 4 (yesterday) switched off by seq 8, seq 7 activated today. Nothing runs, so the door
     // starts seq 7 at once; the next tick must keep it, not stop it.
     let mut t = setup("keep-started");
     t.publish('a', 5000);
@@ -1303,7 +1303,7 @@ async fn s71_82_d_midnight_with_only_older_or_switched_off_candidates_changes_no
     t.publish('a', 5000);
     t.publish('b', 5001);
     t.publish('c', 5002);
-    // b runs (started under §71.78 today); a is older, c is newer but switched off.
+    // b runs (started today); a is older, c is newer but switched off.
     let r = report(
         vec![
             act(2, 'a', D - DAY_MS),
@@ -1350,7 +1350,7 @@ async fn s71_82_rollback_never_restores_a_version_that_is_no_longer_activated() 
     assert!(t.fake.w().running.is_none());
 }
 
-// ---- FORMATS §71.161: staging's installer runs a release only with a matching dev_passed ----
+// ---- Staging's installer runs a release only with a matching dev_passed ----
 
 fn image(name: &str, d: &str) -> ImageRef {
     ImageRef {
@@ -1377,7 +1377,7 @@ fn with_release(r: &mut LogReport, a: &Activation, src: &[u8]) {
     );
 }
 
-/// box-main as built for `arch` from the one build definition (FORMATS §71.186: same inputs on both arches).
+/// box-main as built for `arch` from the one build definition (same inputs on both arches).
 fn box_main(arch: &str) -> pb_formats::releaselog::BoxMain {
     pb_formats::releaselog::BoxMain {
         sha256: Hash32::of(arch.as_bytes()),
@@ -1388,7 +1388,7 @@ fn box_main(arch: &str) -> pb_formats::releaselog::BoxMain {
 }
 
 /// A dev_passed for source `src` (box releases: every image is a stand-in, so `images` is empty).
-/// A `box_main` dev_passed (FORMATS §71.187): `images` plus dev's own box image and the release's one sidecar;
+/// A `box_main` dev_passed: `images` plus dev's own box image and the release's one sidecar;
 /// dev's box-main is the x86_64 build of the same definition.
 fn with_dev_passed(r: &mut LogReport, seq: u64, src: &[u8], mut images: Vec<ImageRef>) {
     images.push(image("box", "dev-box"));
@@ -1495,7 +1495,7 @@ async fn s71_161_activation_before_kd_registration_is_not_gated() {
     );
 }
 
-/// Prod never registers Kd: its installer never asks for dev_passed (its gate is staging_passed, §71.108).
+/// Prod never registers Kd: its installer never asks for dev_passed (its gate is staging_passed).
 #[tokio::test(start_paused = true)]
 async fn s71_161_log_without_kd_is_not_gated() {
     let mut t = setup("dev-prod");
@@ -1534,7 +1534,7 @@ async fn s71_161_refused_new_version_keeps_the_running_box() {
     assert_eq!(t.fake.w().starts.len(), 1);
 }
 
-/// §71.169: Kd removed from the key set later leaves dev_runner_since in force: still refused, with an alarm.
+/// Kd removed from the key set later leaves dev_runner_since in force: still refused, with an alarm.
 #[tokio::test(start_paused = true)]
 async fn s71_169_kd_removed_later_is_still_gated() {
     let mut t = setup("dev-removed");
@@ -1546,7 +1546,7 @@ async fn s71_169_kd_removed_later_is_still_gated() {
     refused_for_dev_passed(&t, out);
 }
 
-// FORMATS §71.205 + §71.160 l.2135: automatic rollback goes only to a release that SIGNS its
+// Automatic rollback goes only to a release that SIGNS its
 // box config. A pre-ceiling release (no field) is never installed, also not as a rollback target; the same signing
 // session re-signs the previous box as a field-bearing rollback Release (same PCRs), which the door does install.
 async fn rollback_after_failed_new_box(resigned: bool) -> (T, TickOutcome) {

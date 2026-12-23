@@ -1,4 +1,4 @@
-//! Server certificates from the release log (FORMATS §71.26).
+//! Server certificates from the release log.
 //!
 //! The release log's enrolled set (`server_enroll` minus `server_revoke`, folded by pb-releaselog)
 //! is the only source of who may get a certificate. For each enrolled server this crate plans:
@@ -29,9 +29,9 @@ pub struct Config {
     pub approle_mount: String,
     /// The templated policy a server login carries (prod: `pb-server-sign`; local: `<s>-server-sign`).
     pub sign_policy: String,
-    /// DNS SAN suffix: `<server_id>.<dns_suffix>` (FORMATS §71.26: `pb.internal`).
+    /// DNS SAN suffix: `<server_id>.<dns_suffix>` (`pb.internal`).
     pub dns_suffix: String,
-    /// Certificate lifetime cap in seconds (FORMATS §9 / SPEC: 1 hour).
+    /// Certificate lifetime cap in seconds (1 hour).
     pub max_ttl_secs: u32,
 }
 
@@ -155,12 +155,12 @@ pub fn cel_role_body(cfg: &Config, server_id: &str, srv: &EnrolledServer) -> Val
         ("ttl_fmt", "ttl_s.matches(\"^([0-9]+[hms])+$\")".into()),
         ("ttl_d", "ttl_fmt ? duration(ttl_s) : duration(\"0s\")".into()),
         ("ttl_ok", format!("ttl_d > duration(\"60s\") && ttl_d <= duration({})", lit(&max))),
-        // The enrolled key, exactly (FORMATS §71.26). The enrolment entry's seq is kept for operators.
+        // The enrolled key, exactly. The enrolment entry's seq is kept for operators.
         ("enrolled_seq", format!("{}u", srv.seq)),
         ("pin_ok", format!("parsed_csr.RawSubjectPublicKeyInfo == {}", bytes_lit(&srv.spki_der))),
         ("all_ok", "keys_ok && cn_ok && dns_ok && ttl_ok && pin_ok".into()),
         // Backdated 30 s for clock skew; the span notAfter - notBefore is exactly the ttl (<= max), never
-        // more: peers refuse a span over 1 h (§71.33).
+        // more: peers refuse a span over 1 h.
         ("nb", "now - duration(\"30s\")".into()),
         ("tmpl", format!(
             "CertTemplate{{Subject: PKIX.Name{{CommonName: {cn}}}, NotBefore: nb, NotAfter: nb + ttl_d, KeyUsage: 1, ExtKeyUsage: [1, 2], DNSNames: [{dns}]}}",

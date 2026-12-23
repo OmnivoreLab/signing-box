@@ -1,6 +1,6 @@
 //! box-ex-deribit against scripted HTTP answers: the signed header and exact JSON-RPC body, the send
-//! mapping (FORMATS §23.4, §57.3), order status incl. the history fallback, key scopes (§52.7),
-//! instrument rules (§57.5) and exact numbers.
+//! mapping, order status incl. the history fallback, key scopes,
+//! instrument rules and exact numbers.
 
 use aws_lc_rs::hmac;
 use box_ex_core::adapter::{OrderState, OrderStatus, Sent};
@@ -176,7 +176,7 @@ fn check_signature(r: &HttpRequest) {
     assert_eq!(get("nonce").len(), 32);
 }
 
-/// FORMATS §35.5, §52.8, §61.2: an inverse limit buy goes out at its own price, a market buy with no price, and
+/// An inverse limit buy goes out at its own price, a market buy with no price, and
 /// without a time in force when the order names none; amount in USD (= the notional), valid_until = now + 5 s, no
 /// set-leverage (cross margin), exact JSON numbers, signed over the exact body.
 #[tokio::test]
@@ -230,7 +230,7 @@ async fn inverse_limit_and_market_buys() {
     );
     serde_json::from_str::<Value>(body).expect("valid JSON");
     check_signature(r);
-    // FORMATS §71.151: no band → Deribit's own market order, no price.
+    // No band → Deribit's own market order, no price.
     let native = a
         .plan(
             &order(
@@ -392,7 +392,7 @@ async fn refusals() {
     ));
 }
 
-/// FORMATS §23.4, §57.3: only listed codes are Rejected; duplicates, timeouts, rate limits, 5xx and
+/// Only listed codes are Rejected; duplicates, timeouts, rate limits, 5xx and
 /// unclear answers are Unknown.
 #[test]
 fn send_mapping() {
@@ -451,7 +451,7 @@ fn send_mapping() {
     }
 }
 
-/// FORMATS §23.4, §52.6: the recent label lookup first, then the indexed history; only both lacking
+/// The recent label lookup comes first, then the indexed history; only both lacking
 /// the label is NotFound, and a full history page proves nothing.
 #[tokio::test]
 async fn order_status_with_history_fallback() {
@@ -538,7 +538,7 @@ async fn order_status_with_history_fallback() {
     }
 }
 
-/// FORMATS §52.7: trade-only scopes; withdrawals need wallet:read_write; no IP data (allowed).
+/// Trade-only scopes; withdrawals need wallet:read_write; no IP data (allowed).
 #[test]
 fn key_scopes() {
     let v = |s: &str| key_verification(s, 5).unwrap();
@@ -576,7 +576,7 @@ fn key_scopes() {
     assert!(key_verification("connection session:x", 5).is_err());
 }
 
-/// FORMATS §52.2, §52.7: the key check signs public/auth client_signature over ts\nnonce\n (one MAC)
+/// The key check signs public/auth client_signature over ts\nnonce\n (one MAC)
 /// and reads only the scope.
 #[tokio::test]
 async fn check_key_reads_the_scope() {
@@ -630,7 +630,7 @@ async fn check_key_reads_the_scope() {
     ));
 }
 
-/// FORMATS §56.6, §57.5: the mark price read exactly; bad instrument data refused.
+/// The mark price is read exactly; bad instrument data is refused.
 #[tokio::test]
 async fn reference_and_instrument_data() {
     let (kms, http) = (
@@ -1167,7 +1167,7 @@ mod review_gaps {
         assert!(sent[0].url.contains("/public/get_instrument?") && sent[0].headers.is_empty());
     }
 
-    /// FORMATS §23.4, §57.3: every listed code is a definite refusal at the statuses Deribit uses
+    /// Every listed code is a definite refusal at the statuses Deribit uses
     /// (200, 400), also when a result rides along; behind 429 or a 5xx it is Unknown.
     #[test]
     fn every_listed_code_is_a_definite_refusal() {
@@ -1292,7 +1292,7 @@ mod review_gaps {
         assert!(sent.len() == 1 && sent[0] == p.requests[0]);
     }
 
-    /// FORMATS §23.4: the label lookup first, then the by-instrument history. A label hit asks
+    /// The label lookup comes first, then the by-instrument history. A label hit asks
     /// nothing more; NotFound only when every lookup lacks the label, the last one was the historical
     /// index, and its page was not full; an error, an unreadable answer or a transport failure at any
     /// step is an error, never NotFound. One receipt per signed query; the instrument read is public.
@@ -1461,7 +1461,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §23.4, §52.6: every order_state Deribit documents maps; anything else is Protocol.
+    /// Every order_state Deribit documents maps; anything else is Protocol.
     #[tokio::test]
     async fn order_status_maps_every_deribit_state() {
         let table = [
@@ -1705,7 +1705,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §57.5, §52.8, §61.2: get_instrument as read — inverse (`reversed`, USD-quoted) is
+    /// The get_instrument answer as read — inverse (`reversed`, USD-quoted) is
     /// USD-amount contracts on the contract size, linear is base-coin on a USD-like quote, both with
     /// account-wide (cross) leverage. One unsigned GET per instrument, cached; failed reads are not.
     #[tokio::test]
@@ -1914,7 +1914,7 @@ mod review_gaps {
         assert!(r.is_ok(), "linear quoted in BTC: {r:?}");
     }
 
-    /// FORMATS §52.7:scope shapes `key_scopes` leaves out.
+    /// Scope shapes that `key_scopes` leaves out.
     #[test]
     fn key_scope_shapes() {
         let v = |s: &str| key_verification(s, 5).unwrap();
@@ -1992,7 +1992,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §52.2, §52.7: the key check is a POST of public/auth client_signature: no
+    /// The key check is a POST of public/auth client_signature: no
     /// Authorization header, no secret in the body, the signature over exactly `ts\nnonce\n` (empty
     /// data) with a fresh 32-hex nonce, timestamp and id from the clock. Every failure is an error
     /// with one receipt, never a verification.
@@ -2116,7 +2116,7 @@ mod review_gaps {
         assert_eq!(nonces.len(), n, "a fresh nonce per key check");
     }
 
-    /// FORMATS §52.2: a pasted secret signs the key check, an order and a status query locally — no
+    /// A pasted secret signs the key check, an order and a status query locally — no
     /// KMS call, no receipt — and each signature verifies with that secret.
     #[tokio::test]
     async fn pasted_secret_signs_without_kms() {
@@ -2174,7 +2174,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §57.1, §61.1: a KMS failure stops prepare, the status query and the key check with
+    /// A KMS failure stops prepare, the status query and the key check with
     /// nothing signed sent; a call that may have reached AWS keeps its receipt, one that never left
     /// records nothing.
     #[tokio::test]
@@ -2233,7 +2233,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §56.6: the mark of our instrument only; errors keep their code with the message capped
+    /// The mark of our instrument only; errors keep their code with the message capped
     /// at 200 characters and stripped of control characters. Unsigned GET.
     #[tokio::test]
     async fn reference_price_errors() {
@@ -2296,7 +2296,7 @@ mod review_gaps {
     }
 }
 
-/// FORMATS §23.5: an expired (inactive) dated future takes no new order, but orders already sent on it
+/// An expired (inactive) dated future takes no new order, but orders already sent on it
 /// can still be resolved.
 #[tokio::test]
 async fn inactive_instruments_refuse_new_orders_but_resolve_old_ones() {

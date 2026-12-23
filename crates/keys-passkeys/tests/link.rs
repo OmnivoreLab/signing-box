@@ -1,4 +1,4 @@
-//! FORMATS 71.45: linking an already-registered passkey with a PB-issued link challenge.
+//! Linking an already-registered passkey with a PB-issued link challenge.
 
 mod common;
 use common::*;
@@ -35,7 +35,7 @@ fn link(
 }
 
 #[test]
-fn formats_71_45_an_existing_passkey_links_once_and_names_its_identity() {
+fn an_existing_passkey_links_once_and_names_its_identity() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -70,7 +70,7 @@ fn formats_71_45_an_existing_passkey_links_once_and_names_its_identity() {
 }
 
 #[test]
-fn formats_71_45_link_refuses_anything_else() {
+fn link_refuses_anything_else() {
     let key = SoftKey::new(Alg::Es256);
     let chain = register_chain(&key);
     let id = chain.newest().identity.clone();
@@ -125,7 +125,7 @@ fn formats_71_45_link_refuses_anything_else() {
 }
 
 #[test]
-fn formats_71_45_peek_checks_a_link_challenge_without_spending_it() {
+fn peek_checks_a_link_challenge_without_spending_it() {
     let store = ChallengeStore::new();
     let host = KeysHost::parse(HOST).unwrap();
     let ch = issue(&store, true);

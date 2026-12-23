@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
-  "description": "POST /v1/recovery/challenge (PB mTLS listener only; contracts-v0.42, FORMATS §71.52).",
+  "description": "POST /v1/recovery/challenge (PB mTLS listener only; contracts-v0.42).",
   "properties": {
     "identity": {
       "description": "The identity being recovered: the requesting PB user's linked identity. One recovery in flight per identity (else 409 RecoveryInFlight).",

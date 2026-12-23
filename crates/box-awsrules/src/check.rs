@@ -1,4 +1,4 @@
-//! The AWS settings check itself (FORMATS §43). Reads through [`AwsReadPort`] (implemented by
+//! The AWS settings check itself. Reads through [`AwsReadPort`] (implemented by
 //! box-main over box-transport) and compares with the image's templates and configuration.
 //! Any mismatch or failed read refuses; nothing is ever changed.
 
@@ -8,14 +8,14 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::future::Future;
 
-/// A failed AWS read (any error, timeout or unexpected reply). Always a refusal (SPEC check 2).
+/// A failed AWS read (any error, timeout or unexpected reply). Always a refusal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadError {
     pub what: String,
     pub request_id: Option<String>,
 }
 
-/// `DescribeKey` metadata the check judges (FORMATS §53, N3).
+/// `DescribeKey` metadata the check judges.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyInfo {
     pub arn: String,
@@ -106,7 +106,7 @@ pub trait AwsReadPort: Send + Sync {
     fn ra_list_profiles(&self) -> impl Future<Output = Result<Vec<ProfileInfo>, ReadError>> + Send;
 }
 
-/// From the box image configuration (FORMATS §43.1), never from stored objects.
+/// From the box image configuration, never from stored objects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expectations {
     pub account: String,
@@ -115,32 +115,32 @@ pub struct Expectations {
     pub box_role_arn: String,
     pub sealing_key_arn: String,
     pub passphrase_key_arn: String,
-    /// The one mode A rule-book key (FORMATS §67.1), from the image.
+    /// The one mode A rule-book key, from the image.
     pub rulebook_key_arn: String,
     pub trust_anchor_arn: String,
     pub profile_arn: String,
     /// The inline policy name the box role's permission template is deployed under.
     pub role_policy_name: String,
-    /// Signing-account bucket (identities/, keys/, rulebooks/, sealed/) and the ops bucket (release log), §50.
+    /// Signing-account bucket (identities/, keys/, rulebooks/, sealed/) and the ops bucket (release log).
     pub signing_bucket: String,
-    /// The signing bucket's Object Lock default retention (FORMATS §51.1, §71.16), from the image:
-    /// COMPLIANCE for at least 10 years on the prod log and at least 365 days on other logs (FORMATS §71.115);
+    /// The signing bucket's Object Lock default retention, from the image:
+    /// COMPLIANCE for at least 10 years on the prod log and at least 365 days on other logs;
     /// GOVERNANCE is allowed off prod.
     pub signing_bucket_lock: crate::bucket::LockDefault,
     pub ops_bucket: String,
     /// The named key-admin role (activation tooling): the only principal allowed PutKeyPolicy on keys
-    /// following the live PCR0 set, and deletion of a retired sealing key (§50.8–50.9).
+    /// following the live PCR0 set, and deletion of a retired sealing key.
     pub key_admin_role_arn: String,
-    /// The door EC2 instance role (FORMATS §63): named in the sealing-key policy for the sealed-keys
+    /// The door EC2 instance role: named in the sealing-key policy for the sealed-keys
     /// step only, and checked to hold no KMS permission of its own.
     pub door_role_name: String,
     pub door_role_arn: String,
     /// The inline policy name the door role's permission template is deployed under.
     pub door_role_policy_name: String,
-    /// The door instance's VPC (FORMATS §63.8): the door role's KMS and S3 grants require
+    /// The door instance's VPC: the door role's KMS and S3 grants require
     /// `aws:ec2InstanceSourceVPC` = this, so its credentials are useless on an instance elsewhere.
     pub door_vpc_id: String,
-    /// The door VPC's KMS interface and S3 gateway endpoint ids (FORMATS §67.2): the door's KMS and
+    /// The door VPC's KMS interface and S3 gateway endpoint ids: the door's KMS and
     /// S3 grants require `aws:SourceVpce` to be one of them, so copied credentials get nothing elsewhere.
     pub door_vpce_ids: Vec<String>,
 }
@@ -180,7 +180,7 @@ pub enum Refusal {
     WrongAccount {
         arn: String,
     },
-    /// Key metadata not allowed for this kind of key (FORMATS §53: N3).
+    /// Key metadata not allowed for this kind of key.
     KeyProperties {
         arn: String,
         reason: String,
@@ -200,9 +200,9 @@ pub enum Refusal {
     },
     TrustAnchor(String),
     Profile(String),
-    /// The door instance role has a permission it must not have (FORMATS §63).
+    /// The door instance role has a permission it must not have.
     DoorRole(String),
-    /// The signing bucket's settings differ from FORMATS §71.10 / §71.12 (policy, ownership,
+    /// The signing bucket's settings differ from the expected ones (policy, ownership,
     /// encryption, versioning or lifecycle).
     Bucket {
         bucket: String,
@@ -218,13 +218,13 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// Not a refusal, but watchers must hear about it (FORMATS §43.5).
+/// Not a refusal, but watchers must hear about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Alarm {
     SwitchedOffPcr0Listed { arn: String, pcr0: String },
 }
 
-/// One document the check read, for the attested read-out (§43.6).
+/// One document the check read, for the attested read-out.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Item {
     pub kind: &'static str,
@@ -250,8 +250,8 @@ fn account_of(arn: &str) -> Option<&str> {
 
 const PCR0_CONDITION: &str = "kms:RecipientAttestation:PCR0";
 
-// Read-out item kinds (FORMATS §43.6, `AwsSettingsItem.kind`) and what each digest covers. A
-// watcher reading the same setting computes the same SHA-256 over the same canonical JSON (§1):
+// Read-out item kinds (`AwsSettingsItem.kind`) and what each digest covers. A
+// watcher reading the same setting computes the same SHA-256 over the same canonical JSON:
 /// Normalized key policy (`policy::normalize`).
 pub const KIND_KEY_POLICY: &str = "kms_key_policy";
 /// JSON array of the key's grant ids, sorted (`[]` when the check passes).
@@ -298,7 +298,7 @@ fn profile_digest(p: &ProfileInfo) -> String {
 /// PCR0 values listed under `kms:RecipientAttestation:PCR0` in any condition of the policy.
 fn listed_pcr0s(doc: &serde_json::Value) -> Vec<String> {
     let mut out = BTreeSet::new();
-    // Only Allow statements grant to a PCR0. The NoDebugEnclave Deny (FORMATS §67.9) names the
+    // Only Allow statements grant to a PCR0. The NoDebugEnclave Deny names the
     // all-zero PCR0 to refuse it; the template comparison still pins that statement exactly.
     for s in doc["Statement"]
         .as_array()
@@ -317,7 +317,7 @@ fn listed_pcr0s(doc: &serde_json::Value) -> Vec<String> {
     out.into_iter().collect()
 }
 
-/// §43.5: judge each listed PCR0 against the release log.
+/// Judges each listed PCR0 against the release log.
 fn judge_pcr0s(
     arn: &str,
     listed: &[String],
@@ -374,7 +374,7 @@ fn compare(
     Ok(d)
 }
 
-/// FORMATS §63, §63.7: the door instance role is assumable only by EC2, has no managed policies, and
+/// The door instance role is assumable only by EC2, has no managed policies, and
 /// exactly one inline policy equal to the door-role template (S3 `sealed/` list, read and create-only
 /// put; nothing else). Its only KMS access is the sealing-key policy's attested statement.
 async fn check_door_role(
@@ -467,7 +467,7 @@ async fn check_door_role(
     Ok(())
 }
 
-/// One image template and the variables its placeholders use (FORMATS §43 item 2). The names are
+/// One image template and the variables its placeholders use. The names are
 /// listed here, not read from the template, so a template that loses a placeholder is rendered
 /// with a value nothing uses, which `policy::render` refuses.
 #[derive(Debug)]
@@ -594,7 +594,7 @@ fn base_vars(exp: &Expectations) -> Vars {
         .many("door_vpce_ids", exp.door_vpce_ids.clone())
 }
 
-/// Exchange-key specs, usages and origins (FORMATS §50.10).
+/// Exchange-key specs, usages and origins.
 pub const EXCHANGE_KEY_SPECS: [&str; 6] = [
     "ECC_NIST_EDWARDS25519",
     "ECC_NIST_P256",
@@ -604,8 +604,8 @@ pub const EXCHANGE_KEY_SPECS: [&str; 6] = [
     "HMAC_512",
 ];
 
-/// §53 (N3): customer-managed, in KMS's own store, single-region; symmetric encrypt/decrypt keys
-/// made by KMS for sealing, passphrase and rule-book keys; §50.10's set for exchange keys. A
+/// Allowed key metadata: customer-managed, in KMS's own store, single-region; symmetric encrypt/decrypt keys
+/// made by KMS for sealing, passphrase and rule-book keys; [`EXCHANGE_KEY_SPECS`] for exchange keys. A
 /// multi-region replica or an external key store would let the key be used outside these checks.
 fn check_key_properties(kind: &'static str, k: &KeyInfo) -> Result<(), Refusal> {
     let bad = |reason: String| {
@@ -710,7 +710,7 @@ async fn check_own_key(
     }
     if spec.vars.contains(&"pcr0s") {
         let listed = listed_pcr0s(&deployed);
-        // The sealing key is per box version (§26.2, §42.1): exactly this box's PCR0. A second
+        // The sealing key is per box version: exactly this box's PCR0. A second
         // PCR0 there would let that version decrypt this version's sealed keys.
         if kind == "sealing-key"
             && (listed.len() != 1 || listed[0].to_ascii_lowercase() != view.own_pcr0)
@@ -804,7 +804,7 @@ async fn check_role(
     Ok(())
 }
 
-/// Roles Anywhere (§43.4): own anchor byte-equal to the sealed CA; the enabled anchors equal the
+/// Roles Anywhere: own anchor byte-equal to the sealed CA; the enabled anchors equal the
 /// trust policy's set and are no more than the live versions; the profile as configured.
 /// Returns the enabled anchor ARNs (sorted) for the role trust check.
 async fn check_roles_anywhere(
@@ -850,7 +850,7 @@ async fn check_roles_anywhere(
             a.arn, a.source_type
         )));
     }
-    // Every enabled anchor goes into the read-out, so watchers see the whole set (§53 hardening).
+    // Every enabled anchor goes into the read-out, so watchers see the whole set.
     for a in anchors.iter().filter(|a| a.enabled) {
         report.items.push(Item {
             kind: KIND_TRUST_ANCHOR,
@@ -893,10 +893,10 @@ async fn check_roles_anywhere(
     Ok(enabled)
 }
 
-/// FORMATS §71.10, §71.12: the signing bucket has exactly its policy template, ACLs off, SSE-S3
+/// The signing bucket has exactly its policy template, ACLs off, SSE-S3
 /// default encryption, versioning on, and no lifecycle transition anywhere. A door-planted
-/// archive-class `sealed/` object would answer 403 InvalidObjectState, which §67.7 never skips, so a
-/// mismatch refuses (§67.6). No read-out item: §43.6's item kinds are unchanged.
+/// archive-class `sealed/` object would answer 403 InvalidObjectState, which unsealing never skips, so a
+/// mismatch refuses. No read-out item: the read-out item kinds are unchanged.
 async fn check_signing_bucket(
     port: &impl crate::bucket::BucketReadPort,
     exp: &Expectations,
@@ -991,7 +991,7 @@ pub async fn check_box_settings(
     Ok(report)
 }
 
-/// FORMATS §71.32: find this version's sealing key from its own attested PCR0, before the sealed-keys
+/// Finds this version's sealing key from its own attested PCR0, before the sealed-keys
 /// step seals or unseals anything. The alias `alias/pb/sealing/<pcr0>` can be re-pointed, so the key
 /// it names must be an enabled, single-region `AWS_KMS` `SYMMETRIC_DEFAULT` key (no imported
 /// material, no custom key store) in the box's account and region, whose policy equals the rendered
@@ -1042,10 +1042,10 @@ pub async fn find_sealing_key(
     Ok(arn)
 }
 
-/// The mode A rule-book key (FORMATS §67.1): ONE box-wide key whose ARN comes from the image, its
+/// The mode A rule-book key: ONE box-wide key whose ARN comes from the image, its
 /// policy equal to the template (attested box only, context exactly {pb:kind=rulebook, pb:tenant,
 /// pb:seq}), no grants. The box creates no rule-book keys, aliases or tags. Checked in
-/// [`check_box_settings`] and again before each use (§15.1).
+/// [`check_box_settings`] and again before each use.
 pub async fn check_rulebook_key(
     port: &impl AwsReadPort,
     exp: &Expectations,
@@ -1069,7 +1069,7 @@ pub async fn check_rulebook_key(
     Ok(report)
 }
 
-/// An exchange key named by a box-signed KeyRecord (§15.3): in the box's account, policy ==
+/// An exchange key named by a box-signed KeyRecord: in the box's account, policy ==
 /// template, no grants.
 pub async fn check_exchange_key(
     port: &impl AwsReadPort,
@@ -1095,7 +1095,7 @@ pub async fn check_exchange_key(
     Ok(report)
 }
 
-/// The same check for an EXTERNAL exchange key before ImportKeyMaterial (keys-intake, §52/§53):
+/// The same check for an EXTERNAL exchange key before ImportKeyMaterial (keys-intake):
 /// state must be PendingImport with origin EXTERNAL; everything else as [`check_exchange_key`].
 /// Run it right after CreateKey, before anything secret goes near the key; run the full check after
 /// the import.
@@ -1106,7 +1106,7 @@ pub async fn check_exchange_key(
 /// means the key holds exactly the caller's material. The caller (keys-intake) therefore:
 /// - uses only the ARN its own `CreateKey` returned in the same attempt;
 /// - on a refused import into that key, retires the statement and schedules the key's deletion
-///   (one key per statement, §52.1) — never adopts it; a transient failure may resume and re-import;
+///   (one key per statement) — never adopts it; a transient failure may resume and re-import;
 /// - as defence in depth, proves the material before writing the KeyRecord: `GetPublicKey` equals
 ///   the expected public key (asymmetric), or a known-answer `GenerateMac` matches (HMAC).
 pub async fn check_exchange_key_before_import(
@@ -1133,7 +1133,7 @@ pub async fn check_exchange_key_before_import(
     Ok(report)
 }
 
-/// Mode C (§15.2, §27.1): the tenant's own key must come from configuration and must NOT be in the
+/// Mode C: the tenant's own key must come from configuration and must NOT be in the
 /// box's account. Its policy is the tenant's and is not templated.
 pub fn check_mode_c_key_arn(
     exp: &Expectations,
@@ -1313,14 +1313,14 @@ mod tests {
         other_profiles: RefCell<Vec<ProfileInfo>>,
         /// DescribeKey overrides; default is a good symmetric customer key.
         props: RefCell<BTreeMap<String, KeyInfo>>,
-        /// The door role (FORMATS §63): trust, inline (name, document), managed.
+        /// The door role: trust, inline (name, document), managed.
         door_trust: RefCell<String>,
         door_inline: RefCell<Vec<(String, String)>>,
         door_managed: RefCell<Vec<String>>,
         fail: RefCell<Option<&'static str>>,
-        /// The signing bucket (FORMATS §71.10).
+        /// The signing bucket.
         bucket: RefCell<crate::bucket::BucketSettings>,
-        /// KMS aliases (FORMATS §71.32): alias name → key ARN.
+        /// KMS aliases: alias name → key ARN.
         aliases: RefCell<BTreeMap<String, String>>,
     }
 
@@ -1449,7 +1449,7 @@ mod tests {
     impl AwsReadPort for Fake {
         async fn kms_describe_key(&self, a: &str) -> Result<KeyInfo, ReadError> {
             self.gate("describe")?;
-            // §71.32: an alias resolves to the key it names (unknown aliases fail like unknown keys).
+            // An alias resolves to the key it names (unknown aliases fail like unknown keys).
             let resolved = self.aliases.borrow().get(a).cloned();
             let a = resolved.as_deref().unwrap_or(a);
             let enabled = self.key(a)?.0;
@@ -1538,11 +1538,11 @@ mod tests {
         block(check_box_settings(f, f, &exp(), &view(), CA))
     }
 
-    // SPEC check 2 / §43: a deployment equal to the templates passes, with one item per document.
+    // AWS settings check: a deployment equal to the templates passes, with one item per document.
     #[test]
     fn correct_deployment_passes() {
         let r = run(&Fake::good()).unwrap();
-        // Sorted by (kind, arn), with the §43.6 kind names.
+        // Sorted by (kind, arn), with the read-out kind names.
         let kinds: Vec<(&str, &str)> = r.items.iter().map(|i| (i.kind, i.arn.as_str())).collect();
         assert_eq!(
             kinds,
@@ -1580,7 +1580,7 @@ mod tests {
         assert_eq!(grants.document_sha256, digest_json(&serde_json::json!([])));
     }
 
-    // SPEC check 2: any failed read refuses.
+    // AWS settings check: any failed read refuses.
     #[test]
     fn every_failed_read_refuses() {
         for what in [
@@ -1600,7 +1600,7 @@ mod tests {
         }
     }
 
-    // §43.3: any grant refuses.
+    // Any grant refuses.
     #[test]
     fn grants_refused() {
         let f = Fake::good();
@@ -1614,7 +1614,7 @@ mod tests {
         );
     }
 
-    // §43.2: any policy edit (here: one extra allowed action) refuses with both digests.
+    // Any policy edit (here: one extra allowed action) refuses with both digests.
     #[test]
     fn edited_policy_refused() {
         let f = Fake::good();
@@ -1632,7 +1632,7 @@ mod tests {
         ));
     }
 
-    // §43.5: never-activated PCR0 → refuse; switched-off → alarm only; own PCR0 required.
+    // A never-activated PCR0 → refuse; switched-off → alarm only; own PCR0 required.
     #[test]
     fn pcr0_lists_judged_against_the_log() {
         let unknown = "cc".repeat(48);
@@ -1682,8 +1682,8 @@ mod tests {
         );
     }
 
-    // §26.2/§42.1: the per-version sealing key lists exactly this box's PCR0, nothing else.
-    // §63.8: the sealing key binds the attested PCR0 and the context pb:pcr0 to the same,
+    // The per-version sealing key lists exactly this box's PCR0, nothing else.
+    // The sealing key binds the attested PCR0 and the context pb:pcr0 to the same,
     // single value. A deployment listing another PCR0 in only one of the two is refused.
     #[test]
     fn sealing_key_binds_attestation_to_context() {
@@ -1725,7 +1725,7 @@ mod tests {
         );
     }
 
-    // §37.3 / §43.4: own anchor byte-equal to the sealed CA; anchor set bounded by live versions.
+    // Own anchor byte-equal to the sealed CA; anchor set bounded by live versions.
     #[test]
     fn trust_anchor_rules() {
         let f = Fake::good();
@@ -1767,7 +1767,7 @@ mod tests {
         );
     }
 
-    // §43.4: the role trust policy's SourceArn set must equal the enabled anchors.
+    // The role trust policy's SourceArn set must equal the enabled anchors.
     #[test]
     fn trust_policy_must_match_enabled_anchors() {
         // A second enabled anchor (allowed by count) that the trust policy doesn't name.
@@ -1813,8 +1813,8 @@ mod tests {
         run(&f).unwrap();
     }
 
-    // §43.1/§15.4: exactly the templated inline policy, nothing attached.
-    // FORMATS §63 / §63.7: the door role is exactly its templates: EC2 trust, its one inline policy,
+    // A role has exactly its templated inline policy, nothing attached.
+    // The door role is exactly its templates: EC2 trust, its one inline policy,
     // nothing attached; anything more is refused.
     #[test]
     fn door_role_exactly_its_templates() {
@@ -1879,7 +1879,7 @@ mod tests {
         );
     }
 
-    // FORMATS §67.2: the endpoint ids the door is pinned to must look like
+    // The endpoint ids the door is pinned to must look like
     // endpoint ids; an empty list would leave the SourceVpce pin matching nothing useful.
     #[test]
     fn door_vpce_ids_validated() {
@@ -1911,7 +1911,7 @@ mod tests {
         }
     }
 
-    // FORMATS §71.10 / §71.12: the signing bucket is part of the box's settings; any drift refuses.
+    // The signing bucket is part of the box's settings; any drift refuses.
     #[test]
     fn signing_bucket_drift_refused() {
         run(&Fake::good()).unwrap();
@@ -1984,7 +1984,7 @@ mod tests {
         block(check_box_settings(&f, &f, &e, &view(), CA)).unwrap();
     }
 
-    // FORMATS §71.32: the sealing key is found by alias from the box's own PCR0 and used only if it
+    // The sealing key is found by alias from the box's own PCR0 and used only if it
     // is the right kind of key, in the right account and region, with exactly the template policy.
     #[test]
     fn find_sealing_key_by_alias() {
@@ -2116,7 +2116,7 @@ mod tests {
         ));
     }
 
-    // §43.4: profile drift refuses.
+    // Roles Anywhere profile drift refuses.
     #[test]
     fn profile_rules() {
         type Edit = Box<dyn Fn(&mut ProfileInfo)>;
@@ -2173,7 +2173,7 @@ mod tests {
         );
     }
 
-    // FORMATS §67.1: ONE image-pinned rule-book key, checked in the full check and per use; its
+    // The mode A rule book uses ONE image-pinned rule-book key, checked in the full check and per use; its
     // policy is the template for the live PCR0s with no tenant pin, and no grants.
     #[test]
     fn rulebook_key_single_and_checked() {
@@ -2264,7 +2264,7 @@ mod tests {
         ));
     }
 
-    // §15.2 / §27.1: mode C keys only from configuration and never in the box's account.
+    // Mode C keys come only from configuration and never in the box's account.
     #[test]
     fn mode_c_key_rules() {
         let theirs = "arn:aws:kms:eu-central-1:444455556666:key/t".to_string();
@@ -2282,7 +2282,7 @@ mod tests {
 
     // ---- Review follow-ups (tests, security) ----
 
-    // §50.1: the attack the rule exists for - context PCR0 list wider than the attestation list.
+    // The attack the rule exists for - context PCR0 list wider than the attestation list.
     #[test]
     fn sealing_context_pcr0_mismatch_refused() {
         let f = Fake::good();
@@ -2306,7 +2306,7 @@ mod tests {
         ));
     }
 
-    // §43.5: a switched-off PCR0 alongside a never-activated one still refuses (alarm can't hide it).
+    // A switched-off PCR0 alongside a never-activated one still refuses (alarm can't hide it).
     #[test]
     fn switched_off_does_not_hide_unknown() {
         let (off, unknown) = ("cc".repeat(48), "dd".repeat(48));
@@ -2329,7 +2329,7 @@ mod tests {
         );
     }
 
-    // §43.4 edges: disabled extra anchors don't count; session bounds; profile ARN; other profiles;
+    // Roles Anywhere edge cases: disabled extra anchors don't count; session bounds; profile ARN; other profiles;
     // CERTIFICATE_BUNDLE only; every enabled anchor in the read-out.
     #[test]
     fn roles_anywhere_edges() {
@@ -2423,7 +2423,7 @@ mod tests {
         assert_eq!(anchors, [ANCHOR.to_string(), format!("{ANCHOR}-2")]);
     }
 
-    // §53 (N3): key metadata per kind.
+    // Allowed key metadata per kind of key.
     #[test]
     fn key_properties_refused() {
         type Edit = Box<dyn Fn(&mut KeyInfo)>;
@@ -2471,7 +2471,7 @@ mod tests {
         assert_eq!(run(&f), Err(Refusal::KeyDisabled(PASS.into())));
     }
 
-    // §50.10 / §53: exchange keys - spec set, usage matching spec, origin; pending import refused.
+    // Exchange keys: spec set, usage matching spec, origin; pending import refused.
     #[test]
     fn exchange_key_properties() {
         let arn = "arn:aws:kms:eu-central-1:111122223333:key/ex";
@@ -2515,7 +2515,7 @@ mod tests {
             }),
             Err(Refusal::KeyDisabled(arn.into()))
         );
-        // §43.3 for exchange keys too.
+        // Any grant refuses for exchange keys too.
         f.props.borrow_mut().insert(arn.into(), signing(arn));
         f.keys.borrow_mut().get_mut(arn).unwrap().2 = vec!["g".into()];
         assert_eq!(
@@ -2653,11 +2653,11 @@ mod tests {
         }
     }
 
-    // FORMATS §43 item 2: for every template, removing all occurrences of one placeholder makes the
+    // For every template, removing all occurrences of one placeholder makes the
     // check's render of that template refuse the value nothing uses any more; a template with no
     // placeholders refuses any value.
     #[test]
-    fn formats_43_2_every_template_fails_when_it_loses_a_placeholder() {
+    fn every_template_fails_when_it_loses_a_placeholder() {
         let all = all_template_vars();
         for t in &TEMPLATE_VARS {
             render_template(t.template, &all).unwrap_or_else(|e| panic!("{}: {e}", t.file));
@@ -2696,10 +2696,10 @@ mod tests {
         ));
     }
 
-    // FORMATS §43 item 2: the per-template variable lists are exactly the placeholders found in each
+    // The per-template variable lists are exactly the placeholders found in each
     // file under aws-templates/, and every file there has a list, so the table cannot drift.
     #[test]
-    fn formats_43_2_template_vars_are_exactly_each_templates_placeholders() {
+    fn template_vars_are_exactly_each_templates_placeholders() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../aws-templates");
         let mut files: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
@@ -2720,10 +2720,10 @@ mod tests {
         }
     }
 
-    // FORMATS §43 item 2: each template is rendered with exactly its own variables, never the
+    // Each template is rendered with exactly its own variables, never the
     // whole set.
     #[test]
-    fn formats_43_2_each_template_renders_with_exactly_its_own_variables() {
+    fn each_template_renders_with_exactly_its_own_variables() {
         let all = all_template_vars();
         for t in &TEMPLATE_VARS {
             let selected = t.select(&all);

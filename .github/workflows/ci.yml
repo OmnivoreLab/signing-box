@@ -2,7 +2,7 @@
 name: ci
 # Triggers ("don't waste money"): master pushes, and pull requests to master (fork PRs run only after a maintainer
 # approves them). No manual runs, no tag runs (they duplicated master), no
-# runs for docs-only pushes, no pb/* branch pushes. Master runs everything (§68.11). A newer run for the same ref
+# runs for docs-only pushes, no pb/* branch pushes. Master runs everything. A newer run for the same ref
 # cancels the older one. The cheap guard job (release-scripts) runs first; every Rust job needs it, so a guard
 # failure stops the run in about a minute.
 on:
@@ -60,11 +60,11 @@ jobs:
       # integration test (required-features) can never be skipped silently. All of pb-spec-tests runs un-ignored in
       # spec-gate.
       - run: cargo test --workspace --locked --exclude pb-spec-tests --features box-transport/loopback-tests
-      # FORMATS §71.197/§71.205: the capdev side of pb-releaselog and the door, a `dev-log` build (capdev only). The run
+      # The capdev side of pb-releaselog and the door, a `dev-log` build (capdev only). The run
       # above proves a build without it refuses the capdev log; this one proves the dev-log build reads it.
       - name: "dev-log: pb-releaselog and the door read the capdev log (capdev builds only)"
         run: CAPHUB_BOX_DEV_LOG_ROOT="$(cat release/trust-root.capdev.sha256)" cargo test --locked -p pb-releaselog -p caphub-door --features caphub-door/dev-log
-      # FORMATS §71.197: the sidecar binary's root step, as ci/pb-box-client/build.sh bakes it. The capdev
+      # The sidecar binary's root step, as ci/pb-box-client/build.sh bakes it. The capdev
       # sidecar (`dev-log`, both release/ values baked) boots only with the pinned attestation root and refuses two
       # other roots, a two-certificate PEM and no PEM; the staging build (`dev` log root baked) refuses the env.
       - name: "dev-log: the capdev sidecar accepts only the baked attestation root (capdev builds only)"
@@ -76,7 +76,7 @@ jobs:
       - name: "the staging sidecar build refuses PBBC_ATTESTATION_ROOT_PEM at boot"
         run: CAPHUB_PBBC_LOG_CLASS=staging CAPHUB_PBBC_TRUST_ROOT="$(cat release/trust-root.dev.sha256)" cargo test --locked -p pb-box-client --test boot
       - run: df -h . && du -sh target && cargo clean && df -h .
-      # PERMANENT negative tests, one step per run-time config guard (FORMATS §71.192). Each runs its
+      # PERMANENT negative tests, one step per run-time config guard. Each runs its
       # tests by exact name and fails if one is renamed away (scripts/test-config-guards.sh). There are no stand-in
       # guards any more: no component holds stand-in code; the static guards are the no-standin-in-release and
       # release-scripts jobs.
@@ -88,7 +88,7 @@ jobs:
         run: scripts/test-config-guards.sh aws-hosts
       - name: "guard: aws.roots_pem is required and checked"
         run: scripts/test-config-guards.sh aws-roots
-      - name: "guard: staging/prod trust only the compiled roots (FORMATS §71.197)"
+      - name: "guard: staging/prod trust only the compiled roots"
         run: scripts/test-config-guards.sh trust-71-197
       - name: "guard: every config rule refuses with a named reason"
         run: scripts/test-config-guards.sh reasons
@@ -98,7 +98,7 @@ jobs:
         run: df -h . && du -sh target
   # The spec gate (tests/spec/spec-test.sh): every spec test including the `#[ignore = "spec gate"]` ones that
   # `cargo test --workspace` skips. spec-tests' own exit rules: FAIL, NOT RUN or a test citing an unknown rule
-  # fail the job; PENDING is reported, not fatal. Without --stack: no local stack in CI. FORMATS §68.11 (staged):
+  # fail the job; PENDING is reported, not fatal. Without --stack: no local stack in CI. CI must run it, since
   # a test that only runs locally is not coverage.
   spec-gate:
     runs-on: ubuntu-24.04
@@ -148,12 +148,12 @@ jobs:
       - run: rustup component add --toolchain 1.94.1 clippy rustfmt
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Feature-gated code the default run never type-checks: the enclave set, exactly what every staging/prod
-      # box image builds (§71.192, §71.197): box-main's own `nitro`. -p lints only
+      # box image builds: box-main's own `nitro`. -p lints only
       # the selected crates, so the gated crate is selected too. No trust root is compiled in (the baked config
       # carries it); there is no stand-in feature set.
       - name: clippy, enclave feature set
         run: cargo clippy -p box-main -p box-attest-seal --features box-main/nitro --all-targets --locked -- -D warnings
-      # The primary gate for the gated constructors (clippy.toml disallowed-methods, §71.13) proves itself.
+      # The primary gate for the gated constructors (clippy.toml disallowed-methods) proves itself.
       - run: scripts/test-clippy-gates.sh
       - run: cargo fmt --all -- --check
   deny:
@@ -178,7 +178,7 @@ jobs:
       - if: steps.deny-bin.outputs.cache-hit != 'true'
         run: ci/tools/cargo-deny/build.sh /usr/local/cargo/bin
       # Advisories (yanked / vulnerable crates) change without any commit here, so they run in advisories.yml
-      # (daily, opens an issue, never blocks): "CI can never be broken" (§71.77).
+      # (daily, opens an issue, never blocks), so an advisory can never break CI.
       # The local merge gate still runs `cargo deny check advisories` BLOCKING before every merge.
       - run: cargo deny --locked check bans licenses sources
   no-standin-in-release:
@@ -193,7 +193,7 @@ jobs:
           persist-credentials: false
       # PERMANENT negative tests of the guard itself (a declared stand-in feature, a stand-in module in a component
       # crate, a test-only feature such as box-transport loopback-tests in a release set, ... are refused), then the
-      # guard on this tree (FORMATS §71.192).
+      # guard on this tree.
       - name: "guard: no stand-in feature or module, no test-only feature in a release set (negative tests)"
         run: scripts/test-standin-guard.sh
       - name: "guard: no stand-in feature or module; box-main's release set has no loopback-tests"
@@ -207,7 +207,7 @@ jobs:
           REQUIRE_EIF: "1"
       - name: "guard: the door's release set"
         run: scripts/check-no-standin.sh -p caphub-door
-      - name: "guard: a staging/prod door refuses dev-log (FORMATS §71.197; negative, asserts the reason)"
+      - name: "guard: a staging/prod door refuses dev-log (negative, asserts the reason)"
         # bash: the check uses here-strings, and container jobs default to sh.
         shell: bash
         run: |
@@ -244,17 +244,17 @@ jobs:
       - run: scripts/test-nitro-blobs.sh
       - run: scripts/check-blob-pins.sh
       - run: scripts/test-cargo-direct.sh # in-container cases
-      - run: scripts/check-gated-constructors.sh # FORMATS §67.15: trusted-time and switched-off gates
+      - run: scripts/check-gated-constructors.sh # trusted-time and switched-off gates
       - run: scripts/test-gated-constructors.sh
       - run: crates/keys-ui/tests/test-host-root.sh # PB_HOST_ROOT required, never docker inspect (fake docker)
-      # FORMATS §71.192, PERMANENT negative tests: staging/prod configs AWS-only (jq is on this runner),
+      # PERMANENT negative tests: staging/prod configs AWS-only (jq is on this runner),
       # the built-binary stand-in/shim/capdev-root scan, and the image rootfs shared-object check.
       - run: scripts/test-release-configs.sh
       - run: scripts/check-release-configs.sh
       - run: scripts/test-check-binary-no-standin.sh
       - run: scripts/test-check-rootfs-libs.sh
       - run: scripts/test-check-eif-so-manifest.sh
-      # FORMATS §71.197.4: pb-enroll and pb-enroll-renew speak https only. Hermetic suites (sh, openssl, curl; a stub
+      # pb-enroll and pb-enroll-renew speak https only. Hermetic suites (sh, openssl, curl; a stub
       # curl, or a loopback `openssl s_server`; no OpenBao, no secrets): plain http refused even with the retired
       # local switch, curl limited to https, a wrong PB_BAO_CACERT fails the handshake (the right one is the control).
       - run: sh tests/enroll/applier.sh

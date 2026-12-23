@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FORMATS §71.192: every environment runs identical box code; safety lives in config, PCR0 and key
+# Every environment runs identical box code; safety lives in config, PCR0 and key
 # policies. Every box config under release/ (every release/box-config.*.json: prod,
 # `dev` = the `dev` log that staging continues, and any later one) must be an AWS-only config:
 #   1. attestation is exactly {"root_pem": ...}, and root_pem is ONE certificate, the AWS Nitro Enclaves root (byte
@@ -19,7 +19,7 @@ dir="${1:-release}"
 nitro_der="${AWS_NITRO_ROOT_DER:-crates/box-attest-seal/roots/aws-nitro-enclaves-root-g1.der}"
 amazon_pem="${AMAZON_ROOTS_PEM:-tests/fixtures/amazon-root-ca-1-4.pem}"
 
-fail() { echo "FAIL: $1 (FORMATS §71.192: staging/prod configs are AWS-only)" >&2; exit 1; }
+fail() { echo "FAIL: $1 (staging/prod configs are AWS-only)" >&2; exit 1; }
 
 configs=()
 for f in "$dir"/box-config.*.json; do

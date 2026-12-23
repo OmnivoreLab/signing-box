@@ -9,7 +9,7 @@ use pb_formats::{Hash32, FORMAT_VERSION};
 #[derive(Debug, PartialEq, Eq)]
 pub enum VerifyError {
     UnknownVersion(u16),
-    /// The record's `record_key_id` has no pin (FORMATS 16), or is not SHA-256 of the key given.
+    /// The record's `record_key_id` has no pin, or is not SHA-256 of the key given.
     WrongKey,
     /// The pin itself is inconsistent (its key id is not SHA-256 of its key, or its PCR0 is bad).
     BadPin,
@@ -28,7 +28,7 @@ impl std::fmt::Display for VerifyError {
 }
 impl std::error::Error for VerifyError {}
 
-/// Verify a record against a key pinned from a verified attestation (FORMATS 10, 16). This is the
+/// Verify a record against a key pinned from a verified attestation. This is the
 /// check every reader uses: key id, PCR0, shape and ML-DSA-65 signature must all match the pin.
 pub fn verify_record(record: &BoxRecord, pin: &PinnedRecordKey) -> Result<(), VerifyError> {
     let public_key = pin
@@ -85,7 +85,7 @@ fn invalid_what(e: crate::recorder::RecordError) -> &'static str {
     }
 }
 
-/// A problem in the per-boot record sequence (FORMATS 14): how a withheld record shows up.
+/// A problem in the per-boot record sequence: how a withheld record shows up.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SeqProblem {
     /// Seqs `from..=to` are missing in this boot (between seen records, or before the first one).

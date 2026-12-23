@@ -1,4 +1,4 @@
-// FORMATS 71.148(a): PB as an untrusted key directory. The page resolves a first-registration passkey on a browser
+// PB as an untrusted key directory. The page resolves a first-registration passkey on a browser
 // without hints only from a candidate it verifies itself; every other case stays NOT_MADE_HERE.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -78,10 +78,10 @@ const cand = (key, id = CRED) => [{ credentialId: id, cose: core.b64u(key.cose) 
 const challenge = Uint8Array.from({ length: 32 }, (_, i) => i);
 const refused = async (p) => assert.rejects(p, { message: core.NOT_MADE_HERE });
 
-test("formats_71_148_a_first_registration_passkey_resolves_to_the_same_identity_as_on_its_home_device", async () => {
+test("a_first_registration_passkey_resolves_to_the_same_identity_as_on_its_home_device", async () => {
   for (const alg of [-7, -8, -257]) {
     const key = await makeKey(alg);
-    // Home device: identity = SHA-256 of the registered COSE bytes (FORMATS line 16), kept as this browser's hint.
+    // Home device: identity = SHA-256 of the registered COSE bytes, kept as this browser's hint.
     const home = core.hex(await sha(key.cose));
     const hinted = core.pickedIdentity(core.addKnown(core.parseKnown(""), CRED, home), CRED, null);
     // Fresh browser: no hint, no userHandle; PB's candidate, verified here.
@@ -91,7 +91,7 @@ test("formats_71_148_a_first_registration_passkey_resolves_to_the_same_identity_
   }
 });
 
-test("formats_71_148_a_wrong_key_or_mismatched_rawId_grants_nothing", async () => {
+test("a_wrong_key_or_mismatched_rawId_grants_nothing", async () => {
   const key = await makeKey(-7);
   const other = await makeKey(-7);
   // PB offers a different key for this credential id: the signature fails.
@@ -104,7 +104,7 @@ test("formats_71_148_a_wrong_key_or_mismatched_rawId_grants_nothing", async () =
   await refused(core.identityFromCandidate(undefined, await assertion(key, CRED, challenge), challenge, HOST, subtle));
 });
 
-test("formats_71_148_a_the_page_checks_the_whole_assertion", async () => {
+test("a_the_page_checks_the_whole_assertion", async () => {
   const key = await makeKey(-7);
   const cases = {
     "another challenge": { challenge: new Uint8Array(32) },
@@ -127,7 +127,7 @@ test("formats_71_148_a_the_page_checks_the_whole_assertion", async () => {
   }
 });
 
-test("formats_71_148_a_a_re_encoded_or_non_box_cose_key_fails_closed", async () => {
+test("a_a_re_encoded_or_non_box_cose_key_fails_closed", async () => {
   const key = await makeKey(-7);
   const k = core.parseCoseKey(key.cose);
   const variants = {
@@ -156,7 +156,7 @@ test("formats_71_148_a_a_re_encoded_or_non_box_cose_key_fails_closed", async () 
   assert.throws(() => core.parseCoseKey(map([[1, 3], [3, -257], [-1, rsa.n], [-2, Uint8Array.of(3)]])));
 });
 
-test("formats_71_148_a_the_passkey_list_is_strict_on_every_link", () => {
+test("a_the_passkey_list_is_strict_on_every_link", () => {
   const enc = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const good = [{ credential_id: CRED, cose_public_key: "p".repeat(100) }];
   assert.deepEqual(core.parsePasskeyCandidates(enc(good)), [{ credentialId: CRED, cose: "p".repeat(100) }]);
@@ -204,7 +204,7 @@ test("formats_71_148_a_the_passkey_list_is_strict_on_every_link", () => {
   }
 });
 
-test("formats_71_148_a_candidates_are_tried_only_when_hint_and_userHandle_both_fail", () => {
+test("a_candidates_are_tried_only_when_hint_and_userHandle_both_fail", () => {
   // The 32-byte userHandle (recovery) path is unchanged: pickedIdentity answers before any candidate.
   const id = "b".repeat(64);
   assert.equal(core.pickedIdentity(core.parseKnown(""), CRED, Buffer.from(id, "hex")), id);
@@ -227,7 +227,7 @@ test("formats_71_148_a_candidates_are_tried_only_when_hint_and_userHandle_both_f
   assert.ok(app.indexOf("core.pickStep(") > 0 && app.indexOf("core.pickStep(") < app.indexOf("core.identityFromCandidate("));
 });
 
-test("formats_71_148_a_ecdsa_der_is_strict", () => {
+test("a_ecdsa_der_is_strict", () => {
   const raw = Uint8Array.from({ length: 64 }, (_, i) => i + 1);
   assert.deepEqual(core.ecdsaDerToRaw(rawToDer(raw)), raw);
   const der = rawToDer(raw);
@@ -240,7 +240,7 @@ test("formats_71_148_a_ecdsa_der_is_strict", () => {
   }
 });
 
-test("formats_71_148_a_a_browser_without_the_algorithm_or_a_huge_cbor_head_is_not_made_here", async () => {
+test("a_a_browser_without_the_algorithm_or_a_huge_cbor_head_is_not_made_here", async () => {
   const key = await makeKey(-8);
   // A browser whose WebCrypto has no Ed25519: the import throws, the page shows the message.
   const noEd = { importKey: async () => { throw new Error("NotSupportedError"); }, verify: subtle.verify.bind(subtle) };

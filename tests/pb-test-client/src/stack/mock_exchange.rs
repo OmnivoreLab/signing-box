@@ -117,7 +117,7 @@ impl MockExchange {
     }
 
     /// Sets `symbol`'s last trade price and, separately, its mark price (derivatives read the mark,
-    /// spot the last trade; F§56.6).
+    /// spot the last trade).
     #[track_caller]
     pub fn set_price_and_mark(&self, e: Exchange, symbol: &str, last: &str, mark: &str) {
         let (status, body) = self.admin(

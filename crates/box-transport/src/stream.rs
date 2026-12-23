@@ -6,7 +6,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_vsock::VsockStream;
 
 /// A raw byte stream into or out of the box: vsock. TCP exists only for loopback tests (feature `loopback-tests`, never
-/// in a shipped build; FORMATS §71.192).
+/// in a shipped build).
 #[derive(Debug)]
 pub enum BoxStream {
     Vsock(VsockStream),

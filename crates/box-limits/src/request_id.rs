@@ -1,6 +1,6 @@
-//! `request_id` (FORMATS §40.2): a lowercase canonical UUIDv7 whose timestamp lies between
-//! 00:00 UTC yesterday and trusted now + 5 minutes (§47: a trusted now taken after the request
-//! arrived). The exchange client order id is its 32 hex digits without dashes (§23.4).
+//! `request_id`: a lowercase canonical UUIDv7 whose timestamp lies between
+//! 00:00 UTC yesterday and trusted now + 5 minutes (a trusted now taken after the request
+//! arrived). The exchange client order id is its 32 hex digits without dashes.
 
 use crate::exact::malformed;
 use pb_formats::order::RefusalReason;
@@ -53,7 +53,7 @@ pub fn request_id_of_client_order_id(client_order_id: &str) -> Option<String> {
     uuid_v7_millis(&canonical).map(|_| canonical)
 }
 
-/// §40.2 window check.
+/// Checks the format and that the timestamp lies inside the window.
 pub fn check(id: &str, now: UnixMillis) -> Result<(), RefusalReason> {
     let t = uuid_v7_millis(id)
         .ok_or_else(|| malformed("request_id must be a lowercase canonical UUIDv7"))?;

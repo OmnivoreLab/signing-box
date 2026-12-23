@@ -1,4 +1,4 @@
-// Signed epoch roots (FORMATS §49.6): EpochRoot { statement, sig }, sig =
+// Signed epoch roots: EpochRoot { statement, sig }, sig =
 // ML-DSA-65 (FIPS 204 pure, empty context) over "pb-ledger-root-v1\n" ‖
 // RFC 8785 statement. pb-formats conventions: Hash32 is 64 lowercase hex
 // without "0x"; sig and public_key are base64url without padding.
@@ -26,7 +26,7 @@ export interface EpochRootStatement {
   leaf_count: number; leaf_set_hash: string; closed_at: number; root_key_id: string;
 }
 export interface EpochRoot { statement: EpochRootStatement; sig: Bytes }
-/** One key of a LedgerRootKeyPin: the key for the epochs from from_epoch to the next key's (FORMATS §71.49). */
+/** One key of a LedgerRootKeyPin: the key for the epochs from from_epoch to the next key's. */
 export interface LedgerRootKey { from_epoch: number; root_key_id: string; public_key: Bytes; kms_key_arn: string }
 /** LedgerRootKeyPin (contracts-v0.41): every key the log has used, oldest first. */
 export interface LedgerRootKeyPin { v: number; log_id: string; keys: LedgerRootKey[] }
@@ -83,7 +83,7 @@ export function rootKeyId(pub: Bytes): string {
 const PIN_KEY_KEYS = ["from_epoch", "kms_key_arn", "public_key", "root_key_id"];
 
 /**
- * Parses and checks a LedgerRootKeyPin (contracts-v0.41, FORMATS §71.49).
+ * Parses and checks a LedgerRootKeyPin (contracts-v0.41).
  * Shape errors are "parse"; a pin whose keys can't be used is "key": no keys,
  * the first not from epoch 1, from_epoch not strictly increasing, a key of the
  * wrong size, or a root_key_id that isn't its key. The single-key shape from
@@ -110,7 +110,7 @@ export function parseRootKeyPin(raw: string | Bytes): LedgerRootKeyPin {
     if (i > 0 && k.from_epoch <= keys[i - 1]!.from_epoch) key(`pin key ${i} from_epoch ${k.from_epoch} doesn't increase`);
     if (k.public_key.length !== PUBLIC_KEY_SIZE) key(`pin key ${i} is ${k.public_key.length} bytes`);
     if (k.root_key_id !== rootKeyId(k.public_key)) key(`pin key ${i} root_key_id doesn't match its key`);
-    // §71.54: keys must be distinct, so a rotated-out key can't come back.
+    // Keys must be distinct, so a rotated-out key can't come back.
     if (keys.findIndex((o) => o.root_key_id === k.root_key_id) !== i) key(`pin key ${i} repeats an earlier key`);
   });
   return { v: 1, log_id: o.log_id as string, keys };
@@ -140,7 +140,7 @@ export function rootStatementHash(s: EpochRootStatement): Bytes {
 
 /**
  * Checks a root against the pin: same log, the key for the root's own epoch
- * (FORMATS §71.49) named by its root_key_id, and a valid signature by it.
+ * named by its root_key_id, and a valid signature by it.
  */
 export function verifyEpochRoot(r: EpochRoot, pin: LedgerRootKeyPin): void {
   if (r.statement.log_id !== pin.log_id) throw new RootError("key", `log_id ${r.statement.log_id}, pinned ${pin.log_id}`);
@@ -151,7 +151,7 @@ export function verifyEpochRoot(r: EpochRoot, pin: LedgerRootKeyPin): void {
   if (!ml_dsa65.verify(r.sig, rootSigningBytes(r.statement), k.public_key)) throw new RootError("signature", "invalid");
 }
 
-/** Root authenticity in a stream report (FORMATS §49.10). "not available" is never a pass. */
+/** Root authenticity in a stream report. "not available" is never a pass. */
 export type RootAuthenticity = "not available" | "verified";
 export const ROOT_NOT_AVAILABLE: RootAuthenticity = "not available";
 export const ROOT_VERIFIED: RootAuthenticity = "verified";

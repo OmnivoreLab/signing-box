@@ -1,4 +1,4 @@
-//! box-records' `VersionStatus` over the release log (FORMATS §34, §61.4, §67.12, §67.15): which box versions are
+//! box-records' `VersionStatus` over the release log: which box versions are
 //! switched off, at one release-log head. Owner: box-transport.
 //!
 //! A snapshot is one consistent view: the head seq is read before and after the switch list, and if a refresh landed
@@ -31,7 +31,7 @@ impl LogView for box_freshness::follower::ReleaseLogFollower {
 pub struct ReleaseLogVersions<L>(pub L);
 
 impl<L: LogView> VersionStatus for ReleaseLogVersions<L> {
-    // §71.13: listed in scripts/gated-constructors.list (owner: box-transport).
+    // Listed in scripts/gated-constructors.list (owner: box-transport).
     #[allow(clippy::disallowed_methods)]
     fn snapshot(&self) -> Option<VersionSnapshot> {
         let seq = self.0.head_seq()?;
@@ -77,7 +77,7 @@ mod tests {
         })
     }
 
-    // §34 + §67.12: a fresh, unchanged head gives a snapshot of exactly the switched-off box versions at that seq.
+    // A fresh, unchanged head gives a snapshot of exactly the switched-off box versions at that seq.
     #[test]
     fn snapshot_names_switched_off_box_versions() {
         let off = vec![
@@ -91,7 +91,7 @@ mod tests {
         assert!(!s.switched_off("cc"));
     }
 
-    // §61.4: not fresh (either read), or a refresh between the reads, gives no snapshot: the caller fails closed.
+    // Not fresh (either read), or a refresh between the reads, gives no snapshot: the caller fails closed.
     #[test]
     fn stale_or_moving_log_gives_no_snapshot() {
         assert!(log(&[None], Some(vec![])).snapshot().is_none());

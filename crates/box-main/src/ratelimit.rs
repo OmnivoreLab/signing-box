@@ -10,7 +10,7 @@ use tokio::time::Instant;
 
 /// keys-passkeys keeps at most this many outstanding challenges (oldest evicted beyond it).
 pub const CHALLENGE_STORE_CAP: u64 = 10_000;
-/// A challenge lives 5 minutes (FORMATS §12).
+/// A challenge lives 5 minutes.
 pub const CHALLENGE_LIFETIME: Duration = Duration::from_secs(300);
 
 /// Global token bucket: `rate` tokens per second, up to `burst`.

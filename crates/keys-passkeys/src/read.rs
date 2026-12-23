@@ -1,4 +1,4 @@
-//! FORMATS 71.146: "my events", a user reading their own ledger records. The keys page gets a read challenge
+//! "My events": a user reading their own ledger records. The keys page gets a read challenge
 //! ([`ChallengeStore::issue_read`]), the user's passkey signs a `ReadMyEvents` statement naming it and a fresh X25519
 //! reader key, and `POST /v1/my-events` brings the signed statement here. On success box-main signs a
 //! `LedgerReadGrant` for exactly this identity and reader key. A read is never a state change: nothing is written to
@@ -15,8 +15,8 @@ use pb_formats::statement::{SignedStatement, StatementBody};
 use pb_formats::{B64u, Hash32, IdentityId};
 use std::collections::BTreeMap;
 
-/// A `ReadMyEvents` that passed FORMATS 71.146: signed by one of the identity's own credentials from exactly
-/// `https://<keys host>` (5.1-5.5), fresh (±5 min) and naming a live read challenge, now spent. Only this crate can
+/// A `ReadMyEvents` that passed every check: signed by one of the identity's own credentials from exactly
+/// `https://<keys host>`, fresh (±5 min) and naming a live read challenge, now spent. Only this crate can
 /// create one, so a grant can only follow a real check.
 /// Not `Clone`: one verification, one grant.
 #[derive(Debug, PartialEq, Eq)]
@@ -45,7 +45,7 @@ impl VerifiedRead {
     pub fn reader_pub(&self) -> &[u8; 32] {
         &self.reader_pub
     }
-    /// FORMATS 71.149: the signed page cursor, exactly as the passkey approved it (None = the newest page). The grant
+    /// The signed page cursor, exactly as the passkey approved it (None = the newest page). The grant
     /// copies it byte-for-byte; the box must still refuse it unless every key is a stream the grant carries
     /// ([`pb_formats::record::before_ok`]).
     pub fn before(&self) -> Option<&BTreeMap<String, u64>> {
@@ -53,7 +53,7 @@ impl VerifiedRead {
     }
 }
 
-/// FORMATS 71.146: checks a signed `ReadMyEvents` against the newest version of the signer's verified `chain` (None
+/// Checks a signed `ReadMyEvents` against the newest version of the signer's verified `chain` (None
 /// if the identity has no versions). `keys_host` is the host the request came to.
 ///
 /// Order: only a `ReadMyEvents` body is accepted here, and its challenge must be a read challenge this box issued
@@ -89,7 +89,7 @@ pub fn verify_read_my_events(
         Some(ChallengeSource::Read) => {}
         Some(_) => return Err(Refusal::ChallengeWrongKind),
     }
-    // Burnt on the first attempt, pass or fail (71.146). A concurrent request that spent it first wins.
+    // Burnt on the first attempt, pass or fail. A concurrent request that spent it first wins.
     challenges.take(&challenge, host, now)?;
 
     let reader_pub: [u8; 32] = decode_limited(reader_pub, 32, "reader_pub")?
@@ -119,7 +119,7 @@ pub fn verify_read_my_events(
     })
 }
 
-/// FORMATS 71.149: a page cursor names at least one stream (no count bound here: the bound is the grant's
+/// A page cursor names at least one stream (no count bound here: the bound is the grant's
 /// streams) of the forms a grant can carry (the signer's own
 /// `identity:<id>`, `tenant:<64 lowercase hex>`), each seq ≥ 1. A map can't repeat a key; the box's strict JSON
 /// parse refuses a duplicate in the body before this. Which tenants are granted is the box's to check.

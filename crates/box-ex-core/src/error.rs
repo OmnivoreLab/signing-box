@@ -9,10 +9,10 @@ pub enum AdapterError {
     /// `Malformed`; nothing was sent.
     #[error("malformed: {0}")]
     Malformed(String),
-    /// The exchange could not be reached, or did not answer (FORMATS §55.2 `ExchangeUnavailable`).
+    /// The exchange could not be reached, or did not answer (`ExchangeUnavailable`).
     #[error("exchange unavailable: {0}")]
     ExchangeUnavailable(String),
-    /// No trusted time yet (FORMATS §47): no request is built until the box has seen an AWS response.
+    /// No trusted time yet: no request is built until the box has seen an AWS response.
     #[error("no trusted time yet")]
     NoTrustedTime,
     /// A KMS call failed. Its receipt, if it reached AWS, is already in the caller's receipt list.

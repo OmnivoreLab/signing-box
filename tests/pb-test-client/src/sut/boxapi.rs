@@ -1,4 +1,4 @@
-//! The box seen through its HTTP API (pb-formats `api.rs`, FORMATS §12), plus scenario helpers.
+//! The box seen through its HTTP API (pb-formats `api.rs`), plus scenario helpers.
 //!
 //! Wiring: set `PB_SPEC_STACK=1`, `PB_SPEC_BOX_URL` (e.g. `https://box.<suffix>:8443`) and
 //! `PB_SPEC_KEYS_HOST` (the keys host the box is configured with). The HTTPS transport (TLS 1.3,
@@ -75,7 +75,7 @@ pub trait Transport: Send + Sync {
 
 pub struct BoxClient {
     transport: Box<dyn Transport>,
-    /// The PB mTLS listener (`PB_SPEC_ORDERS_URL`): challenges and orders live only there (F§71.43–71.45).
+    /// The PB mTLS listener (`PB_SPEC_ORDERS_URL`): challenges and orders live only there.
     pb: Option<Box<dyn Transport>>,
     /// Set once this client has entered the keys page.
     visit: std::sync::OnceLock<()>,
@@ -167,7 +167,7 @@ impl BoxClient {
         self.challenge_reply(&self.keys_host).decided()
     }
 
-    /// A recovery challenge for `identity` (PB mTLS listener; F§71.52).
+    /// A recovery challenge for `identity` (PB mTLS listener).
     pub fn recovery_challenge(&self, identity: &IdentityId) -> RegistrationChallenge {
         self.post(
             "/v1/recovery/challenge",
@@ -189,7 +189,7 @@ impl BoxClient {
         self.submit_co(signed, None)
     }
 
-    /// Submits a statement with the new credential's co-signature (`AddPasskey`, F§20.1).
+    /// Submits a statement with the new credential's co-signature (`AddPasskey`).
     pub fn submit_co(
         &self,
         signed: &SignedStatement,
@@ -230,7 +230,7 @@ impl BoxClient {
             .decided()
     }
 
-    /// `GET /.well-known/attestation?nonce=<b64u>` (F§10).
+    /// `GET /.well-known/attestation?nonce=<b64u>`.
     pub fn attestation(&self, nonce: &B64u) -> pb_formats::attestation::AttestationResponse {
         self.get(&format!("/.well-known/attestation?nonce={}", nonce.0))
             .decided()
@@ -246,14 +246,14 @@ impl BoxClient {
         pk: &SoftPasskey,
         opts: &RegOpts,
     ) -> (IdentityRegistration, String) {
-        // A first registration answers a PB-issued registration challenge (F§71.43), even when its
+        // A first registration answers a PB-issued registration challenge, even when its
         // `recovers` field is set (the box then refuses it for its purpose).
         let ch = self.challenge();
         self.registration_with(pk, opts, &ch)
     }
 
     /// A registration recovering `identity`: it answers a recovery challenge issued on the PB listener for
-    /// that identity (F§71.52), whatever `opts.recovers` says (mismatches are refused by the box).
+    /// that identity, whatever `opts.recovers` says (mismatches are refused by the box).
     pub fn recovery_registration_for(
         &self,
         pk: &SoftPasskey,

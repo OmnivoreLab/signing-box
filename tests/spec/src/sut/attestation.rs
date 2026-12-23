@@ -1,7 +1,7 @@
-//! Attestation-document verifiers (F§10, F§25). Two independent implementations (box-attest-seal's
+//! Attestation-document verifiers. Two independent implementations (box-attest-seal's
 //! `verify_document`, and `caphub verify`) must agree on every shared vector in
 //! `crates/pb-formats/vectors/attestation.vectors.json`. Each case is judged at the document's own
-//! signed timestamp (F§25.2) against the case's own stand-in root.
+//! signed timestamp against the case's own stand-in root.
 
 use super::pending;
 

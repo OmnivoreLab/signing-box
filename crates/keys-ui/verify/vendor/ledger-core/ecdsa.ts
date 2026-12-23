@@ -1,4 +1,4 @@
-// SHA-256 and P-256 ECDSA for app report attestations (spec 06 §16, §18),
+// SHA-256 and P-256 ECDSA for app report attestations,
 // so packages depending on ledger-core need no curve library of their own.
 // secp256k1 recovery is recoverAddress (anchor.ts).
 

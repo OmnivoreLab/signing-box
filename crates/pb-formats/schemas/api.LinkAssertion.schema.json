@@ -34,7 +34,7 @@
       "type": "object"
     }
   },
-  "description": "POST /v1/link (keys host; contracts-v0.38, FORMATS §71.45): an existing passkey proves itself against a PB-issued link challenge (from POST /v1/link/challenge on the PB mTLS listener). Nothing is stored in S3 or the ledger; the box only records which identity consumed the challenge, for RegistrationChallengeStatus.",
+  "description": "POST /v1/link (keys host; contracts-v0.38): an existing passkey proves itself against a PB-issued link challenge (from POST /v1/link/challenge on the PB mTLS listener). Nothing is stored in S3 or the ledger; the box only records which identity consumed the challenge, for RegistrationChallengeStatus.",
   "properties": {
     "assertion": {
       "$ref": "#/definitions/WebAuthnAssertion"

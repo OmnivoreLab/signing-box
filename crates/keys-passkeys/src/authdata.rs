@@ -1,4 +1,4 @@
-//! Authenticator data, parsed exactly (FORMATS 4.2 / 5.4):
+//! Authenticator data, parsed exactly:
 //! `rpIdHash(32) | flags(1) | signCount(4) | [attested credential data] | [extensions]`.
 //! Attested credential data = `aaguid(16) | credIdLen(2, big-endian) | credId | COSE_Key`.
 //! The flags decide which optional parts must be present. Any byte left over is refused.
@@ -25,7 +25,7 @@ pub struct AttestedCredential<'a> {
 pub struct AuthenticatorData<'a> {
     pub rp_id_hash: [u8; 32],
     pub flags: u8,
-    /// Not enforced: synced passkeys report 0 (FORMATS 5.4).
+    /// Not enforced: synced passkeys report 0.
     pub sign_count: u32,
     pub attested: Option<AttestedCredential<'a>>,
 }
@@ -82,7 +82,7 @@ impl<'a> AuthenticatorData<'a> {
         })
     }
 
-    /// FORMATS 4.2 / 5.4: rpIdHash is SHA-256 of the exact keys host; UP and UV are set; BS is
+    /// Checks that rpIdHash is SHA-256 of the exact keys host; UP and UV are set; BS is
     /// never set without BE.
     pub fn check_rp_and_flags(&self, expected_rp_id_hash: &[u8; 32]) -> Result<(), Refusal> {
         if aws_lc_rs::constant_time::verify_slices_are_equal(&self.rp_id_hash, expected_rp_id_hash)

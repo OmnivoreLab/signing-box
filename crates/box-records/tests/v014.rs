@@ -1,5 +1,5 @@
-//! contracts-v0.11 – v0.14 record fields: stops carry `log_seq` (FORMATS 27.2), statements carry
-//! `backfilled` (FORMATS 21.3, 29), Startup carries `prev_verified` (FORMATS 30).
+//! contracts-v0.11 – v0.14 record fields: stops carry `log_seq`, statements carry
+//! `backfilled`, Startup carries `prev_verified`.
 
 use box_records::testing::{block_on, sign_raw, test_pin, FixedClock, MemoryLedger};
 use box_records::*;
@@ -31,7 +31,7 @@ fn pin() -> pb_formats::record::PinnedRecordKey {
 }
 
 #[test]
-fn formats_27_2_stops_carry_the_release_log_seq() {
+fn stops_carry_the_release_log_seq() {
     let (r, ledger) = recorder();
     block_on(r.tenant_stopped(h("t"), StopReason::Rollback, 3, LogSeq(41))).unwrap();
     let head = RecordHead {
@@ -55,7 +55,7 @@ fn formats_27_2_stops_carry_the_release_log_seq() {
 }
 
 #[test]
-fn formats_21_3_live_acceptance_is_not_backfilled_and_adoption_is() {
+fn live_acceptance_is_not_backfilled_and_adoption_is() {
     let (r, ledger) = recorder();
     let head = || RecordHead {
         chain: "identity".into(),
@@ -107,7 +107,7 @@ fn written(ledger: &MemoryLedger) -> (Option<B64u>, Option<u64>, bool) {
     }
 }
 
-/// Start with what the ledger reported; the start must always succeed (FORMATS 30, 32.1).
+/// Start with what the ledger reported; the start must always succeed.
 fn start_with(prev: Option<(B64u, u64)>, verified: bool) -> (Option<B64u>, Option<u64>, bool) {
     let (r, ledger) = recorder();
     block_on(r.startup(4, prev, verified)).unwrap();
@@ -116,7 +116,7 @@ fn start_with(prev: Option<(B64u, u64)>, verified: bool) -> (Option<B64u>, Optio
 }
 
 #[test]
-fn formats_30_verified_previous_boot_is_recorded_as_verified() {
+fn verified_previous_boot_is_recorded_as_verified() {
     let prev = B64u::encode(&[0x11u8; 16]);
     assert_eq!(
         start_with(Some((prev.clone(), 9)), true),
@@ -125,13 +125,13 @@ fn formats_30_verified_previous_boot_is_recorded_as_verified() {
 }
 
 #[test]
-fn formats_30_2_unverified_report_is_recorded_as_given() {
+fn unverified_report_is_recorded_as_given() {
     let odd = B64u::encode(&[0x33u8; 7]);
     assert_eq!(
         start_with(Some((odd.clone(), 0)), false),
         (Some(odd), Some(0), false)
     );
-    // The largest seq canonical JSON carries is recorded as given (FORMATS 1, 32.1, 62.1).
+    // The largest seq canonical JSON carries is recorded as given.
     let big = B64u::encode(&[0x44u8; 64]);
     let max = box_records::validate::MAX_SAFE_INTEGER;
     assert_eq!(
@@ -146,9 +146,9 @@ fn formats_30_2_unverified_report_is_recorded_as_given() {
 }
 
 #[test]
-fn formats_32_1_unrepresentable_report_still_starts_with_no_previous_boot() {
-    // A seq beyond 2^53 - 1 cannot be canonicalised (FORMATS 1, v0.27): no previous boot, and the
-    // start still succeeds (30, 62.1).
+fn unrepresentable_report_still_starts_with_no_previous_boot() {
+    // A seq beyond 2^53 - 1 cannot be canonicalised: no previous boot, and the
+    // start still succeeds.
     let id = B64u::encode(&[0x44u8; 16]);
     for seq in [box_records::validate::MAX_SAFE_INTEGER + 1, u64::MAX] {
         for verified in [false, true] {
@@ -178,7 +178,7 @@ fn formats_32_1_unrepresentable_report_still_starts_with_no_previous_boot() {
 }
 
 #[test]
-fn formats_32_1_verified_claim_failing_the_strict_check_is_recorded_unverified() {
+fn verified_claim_failing_the_strict_check_is_recorded_unverified() {
     // seq 0, or an id that is representable but not a 16-byte boot id.
     let ok_id = B64u::encode(&[0x11u8; 16]);
     assert_eq!(
@@ -200,7 +200,7 @@ fn formats_32_1_verified_claim_failing_the_strict_check_is_recorded_unverified()
 }
 
 #[test]
-fn formats_32_1_readers_still_refuse_inconsistent_startup_records() {
+fn readers_still_refuse_inconsistent_startup_records() {
     // The recorder never writes these, but a forged/hand-built record must not pass a reader.
     let (r, ledger) = recorder();
     block_on(r.startup(4, None, false)).unwrap();
@@ -236,7 +236,7 @@ fn formats_32_1_readers_still_refuse_inconsistent_startup_records() {
 }
 
 #[test]
-fn formats_32_2_stop_with_log_seq_zero_is_refused() {
+fn stop_with_log_seq_zero_is_refused() {
     let (r, ledger) = recorder();
     assert!(matches!(
         block_on(r.tenant_stopped(h("t"), StopReason::Gap, 1, LogSeq(0))),
@@ -256,7 +256,7 @@ fn formats_32_2_stop_with_log_seq_zero_is_refused() {
 }
 
 #[test]
-fn formats_21_3_backfilled_heads_are_kept_through_an_outage_and_verify() {
+fn backfilled_heads_are_kept_through_an_outage_and_verify() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     for _ in 0..MAX_PENDING_OPTIONAL {
@@ -295,7 +295,7 @@ fn formats_21_3_backfilled_heads_are_kept_through_an_outage_and_verify() {
 }
 
 #[test]
-fn formats_21_3_backfill_with_a_disallowed_chain_or_wrong_stream_is_refused() {
+fn backfill_with_a_disallowed_chain_or_wrong_stream_is_refused() {
     let (r, ledger) = recorder();
     let bad = RecordHead {
         chain: "tenant".into(),
@@ -326,7 +326,7 @@ fn formats_21_3_backfill_with_a_disallowed_chain_or_wrong_stream_is_refused() {
 }
 
 #[test]
-fn formats_27_2_log_seq_is_inside_the_signature() {
+fn log_seq_is_inside_the_signature() {
     let (r, ledger) = recorder();
     block_on(r.tenant_stopped(h("t"), StopReason::Gap, 1, LogSeq(5))).unwrap();
     let head = RecordHead {
@@ -346,7 +346,7 @@ fn formats_27_2_log_seq_is_inside_the_signature() {
 }
 
 #[test]
-fn formats_30_prev_fields_and_backfilled_are_inside_the_signature() {
+fn prev_fields_and_backfilled_are_inside_the_signature() {
     let (r, ledger) = recorder();
     block_on(r.startup(4, Some((B64u::encode(&[1u8; 16]), 3)), true)).unwrap();
     let head = RecordHead {
@@ -372,7 +372,7 @@ fn formats_30_prev_fields_and_backfilled_are_inside_the_signature() {
 }
 
 #[test]
-fn formats_19_1_is_queued_only_for_a_transient_ledger_failure() {
+fn is_queued_only_for_a_transient_ledger_failure() {
     // box-rulebook relies on this flag: true means "will land, don't resend".
     for (error, queued) in [
         (LedgerError::Unreachable, true),

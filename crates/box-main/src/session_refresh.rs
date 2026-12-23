@@ -1,5 +1,5 @@
-//! Keeps the box's AWS session alive (FORMATS §37.4: hourly session certificates). The boot logs in once (install,
-//! §63.6); without this task the Roles Anywhere credentials expire after `duration_seconds` and every signed AWS call
+//! Keeps the box's AWS session alive (hourly session certificates). The boot logs in once (at install
+//! time); without this task the Roles Anywhere credentials expire after `duration_seconds` and every signed AWS call
 //! (S3 writes, KMS) is never sent, so registration answers 503 for everyone ~1 h after boot.
 //!
 //! Every [`SESSION_REFRESH_EVERY`] the task asks the session whether a refresh is due (box-attest-seal's margin before
@@ -20,7 +20,7 @@ use crate::session::BoxSession;
 pub const SESSION_REFRESH_EVERY: Duration = Duration::from_secs(60);
 /// The alarm source for a failed refresh.
 pub const REFRESH_ALARM: &str = "aws session refresh";
-/// The alarm source once the session has actually expired (§71.86: HIGH).
+/// The alarm source once the session has actually expired (HIGH severity).
 pub const EXPIRED_ALARM: &str = "aws session expired";
 
 /// What one round did.

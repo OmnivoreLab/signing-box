@@ -1,4 +1,4 @@
-//! The order path (FORMATS §14 + §23) against scripted ports. Each test names its rule. Time is paused, so
+//! The order path against scripted ports. Each test names its rule. Time is paused, so
 //! backoffs, settle windows and deadlines run instantly and deterministically.
 
 use std::collections::{HashMap, VecDeque};
@@ -14,7 +14,7 @@ use pb_formats::{Decimal, Hash32, FORMAT_VERSION};
 
 const ORDER_VECTOR: &str = include_str!("../../pb-formats/vectors/order.request.json");
 
-/// The pb-formats order vector with a UUIDv7 request_id (FORMATS §40.2; the vector's own id becomes v7 in v0.22).
+/// The pb-formats order vector with a UUIDv7 request_id (the vector's own id becomes v7 in v0.22).
 const RID: &str = "019afc3e-0000-7000-8000-000000000001";
 /// The box clock in these tests: one minute after RID's timestamp (2025-12-08 04:35:13 UTC).
 const NOW_MS: i64 = 0x019afc3e0000 + 60_000;
@@ -57,7 +57,7 @@ enum Kms {
     Ok,
     FailWithReceipt,
     FailNoReceipt,
-    /// A derivative order: set-leverage, then the order (§61.2), both answered.
+    /// A derivative order: set-leverage, then the order, both answered.
     TwoCalls,
     /// Set-leverage answered, then the order's signature lost (MaybeReached): KMS failed, two receipts.
     LeverageThenLost,
@@ -65,7 +65,7 @@ enum Kms {
     SignedNoReceipt,
 }
 
-/// (tenant, request_id, key_ref): the records are keyed like the box's own OrderKey (§23.5, audit rank 22).
+/// (tenant, request_id, key_ref): the records are keyed like the box's own OrderKey (audit rank 22).
 type RecKey = (String, String, String);
 
 struct Fake {
@@ -89,7 +89,7 @@ struct Fake {
     queued: Mutex<HashMap<RecKey, Prior>>,
     refused_fails: AtomicUsize,
     kms: Kms,
-    /// The adapter's settle window for every order (§64.4).
+    /// The adapter's settle window for every order.
     settle: Duration,
     kms_record_fails: bool,
     send: Sent,
@@ -415,7 +415,7 @@ fn restart_with_unresolved(f: Fake, recorded: &OrderRequest, version: u64) -> Fa
     f
 }
 
-// §14.1–4: approved before KMS, KmsCall before send, sent after; answer sent with the sent record's hash.
+// Record order: approved before KMS, KmsCall before send, sent after; the answer is sent with the sent record's hash.
 #[tokio::test(start_paused = true)]
 async fn happy_path_records_in_order() {
     let (o, f) = orders(Fake::default());
@@ -443,7 +443,7 @@ async fn happy_path_records_in_order() {
     );
 }
 
-// §14 + §8: a refusal at the checks is recorded (with the enforced version); nothing is signed or sent.
+// A refusal at the checks is recorded (with the enforced version); nothing is signed or sent.
 #[tokio::test(start_paused = true)]
 async fn refusal_at_checks_is_recorded_and_nothing_signed() {
     let (o, f) = orders(Fake {
@@ -464,7 +464,7 @@ async fn refusal_at_checks_is_recorded_and_nothing_signed() {
     );
 }
 
-// §6 / SPEC check 3: S3 unreachable at the freshness listing → refused S3Unavailable (no version known).
+// Freshness check: S3 unreachable at the freshness listing → refused S3Unavailable (no version known).
 #[tokio::test(start_paused = true)]
 async fn freshness_failure_is_refused() {
     let (o, f) = orders(Fake {
@@ -481,7 +481,7 @@ async fn freshness_failure_is_refused() {
     );
 }
 
-// §9 + §23.1: PB's version must equal the box's after the freshness listing, in either direction.
+// PB's version must equal the box's after the freshness listing, in either direction.
 #[tokio::test(start_paused = true)]
 async fn rulebook_version_mismatch_is_stale() {
     for (seen, boxv) in [(14, 15), (15, 14)] {
@@ -504,7 +504,7 @@ async fn rulebook_version_mismatch_is_stale() {
     }
 }
 
-// §23.2: no record can be written (refused or approved) → 503 LedgerUnavailable and nothing else.
+// No record can be written (refused or approved) → 503 LedgerUnavailable and nothing else.
 #[tokio::test(start_paused = true)]
 async fn no_record_means_503_and_nothing_else() {
     let f = Fake {
@@ -581,7 +581,7 @@ async fn retry_after_failed_approval_never_starts_a_second_order() {
     assert_eq!(f.count("approved"), 1);
 }
 
-// §14.2 + §23.2: the KmsCall write fails → nothing is sent; refused LedgerUnavailable with the approved hash.
+// The KmsCall write fails → nothing is sent; refused LedgerUnavailable with the approved hash.
 #[tokio::test(start_paused = true)]
 async fn kms_call_record_failure_stops_the_send() {
     let (o, f) = orders(Fake {
@@ -595,7 +595,7 @@ async fn kms_call_record_failure_stops_the_send() {
     assert_eq!(f.count("refused:LedgerUnavailable"), 1);
 }
 
-// §23.3: KMS fails after approved → its KmsCall is still recorded when AWS answered; refused KmsUnavailable; no send.
+// KMS fails after approved → its KmsCall is still recorded when AWS answered; refused KmsUnavailable; no send.
 // The refusal is must-keep: if its first write fails it is retried until it lands.
 #[tokio::test(start_paused = true)]
 async fn kms_failure_is_refused_kms_unavailable() {
@@ -622,7 +622,7 @@ async fn kms_failure_is_refused_kms_unavailable() {
     assert_eq!(f.count("refused:KmsUnavailable"), 3);
 }
 
-// §14.4: the exchange rejects → refused ExchangeRejected, recorded.
+// The exchange rejects → refused ExchangeRejected, recorded.
 #[tokio::test(start_paused = true)]
 async fn exchange_rejection_is_recorded() {
     let (o, f) = orders(Fake {
@@ -641,7 +641,7 @@ async fn exchange_rejection_is_recorded() {
     assert_eq!(f.count("refused:ExchangeRejected"), 1);
 }
 
-// §14.5: the sent write fails → answer sent (never refused) with the approved hash; the write is retried until it lands.
+// The sent write fails → answer sent (never refused) with the approved hash; the write is retried until it lands.
 #[tokio::test(start_paused = true)]
 async fn sent_record_is_retried_until_written() {
     let (o, f) = orders(Fake {
@@ -661,7 +661,7 @@ async fn sent_record_is_retried_until_written() {
     assert_eq!(f.count("send:"), 1);
 }
 
-// §23.4: unknown send outcome → order_status until known; live → sent recorded; never sent twice.
+// An unknown send outcome → order_status until known; live → sent recorded; never sent twice.
 #[tokio::test(start_paused = true)]
 async fn unknown_outcome_resolves_to_live() {
     let status = VecDeque::from([
@@ -687,7 +687,7 @@ async fn unknown_outcome_resolves_to_live() {
     assert_eq!(f.count("status"), 3);
 }
 
-// §23.4: "not found" counts as refused only after it repeats for the settle window; callers waiting past their
+// "not found" counts as refused only after it repeats for the settle window; callers waiting past their
 // deadline get 503 OutcomeUnknown meanwhile, and a later retry with the same key gets the final answer.
 #[tokio::test(start_paused = true)]
 async fn unknown_outcome_not_found_past_settle_window() {
@@ -727,7 +727,7 @@ async fn unknown_outcome_not_found_past_settle_window() {
     assert_eq!(f.count("sign"), 1);
 }
 
-// §23.4: an unreachable exchange restarts the settle window (only consecutive "not found" counts).
+// An unreachable exchange restarts the settle window (only consecutive "not found" counts).
 #[tokio::test(start_paused = true)]
 async fn unreachable_resets_the_settle_window() {
     let cfg = OrderConfig {
@@ -760,7 +760,7 @@ async fn unreachable_resets_the_settle_window() {
     );
 }
 
-// §23.5: concurrent duplicates with the same (tenant, key_ref, request_id) run once and get the same answer.
+// Concurrent duplicates with the same (tenant, key_ref, request_id) run once and get the same answer.
 #[tokio::test(start_paused = true)]
 async fn duplicate_requests_are_single_flighted() {
     let (o, f) = orders(Fake {
@@ -773,7 +773,7 @@ async fn duplicate_requests_are_single_flighted() {
     assert_eq!(f.count("prior"), 1);
 }
 
-// §23.5: the key includes key_ref: the same request_id on another key is a different order.
+// The key includes key_ref: the same request_id on another key is a different order.
 #[tokio::test(start_paused = true)]
 async fn key_includes_key_ref() {
     let (o, f) = orders(Fake {
@@ -789,7 +789,7 @@ async fn key_includes_key_ref() {
     assert_eq!(f.count("send:"), 2);
 }
 
-// §23.5 (audit rank 22): the key includes the tenant. One key attached to two tenants, the same key_ref and
+// Audit rank 22: the key includes the tenant. One key attached to two tenants, the same key_ref and
 // request_id from tenants A and B: B never joins A's in-flight order; each is looked up, checked and sent on its own.
 #[tokio::test(start_paused = true)]
 async fn key_includes_tenant() {
@@ -809,7 +809,7 @@ async fn key_includes_tenant() {
     assert_eq!(f.count("send:"), 2, "B never joins A's order");
 }
 
-// §14.6: a repeated request_id is never sent twice: after the first completes, the answer comes from the records.
+// A repeated request_id is never sent twice: after the first completes, the answer comes from the records.
 #[tokio::test(start_paused = true)]
 async fn repeated_request_is_answered_from_records() {
     let (o, f) = orders(Fake::default());
@@ -821,7 +821,7 @@ async fn repeated_request_is_answered_from_records() {
     assert_eq!(f.count("sign"), 1);
 }
 
-// A request_id already decided for a different order is a 409 RequestIdConflict (FORMATS §40.1), with no side effect.
+// A request_id already decided for a different order is a 409 RequestIdConflict, with no side effect.
 #[tokio::test(start_paused = true)]
 async fn reused_request_id_with_other_order_is_a_conflict() {
     let (o, f) = orders(Fake::default());
@@ -838,7 +838,7 @@ async fn reused_request_id_with_other_order_is_a_conflict() {
     assert_eq!(f.count("send:"), 1);
 }
 
-// §23.5 after a restart: approved with no outcome → resolved through order_status with the RECORDED order (not the
+// After a restart: approved with no outcome → resolved through order_status with the RECORDED order (not the
 // retry's body); never signed or sent again.
 #[tokio::test(start_paused = true)]
 async fn unresolved_approved_after_restart_is_resolved_not_resent() {
@@ -860,7 +860,7 @@ async fn unresolved_approved_after_restart_is_resolved_not_resent() {
     assert_eq!(f.events(), ["prior", status.as_str(), "sent:x-7"]);
 }
 
-// After a restart, a retry with the same key but a different body is a 409 RequestIdConflict (§40.1); the recorded
+// After a restart, a retry with the same key but a different body is a 409 RequestIdConflict; the recorded
 // order is not touched.
 #[tokio::test(start_paused = true)]
 async fn mismatched_retry_after_restart_is_a_conflict() {
@@ -927,7 +927,7 @@ async fn panic_after_send_frees_the_key_and_never_resends() {
     assert_eq!(f.count("sign"), 1);
 }
 
-// §23.4 + §40.2: request_id must be a lowercase canonical UUIDv7 (an RFC-variant v4 is refused); anything else is
+// request_id must be a lowercase canonical UUIDv7 (an RFC-variant v4 is refused); anything else is
 // malformed and touches nothing.
 #[tokio::test(start_paused = true)]
 async fn non_canonical_request_id_is_malformed() {
@@ -963,7 +963,7 @@ fn client_order_id_is_the_32_hex_digits() {
     assert_eq!(uuid_v7_millis(RID), Some(0x019afc3e0000));
 }
 
-// §40.2: the request_id timestamp window is [00:00 UTC yesterday, now + 5 minutes], both ends inclusive.
+// The request_id timestamp window is [00:00 UTC yesterday, now + 5 minutes], both ends inclusive.
 #[test]
 fn request_id_window_boundaries() {
     const DAY: i64 = 86_400_000;
@@ -975,7 +975,7 @@ fn request_id_window_boundaries() {
     assert!(request_id_in_window(RID, NOW_MS));
 }
 
-// §40.2 + §47: a request_id outside the window is malformed. Only the read that supplied post-arrival AWS time ran;
+// A request_id outside the window is malformed. Only the read that supplied post-arrival AWS time ran;
 // nothing was recorded, signed or sent.
 #[tokio::test(start_paused = true)]
 async fn request_id_outside_window_is_malformed() {
@@ -995,7 +995,7 @@ async fn request_id_outside_window_is_malformed() {
     }
 }
 
-// §47:the window check needs AWS time from a response received AFTER the request arrived. With no such
+// The window check needs AWS time from a response received AFTER the request arrived. With no such
 // response, the order is refused with 503 before anything is decided, even though an older trusted time exists.
 #[tokio::test(start_paused = true)]
 async fn no_post_arrival_aws_time_refuses_before_deciding() {
@@ -1010,7 +1010,7 @@ async fn no_post_arrival_aws_time_refuses_before_deciding() {
     assert_eq!(f.events(), ["prior", "refresh"]);
 }
 
-// §40.2 + §47: a failed freshness listing becomes a refusal record only after the window check
+// A failed freshness listing becomes a refusal record only after the window check
 // passed on that listing's own AWS time. Out of the window → malformed; no time from it → 503; nothing recorded.
 #[tokio::test(start_paused = true)]
 async fn failed_listing_checks_the_window_before_recording() {
@@ -1074,7 +1074,7 @@ fn order_config_is_validated() {
     }
 }
 
-// QA A2: a request that joins an in-flight order must carry the same order; otherwise 409 RequestIdConflict (§40.1), and the running order is
+// QA A2: a request that joins an in-flight order must carry the same order; otherwise 409 RequestIdConflict, and the running order is
 // untouched.
 #[tokio::test(start_paused = true)]
 async fn joiner_with_other_body_is_a_conflict() {
@@ -1105,7 +1105,7 @@ fn orders_refuse_invalid_config() {
     assert!(Orders::new(Arc::new(Fake::default()), cfg, TrustedClock::new()).is_err());
 }
 
-// §23.4 + §47:the settle window is measured in AWS time from reads after each "not found". If AWS
+// The settle window is measured in AWS time from reads after each "not found". If AWS
 // time does not move, "not found" never counts as refused, however much enclave time passes: the order stays in
 // flight (callers get OutcomeUnknown) and turnover stays counted.
 #[tokio::test(start_paused = true)]
@@ -1139,7 +1139,7 @@ async fn settle_window_needs_aws_time_to_pass() {
     );
 }
 
-// §23.4 + §47: after a restart, an unresolved order whose following reads bring no AWS time is never refused.
+// After a restart, an unresolved order whose following reads bring no AWS time is never refused.
 #[tokio::test(start_paused = true)]
 async fn settle_window_without_aws_reads_never_refuses() {
     let cfg = OrderConfig {
@@ -1162,7 +1162,7 @@ async fn settle_window_without_aws_reads_never_refuses() {
     assert_eq!(o.in_flight(), 1);
 }
 
-// §23.4 + §47: a "not found" counts only with the AWS time of the read that follows it. Responses
+// A "not found" counts only with the AWS time of the read that follows it. Responses
 // to other AWS calls moving the shared clock far past the settle window never settle the order.
 #[tokio::test(start_paused = true)]
 async fn settle_window_ignores_other_calls_time() {
@@ -1193,7 +1193,7 @@ async fn settle_window_ignores_other_calls_time() {
     assert_eq!(o.in_flight(), 1);
 }
 
-// §23.4 + §47: T0 is the AWS time of the read after the first "not found", never an older running
+// T0 is the AWS time of the read after the first "not found", never an older running
 // maximum. Boot-time AWS time is 10 minutes old; the reads bring [none, NOW, NOW + 1 s], then nothing: 1 s of the 30 s
 // window has passed, so the order stays in flight.
 #[tokio::test(start_paused = true)]
@@ -1219,7 +1219,7 @@ async fn settle_t0_is_from_a_read_after_the_first_not_found() {
     assert_eq!(o.in_flight(), 1);
 }
 
-// §23.4 + §47 (QA Q1): a read's Date shows when the read happened, not when the poll before it did. The host holds
+// QA Q1: a read's Date shows when the read happened, not when the poll before it did. The host holds
 // the second read for the whole window, so its Date says T0 + 30 s while the polls were one backoff apart. That must
 // not settle the order: the deciding "not found" must be polled after that read, and here the exchange answers Live
 // (the held order bytes went out meanwhile). Nothing is refused; the order is recorded as sent.
@@ -1252,7 +1252,7 @@ async fn settle_is_decided_by_a_poll_after_the_window_read() {
     assert_eq!(f.count("refused"), 0);
 }
 
-// §23.4 (QA Q1): once a read has shown the window over, the next "not found" refuses, without another read.
+// QA Q1: once a read has shown the window over, the next "not found" refuses, without another read.
 #[tokio::test(start_paused = true)]
 async fn settle_refuses_on_the_poll_after_the_window_read() {
     let cfg = OrderConfig {
@@ -1515,7 +1515,7 @@ async fn refused_write_marks_and_clears_its_key() {
     assert_eq!(o.uncertain(), 0, "a landed refusal clears its key");
 }
 
-// §61.2 + §64.7: a derivative order is two signatures (set-leverage, then the order). Every receipt is recorded, in
+// A derivative order is two signatures (set-leverage, then the order). Every receipt is recorded, in
 // order, before anything is sent.
 #[tokio::test(start_paused = true)]
 async fn every_kms_receipt_is_recorded_before_the_send() {
@@ -1532,7 +1532,7 @@ async fn every_kms_receipt_is_recorded_before_the_send() {
     assert!(pos("kms_call:ord-1") < send);
 }
 
-// §61.13 + §64.7: when signing fails after set-leverage was answered and the order's call was lost, both receipts
+// When signing fails after set-leverage was answered and the order's call was lost, both receipts
 // are recorded (the lost one too), and the order is refused KmsUnavailable with nothing sent.
 #[tokio::test(start_paused = true)]
 async fn failed_signing_records_every_receipt() {
@@ -1547,7 +1547,7 @@ async fn failed_signing_records_every_receipt() {
     assert_eq!(f.count("send"), 0);
 }
 
-// §14.2 + §64.7: a signature without a KMS receipt is never sent; the order is refused and
+// A signature without a KMS receipt is never sent; the order is refused and
 // un-counted like a failed signing.
 #[tokio::test]
 async fn signed_without_receipt_is_never_sent() {
@@ -1594,7 +1594,7 @@ async fn absurd_settle_windows_are_clamped() {
     }
 }
 
-// §23.4 + §57.6 + §64.4: the settle window is the adapter's, per order. Coinbase's is 100 s: "not found" for 60 s of
+// The settle window is the adapter's, per order. Coinbase's is 100 s: "not found" for 60 s of
 // AWS time is not yet refused (a global 30 s would have refused it); past 100 s it is.
 #[tokio::test(start_paused = true)]
 async fn settle_window_comes_from_the_adapter() {
@@ -1626,7 +1626,7 @@ async fn settle_window_comes_from_the_adapter() {
     assert_eq!(f.count("refused:ExchangeRejected"), 1, "after 100 s");
 }
 
-// §64.2: every order re-checks its caller's certificate at the order's own trusted now. Expired
+// Every order re-checks its caller's certificate at the order's own trusted now. Expired
 // (exactly, no lead) or not yet valid (beyond the mTLS lead) → 503 Starting, and nothing is recorded or signed. A
 // notBefore within the lead is accepted.
 #[tokio::test]
@@ -1668,7 +1668,7 @@ async fn orders_recheck_the_caller_certificate_at_trusted_now() {
     }
 }
 
-// §55.2: a send that never left the box (box-ex NotSent) is refused as ExchangeUnavailable, and the refusal is
+// A send that never left the box (box-ex NotSent) is refused as ExchangeUnavailable, and the refusal is
 // recorded so turnover un-counts the approved notional.
 #[tokio::test]
 async fn not_sent_orders_are_refused_and_uncounted() {

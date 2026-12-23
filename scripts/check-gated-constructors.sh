@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Secondary gate for the gated constructors (FORMATS §67.15; §71.13):
+# Secondary gate for the gated constructors:
 #   from_trusted_clock     (pb_formats::time::TrustedNow: the only gate for trusted time)
 #   VersionSnapshot::new   (box_records: the only gate for switched-off status)
 # The PRIMARY gate is clippy's type-resolved `disallowed-methods` lint (clippy.toml; self-test
 # scripts/test-clippy-gates.sh), which sees macros, `Self::new`, re-exports and included code. Rust cannot restrict
-# a constructor across crates; lint + 2-of-3 review is the control (§71.13). This scan's duties: clippy.toml keeps
+# a constructor across crates; lint + 2-of-3 review is the control. This scan's duties: clippy.toml keeps
 # both entries; the lint may be allowed only item-level in a listed file (never a crate- or module-level #![allow]);
 # no direct call outside a listed file; no renaming VersionSnapshot (`as X`, `type X = VersionSnapshot;`); no
 # include!/#[path] in non-test code (unscanned source).
@@ -17,7 +17,7 @@
 # Known blind spots of the text scan (the lint covers them): macros building the call, `Self::new` in a trait impl.
 # Usage: scripts/check-gated-constructors.sh   (scans the git-tracked .rs files of the repo it lives in)
 set -euo pipefail
-# The one allowed unsafe item (FORMATS §71.198): path and sha256 of its text, `#[allow(unsafe_code)]` line to `}`.
+# The one allowed unsafe item: path and sha256 of its text, `#[allow(unsafe_code)]` line to `}`.
 UNSAFE_ITEM_PATH=crates/box-attest-seal/src/nitro.rs
 UNSAFE_ITEM_SHA256=0d8ea555c0ea7a4a91b8ad33e6a73d623a65607cf09c480463b6e053cbebf68b
 export LC_ALL=C # byte-wise awk everywhere (mawk, gawk): the lexer reasons about bytes
@@ -156,7 +156,7 @@ while IFS= read -r -d '' f; do
   done <<<"$(match "$OUTSIDE" "$code")"
   # No unsafe code (a transmute or ptr::read builds a gated type without its constructor). The
   # workspace denies unsafe_code (checked below); here no non-test code may lower that level. ONE item is allowed
-  # (FORMATS §71.198): `#[allow(unsafe_code)] fn nsm_ioctl` in crates/box-attest-seal/src/nitro.rs,
+  # only: `#[allow(unsafe_code)] fn nsm_ioctl` in crates/box-attest-seal/src/nitro.rs,
   # pinned by path, name and the sha256 of its text (attribute line to closing brace), the only `unsafe` there.
   uhits="$(match '#!?\[[[:space:]]*(allow|expect|warn|cfg_attr)[[:space:]]*\((.*[^A-Za-z0-9_:])?[[:space:]]*unsafe_code([^A-Za-z0-9_]|$)' "$code")"
   ctext="$(sed -E 's/^[^:]*:[0-9]+://' <<<"$code")"
@@ -169,7 +169,7 @@ while IFS= read -r -d '' f; do
   while IFS= read -r h; do
     [ -n "$h" ] && { echo "FAIL: lint attribute naming unsafe_code in non-test code (the workspace denies it): $h" >&2; fail=1; }
   done <<<"$uhits"
-  # §71.13: clippy's disallowed-methods lint is the primary gate. Lint levels that switch it off are refused in
+  # Clippy's disallowed-methods lint is the primary gate. Lint levels that switch it off are refused in
   # non-test code: any lint attribute naming the groups that contain it (warnings, clippy::all, clippy::style),
   # and an allow/expect of disallowed_methods except directly on a fn item in a listed file
   # (an allow on a mod, impl or trait would cover far more: a whole other file, or every method).
@@ -203,11 +203,11 @@ while IFS= read -r -d '' f; do
 done < "$FILES"
 
 
-# The primary gate must stay in place: clippy.toml lists both constructors under disallowed-methods (§71.13).
+# The primary gate must stay in place: clippy.toml lists both constructors under disallowed-methods.
 # Without this, deleting or weakening clippy.toml would make clippy pass silently.
 for p in 'box_records::signers::VersionSnapshot::new' 'pb_formats::time::TrustedNow::from_trusted_clock'; do
   if [ ! -f clippy.toml ] || ! grep -qE "^[[:space:]]*\{[[:space:]]*path[[:space:]]*=[[:space:]]*\"$p\"" clippy.toml; then
-    echo "FAIL: clippy.toml must list $p under disallowed-methods (FORMATS §71.13, the primary gate)" >&2; fail=1
+    echo "FAIL: clippy.toml must list $p under disallowed-methods (the primary gate)" >&2; fail=1
   fi
 done
 # ...and nothing outside clippy.toml may switch it off. Each list is taken into a

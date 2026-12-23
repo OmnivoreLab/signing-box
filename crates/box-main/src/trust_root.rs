@@ -1,4 +1,4 @@
-//! The release-log trust root the box follows (FORMATS §9, §16, §71.39, §71.192): the canonical hash of the log's
+//! The release-log trust root the box follows: the canonical hash of the log's
 //! entry 1. It is the baked config's `release_log_trust_root_sha256` (measured via PCR0 with the rest of the config);
 //! nothing is compiled into the binary, so one box-main serves every log and the config decides.
 
@@ -27,7 +27,7 @@ fn parse(hex: &str) -> Result<Hash32, String> {
 mod tests {
     use super::*;
 
-    // §71.39: a trust root must be exactly 64 lowercase hex (no trimming, no uppercase).
+    // A trust root must be exactly 64 lowercase hex (no trimming, no uppercase).
     #[test]
     fn trust_roots_are_64_lowercase_hex() {
         assert!(parse(&"a".repeat(64)).is_ok());
@@ -49,7 +49,7 @@ mod tests {
             root(include_bytes!("../../../release/box-config.dev.json")),
             "f1402fc97f2adecbdf446f69bb8ccf0ec60003acd2c45a2d70732ae51b0f59b9"
         );
-        // The capdev config loads only in a `dev-log` build (FORMATS §71.197); its field is read as plain JSON here.
+        // The capdev config loads only in a `dev-log` build; its field is read as plain JSON here.
         let capdev: serde_json::Value =
             serde_json::from_slice(include_bytes!("../tests/fixtures/box-config.capdev.json"))
                 .unwrap();

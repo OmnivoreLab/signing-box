@@ -1,4 +1,4 @@
-//! Version listings for numbered chains (FORMATS §3, §13.1). Every chain read goes through here:
+//! Version listings for numbered chains. Every chain read goes through here:
 //! a delete marker, a second object version, a gap or an unexpected name is a problem, whatever
 //! the bucket policy claims to prevent.
 
@@ -78,7 +78,7 @@ pub async fn scan_chain<S: ObjectStore>(
     }))
 }
 
-/// One number only: `ListObjectVersions` with prefix = the exact key (§13.1), so a delete marker
+/// One number only: `ListObjectVersions` with prefix = the exact key, so a delete marker
 /// hiding a newer version is seen. `Ok(Ok(None))` = absent.
 pub async fn probe<S: ObjectStore>(
     store: &S,

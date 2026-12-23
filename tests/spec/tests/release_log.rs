@@ -1,10 +1,10 @@
 //! level: component
-//! Release-log reading (S:Release flow; F§7, F§13.9–13.10, F§18.2–18.3, F§24) against every wired
+//! Release-log reading (S:Release flow) against every wired
 //! reader. Component level: PENDING(box-freshness) until a reader adapter is wired.
 //! `spec-test.sh --vectors` also writes each scenario as a JSON vector for readers in other repos
 //! (`caphub verify`, `caphub watch`).
 //!
-//! F§24: nothing anyone writes stops the log. Every object is the next valid entry or a no-op + alarm;
+//! Nothing anyone writes stops the log. Every object is the next valid entry or a no-op + alarm;
 //! only a transient read failure pauses a reader. Expected effects are listed per S3 key, from key 1.
 
 use pb_formats::canonical::canonical_bytes;
@@ -47,7 +47,7 @@ fn expect_full(
             .iter()
             .map(|o| serde_json::json!({ "key": o.key_name(), "versions_b64u": o.versions.iter().map(|v| B64u::encode(v).0).collect::<Vec<_>>(), "delete_marker": o.delete_marker, "s3_stored_at": o.stored_at, "fetchable": o.fetchable, "checksum": format!("{:?}", o.checksum).to_lowercase() }))
             .collect();
-        let v = serde_json::json!({ "name": name, "rules": rules, "format": "FORMATS §24, §34–36 (contracts-v0.21)", "trust_root": trust_root.0, "objects": objs, "expected": reading });
+        let v = serde_json::json!({ "name": name, "rules": rules, "format": "release log (contracts-v0.21)", "trust_root": trust_root.0, "objects": objs, "expected": reading });
         std::fs::create_dir_all(&dir).expect("vector dir");
         std::fs::write(
             format!("{dir}/{name}.json"),
@@ -127,7 +127,7 @@ fn junk(i: usize) -> Vec<u8> {
     format!("junk object {i}").into_bytes()
 }
 
-// ---------- structure (F§24.1–24.5) ----------
+// ---------- structure ----------
 
 // covers: SPEC-REL-8, SPEC-REL-13, SPEC-REL-14, SPEC-REL-15, SPEC-REL-25
 #[test]
@@ -336,7 +336,7 @@ fn entries_from_another_log_never_apply() {
     expect_log("other_log_id", &["SPEC-REL-33"], &b, &[A, N, A], None);
 }
 
-// ---------- chain and equivocation (F§24.2) ----------
+// ---------- chain and equivocation ----------
 
 // covers: SPEC-REL-8
 #[test]
@@ -463,7 +463,7 @@ fn any_invalid_or_unknown_signature_makes_the_entry_a_noop() {
     );
 }
 
-// ---------- thresholds and signers (F§7, F§13.10, F§18.2) ----------
+// ---------- thresholds and signers ----------
 
 // covers: SPEC-REL-10, SPEC-REL-13
 #[test]
@@ -1025,7 +1025,7 @@ fn a_wrong_checksum_pauses_and_a_missing_one_is_a_noop() {
         &[A, A, A, A],
         None,
     );
-    // F§34.1: no full-object checksum in the metadata is a deterministic no-op, never a pause.
+    // An object with no full-object checksum in its metadata is a deterministic no-op, never a pause.
     // Key 3 no longer applies, so key 4 (chained onto it) does not either.
     b.object_mut(3).checksum = Checksum::Missing;
     expect_log(
@@ -1042,7 +1042,7 @@ fn a_wrong_checksum_pauses_and_a_missing_one_is_a_noop() {
 #[ignore = "spec gate"]
 fn a_pinned_entry_one_that_is_not_a_valid_key_set_applies_nothing() {
     // Pinned genesis signed by only one of its managers: it matches the trust root, but it is not a
-    // valid key set (F§13.9 needs 2 of its own managers), so nothing in the log applies.
+    // valid key set (a genesis needs 2 of its own managers), so nothing in the log applies.
     let ring = KeyRing::standard("weak-genesis");
     let e = LogEntry {
         v: 1,
@@ -1345,7 +1345,7 @@ fn an_activation_must_name_its_releases_pcr0() {
 #[test]
 #[ignore = "spec gate"]
 fn a_releases_fourteen_days_start_when_every_earlier_key_exists() {
-    // F§34.4: the release at key 3 is stored early, but key 2 lands only at day 10 (until then the
+    // The release at key 3 is stored early, but key 2 lands only at day 10 (until then the
     // listing ended at key 2). The release's time is the latest stored time up to it: day 10.
     let mut b = log("parked");
     b.push(off_switch(scope_exchange()), &["engineer-1"], T0 + 10 * DAY);
@@ -1375,7 +1375,7 @@ fn a_releases_fourteen_days_start_when_every_earlier_key_exists() {
 #[ignore = "spec gate"]
 fn equivocation_is_judged_under_the_key_set_in_force_at_that_seq() {
     // A second entry for seq 2, validly signed by engineer-2's OLD key (rotated at seq 3), still
-    // raises the equivocation alarm (F§34.2).
+    // raises the equivocation alarm.
     let mut b = log("rotated");
     let old_e2 = Signer::ml_dsa("engineer-2", Role::Engineer, "rotated engineer-2");
     let at_seq2 = b.entry(release("other content"), T0 + DAY);
@@ -1550,7 +1550,7 @@ fn an_under_signed_fork_raises_no_equivocation_alarm() {
 #[test]
 #[ignore = "spec gate"]
 fn an_activated_box_version_is_switched_off() {
-    // F§29.1, §34.3, §69.8 (box-transport, audit rank 6): a box version activated, then switched off by a
+    // Audit rank 6 (box-transport): a box version activated, then switched off by a
     // valid BoxVersion off_switch with a known visible time, so readers can probe "stored at the off time
     // → not counted, 1 ms before → counted" on real log data.
     let mut b = log("box-off");

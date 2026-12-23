@@ -1,19 +1,19 @@
-//! Box start, recorder part (FORMATS §16, §19.5, §30, §32.1; box-records' contract with box-main; the box's
+//! Box start, recorder part (box-records' contract with box-main; the box's
 //! acceptance list):
 //!
 //! unseal seed → `RecordKey::from_seed` → `Recorder::with_clock(.., RecorderClock)` (a `RecorderClock` exists only once
-//! the unseal's KMS answers have set trusted time) → [`attest_to_ledger`] (§27.3, §64.11) → [`fetch_latest_boot`] →
+//! the unseal's KMS answers have set trusted time) → [`attest_to_ledger`] → [`fetch_latest_boot`] →
 //! [`start_recorder`] → seed the replay set →
 //! open the API.
 //!
-//! - `GET /v1/box-boots/latest` never stops a start (§30.2, §32.1, §62.1, §64.3): a usable 200 is the previous boot, a
+//! - `GET /v1/box-boots/latest` never stops a start: a usable 200 is the previous boot, a
 //!   404 is "no previous boot"; anything else (a malformed or out-of-range 200, any other status, a transport error)
 //!   is tried [`LATEST_TRIES`] times, then counts as "no previous boot, unverified" and the box starts (alarm: the
 //!   decision says `latest_unavailable`). A ledger that refuses this box refuses its Startup record next, and the
 //!   recorder's answer decides.
 //! - `Recorder::start` is the recorder's first call. `Queued` → flush until drained, then serve, unless the recorder
 //!   halts meanwhile; `Failed`, `AlreadyStarted`, `BadUnsealCall` → never serve (restart the box).
-//! - The unseal call list (§61.1, §61 rule 13): every unseal KMS call that reached or MAY have reached AWS, each with
+//! - The unseal call list (lost answers are listed too): every unseal KMS call that reached or MAY have reached AWS, each with
 //!   the nonce it sent in its User-Agent. Answered → its AWS request id; `MaybeReached` (answer lost) → an empty
 //!   request id, never left out (the watcher halts on a CloudTrail call it cannot match); `NotReached` → not listed.
 
@@ -31,7 +31,7 @@ pub const BOX_BOOTS_LATEST: &str = "/v1/box-boots/latest";
 pub const BOX_ATTEST: &str = "/v1/box-attest";
 
 /// One request to the ledger's box listener, each on its own connection (MtlsLedger), so a box-attest is always its
-/// connection's first request (§27.3).
+/// connection's first request.
 pub trait LedgerClient: Send + Sync {
     fn get(&self, path: &str) -> impl Future<Output = Result<(u16, Vec<u8>), String>> + Send;
     fn post(
@@ -50,10 +50,10 @@ impl LedgerClient for MtlsLedger {
     }
 }
 
-/// §27.3 + §64.11: a fresh boot's first ledger request is `POST /v1/box-attest` with the box's attestation; until the
+/// A fresh boot's first ledger request is `POST /v1/box-attest` with the box's attestation; until the
 /// ledger has it, it accepts nothing else from this box. 2xx → attested; 408, 429, any 5xx or a transport error →
 /// retried (a restart would repeat the unseal's KMS calls, whose Startup record is never written);
-/// any other 4xx (e.g. the PCR0 not allow-listed, or a second SPKI for a pinned PCR0, §33.2) → `Err` (never serve).
+/// any other 4xx (e.g. the PCR0 not allow-listed, or a second SPKI for a pinned PCR0) → `Err` (never serve).
 pub async fn attest_to_ledger<L: LedgerClient>(
     ledger: &L,
     attestation: &AttestationResponse,
@@ -81,7 +81,7 @@ pub enum StartDecision {
         /// (authentic, not proof it was the latest). `None` when the start records were only queued at first:
         /// box-records returns no report then.
         prev_verified: Option<bool>,
-        /// `box-boots/latest` gave no usable answer, so the box started as "no previous boot, unverified" (§64.3):
+        /// `box-boots/latest` gave no usable answer, so the box started as "no previous boot, unverified":
         /// raise an alarm.
         latest_unavailable: bool,
     },
@@ -95,10 +95,10 @@ fn never(reason: impl Into<String>) -> StartDecision {
     }
 }
 
-/// Tries of `box-boots/latest` before the box starts without a previous boot (§64.3).
+/// Tries of `box-boots/latest` before the box starts without a previous boot.
 pub const LATEST_TRIES: u32 = 3;
 
-/// What `box-boots/latest` said (§64.3).
+/// What `box-boots/latest` said.
 #[derive(Debug)]
 pub enum Latest {
     Found(Box<BoxBootLatest>),
@@ -112,7 +112,7 @@ pub enum Latest {
 pub async fn fetch_latest_boot<L: LedgerClient>(ledger: &L, retry: Duration) -> Latest {
     for attempt in 0..LATEST_TRIES {
         match ledger.get(BOX_BOOTS_LATEST).await {
-            // §1 / §62.1: a malformed or out-of-range answer is never used.
+            // A malformed or out-of-range answer is never used.
             Ok((200, body)) => {
                 if let Ok(latest) =
                     pb_formats::canonical::from_slice_checked::<BoxBootLatest>(&body)
@@ -146,7 +146,7 @@ where
     L: LedgerClient,
     P: PinVerifier,
 {
-    // §27.3 + §64.11: attest first; nothing else reaches the ledger before it accepts this box.
+    // Attest first; nothing else reaches the ledger before it accepts this box.
     if let Err(e) = attest_to_ledger(ledger, attestation, retry).await {
         return never(e);
     }
@@ -285,7 +285,7 @@ mod tests {
 
     const R: Duration = Duration::from_millis(10);
 
-    // §27.3 + §64.11: a fresh boot attests to the ledger first; box-boots/latest and the Startup record follow.
+    // A fresh boot attests to the ledger first; box-boots/latest and the Startup record follow.
     #[tokio::test]
     async fn attests_first_then_starts() {
         let ledger = Arc::new(MemoryLedger::new());
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(ledger.seqs(), vec![1]);
     }
 
-    // §27.3: an unavailable ledger (503, a reset) is asked again; nothing else is sent before it accepts.
+    // An unavailable ledger (503, a reset) is asked again; nothing else is sent before it accepts.
     #[tokio::test]
     async fn box_attest_is_retried_until_accepted() {
         let transient = [503, 500, 502, 504, 408, 429];
@@ -328,7 +328,7 @@ mod tests {
         assert_eq!(script.order(), want);
     }
 
-    // §27.3 + §33.2: a ledger that refuses the attestation (PCR0 not allow-listed, a second SPKI for a pinned PCR0)
+    // A ledger that refuses the attestation (PCR0 not allow-listed, a second SPKI for a pinned PCR0)
     // means never serve; nothing is written and box-boots/latest is never asked.
     #[tokio::test]
     async fn refused_box_attest_never_serves() {
@@ -355,7 +355,7 @@ mod tests {
         }
     }
 
-    // §30.3: a 404 is "no previous boot"; the start writes the Startup record (seq 1) and the box serves.
+    // A 404 is "no previous boot"; the start writes the Startup record (seq 1) and the box serves.
     #[tokio::test]
     async fn first_boot_serves() {
         let ledger = Arc::new(MemoryLedger::new());
@@ -375,7 +375,7 @@ mod tests {
                 d,
                 StartDecision::Serve {
                     prev_verified: Some(false),
-                    // §64.3 negative twin: a 404 is an answer, not "unavailable" (no alarm).
+                    // Negative twin: a 404 is an answer, not "unavailable" (no alarm).
                     latest_unavailable: false,
                     ..
                 }
@@ -392,7 +392,7 @@ mod tests {
         }
     }
 
-    /// A previous boot that started (its Startup record is seq 1) and wrote three more records. §39.1: box-boots/latest
+    /// A previous boot that started (its Startup record is seq 1) and wrote three more records. Then box-boots/latest
     /// reports that boot's Startup record, with the highest contiguous seq (4) as the ledger's unsigned claim. Also
     /// returns the pin its document yields and all of that boot's records.
     async fn prev_boot() -> (BoxBootLatest, PinnedRecordKey, Vec<BoxRecord>) {
@@ -441,7 +441,7 @@ mod tests {
         (latest, pin, all)
     }
 
-    // §1 / §62.1 (v0.27): an otherwise valid box-boots/latest carrying an integer beyond 2^53 − 1 is a malformed ledger
+    // An otherwise valid box-boots/latest carrying an integer beyond 2^53 − 1 is a malformed ledger
     // answer: retried, never used (here the retry finds no previous boot).
     #[tokio::test]
     async fn out_of_range_latest_is_retried_not_used() {
@@ -480,7 +480,7 @@ mod tests {
         }
     }
 
-    // §19.5 + §30: a valid 200 reaches Recorder::start. The Startup record chains to the reported
+    // A valid 200 reaches Recorder::start. The Startup record chains to the reported
     // previous boot, and its pin, derived through the PinVerifier, makes it verified.
     #[tokio::test]
     async fn valid_latest_is_chained_and_verified() {
@@ -517,7 +517,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(prev_boot_id.as_ref(), Some(&latest.boot_id));
-                // The ledger's highest contiguous seq (§30.3, §39.1), not the reported Startup record's seq 1.
+                // The ledger's highest contiguous seq, not the reported Startup record's seq 1.
                 assert_eq!(*prev_last_seq, Some(4));
                 assert!(*prev_verified);
             }
@@ -525,10 +525,10 @@ mod tests {
         }
     }
 
-    // §19.5 + §30 + §32.1 + §39.1: the negative twins of valid_latest_is_chained_and_verified. A box-boots/latest that
+    // The negative twins of valid_latest_is_chained_and_verified. A box-boots/latest that
     // fails verification never stops the start: the box serves and its Startup record says prev_verified false. The
     // variants: a bad signature, a pin for another key, a record that is not the boot's Startup record (a later record
-    // of that boot, as the pre-§39.1 fixture reported), a boot id that differs from the record's, a zero contiguous seq.
+    // of that boot, as an older fixture reported), a boot id that differs from the record's, a zero contiguous seq.
     #[tokio::test]
     async fn invalid_latest_is_recorded_unverified() {
         use pb_formats::record::RecordBody;
@@ -616,7 +616,7 @@ mod tests {
         assert_eq!(script.calls(), 2);
     }
 
-    // §64.3: the negative twin of unusable_latest_answers_start_without_a_previous_boot. A usable answer inside
+    // The negative twin of unusable_latest_answers_start_without_a_previous_boot. A usable answer inside
     // LATEST_TRIES (here on the last try) is the previous boot: chained and verified, no latest-unavailable alarm.
     #[tokio::test]
     async fn latest_usable_on_the_last_try_is_used_without_alarm() {
@@ -711,7 +711,7 @@ mod tests {
         }
     }
 
-    // §61 rule 13: an unseal call whose answer was lost (MaybeReached) is listed with an empty request id and its
+    // Lost answers are recorded too: an unseal call whose answer was lost (MaybeReached) is listed with an empty request id and its
     // nonce, recorded like an answered one, and the box serves.
     #[tokio::test]
     async fn lost_answer_unseal_call_is_recorded() {
@@ -762,7 +762,7 @@ mod tests {
         );
     }
 
-    // §64.3: an unavailable ledger, a 503 or garbage are tried LATEST_TRIES times, then the box starts with no previous
+    // An unavailable ledger, a 503 or garbage are tried LATEST_TRIES times, then the box starts with no previous
     // boot, unverified, and says so for the alarm (the 404 after them is never asked for).
     #[tokio::test]
     async fn unusable_latest_answers_start_without_a_previous_boot() {
@@ -798,7 +798,7 @@ mod tests {
         assert_eq!(ledger.seqs(), vec![1]);
     }
 
-    // §64.3: whatever box-boots/latest answers (here 403 and 500 throughout) never stops a start; whether the ledger
+    // Whatever box-boots/latest answers (here 403 and 500 throughout) never stops a start; whether the ledger
     // accepts this box is decided by its answer to the Startup record.
     #[tokio::test]
     async fn ledger_refusal_never_stops_a_start() {

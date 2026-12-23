@@ -1,14 +1,14 @@
-//! PB-issued passkey challenges on the box's PB (mutual-TLS) listener (contracts-v0.40, FORMATS §71.43–71.48).
+//! PB-issued passkey challenges on the box's PB (mutual-TLS) listener (contracts-v0.40).
 //!
 //! | Sidecar route (unix socket)            | Box route (PB listener)                 | Body → answer |
 //! | --- | --- | --- |
 //! | `POST /v1/registration/challenge`       | same                                    | `RegistrationChallengeRequest` → `RegistrationChallenge` |
 //! | `POST /v1/link/challenge`               | same                                    | `RegistrationChallengeRequest` → `RegistrationChallenge` |
-//! | `POST /v1/recovery/challenge`           | same                                    | `RecoveryChallengeRequest` → `RegistrationChallenge` (§71.52–71.53) |
+//! | `POST /v1/recovery/challenge`           | same                                    | `RecoveryChallengeRequest` → `RegistrationChallenge` |
 //! | `POST /v1/registration/challenge/status`| same                                    | `RegistrationChallengeStatusQuery` → `RegistrationChallengeStatus` |
 //! | `POST /v1/page-entry`                   | same                                    | `PageEntryRequest` → `PageEntry`: only for PB's signed-in, registered user |
 //!
-//! PB user ids never reach the box: PB binds challenge → user in its own database (§71.43). The sidecar checks PB's
+//! PB user ids never reach the box: PB binds challenge → user in its own database. The sidecar checks PB's
 //! bytes (canonical, `v`), forwards exactly those bytes, checks the box's answer against the pb-formats type, and
 //! caps concurrent challenge calls globally (PB rate-limits per user).
 
@@ -69,7 +69,7 @@ impl ChallengeRoute {
 pub enum ChallengeAnswer {
     /// HTTP 200 from the box, checked against the pb-formats type; `response` is that object.
     Ok { v: u16, response: serde_json::Value },
-    /// The box answered 400/404/409/503 with an `ApiError` (409 = `RecoveryInFlight`, §71.53).
+    /// The box answered 400/404/409/503 with an `ApiError` (409 = `RecoveryInFlight`).
     BoxError {
         v: u16,
         status: u16,
@@ -108,7 +108,7 @@ pub fn check_request(route: ChallengeRoute, bytes: &[u8]) -> Result<(), String> 
             if r.keys_host.is_empty() || r.keys_host.len() > 253 {
                 return Err("keys_host is not a host name".into());
             }
-            // §71.72: an opaque reference (PB sends hex HMAC-SHA256, §71.74); never an email.
+            // An opaque reference (PB sends hex HMAC-SHA256); never an email.
             let ok = (1..=64).contains(&r.pb_user.len())
                 && r.pb_user
                     .bytes()

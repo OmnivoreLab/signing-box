@@ -301,7 +301,7 @@ fn embedded_vectors_match_the_files() {
 }
 
 #[test]
-fn formats_71_17_mode_a_list_rules() {
+fn mode_a_list_rules() {
     use pb_formats::releaselog::{check_mode_a_kms_arns, is_kms_key_arn, ModeAListError};
     let a = "arn:aws:kms:eu-central-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab"
         .to_string();
@@ -338,7 +338,7 @@ fn formats_71_17_mode_a_list_rules() {
 }
 
 #[test]
-fn formats_71_14_enforcing_version_without_arn_reencodes_identically() {
+fn enforcing_version_without_arn_reencodes_identically() {
     use pb_formats::record::RecordBody;
     let old = r#"{"kind":"enforcing_version","rulebook_hash":"00","tenant":"t","version":1}"#;
     let body: RecordBody = serde_json::from_str(old).expect("old shape parses");
@@ -353,10 +353,10 @@ fn formats_71_14_enforcing_version_without_arn_reencodes_identically() {
     );
 }
 
-/// FORMATS 71.138 / 71.139 vectors: a KeyCheck with `source_ip_refused`, and one KeyCheckFailing per class. Built
+/// Key-check vectors: a KeyCheck with `source_ip_refused`, and one KeyCheckFailing per class. Built
 /// from the kms_call vector's envelope; `PB_BLESS_VECTORS=1` (re)writes them, otherwise they are checked like the rest.
 #[test]
-fn formats_71_138_139_vectors() {
+fn key_check_record_vectors() {
     let kr = "da824329568320eb7302c062a808a05696cb80ddc5698150c339f74786963e06";
     let failing = |class: &str| {
         serde_json::json!({"kind": "key_check_failing", "key_ref": kr, "checked_seq": 3,
@@ -437,10 +437,10 @@ fn formats_71_138_139_vectors() {
     }
 }
 
-/// FORMATS 71.140: `canary_role` is "G" | "W" | "X" | "N", omitted when None (existing statements and key records
+/// `canary_role` is "G" | "W" | "X" | "N", omitted when None (existing statements and key records
 /// encode exactly as before).
 #[test]
-fn formats_71_140_canary_role_encoding() {
+fn canary_role_encoding() {
     use pb_formats::keys::CanaryRole;
     let path = format!(
         "{}/vectors/statement.connect_key.json",

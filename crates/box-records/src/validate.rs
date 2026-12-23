@@ -39,7 +39,7 @@ fn text(s: &str, what: &'static str) -> Result<(), RecordError> {
     }
 }
 
-/// A KMS call's client nonce: 128 random bits as 32 lowercase hex (FORMATS 61.1).
+/// A KMS call's client nonce: 128 random bits as 32 lowercase hex.
 pub fn is_client_nonce(s: &str) -> bool {
     s.len() == 32
         && s.bytes()
@@ -85,13 +85,13 @@ fn decimal(d: &Decimal, what: &'static str) -> Result<(), RecordError> {
     }
 }
 
-/// Largest integer canonical JSON carries (FORMATS 1, v0.27: TS/Go JCS goes through doubles).
+/// Largest integer canonical JSON carries (TS/Go JCS goes through doubles).
 pub const MAX_SAFE_INTEGER: u64 = (1u64 << 53) - 1;
 
 pub fn body(b: &RecordBody) -> Result<(), RecordError> {
     // Every integer a record copies from outside (a statement head, a rule-book version, a
     // client's order) must be canonical-representable: refused here, before any seq is used, so
-    // it can never surface later as a failed signature or a halt (FORMATS 1, 62.1).
+    // it can never surface later as a failed signature or a halt.
     safe_integers(b)?;
     body_rules(b)
 }
@@ -139,7 +139,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
                 // Verified: a real boot that wrote at least its own Startup (seq 1).
                 (Some(id), Some(seq)) if *prev_verified => boot_and_seq(id, *seq),
                 // Unverified: recorded as the ledger reported it, so the box can always start
-                // (FORMATS 30.2); only bounded, well-formed base64url is accepted.
+                // anyway; only bounded, well-formed base64url is accepted.
                 (Some(id), Some(_)) => reported_boot_id(id),
                 _ => Err(RecordError::Invalid(
                     "startup: prev_boot_id and prev_last_seq go together",
@@ -187,11 +187,11 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
             kms_key_arn,
             client_nonce,
         } => {
-            // The watcher matches a call whose answer was lost by this nonce (FORMATS 61.1).
+            // The watcher matches a call whose answer was lost by this nonce.
             if !is_client_nonce(client_nonce) {
                 return Err(RecordError::Invalid("client_nonce is not 32 lowercase hex"));
             }
-            // The new key's ARN, on CreateKey only, and the key_ref is its hash (FORMATS 55.1).
+            // The new key's ARN, on CreateKey only, and the key_ref is its hash.
             if let Some(arn) = kms_key_arn {
                 if *op != KmsOp::CreateKey {
                     return Err(RecordError::Invalid(
@@ -206,7 +206,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
                 }
             } else if statement_hash.is_some() && *op == KmsOp::CreateKey && key_ref.is_some() {
                 // A created key is recorded with its ARN, or an abandoned intake's key could not be
-                // found again (55.1). No key_ref and no ARN: a CreateKey that failed (request id) or whose
+                // found again. No key_ref and no ARN: a CreateKey that failed (request id) or whose
                 // answer was lost (empty id; any key it made is found by nonce in CloudTrail).
                 return Err(RecordError::Invalid(
                     "intake CreateKey names a key without its ARN",
@@ -215,7 +215,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
             if let Some(s) = statement_hash {
                 hash(s, "kms statement_hash")?;
                 // Once an intake call can name its key, it must, so a resubmission resumes on the
-                // same KMS key (FORMATS 52.1).
+                // same KMS key.
                 if key_ref.is_none()
                     && matches!(
                         op,
@@ -230,7 +230,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
                 }
             }
             // AWS's request id when its answer arrived; empty when the call may have reached AWS but
-            // the answer was lost (FORMATS 61.1: the watcher then matches by nonce).
+            // the answer was lost (the watcher then matches by nonce).
             if !aws_request_id.is_empty() && !is_aws_request_id(aws_request_id) {
                 return Err(RecordError::Invalid("aws_request_id malformed"));
             }
@@ -243,7 +243,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
             match (op, key_ref) {
                 (_, Some(k)) => hash(k, "kms key_ref")?,
                 // Signing ops always name the client key (the watcher matches key + request id).
-                // Deleting acts on one exchange key only (FORMATS 52.4).
+                // Deleting acts on one exchange key only.
                 (KmsOp::Sign | KmsOp::GenerateMac | KmsOp::ScheduleKeyDeletion, None) => {
                     return Err(RecordError::Invalid("kms call without the key it acts on"))
                 }
@@ -270,7 +270,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
             checked_seq,
         } => {
             hash(key_ref, "key_check key_ref")?;
-            // FORMATS 39.4: the check names the API key and the KeyRecord seq it verified.
+            // The check names the API key and the KeyRecord seq it verified.
             text(exchange_key_id, "key_check exchange_key_id")?;
             if *checked_seq == 0 {
                 return Err(RecordError::Invalid("key_check checked_seq 0"));
@@ -316,7 +316,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
             text(statement_kind, "statement_kind")?;
             match head {
                 Some(h) => record_head(h, &["identity", "key", "rulebook"]),
-                // A backfill adopts an S3 head (FORMATS 21.3), so it always names one.
+                // A backfill adopts an S3 head, so it always names one.
                 None if *backfilled => {
                     Err(RecordError::Invalid("backfilled statement without head"))
                 }
@@ -331,7 +331,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
         } => {
             hash(tenant, "enforcing tenant")?;
             hash(rulebook_hash, "rulebook_hash")?;
-            // FORMATS 71.14: the KMS key ARN the version is encrypted under. Absent only on records
+            // The KMS key ARN the version is encrypted under. Absent only on records
             // written before v0.29.
             if let Some(arn) = rulebook_kms_key_arn {
                 kms_arn(arn)?;
@@ -341,7 +341,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
             }
             Ok(())
         }
-        // A key-intake claim (FORMATS 52.1).
+        // A key-intake claim.
         RecordBody::IntakeStarted {
             statement_hash,
             identity,
@@ -349,7 +349,7 @@ fn body_rules(b: &RecordBody) -> Result<(), RecordError> {
             hash(statement_hash, "intake statement_hash")?;
             hash(identity, "intake identity")
         }
-        // Stops (FORMATS 19). `version` may be 0: a tenant can be stopped before any version is usable.
+        // Stops. `version` may be 0: a tenant can be stopped before any version is usable.
         RecordBody::TenantStopped {
             tenant, log_seq, ..
         } => {
@@ -375,7 +375,7 @@ fn record_head(h: &pb_formats::record::RecordHead, chains: &[&str]) -> Result<()
     Ok(())
 }
 
-/// `boot_id` is 16 bytes, base64url without padding; `seq` starts at 1 (FORMATS 14).
+/// `boot_id` is 16 bytes, base64url without padding; `seq` starts at 1.
 pub fn boot_and_seq(boot_id: &pb_formats::B64u, seq: u64) -> Result<(), RecordError> {
     match boot_id.decode() {
         Ok(b) if b.len() == crate::recorder::BOOT_ID_LEN && crate::B64u::encode(&b) == *boot_id => {
@@ -421,7 +421,7 @@ pub fn record_shape(
                 "record filed outside its tenant's stream",
             ))
         }
-        // A key intake belongs to its identity alone, never to a tenant stream (FORMATS 52.1).
+        // A key intake belongs to its identity alone, never to a tenant stream.
         RecordBody::IntakeStarted { .. } if tenant.is_some() => Err(RecordError::Invalid(
             "intake record filed in a tenant stream",
         )),
@@ -443,7 +443,7 @@ pub fn record_shape(
     }
 }
 
-/// A previous-boot id the box could not verify (FORMATS 30.2): kept as reported, but only as
+/// A previous-boot id the box could not verify: kept as reported, but only as
 /// canonical base64url of at most 64 bytes, so an unverified value cannot bloat or corrupt a
 /// signed record.
 fn reported_boot_id(boot_id: &pb_formats::B64u) -> Result<(), RecordError> {
@@ -455,7 +455,7 @@ fn reported_boot_id(boot_id: &pb_formats::B64u) -> Result<(), RecordError> {
     }
 }
 
-/// FORMATS 27.2 / 32.2: release-log entry 1 is genesis, so a fresh read never gives 0; a stop with
+/// Release-log entry 1 is genesis, so a fresh read never gives 0; a stop with
 /// `log_seq == 0` could be cleared by any old on_switch.
 fn log_seq_ok(log_seq: u64) -> Result<(), RecordError> {
     if log_seq == 0 {
@@ -465,7 +465,7 @@ fn log_seq_ok(log_seq: u64) -> Result<(), RecordError> {
     }
 }
 
-/// FORMATS 32.1: turn what the ledger reported into values a Startup record can always hold.
+/// Turns what the ledger reported into values a Startup record can always hold.
 /// - unrepresentable boot id (not canonical base64url of at most 64 bytes) → no previous boot,
 ///   unverified;
 /// - "verified" but failing the strict check (16-byte id, seq ≥ 1) → kept as reported, unverified;
@@ -474,7 +474,7 @@ fn log_seq_ok(log_seq: u64) -> Result<(), RecordError> {
 /// The caller still decides `verified` from the signed record (signature under a pinned key, and
 /// the ledger's unsigned claims not contradicting it: the record is the boot's Startup record
 /// (seq 1), the boot id is the same, and the contiguous seq is not below it). The contiguous seq
-/// itself stays the ledger's unsigned claim, which watchers check (FORMATS 30.3, 39.1).
+/// itself stays the ledger's unsigned claim, which watchers check.
 pub fn normalize_prev_boot(
     prev_boot: Option<(pb_formats::B64u, u64)>,
     verified: bool,
@@ -482,7 +482,7 @@ pub fn normalize_prev_boot(
     match prev_boot {
         None => (None, false),
         Some((id, _)) if reported_boot_id(&id).is_err() => (None, false),
-        // Not canonical-representable (FORMATS 32.1, 62.1): recorded as no report, never a failed
+        // Not canonical-representable: recorded as no report, never a failed
         // start.
         Some((_, seq)) if seq > MAX_SAFE_INTEGER => (None, false),
         Some((id, seq)) => {
@@ -492,7 +492,7 @@ pub fn normalize_prev_boot(
     }
 }
 
-/// An exchange instrument as the adapters look it up after a restart (FORMATS 52.6): short ASCII
+/// An exchange instrument as the adapters look it up after a restart: short ASCII
 /// letters, digits and `-_/.:`, so nothing invisible or path-like reaches an exchange query.
 pub const MAX_SYMBOL_LEN: usize = 64;
 
@@ -514,7 +514,7 @@ fn instrument(symbol: &str) -> Result<(), RecordError> {
 
 /// A KMS key ARN as AWS returns it: `arn:<partition>:kms:<region>:<12-digit account>:key/<id>` with
 /// partition `[a-z-]`, region `[a-z0-9-]`, key id `[A-Za-z0-9-]` (UUID or `mrk-…`): printable
-/// ASCII, bounded. The account and region are box-main's check at resumption (FORMATS 55.1).
+/// ASCII, bounded. The account and region are box-main's check at resumption.
 fn kms_arn(arn: &str) -> Result<(), RecordError> {
     let parts: Vec<&str> = arn.splitn(6, ':').collect();
     let ok = arn.len() <= 2048

@@ -1,4 +1,4 @@
-//! The box's signature on every chain file it writes to S3 (FORMATS 29): identity, key and
+//! The box's signature on every chain file it writes to S3: identity, key and
 //! rule-book files, signed with the record key over `BOX_FILE_SIGNING_PREFIX` ‖ the canonical bytes
 //! of the file with `box_signature` = null.
 //!
@@ -11,7 +11,7 @@
 //! file types with no signature, so the record key can never be used to sign arbitrary bytes.
 //!
 //! Whether the signing key's box version was activated and not switched off when the object was
-//! stored (FORMATS 29.1, 34.3) is the caller's check: this crate has no release-log view.
+//! stored is the caller's check: this crate has no release-log view.
 
 use crate::key::verify_ml_dsa_65;
 use crate::ledger::{Clock, LedgerWriter};
@@ -26,7 +26,7 @@ use pb_formats::{B64u, Hash32};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-/// A chain file the box signs (FORMATS 29.1).
+/// A chain file the box signs.
 pub trait BoxSignedFile: Serialize + DeserializeOwned + Clone {
     fn box_signature(&self) -> Option<&BoxFileSignature>;
     fn set_box_signature(&mut self, signature: Option<BoxFileSignature>);
@@ -82,7 +82,7 @@ fn is_unsigned_chain_file(unsigned: &[u8]) -> bool {
 }
 
 impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
-    /// Sign a chain file right before it is written to S3 (FORMATS 29.1, then 21.1). Sets
+    /// Sign a chain file right before it is written to S3. Sets
     /// `box_signature`, replacing any previous one. Synchronous; writes nothing to the ledger.
     pub fn sign_box_file<F: BoxSignedFile>(&self, file: &mut F) -> Result<(), RecordError> {
         let unsigned = unsigned_bytes(file)?;
@@ -114,7 +114,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
     }
 }
 
-/// Verify a stored chain file's `box_signature` against a pinned record key (FORMATS 29.1, 16).
+/// Verify a stored chain file's `box_signature` against a pinned record key.
 /// Refuses a file without a signature. The activation / switch-off check is the caller's.
 pub fn verify_box_file<F: BoxSignedFile>(
     file: &F,

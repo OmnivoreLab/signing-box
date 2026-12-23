@@ -1,5 +1,5 @@
-//! The inbound relay's `serve` loop (FORMATS §71.24) end to end over loopback TCP (`Target::Tcp`, always compiled;
-//! FORMATS §71.186: no feature).
+//! The inbound relay's `serve` loop end to end over loopback TCP (`Target::Tcp`, always compiled;
+//! no feature).
 
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};

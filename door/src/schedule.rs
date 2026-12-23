@@ -1,4 +1,4 @@
-//! Which box version the door runs (FORMATS §71.24).
+//! Which box version the door runs.
 //!
 //! At 00:00 UTC the door runs the newest activation visible before that midnight that has no off switch. An off
 //! switch for the running version moves the door at once to the newest version still on, under the same midnight
@@ -18,9 +18,9 @@ pub fn last_midnight(now: UnixMillis) -> UnixMillis {
 /// The version the door should run at `now`, or None if no activated version is on.
 /// `failed` lists PCR0s that failed their health check since the last midnight; they are skipped until then.
 /// `running_pcr0`: the version this door started and runs; it is kept while activated, on and not failed.
-/// `box_running`: a version is running. Only then does the midnight cutoff apply (§71.24: a running version hands over
+/// `box_running`: a version is running. Only then does the midnight cutoff apply (a running version hands over
 /// at a turnover-day boundary). With no box running there is nothing to hand over, so the newest activation without
-/// an off switch starts at once (§71.78: first install, every version switched off, running activation missing).
+/// an off switch starts at once (first install, every version switched off, running activation missing).
 pub fn desired<'a>(
     report: &'a LogReport,
     now: UnixMillis,
@@ -36,7 +36,7 @@ pub fn desired<'a>(
     report
         .activations
         .iter()
-        // The running version stays a candidate whatever its time (§71.78 may have started it today): without this the
+        // The running version stays a candidate whatever its time (with no box running it may have started today): without this the
         // next tick would stop it, or swap back to an older version, mid-day. Off switches and failures still apply,
         // and a newer activation from before the last midnight still takes over (highest seq wins).
         .filter(|a| a.stored_at < cutoff || running_pcr0 == Some(a.pcr0.as_str()))

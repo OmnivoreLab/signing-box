@@ -1,5 +1,5 @@
-//! box-freshness — the box's newest rules and off switches (FORMATS 13.1, 24, 27.2, 29, 31, 34–36,
-//! 45, 47).
+//! box-freshness — the box's newest rules and off switches, read from the release log before
+//! every order.
 //!
 //! - [`ReleaseLogFollower`] feeds pb-releaselog's `LogVerifier` from S3 through box-main's
 //!   [`ObjectStore`] port and answers: fresh?, head seq (stop records' `log_seq`), `on_switch_after`
@@ -7,8 +7,8 @@
 //!   counts (switch history by visible time), the PCR0 allow-list, a version's activation. Every
 //!   answer is "stopped" while the reader is not fresh.
 //! - [`ReleaseLogFollower::check_order`] runs before every order: reads the release log to its end,
-//!   after the order arrived (FORMATS 45.3), then applies off switches and the fast-lane rule
-//!   (45.2). The tenant's next rule-book key is box-rulebook's check.
+//!   after the order arrived, then applies off switches and the fast-lane rule
+//!   before the order goes out. The tenant's next rule-book key is box-rulebook's check.
 //!
 //! No release-log validation lives here: that is pb-releaselog's, shared with `caphub verify` and
 //! the watchers.

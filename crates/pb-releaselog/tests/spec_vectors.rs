@@ -1,4 +1,4 @@
-//! spec-tests' FORMATS §24/§34/§36 release-log scenarios (signing-box pb/spec-tests
+//! spec-tests' release-log scenarios (signing-box pb/spec-tests
 //! 9fa37d4, tests/spec/vectors/releaselog/*.json, copied byte for byte). Each scenario lists
 //! objects per key (versions oldest first, delete marker, fetchable, checksum state) and the
 //! expected effect of every key the reader passes (`applied` / `no_op`), the keys raising the
@@ -25,7 +25,7 @@ fn stored(o: Option<&Value>, k: u64) -> StoredEntry {
         .iter()
         .map(|v| B64u(v.as_str().unwrap().into()).decode().unwrap())
         .collect();
-    // §34.1: "missing" = no full-object checksum (a no-op); "mismatch" = bytes differ from the
+    // "missing" = no full-object checksum (a no-op); "mismatch" = bytes differ from the
     // stored checksum (a pause, like an unreadable object); absent field = "ok".
     let checksum = o["checksum"].as_str().unwrap_or("ok");
     let bytes = if !o["fetchable"].as_bool().unwrap() || checksum == "mismatch" {

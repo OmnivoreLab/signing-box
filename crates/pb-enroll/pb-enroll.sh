@@ -1,5 +1,5 @@
 #!/bin/sh
-# pb-enroll.sh: make OpenBao's server roles match the release log's enrolled set (FORMATS §71.26).
+# pb-enroll.sh: make OpenBao's server roles match the release log's enrolled set.
 #
 #   pb-enroll.sh --listing FILE --trust-root HEX [--dry-run]
 #

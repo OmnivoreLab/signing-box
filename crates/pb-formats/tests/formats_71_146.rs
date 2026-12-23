@@ -1,9 +1,9 @@
-//! FORMATS §71.146: the read grant's domain separation and shape.
+//! The read grant's domain separation and shape.
 use pb_formats::common::*;
 use pb_formats::record::*;
 
 #[test]
-fn formats_71_146_record_key_prefixes_are_prefix_free_and_never_start_like_a_record() {
+fn record_key_prefixes_are_prefix_free_and_never_start_like_a_record() {
     let all = RECORD_KEY_SIGNING_PREFIXES;
     assert!(all.contains(&READ_GRANT_SIGNING_PREFIX) && all.contains(&BOX_FILE_SIGNING_PREFIX));
     for (i, a) in all.iter().enumerate() {
@@ -48,7 +48,7 @@ fn grant() -> LedgerReadGrant {
 }
 
 #[test]
-fn formats_71_146_signing_bytes_are_the_prefix_then_jcs_with_sig_null() {
+fn signing_bytes_are_the_prefix_then_jcs_with_sig_null() {
     let g = grant();
     let b = g.signing_bytes().unwrap();
     assert!(b.starts_with(READ_GRANT_SIGNING_PREFIX));
@@ -64,7 +64,7 @@ fn formats_71_146_signing_bytes_are_the_prefix_then_jcs_with_sig_null() {
 }
 
 #[test]
-fn formats_71_146_grant_shape() {
+fn grant_shape() {
     assert!(grant().shape_ok());
     let id = grant().identity.0;
     type Edit = Box<dyn Fn(&mut LedgerReadGrant)>;
@@ -97,10 +97,10 @@ fn formats_71_146_grant_shape() {
     assert!(serde_json::from_value::<LedgerReadGrant>(v).is_err());
 }
 
-/// FORMATS §71.149: `before` only on granted streams, every value ≥ 1, never empty; absent keeps the encoding (and so
+/// The `before` field appears only on granted streams, every value ≥ 1, never empty; absent keeps the encoding (and so
 /// every existing signature) unchanged; present, it is signed.
 #[test]
-fn formats_71_149_before_shape_and_encoding() {
+fn before_shape_and_encoding() {
     use std::collections::BTreeMap;
     let g = grant();
     let plain = g.signing_bytes().unwrap();

@@ -1,6 +1,6 @@
 //! Shared call path: sign with the session, send through [`AwsHttp`], split success from AWS
 //! errors. One request per call, never retried here: every attempt that may reach AWS shows up in
-//! its logs and must be recordable by the caller (FORMATS §12, §57.1), so retries (including the
+//! its logs and must be recordable by the caller, so retries (including the
 //! clock-skew re-sign, [`crate::http::AwsError::is_clock_skew`]) are the caller's decision.
 
 use crate::http::{json_error, xml_error, AwsHttp, AwsResponse, CallError};
@@ -11,7 +11,7 @@ pub trait Session: Send + Sync {
     /// Current credentials; `None` when there is no valid session (nothing is sent).
     fn credentials(&self) -> Option<Credentials>;
     /// Unix ms to sign with: the enclave clock until the trusted clock has a value, then the
-    /// trusted time (FORMATS §47).
+    /// trusted time.
     fn signing_time_ms(&self) -> i64;
 }
 
@@ -33,7 +33,7 @@ pub enum ErrorFormat {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyMeta {
     pub request_id: String,
-    /// This response's own `Date` (FORMATS §47 "fresh after arrival" is judged per read); `None`
+    /// This response's own `Date` ("fresh after arrival" is judged per read); `None`
     /// when the header was missing or not an IMF-fixdate.
     pub server_time_ms: Option<i64>,
 }
@@ -100,7 +100,7 @@ fn finish(resp: AwsResponse, errors: ErrorFormat) -> Result<(AwsResponse, ReplyM
     ))
 }
 
-/// Parse an HTTP `Date` in IMF-fixdate form (`Sun, 06 Nov 1994 08:49:37 GMT`, RFC 9110 §5.6.7),
+/// Parse an HTTP `Date` in IMF-fixdate form (`Sun, 06 Nov 1994 08:49:37 GMT`, RFC 9110 section 5.6.7),
 /// the only form AWS sends. Anything else is `None`.
 pub fn http_date_ms(s: &str) -> Option<i64> {
     let b = s.as_bytes();

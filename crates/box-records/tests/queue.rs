@@ -1,4 +1,4 @@
-//! The pending queue's policy (FORMATS 8, 14): transient vs final ledger errors, halting, order,
+//! The pending queue's policy: transient vs final ledger errors, halting, order,
 //! concurrency, backoff and the backlog cap.
 
 use box_records::testing::{block_on, sign_raw, FixedClock, MemoryLedger};
@@ -82,7 +82,7 @@ fn approved() -> Decision {
 // ---------- final vs transient errors ----------
 
 #[test]
-fn formats_14_5_stream_closed_record_is_dropped_and_does_not_block_later_records() {
+fn stream_closed_record_is_dropped_and_does_not_block_later_records() {
     let (r, ledger) = recorder();
     ledger.refuse_seq(1, LedgerError::StreamClosed);
     assert!(matches!(
@@ -111,7 +111,7 @@ fn formats_14_5_stream_closed_record_is_dropped_and_does_not_block_later_records
 }
 
 #[test]
-fn formats_14_5_refused_record_at_queue_head_is_removed_and_halts_new_actions() {
+fn refused_record_at_queue_head_is_removed_and_halts_new_actions() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     assert!(kms(&r).is_err()); // seq 1 queued (transient)
@@ -142,7 +142,7 @@ fn formats_14_5_refused_record_at_queue_head_is_removed_and_halts_new_actions() 
 }
 
 #[test]
-fn formats_14_bad_receipt_also_halts() {
+fn bad_receipt_also_halts() {
     let (r, ledger) = recorder();
     ledger.refuse_seq(1, LedgerError::BadReceipt);
     assert!(kms(&r).is_err());
@@ -151,7 +151,7 @@ fn formats_14_bad_receipt_also_halts() {
 }
 
 #[test]
-fn formats_14_unreachable_ledger_never_halts() {
+fn unreachable_ledger_never_halts() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     for _ in 0..5 {
@@ -166,7 +166,7 @@ fn formats_14_unreachable_ledger_never_halts() {
 // ---------- order ----------
 
 #[test]
-fn formats_14_5_flush_failing_midway_keeps_the_rest_in_order() {
+fn flush_failing_midway_keeps_the_rest_in_order() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     for _ in 0..4 {
@@ -199,7 +199,7 @@ impl LedgerWriter for GateLedger {
 }
 
 #[test]
-fn formats_14_only_one_flush_runs_at_a_time_so_the_queue_stays_oldest_first() {
+fn only_one_flush_runs_at_a_time_so_the_queue_stays_oldest_first() {
     let ledger = Arc::new(GateLedger {
         inner: MemoryLedger::new(),
         open: AtomicBool::new(true),
@@ -234,7 +234,7 @@ fn formats_14_only_one_flush_runs_at_a_time_so_the_queue_stays_oldest_first() {
 // ---------- concurrency ----------
 
 #[test]
-fn formats_14_concurrent_commits_get_unique_gap_free_seqs() {
+fn concurrent_commits_get_unique_gap_free_seqs() {
     let (r, ledger) = recorder();
     std::thread::scope(|s| {
         for _ in 0..8 {
@@ -251,7 +251,7 @@ fn formats_14_concurrent_commits_get_unique_gap_free_seqs() {
 }
 
 #[test]
-fn formats_14_concurrent_commits_with_flapping_ledger_lose_nothing() {
+fn concurrent_commits_with_flapping_ledger_lose_nothing() {
     let (r, ledger) = recorder();
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
@@ -291,7 +291,7 @@ fn formats_14_concurrent_commits_with_flapping_ledger_lose_nothing() {
 // ---------- backoff ----------
 
 #[test]
-fn formats_14_commit_skips_the_inline_flush_shortly_after_the_ledger_was_unreachable() {
+fn commit_skips_the_inline_flush_shortly_after_the_ledger_was_unreachable() {
     let ledger = Arc::new(MemoryLedger::new());
     let clock = FixedClock::at(1_000_000);
     let r = Recorder::with_clock(
@@ -310,7 +310,7 @@ fn formats_14_commit_skips_the_inline_flush_shortly_after_the_ledger_was_unreach
 }
 
 #[test]
-fn formats_14_commit_flushes_older_records_first_after_the_backoff() {
+fn commit_flushes_older_records_first_after_the_backoff() {
     // The recorder owns its clock, so share one through a small wrapper to advance it.
     let clock = Arc::new(FixedClock::at(1_000_000));
     struct Shared(Arc<FixedClock>);
@@ -357,7 +357,7 @@ fn formats_14_commit_flushes_older_records_first_after_the_backoff() {
 // ---------- backlog ----------
 
 #[test]
-fn formats_14_backlog_cap_counts_every_pending_record_but_never_refuses_must_keep() {
+fn backlog_cap_counts_every_pending_record_but_never_refuses_must_keep() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     for _ in 0..MAX_PENDING_OPTIONAL {
@@ -410,7 +410,7 @@ fn formats_14_backlog_cap_counts_every_pending_record_but_never_refuses_must_kee
 }
 
 #[test]
-fn formats_14_1_approved_one_below_the_cap_is_queued_with_its_compensation() {
+fn approved_one_below_the_cap_is_queued_with_its_compensation() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     for _ in 0..MAX_PENDING_OPTIONAL - 1 {
@@ -424,7 +424,7 @@ fn formats_14_1_approved_one_below_the_cap_is_queued_with_its_compensation() {
 }
 
 #[test]
-fn formats_14_1_invalid_approved_queues_nothing() {
+fn invalid_approved_queues_nothing() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     let bad = Decision::Approved {
@@ -451,7 +451,7 @@ impl LedgerWriter for AmbiguousLedger {
 }
 
 #[test]
-fn formats_14_1_ambiguous_approved_write_is_compensated() {
+fn ambiguous_approved_write_is_compensated() {
     let ledger = Arc::new(AmbiguousLedger(MemoryLedger::new(), AtomicBool::new(true)));
     let r = Recorder::with_clock(
         RecordKey::from_seed(&SEED).unwrap(),
@@ -486,7 +486,7 @@ fn formats_14_1_ambiguous_approved_write_is_compensated() {
 // ---------- readers ----------
 
 #[test]
-fn formats_14_7_reader_refuses_signed_approved_with_bad_notional() {
+fn reader_refuses_signed_approved_with_bad_notional() {
     let (r, ledger) = recorder();
     block_on(r.order_decision(&order("pb-1"), None, 1, approved())).unwrap();
     let key = RecordKey::from_seed(&SEED).unwrap();
@@ -510,7 +510,7 @@ fn formats_14_7_reader_refuses_signed_approved_with_bad_notional() {
 }
 
 #[test]
-fn formats_14_check_sequences_keeps_boots_and_box_versions_apart() {
+fn check_sequences_keeps_boots_and_box_versions_apart() {
     let (a, la) = recorder();
     let (b, lb) = recorder();
     for _ in 0..3 {
@@ -539,7 +539,7 @@ fn formats_14_check_sequences_keeps_boots_and_box_versions_apart() {
 // ---------- drain and cancellation (review F1) ----------
 
 #[test]
-fn formats_14_5_a_record_being_written_counts_as_not_drained() {
+fn a_record_being_written_counts_as_not_drained() {
     let ledger = Arc::new(GateLedger {
         inner: MemoryLedger::new(),
         open: AtomicBool::new(true),
@@ -589,7 +589,7 @@ impl LedgerWriter for HungLedger {
 }
 
 #[test]
-fn formats_14_5_a_cancelled_write_requeues_its_record() {
+fn a_cancelled_write_requeues_its_record() {
     let r = Recorder::with_clock(
         RecordKey::from_seed(&SEED).unwrap(),
         PCR0.into(),
@@ -620,7 +620,7 @@ fn formats_14_5_a_cancelled_write_requeues_its_record() {
 // ---------- compensation edge cases (delta QA C1, C2) ----------
 
 #[test]
-fn formats_14_7_cancelled_approved_write_queues_its_compensating_refusal() {
+fn cancelled_approved_write_queues_its_compensating_refusal() {
     let r = Recorder::with_clock(
         RecordKey::from_seed(&SEED).unwrap(),
         PCR0.into(),
@@ -642,7 +642,7 @@ fn formats_14_7_cancelled_approved_write_queues_its_compensating_refusal() {
 }
 
 #[test]
-fn formats_23_2_approved_refused_outright_gets_no_compensating_refusal() {
+fn approved_refused_outright_gets_no_compensating_refusal() {
     for error in [
         LedgerError::Refused { status: 422 },
         LedgerError::StreamClosed,
@@ -657,7 +657,7 @@ fn formats_23_2_approved_refused_outright_gets_no_compensating_refusal() {
 }
 
 #[test]
-fn formats_14_7_approved_with_ambiguous_receipt_is_compensated() {
+fn approved_with_ambiguous_receipt_is_compensated() {
     let (r, ledger) = recorder();
     ledger.refuse_seq(1, LedgerError::BadReceipt);
     assert!(block_on(r.order_decision(&order("pb-1"), None, 1, approved())).is_err());
@@ -676,7 +676,7 @@ fn formats_14_7_approved_with_ambiguous_receipt_is_compensated() {
 }
 
 #[test]
-fn formats_16_a_closed_box_stream_halts_the_recorder() {
+fn a_closed_box_stream_halts_the_recorder() {
     // The box's own stream (no tenant, no identity) is never shredded: losing a record there
     // (e.g. Startup or an unseal KMS call after a queued start) must stop the box.
     let (r, ledger) = recorder();

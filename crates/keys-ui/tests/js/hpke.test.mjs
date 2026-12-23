@@ -1,4 +1,4 @@
-// FORMATS 71.146: the page's HPKE opener (RFC 9180 base, X25519/HKDF-SHA256/AES-256-GCM over WebCrypto) against a
+// The page's HPKE opener (RFC 9180 base, X25519/HKDF-SHA256/AES-256-GCM over WebCrypto) against a
 // vector sealed by Go's cloudflare/circl (the library the ledger seals with), and refusals.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -20,12 +20,12 @@ const args = async (o = {}) => ({
   ...o,
 });
 
-test("formats_71_146_hpke_opens_a_circl_sealed_vector", async () => {
+test("hpke_opens_a_circl_sealed_vector", async () => {
   assert.equal(new TextDecoder().decode(b(v.info)), "caphub-ledger-my-events-v1");
   assert.deepEqual(await core.hpkeOpen(await args()), b(v.pt));
 });
 
-test("formats_71_146_hpke_refuses_tampering_and_another_reader_key", async () => {
+test("hpke_refuses_tampering_and_another_reader_key", async () => {
   const flip = (x, i = 0) => {
     const y = Uint8Array.from(x);
     y[i] ^= 1;

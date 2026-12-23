@@ -8,7 +8,7 @@ use pb_formats::{Decimal, Exchange};
 use serde_json::Value;
 
 /// The test account's credentials as the mock exchange knows them. The harness signs with them as
-/// plaintext keys (the pasted-secret path, F§52.2); KMS is never reached in tests.
+/// plaintext keys (the pasted-secret path); KMS is never reached in tests.
 #[derive(Clone)]
 pub struct TestKey {
     pub exchange: Exchange,
@@ -31,7 +31,7 @@ impl std::fmt::Debug for TestKey {
     }
 }
 
-/// How a send ended (F§14, §23.4).
+/// How a send ended.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Placed {
     /// The exchange accepted it.
@@ -42,7 +42,7 @@ pub enum Placed {
     /// order may be live, so this is never reported as rejected; it is resolved through `order_status`.
     Unknown,
     /// `NotSent`: nothing left the box (the exchange unreachable: DNS, connect refused). The caller
-    /// answers `ExchangeUnavailable` (F§57.3, §55.2); no order can be live.
+    /// answers `ExchangeUnavailable`; no order can be live.
     NotSent(String),
 }
 
@@ -58,9 +58,9 @@ pub enum OrderState {
     NotFound,
 }
 
-/// The adapter contract the spec needs (SPEC-KEY-6/9, ORD-3/4/10/12; F§14, §23.4, §35.5).
+/// The adapter contract the spec needs (SPEC-KEY-6/9, ORD-3/4/10/12).
 pub trait ExchangeAdapter {
-    /// The client order id sent for `request_id` (F§23.4).
+    /// The client order id sent for `request_id`.
     fn client_order_id(&self, request_id: &str) -> String;
     /// Key check at connect (F: S:Exchange keys): what the exchange reports about the key.
     fn check_key(&self) -> Result<KeyVerification, String>;
@@ -68,7 +68,7 @@ pub trait ExchangeAdapter {
     /// through KMS). `band_bps` None: no band. A market request goes out as the exchange's own market
     /// order, with no price, and is refused while a band is set; a limit request goes out at its own price.
     /// A transport failure before bytes leave (host unreachable, instrument rules unreadable) is
-    /// `NotSent` (F§57.3); a refusal of the order itself (off-lot quantity, unknown category, ...) is
+    /// `NotSent`; a refusal of the order itself (off-lot quantity, unknown category, ...) is
     /// `Rejected(Malformed)`, never `NotSent` (which the caller answers 503 `ExchangeUnavailable`).
     fn place(
         &self,
@@ -76,14 +76,14 @@ pub trait ExchangeAdapter {
         reference_price: &Decimal,
         band_bps: Option<u32>,
     ) -> Placed;
-    /// `order_status` (F§23.4): the order's `<category>:<native symbol>` (F§57.4) plus the client order
-    /// id, mapped to the exchange's own lookup (F§52.6). Err = could not ask (transient), never NotFound.
+    /// `order_status`: the order's `<category>:<native symbol>` plus the client order
+    /// id, mapped to the exchange's own lookup. Err = could not ask (transient), never NotFound.
     fn order_status(&self, symbol: &str, client_order_id: &str) -> Result<OrderState, String>;
     /// The order's value at `price`: linear instruments qty × that price, the quote currency read as USD; inverse
     /// instruments the contract's USD amount.
     /// Err = it can't be computed (e.g. instrument data unreadable).
     fn notional_usd(&self, order: &OrderRequest, price: &Decimal) -> Result<Decimal, String>;
-    /// The band reference for `symbol` (F§56.6): the exchange's mark price where it has one
+    /// The band reference for `symbol`: the exchange's mark price where it has one
     /// (derivatives), otherwise its last trade price (spot). Never bid or ask.
     fn reference_price(&self, symbol: &str) -> Result<Decimal, String>;
 }
@@ -304,7 +304,7 @@ impl bx::Clock for SysClock {
     }
 }
 
-/// Keys are plaintext in the harness (the pasted-secret path, F§52.2), so KMS is never reached.
+/// Keys are plaintext in the harness (the pasted-secret path), so KMS is never reached.
 struct NoKms;
 
 impl bx::KmsSigner for NoKms {

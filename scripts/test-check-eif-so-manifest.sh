@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Negative tests for scripts/check-eif-so-manifest.sh and scripts/list-so.sh (FORMATS §71.192):
+# Negative tests for scripts/check-eif-so-manifest.sh and scripts/list-so.sh:
 # a fake EIF rootfs with a manifest generated from it passes; one injected .so, one changed byte, a removed
 # .so, a retargeted symlink, /etc/ld.so.preload, LD_PRELOAD in an env file or in the Dockerfile, and the placeholder
 # manifest each fail. Plain bash + coreutils.  Usage: scripts/test-check-eif-so-manifest.sh

@@ -1,4 +1,4 @@
-//! Registering an identity: WebAuthn create (FORMATS 4, 13.5, 13.6, 17.1, 19.3, 20.1).
+//! Registering an identity: WebAuthn create, its checks and the identity's first stored file.
 
 use crate::authdata::AuthenticatorData;
 use crate::challenge::{ChallengeSource, ChallengeStore};
@@ -17,7 +17,7 @@ use pb_formats::record::{RecordBody, RecordHead};
 use pb_formats::{B64u, Hash32, IdentityId, UnixMillis, FORMAT_VERSION};
 use sha2::{Digest, Sha256};
 
-/// What a registration that passed FORMATS 4.1-4.3 and 20.1 establishes. The stored mode
+/// What a registration that passed the WebAuthn and possession checks establishes. The stored mode
 /// ([`verify_registration_stored`]) returns only this. It does not prove the box issued the
 /// challenge, so it cannot create an identity.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,7 +38,7 @@ pub struct RegistrationFacts {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VerifiedRegistration {
     facts: RegistrationFacts,
-    /// The registration itself: the proof stored with the first record (FORMATS 17.1).
+    /// The registration itself: the proof stored with the first record.
     registration: IdentityRegistration,
 }
 
@@ -51,10 +51,10 @@ impl VerifiedRegistration {
     }
 }
 
-/// Statement kind written in the `StatementAccepted`-style record for a first registration (FORMATS 4.4).
+/// Statement kind written in the `StatementAccepted`-style record for a first registration.
 pub const KIND_REGISTRATION: &str = "identity_registration";
 
-/// FORMATS 4.1-4.3 and 20.1 at submission. Once the challenge is presented for a served keys host,
+/// Checks a registration at submission, proof of possession included. Once the challenge is presented for a served keys host,
 /// it is consumed whatever the outcome, so it can never be used again.
 pub fn verify_registration(
     cfg: &PasskeyConfig,
@@ -62,11 +62,11 @@ pub fn verify_registration(
     reg: &IdentityRegistration,
     now: TrustedNow,
 ) -> Result<VerifiedRegistration, Refusal> {
-    // 28.1: a first registration recovers nothing. Refused before the challenge is spent.
+    // A first registration recovers nothing. Refused before the challenge is spent.
     if reg.recovers.is_some() {
         return Err(Refusal::RegistrationPurpose);
     }
-    // 71.43: only a challenge issued on the PB listener lets a new identity in. Verified first, spent only once the
+    // Only a challenge issued on the PB listener lets a new identity in. Verified first, spent only once the
     // registration checks out, so a junk body can't burn the user's challenge.
     let facts = check_then_take(cfg, challenges, reg, ChallengeSource::Pb, now, || {
         verify_registration_stored(cfg, reg, None)
@@ -106,7 +106,7 @@ pub(crate) fn check_then_take<T>(
     Ok(out)
 }
 
-/// FORMATS 19.3 "stored" mode: every check of 4.1-4.3, 20.1 and 28.1 except freshness. `recovers`
+/// The "stored" mode: every registration check except freshness. `recovers`
 /// is what the registration must name: `None` for an identity's first registration (seq 1),
 /// `Some(identity)` for the new registration inside that identity's recovery. It re-checks a
 /// stored registration (the proof of an identity's first record, or the new registration of a
@@ -120,7 +120,7 @@ pub fn verify_registration_stored(
     if reg.v != FORMAT_VERSION {
         return Err(Refusal::UnsupportedVersion);
     }
-    // 28.1: a registration names what it is for, under the possession signature.
+    // A registration names what it is for, under the possession signature.
     if reg.recovers.as_ref() != recovers {
         return Err(Refusal::RegistrationPurpose);
     }
@@ -131,7 +131,7 @@ pub fn verify_registration_stored(
         return Err(Refusal::Malformed("recovery_code_hash"));
     }
 
-    // 4.1: clientDataJSON for webauthn.create over the registration's challenge, exact origin.
+    // The clientDataJSON is for webauthn.create over the registration's challenge, exact origin.
     let challenge = decode_limited(&reg.challenge, 32, "challenge")?;
     if challenge.len() != 32 {
         return Err(Refusal::Malformed("challenge"));
@@ -143,7 +143,7 @@ pub fn verify_registration_stored(
     )?;
     clientdata::check(&client_data_json, TYPE_CREATE, &challenge, host)?;
 
-    // 4.2 (13.6): attestation object {fmt: "none", attStmt: {}, authData}, nothing else.
+    // The attestation object is {fmt: "none", attStmt: {}, authData}, nothing else.
     let attestation_object = decode_limited(
         &reg.attestation_object,
         crate::MAX_ATTESTATION_OBJECT,
@@ -165,10 +165,10 @@ pub fn verify_registration_stored(
         return Err(Refusal::CredentialIdMismatch);
     }
 
-    // 4.3 (20.2, 20.5): an allowed key in canonical COSE; the identity is SHA-256 of those bytes.
+    // The key is an allowed one in canonical COSE; the identity is SHA-256 of those bytes.
     let key = CosePublicKey::parse(attested.cose_key)?;
 
-    // 20.1: the new credential signs its way in, with a webauthn.get over
+    // The new credential signs its way in, with a webauthn.get over
     // SHA-256(canonical registration with possession = null).
     let possession = reg
         .possession
@@ -195,7 +195,7 @@ pub fn verify_registration_stored(
     })
 }
 
-/// FORMATS 20.1: the challenge the new credential signs = SHA-256(canonical registration with
+/// The challenge the new credential signs = SHA-256(canonical registration with
 /// `possession` = null).
 pub fn possession_challenge(reg: &IdentityRegistration) -> Result<[u8; 32], Refusal> {
     let mut unsigned = reg.clone();
@@ -206,7 +206,7 @@ pub fn possession_challenge(reg: &IdentityRegistration) -> Result<[u8; 32], Refu
 }
 
 /// Returns the `authData` bytes of an attestation object with `fmt == "none"` and an empty
-/// `attStmt` (FORMATS 13.6). Any other member or format is refused.
+/// `attStmt`. Any other member or format is refused.
 fn parse_attestation_object(bytes: &[u8]) -> Result<Vec<u8>, Refusal> {
     let value = cbor::decode_exact(bytes).map_err(|_| Refusal::Malformed("attestation object"))?;
     let map = cbor::as_map(&value).map_err(|_| Refusal::Malformed("attestation object"))?;
@@ -247,7 +247,7 @@ pub(crate) fn record_from_registration(f: &RegistrationFacts, at: UnixMillis) ->
     }
 }
 
-/// FORMATS 4.3-4.4, 17.1, 21: the identity's first stored file (seq 1, with the registration as
+/// The identity's first stored file (seq 1, with the registration as
 /// its proof) and its ledger record. `existing` is the newest record the store holds for
 /// `verified.identity()`; if it is `Some`, the identity already exists and registration is
 /// refused. `None` must mean "the store answered: no object at seq 1", never "the store was

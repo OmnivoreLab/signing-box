@@ -10,7 +10,7 @@ publish = false
 [features]
 default = []
 # The Nitro Secure Module backend: the /dev/nsm ioctl attester. box-main always enables it (the box has one attester).
-# Our own minimal NSM client (src/nitro.rs: one ioctl, CBOR on ciborium; FORMATS §71.198 replaced
+# Our own minimal NSM client (src/nitro.rs: one ioctl, CBOR on ciborium; it replaced
 # aws-nitro-enclaves-nsm-api and its serde_cbor). libc only for the ioctl and iovec.
 nitro = ["dep:libc"]
 

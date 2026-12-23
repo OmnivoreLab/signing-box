@@ -1,4 +1,4 @@
-//! Break-glass entries naming this door (FORMATS §71.24): the door has no shell path, so such an entry is never
+//! Break-glass entries naming this door: the door has no shell path, so such an entry is never
 //! honoured; it is raised as an alarm in the journal, once per entry.
 
 use pb_releaselog::LogReport;

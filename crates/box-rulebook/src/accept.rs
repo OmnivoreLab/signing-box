@@ -1,6 +1,6 @@
-//! FORMATS §6: is this `RuleBookFile` an acceptable successor of `current`? Pure CPU: the caller
-//! supplies the per-approval passkey check (a verified chain for live statements, §5; the record
-//! at the object's S3 time for stored ones, §17.2).
+//! Is this `RuleBookFile` an acceptable successor of `current`? Pure CPU: the caller
+//! supplies the per-approval passkey check (a verified chain for live statements, the record
+//! at the object's S3 time for stored ones).
 
 use crate::error::RuleBookError;
 use pb_formats::rulebook::{AccountRules, RuleBook, RuleBookFile};
@@ -38,7 +38,7 @@ pub fn tenant_of(rb: &RuleBook) -> Result<TenantId, RuleBookError> {
     }
 }
 
-/// FORMATS §71.121: `rb` is the silent v1 that `signed` (a `connect_key_new_tenant` statement) creates:
+/// `rb` is the silent v1 that `signed` (a `connect_key_new_tenant` statement) creates:
 /// version 1, `tenant` and `prev_hash` None, approvers exactly `{1, [signer]}`, the statement's keys_host,
 /// and `rulebook_hash` = its canonical hash. Returns the tenant `T = hash(v1)`. Pure; the statement's
 /// passkey check is the caller's.
@@ -61,7 +61,7 @@ pub fn check_genesis(rb: &RuleBook, signed: &SignedStatement) -> Result<TenantId
     if rb.prev_hash.is_some() {
         return Err(RuleBookError::PrevHashMismatch);
     }
-    // §71.121 (4da1b92): the silent v1 is never mode C.
+    // The silent v1 is never mode C (since 4da1b92).
     if rb.rulebook_kms_key_arn.is_some() {
         return Err(RuleBookError::InvalidRuleBook(
             "a first-key rule book has no rulebook_kms_key_arn".into(),
@@ -166,7 +166,7 @@ fn validate_rules(name: &str, r: &AccountRules) -> Result<(), RuleBookError> {
         ("max_leverage", &r.max_leverage),
         ("daily_turnover_usd", &r.daily_turnover_usd),
     ] {
-        // §71.121: None = no box cap.
+        // None = no box cap.
         let Some(d) = d else { continue };
         if !d.is_valid() || d.0.starts_with('-') {
             return Err(RuleBookError::InvalidRuleBook(format!(
@@ -198,7 +198,7 @@ fn valid_host(h: &str) -> bool {
         })
 }
 
-/// FORMATS §6 steps 1–3. `current` is the version in force (None: no rule book yet). `signers`
+/// Checks version + 1, previous hash, tenant, approvals and keys host. `current` is the version in force (None: no rule book yet). `signers`
 /// holds, per approving identity, the record its statement is checked against. Every approval in
 /// the file must be valid; one bad approval refuses the whole file.
 /// One approval's passkey check: the caller looks up the signer (a verified chain for live
@@ -263,7 +263,7 @@ pub fn check_version_claiming(
             if rb.keys_host != cur.keys_host {
                 return Err(RuleBookError::KeysHostChanged);
             }
-            // FORMATS §15: set in version 1 and never changed.
+            // The rule-book KMS key is set in version 1 and never changed.
             if rb.rulebook_kms_key_arn != cur.rulebook_kms_key_arn {
                 return Err(RuleBookError::InvalidRuleBook(
                     "rulebook_kms_key_arn never changes".into(),
@@ -298,7 +298,7 @@ pub fn check_version_claiming(
                     ));
                 }
             }
-            // FORMATS §71.121: the silent v1's one approval is the owner's first-key statement.
+            // The silent v1's one approval is the owner's first-key statement.
             StatementBody::ConnectKeyNewTenant { .. } => {
                 if file.approvals.len() != 1 {
                     return Err(RuleBookError::ApprovalMismatch(

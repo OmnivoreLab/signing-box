@@ -1,4 +1,4 @@
-//! HTTPS to the box as PB reaches it (F§10, §33; box-transport `tls.rs`): TLS 1.3 only, X25519MLKEM768
+//! HTTPS to the box as PB reaches it (box-transport `tls.rs`): TLS 1.3 only, X25519MLKEM768
 //! only, a full handshake, re-checked after it completes (box-transport's `require_pq_tls13`). The box's
 //! server certificate is self-issued over its attested key, so it can't chain to a CA. Instead every
 //! TLS 1.3 handshake signature is verified, and the SPKI's SHA-256 is kept for the test to compare with
@@ -250,7 +250,7 @@ impl BoxHttps {
 
 impl Transport for BoxHttps {
     fn send(&self, method: &str, path: &str, body: Option<&[u8]>) -> Reply {
-        // 503 Busy means "still loading state the request needs; retry later" (F§70.3), and for about 5
+        // 503 Busy means "still loading state the request needs; retry later", and for about 5
         // minutes after a box starts its replay window is not open yet, so approvals answer 503
         // ledger_unavailable (fail-closed; box-rulebook). Both are retried for up to 6 minutes; a ledger
         // that stays unavailable still fails the test.

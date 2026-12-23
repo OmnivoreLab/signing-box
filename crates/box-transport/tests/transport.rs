@@ -1,16 +1,16 @@
 //! box-transport over loopback TCP (feature `loopback-tests`). Each test names the rule it covers:
-//! - CC: SPEC "Connections and cryptography" (TLS 1.3; X25519MLKEM768 only on our links and the keys page; mutual
+//! - CC: connections and cryptography (TLS 1.3; X25519MLKEM768 only on our links and the keys page; mutual
 //!   TLS; 1-hour OpenBao certificates for servers; quantum-safe to KMS; classic allowed to STS/exchanges)
-//! - DOOR: SPEC "The door" (vsock-proxy outbound to a fixed list of addresses; TCP only with `loopback-tests`)
-//! - KEYS: SPEC "The sealed box" keys table (1-hour certificate renewed every hour; keys sealed until unsealed)
-//! - F10: FORMATS §10 (tls_spki_sha256 = SHA-256 of the SPKI DER of the certificate on the connection)
-//! - F1314: FORMATS §13.14 (caller cert: ≤ 1 h + 60 s, EKU clientAuth, SAN on the listener's allow-list)
-//! - F1315: FORMATS §13.15 (old browsers: the box refuses the handshake, nothing more)
+//! - DOOR: the door server (vsock-proxy outbound to a fixed list of addresses; TCP only with `loopback-tests`)
+//! - KEYS: the sealed box keys (1-hour certificate renewed every hour; keys sealed until unsealed)
+//! - F10: tls_spki_sha256 = SHA-256 of the SPKI DER of the certificate on the connection
+//! - F1314: caller cert: ≤ 1 h + 60 s, EKU clientAuth, SAN on the listener's allow-list
+//! - F1315: old browsers: the box refuses the handshake, nothing more
 //! - D1: decision 7 Dec (box mTLS cert self-issued over the attested key; peers pin its SPKI)
 //! - PIN: the box pins the OpenBao *issuing* CA; the leaf must be issued by it directly
 //! - NORES: no resumption or 0-RTT anywhere, so every connection re-verifies its peer (CC "1-hour certificates")
 //! - GUARD: post-handshake re-checks (TLS 1.3, X25519MLKEM768, full handshake) that catch a misbuilt config
-//! - DOS: no SPEC rule; resource bounds (handshake / connect deadlines)
+//! - DOS: no specification rule; resource bounds (handshake / connect deadlines)
 //!
 //! Not testable here: the vsock paths (`BindAddr::Vsock`, `Via::VsockProxy`, door CID 3) need an enclave run.
 
@@ -1514,7 +1514,7 @@ fn is_issuing_ca_cases() {
     ));
 }
 
-// FORMATS §63: the only plain dial is IMDS, through its own listed route; without that route it is refused like any
+// The only plain dial is IMDS, through its own listed route; without that route it is refused like any
 // unlisted destination.
 #[tokio::test]
 async fn imds_is_the_only_plain_dial_and_needs_its_route() {
@@ -1550,7 +1550,7 @@ async fn imds_is_the_only_plain_dial_and_needs_its_route() {
     );
 }
 
-// ---- Rank 3 / FORMATS §47 + §64.2: caller certificate validity is judged by the box's trusted time ----------------
+// ---- Rank 3: caller certificate validity is judged by the box's trusted time ----------------
 
 #[derive(Debug)]
 struct FixedTime(Option<rustls::pki_types::UnixTime>);
@@ -1645,7 +1645,7 @@ async fn box_to_ledger_at(
     r
 }
 
-// Rank 3 / FORMATS §47 + §64.2, the ledger half ("mTLS validity checks for PB callers AND the ledger use trusted
+// Rank 3, the ledger half ("mTLS validity checks for PB callers AND the ledger use trusted
 // now"): with trusted time a day ahead of the system clock, a ledger certificate valid by the system clock is expired;
 // one valid at trusted time is accepted; with no trusted time the box reaches no ledger. Without this, an
 // mtls_client_config that ignores `time` passes every test (they all pass the system clock).
@@ -1672,7 +1672,7 @@ async fn ledger_expiry_is_judged_by_trusted_time() {
     );
 }
 
-// FORMATS §64.2, the AWS half: the public and KMS profiles judge server certificates by the time they are given
+// The AWS half: the public and KMS profiles judge server certificates by the time they are given
 // (box-main gives PublicTlsTime: trusted time once any AWS reply has arrived). A certificate valid by the system clock
 // is expired at trusted time a day ahead.
 #[tokio::test]
@@ -1719,7 +1719,7 @@ async fn public_links_judge_expiry_by_the_given_time() {
     );
 }
 
-// FORMATS §71.39: the ledger is checked against its enrolled identity (`ledger.pb.internal`), not the host the box
+// The ledger is checked against its enrolled identity (`ledger.pb.internal`), not the host the box
 // dialled. Its certificate must chain to the pinned CA and carry exactly that one DNS SAN. A certificate for the
 // dialled host, or one with a second SAN, is refused.
 #[tokio::test]

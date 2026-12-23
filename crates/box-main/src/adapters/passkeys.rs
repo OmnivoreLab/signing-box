@@ -107,7 +107,7 @@ pub trait OwnerChains: Send + Sync {
     ) -> impl Future<Output = Result<Option<IdentityChain>, String>> + Send;
 }
 
-/// keys-intake's `StatementPreflight` (FORMATS 65.2): keys-passkeys' `verify_statement_preflight` against the
+/// keys-intake's `StatementPreflight`: keys-passkeys' `verify_statement_preflight` against the
 /// owner's verified chain and trusted now. No replay claim.
 pub struct BoxPreflight<S, C> {
     passkeys: Arc<Passkeys<S>>,
@@ -146,7 +146,7 @@ impl<S: Send + Sync, C: OwnerChains> StatementPreflight for BoxPreflight<S, C> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The PB challenge and link routes (FORMATS 71.43-71.48)
+// The PB challenge and link routes
 // ---------------------------------------------------------------------------------------------------------------
 
 use pb_formats::api::{
@@ -157,7 +157,7 @@ use pb_formats::api::{
 use pb_formats::identity::{IdentityRegistration, RecoveryRequest};
 use pb_formats::FORMAT_VERSION;
 
-/// box-rulebook's identity write (FORMATS 4 step 3): seq 1 of a new identity.
+/// box-rulebook's identity write after the checks pass: seq 1 of a new identity.
 /// The futures are boxed `dyn Future + Send`: the production service's future is proven `Send` here, where its type is
 /// concrete, so the route futures stay `Send + 'static` for the HTTP layer (an `impl Future` here hits rustc's
 /// "not general enough" limit for higher-ranked Send).
@@ -204,7 +204,7 @@ pub struct PasskeyFlows<S, C, W> {
     chains: C,
     writer: W,
     now: NowFn,
-    /// Every recovery, and every attempt with a wrong recovery code, raises an alarm (FORMATS 71.52).
+    /// Every recovery, and every attempt with a wrong recovery code, raises an alarm.
     alarms: Arc<dyn super::AlarmSink>,
 }
 
@@ -289,12 +289,12 @@ where
         }
     }
 
-    /// Trusted now, or 503 Starting before the first AWS reply (FORMATS 47).
+    /// Trusted now, or 503 Starting before the first AWS reply.
     fn now(&self) -> Result<TrustedNow, ApiError> {
         (self.now)().ok_or_else(|| err(ApiErrorCode::Starting, "no trusted time yet"))
     }
 
-    /// PB listener only (71.43): a first-registration challenge.
+    /// PB listener only: a first-registration challenge.
     pub fn registration_challenge(
         &self,
         _caller: &box_transport::peer::PeerIdentity,
@@ -308,7 +308,7 @@ where
             .map_err(|r| refusal_error(&r))
     }
 
-    /// PB listener only (71.45): a link challenge.
+    /// PB listener only: a link challenge.
     pub fn link_challenge(
         &self,
         _caller: &box_transport::peer::PeerIdentity,
@@ -322,7 +322,7 @@ where
             .map_err(|r| refusal_error(&r))
     }
 
-    /// Keys host (FORMATS 71.146): a single-use 5-minute read challenge for `keys_host`, bound to no identity.
+    /// For the keys host: a single-use 5-minute read challenge for `keys_host`, bound to no identity.
     pub fn read_challenge(
         &self,
         keys_host: &str,
@@ -337,7 +337,7 @@ where
             .map_err(|r| refusal_error(&r))
     }
 
-    /// Keys host (FORMATS 71.146), the link route's pattern: a live READ challenge for this host must exist before
+    /// For the keys host, following the link route's pattern: a live READ challenge for this host must exist before
     /// any identity chain is read; an unknown identity passes `None` so keys-passkeys still burns the challenge; every
     /// refusal is the SAME answer (nothing tells whether an identity or host exists). An unreadable chain is a 503
     /// and leaves the challenge live.
@@ -387,7 +387,7 @@ where
         .map_err(|_| refused())
     }
 
-    /// PB listener only (71.44, 71.47, 71.48): consumed_by and its credential, once, on a matching completion code.
+    /// PB listener only: consumed_by and its credential, once, on a matching completion code.
     pub fn challenge_status(
         &self,
         _caller: &box_transport::peer::PeerIdentity,
@@ -417,7 +417,7 @@ where
         })
     }
 
-    /// Keys host (71.45, 71.48). The challenge is checked FIRST, without spending it: a dead or foreign one is refused
+    /// Keys host. The challenge is checked FIRST, without spending it: a dead or foreign one is refused
     /// before any identity chain is read (no S3 for an anonymous caller). Then the identity's verified chain, then
     /// keys-passkeys' `verify_link`, which spends the challenge and mints the completion code.
     pub async fn link(&self, la: &LinkAssertion) -> Result<LinkAccepted, ApiError> {
@@ -476,7 +476,7 @@ where
         })
     }
 
-    /// PB listener only (71.52): a recovery challenge, for the authenticated PB user whose linked identity is recovered.
+    /// PB listener only: a recovery challenge, for the authenticated PB user whose linked identity is recovered.
     /// `req.identity`: the identity linked to the authenticated PB user (PB names it; the challenge recovers only that one).
     /// Only for an identity the box has (its verified chain, as for link), fail closed: an unknown identity, a stopped
     /// or unreadable chain issues nothing. PB names its own user's linked identity, so the refusal reveals nothing new.
@@ -509,9 +509,9 @@ where
             .map_err(|r| refusal_error(&r))
     }
 
-    /// Keys host (71.52): a recovery with the recovery code against a PB-issued recovery challenge (PB login + code),
+    /// Keys host: a recovery with the recovery code against a PB-issued recovery challenge (PB login + code),
     /// at most one in flight per identity, written by box-rulebook, then the challenge's outcome and completion code
-    /// (71.44-71.48). Every recovery, and every wrong recovery code, raises an alarm.
+    /// for PB to read. Every recovery, and every wrong recovery code, raises an alarm.
     pub async fn recover(&self, req: &RecoveryRequest) -> Result<RegistrationOutcome, ApiError> {
         let now = self.now()?;
         let refused = |r: &keys_passkeys::Refusal| match r.to_api() {
@@ -602,8 +602,8 @@ where
         })
     }
 
-    /// Keys host: a first registration (4, 20.1) against a PB-issued challenge (71.43), written by box-rulebook, then
-    /// the challenge's outcome and its completion code (71.44, 71.47, 71.48).
+    /// Keys host: a first registration against a PB-issued challenge, written by box-rulebook, then
+    /// the challenge's outcome and its completion code.
     pub async fn register(
         &self,
         reg: &IdentityRegistration,
@@ -726,7 +726,7 @@ mod tests {
     }
 
     /// The nonce ledger and keys-intake's replay claims share one replay state: a statement claimed through one is
-    /// taken for the other (FORMATS 13.2, 67.16).
+    /// taken for the other.
     #[test]
     fn one_replay_state_for_passkeys_and_intake() {
         use keys_intake::ports::ReplayClaims;
@@ -785,7 +785,7 @@ mod tests {
         .expect("statement fixture")
     }
 
-    // ---------------------------------------------------------------- PasskeyFlows (71.43-71.48)
+    // ---------------------------------------------------------------- PasskeyFlows
 
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -868,7 +868,7 @@ mod tests {
 
     /// No trusted time yet: 503 Starting, never a challenge dated by the host clock.
     #[test]
-    fn formats_47_no_trusted_time_is_starting() {
+    fn no_trusted_time_is_starting() {
         let f = flows(false);
         let e = f.registration_challenge(&pb(), &req()).unwrap_err();
         assert_eq!(e.code, ApiErrorCode::Starting);
@@ -878,9 +878,9 @@ mod tests {
         );
     }
 
-    /// 71.43-71.45: PB gets registration and link challenges for served hosts only; a wrong version is refused.
+    /// PB gets registration and link challenges for served hosts only; a wrong version is refused.
     #[test]
-    fn formats_71_43_challenges_for_served_hosts() {
+    fn challenges_for_served_hosts() {
         let f = flows(true);
         let ch = f.registration_challenge(&pb(), &req()).unwrap();
         assert_eq!(ch.challenge.decode().unwrap().len(), 32);
@@ -896,9 +896,9 @@ mod tests {
         );
     }
 
-    /// 71.48: the status of an issued challenge, without the code, names nobody; malformed queries are refused.
+    /// The status of an issued challenge, without the code, names nobody; malformed queries are refused.
     #[test]
-    fn formats_71_48_status_without_the_code_names_nobody() {
+    fn status_without_the_code_names_nobody() {
         let f = flows(true);
         let ch = f.registration_challenge(&pb(), &req()).unwrap();
         let s = f.challenge_status(&pb(), &status_q(&ch.challenge)).unwrap();
@@ -924,9 +924,9 @@ mod tests {
         }
     }
 
-    /// 71.45 + security advisory: a dead, unknown or non-link challenge is refused BEFORE any identity chain is read.
+    /// Link: a dead, unknown or non-link challenge is refused BEFORE any identity chain is read.
     #[test]
-    fn formats_71_45_link_checks_the_challenge_before_reading_a_chain() {
+    fn link_checks_the_challenge_before_reading_a_chain() {
         let f = flows(true);
         let unknown = pb_formats::B64u::encode(&[3u8; 32]);
         assert!(box_records::testing::block_on(f.link(&link_req(unknown))).is_err());
@@ -965,10 +965,10 @@ mod tests {
         s
     }
 
-    /// 71.146 (keys-passkeys' MUSTs): no chain is read without a live READ challenge for this host; an unknown identity
+    /// The keys-passkeys MUSTs: no chain is read without a live READ challenge for this host; an unknown identity
     /// still burns the challenge; every refusal after the burn is the same answer, as is every one before it.
     #[test]
-    fn formats_71_146_read_checks_the_challenge_before_reading_a_chain_and_refuses_alike() {
+    fn read_checks_the_challenge_before_reading_a_chain_and_refuses_alike() {
         let f = flows(true);
         let host = "keys.example.org";
         let same = |e: ApiError| (e.code, e.detail);
@@ -1018,9 +1018,9 @@ mod tests {
         assert_eq!(f.chains.0.load(Ordering::SeqCst), 1);
     }
 
-    /// 71.43: a registration against a challenge PB didn't issue is refused (no write: NoWrites would panic).
+    /// A registration against a challenge PB didn't issue is refused (no write: NoWrites would panic).
     #[test]
-    fn formats_71_43_register_without_a_pb_challenge_is_refused() {
+    fn register_without_a_pb_challenge_is_refused() {
         let f = flows(true);
         let reg: IdentityRegistration = serde_json::from_value(serde_json::json!({
             "v": 1, "keys_host": "keys.example.org",
@@ -1056,9 +1056,9 @@ mod tests {
         .expect("recovery fixture")
     }
 
-    /// 71.52: recovery needs a PB-issued recovery challenge; any other (or none) is refused before any chain read.
+    /// Recovery needs a PB-issued recovery challenge; any other (or none) is refused before any chain read.
     #[test]
-    fn formats_71_52_recovery_needs_a_pb_recovery_challenge() {
+    fn recovery_needs_a_pb_recovery_challenge() {
         let f = flows(true);
         let unknown = pb_formats::B64u::encode(&[4u8; 32]);
         let out = box_records::testing::block_on(f.recover(&recovery_req(unknown))).unwrap();
@@ -1083,10 +1083,10 @@ mod tests {
         assert_eq!(f.chains.0.load(Ordering::SeqCst), 1);
     }
 
-    /// 71.52: a recovery challenge recovers only the identity it was issued for (PB's user's linked one), refused
+    /// A recovery challenge recovers only the identity it was issued for (PB's user's linked one), refused
     /// before any chain read.
     #[test]
-    fn formats_71_52_recovery_challenge_is_bound_to_its_identity() {
+    fn recovery_challenge_is_bound_to_its_identity() {
         let f = flows(true);
         let other = issue_recovery(&f, Hash32::of(b"someone else"));
         let out = box_records::testing::block_on(f.recover(&recovery_req(other))).unwrap();
@@ -1128,10 +1128,10 @@ mod tests {
         }
     }
 
-    /// 71.52: a recovery challenge only for an identity the box has. Unknown → refused (NotFound); a stopped or
+    /// A recovery challenge only for an identity the box has. Unknown → refused (NotFound); a stopped or
     /// unreadable chain → refused (503). Nothing is issued either way.
     #[test]
-    fn formats_71_52_no_recovery_challenge_for_an_unknown_identity() {
+    fn no_recovery_challenge_for_an_unknown_identity() {
         let f = flows(true);
         let before = f.passkeys.challenges().outstanding();
         let e = box_records::testing::block_on(

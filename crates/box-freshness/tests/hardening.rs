@@ -1,4 +1,4 @@
-//! Hardening (FORMATS 24, 24.8, 35.2, 45.4): contradictory listings pause, the size
+//! Hardening: contradictory listings pause, the size
 //! limit is checked, junk alarms once per key, high-severity alarms survive floods, and a cancelled
 //! refresh never leaves an old "fresh" standing.
 
@@ -124,7 +124,7 @@ fn scenario(name: &str) -> (Hash32, VectorStore, usize) {
 }
 
 #[tokio::test]
-async fn formats_45_4_a_listing_that_counts_versions_but_names_no_oldest_pauses() {
+async fn a_listing_that_counts_versions_but_names_no_oldest_pauses() {
     let (root, store, keys) = scenario("normal_release_to_activation.json");
     let store = Faulty::new(store);
     // The end-of-log key "has" a version, but the client lost the oldest: never read it as the end.
@@ -142,10 +142,10 @@ async fn formats_45_4_a_listing_that_counts_versions_but_names_no_oldest_pauses(
 }
 
 #[tokio::test]
-async fn formats_35_2_too_large_is_believed_only_above_the_limit() {
+async fn too_large_is_believed_only_above_the_limit() {
     let (root, store, _) = scenario("normal_release_to_activation.json");
     let store = Faulty::new(store);
-    // Exactly 1 MiB is allowed (35.2): a client calling it too large is a bug → pause.
+    // Exactly 1 MiB is allowed: a client calling it too large is a bug → pause.
     *store.fetch_override.lock().unwrap() = Some((
         entry_key(2),
         Fetched::TooLarge {
@@ -181,7 +181,7 @@ async fn formats_35_2_too_large_is_believed_only_above_the_limit() {
 }
 
 #[tokio::test]
-async fn formats_24_junk_under_the_end_key_alarms_once() {
+async fn junk_under_the_end_key_alarms_once() {
     let (root, store, _) = scenario("normal_release_to_activation.json");
     let store = Faulty::new(store);
     let f = ReleaseLogFollower::new(root);
@@ -210,7 +210,7 @@ async fn formats_24_junk_under_the_end_key_alarms_once() {
 }
 
 #[tokio::test]
-async fn formats_24_2_high_severity_alarms_survive_a_flood_and_the_newest_are_kept() {
+async fn high_severity_alarms_survive_a_flood_and_the_newest_are_kept() {
     let (root, store, _) = scenario("equivocation_under_old_key_set.json");
     let store = Faulty::new(store);
     let f = ReleaseLogFollower::new(root);
@@ -248,7 +248,7 @@ async fn formats_24_2_high_severity_alarms_survive_a_flood_and_the_newest_are_ke
 }
 
 #[tokio::test]
-async fn formats_24_8_a_repeated_identical_pause_is_one_alarm() {
+async fn a_repeated_identical_pause_is_one_alarm() {
     let (root, store, _) = scenario("normal_release_to_activation.json");
     let store = Faulty::new(store);
     let f = ReleaseLogFollower::new(root);
@@ -266,7 +266,7 @@ async fn formats_24_8_a_repeated_identical_pause_is_one_alarm() {
 }
 
 #[tokio::test]
-async fn formats_24_8_a_cancelled_refresh_leaves_every_answer_stopped() {
+async fn a_cancelled_refresh_leaves_every_answer_stopped() {
     let (root, store, _) = scenario("normal_release_to_activation.json");
     let store = Faulty::new(store);
     let f = ReleaseLogFollower::new(root);
@@ -297,7 +297,7 @@ async fn formats_24_8_a_cancelled_refresh_leaves_every_answer_stopped() {
 }
 
 #[tokio::test]
-async fn formats_45_4_a_truncated_listing_pauses_without_fetching_anything() {
+async fn a_truncated_listing_pauses_without_fetching_anything() {
     let (root, store, _) = scenario("normal_release_to_activation.json");
     let store = Faulty::new(store);
     let first = ready(store.inner.list_key(Bucket::ReleaseLog, &entry_key(1))).unwrap();
@@ -319,7 +319,7 @@ async fn formats_45_4_a_truncated_listing_pauses_without_fetching_anything() {
 }
 
 #[tokio::test]
-async fn formats_45_4_a_listing_that_names_an_oldest_but_counts_no_versions_pauses() {
+async fn a_listing_that_names_an_oldest_but_counts_no_versions_pauses() {
     let (root, store, _) = scenario("normal_release_to_activation.json");
     let store = Faulty::new(store);
     let first = ready(store.inner.list_key(Bucket::ReleaseLog, &entry_key(1))).unwrap();

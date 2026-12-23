@@ -1,6 +1,6 @@
 //! The box's proof, sealing and login.
 //!
-//! - [`attest`]: attestation responses (`GET /.well-known/attestation`, FORMATS §10) and PCR checks.
+//! - [`attest`]: attestation responses (`GET /.well-known/attestation`) and PCR checks.
 //! - [`verify`]: attestation document verification against a root pinned by configuration
 //!   ([`verify::TrustAnchor::from_pem`]).
 //! - `nitro` (feature `nitro`, always on in box-main): the Nitro Secure Module device attester (`/dev/nsm`), the box's

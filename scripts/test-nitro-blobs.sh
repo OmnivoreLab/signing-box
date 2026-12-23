@@ -2,7 +2,7 @@
 # Regression tests for ci/images/nitro-blobs/{build,fetch-sources}.sh and scripts/check-blob-pins.sh, with a fake docker/nix
 # (no Nix, no network). Rules covered: the platform blobs (pinned recipe, -F0 patches,
 # from-source acceptance build, exactly the six blobs; from source = no BUILT output from a cache, only hash-checked
-# fixed-output derivations substituted), the conditions on the pre-fetch, and SPEC "Release flow" (pinned inputs).
+# fixed-output derivations substituted), the conditions on the pre-fetch, and the release flow's pinned inputs.
 # Usage: scripts/test-nitro-blobs.sh
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"

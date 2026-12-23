@@ -1,6 +1,6 @@
-//! Boot carry-over (FORMATS §71.153): once the box serves, every tenant in the store is refreshed, so each
+//! Boot carry-over: once the box serves, every tenant in the store is refreshed, so each
 //! enforcing record a previous box signed is re-attested under this box's key while the previous release is still in
-//! the release log. Passes repeat with backoff until every tenant is current, stopped or stranded (§71.158); each
+//! the release log. Passes repeat with backoff until every tenant is current, stopped or stranded; each
 //! tenant's class is logged once per boot and each pass logs one summary line (`caphub sign check-carryover` is the
 //! release gate that reads the result from the ledger).
 
@@ -53,7 +53,7 @@ where
     SF: Future<Output = ()>,
 {
     let mut wait = FIRST_RETRY;
-    // FORMATS §71.158: each tenant's classification is logged once per boot, when first classified (bounded by the
+    // Each tenant's classification is logged once per boot, when first classified (bounded by the
     // tenant count), so the console reader can compare the sets against the bucket listing.
     let mut classified = std::collections::BTreeSet::new();
     loop {
@@ -90,18 +90,18 @@ where
     }
 }
 
-/// Time between two retention passes of the per-boot timer (FORMATS §71.158, §51, §67.4).
+/// Time between two retention passes of the per-boot timer.
 ///
 /// Retention no longer runs on a reader's refresh, so after the walk's last pass only this timer (and a tenant's own
 /// writes) keeps objects locked. The floors it must cover: a head is extended while it has < 1 year left, a
 /// predecessor while it has < 9 years left, and a new object starts at the bucket default (365 days on staging,
-/// FORMATS §71.113 "Retention period (N)"), i.e. already under the head floor with 365 days to lapse. One hour between
+/// the bucket's "Retention period (N)"), i.e. already under the head floor with 365 days to lapse. One hour between
 /// passes (plus a pass's own duration) leaves that margin almost whole, and bounds how long a failed extension waits
 /// for its retry.
 pub const RETENTION_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// The per-boot retention timer, run in the carry-over walk's own task after the walk is done (never on a reader's
-/// call, FORMATS §71.158): every [`RETENTION_EVERY`], one pass (`Err`: it could not run, e.g. no trusted time).
+/// call): every [`RETENTION_EVERY`], one pass (`Err`: it could not run, e.g. no trusted time).
 pub async fn retention_timer<P, PF, S, SF>(pass: P, sleep: S, log: &(dyn Fn(&str) + Send + Sync))
 where
     P: FnMut() -> PF,
@@ -139,10 +139,9 @@ mod tests {
     use pb_formats::Hash32;
     use std::sync::{Arc, Mutex};
 
-    // covers: FORMATS-71.158
+    // The retention timer runs a pass every interval and logs a pass that could not run.
     #[test]
-    fn formats_71_158_the_retention_timer_runs_a_pass_every_interval_and_logs_one_that_could_not_run(
-    ) {
+    fn the_retention_timer_runs_a_pass_every_interval_and_logs_one_that_could_not_run() {
         let results = Arc::new(Mutex::new(vec![
             Ok(()),
             Err("no trusted time yet".to_string()),
@@ -172,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_71_158_the_retention_interval_covers_the_floors() {
+    fn the_retention_interval_covers_the_floors() {
         let every_ms = i64::try_from(RETENTION_EVERY.as_millis()).unwrap();
         let day_ms = 24 * 60 * 60 * 1000;
         // A new object at the 365-day bucket default is under the 1-year head floor from its first second: the gap
@@ -189,9 +188,9 @@ mod tests {
         Hash32(format!("{b:02x}").repeat(32))
     }
 
-    // covers: FORMATS-71.153, FORMATS-71.158
+    // Carry-over repeats with backoff and classifies each tenant once.
     #[test]
-    fn formats_71_158_carry_over_repeats_with_backoff_and_classifies_each_tenant_once() {
+    fn carry_over_repeats_with_backoff_and_classifies_each_tenant_once() {
         let sig = "e2".repeat(48);
         let passes = Arc::new(Mutex::new(vec![
             Err("no trusted time yet".to_string()),

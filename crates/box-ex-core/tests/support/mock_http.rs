@@ -1,7 +1,7 @@
 //! Test-only HTTP and clock for the box-ex-* mock-exchange tests. Not part of any library: each adapter's
-//! `tests/mock.rs` includes this file with `#[path]` (FORMATS §71.192: no stand-in code in a component crate).
+//! `tests/mock.rs` includes this file with `#[path]` (no stand-in code in a component crate).
 //! - [`PlainHttp`]: plain-HTTP [`ExchangeHttp`] for the test's mock exchange.
-//! - [`LocalClock`]: the host clock as trusted time (never in the box, FORMATS §47).
+//! - [`LocalClock`]: the host clock as trusted time (never in the box).
 
 #![allow(dead_code)]
 
@@ -65,7 +65,7 @@ impl ExchangeHttp for PlainHttp {
 }
 
 /// The system clock as both trusted and local time. Tests only: the box never trusts the enclave clock
-/// (FORMATS §47); box-main backs `Clock` with its `TrustedClock`.
+/// on its own; box-main backs `Clock` with its `TrustedClock`.
 pub struct LocalClock;
 
 impl box_ex_core::Clock for LocalClock {

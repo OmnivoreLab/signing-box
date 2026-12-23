@@ -1,4 +1,4 @@
-//! Rule-book envelope encryption (FORMATS §3, contracts-v0.1; key ownership §15, contracts-v0.5):
+//! Rule-book envelope encryption (contracts-v0.1; key ownership contracts-v0.5):
 //! KMS `GenerateDataKey` (AES-256) under the tenant's KMS key with EncryptionContext
 //! `{pb:kind, pb:tenant, pb:seq}`, then AES-256-GCM with a 12-byte random nonce and
 //! AAD = canonical bytes of `EncryptionContext`. Stored as canonical `envelope::EncryptedObject`.
@@ -28,20 +28,20 @@ pub struct DataKey {
 /// The KMS calls the envelope needs (box-main implements them over the AWS SDK; inside the
 /// enclave with `Recipient`, so plaintext data keys reach only the box).
 pub trait TenantKms: Send + Sync {
-    /// The rule-book key to use (§15, §67.1). Mode C (`mode_c_key` set): that ARN, never changed.
+    /// The rule-book key to use. Mode C (`mode_c_key` set): that ARN, never changed.
     /// Mode A: the ONE box-wide rule-book key whose ARN comes from the image; the binding to a
-    /// tenant is the exact context `{pb:kind, pb:tenant, pb:seq}` (§50.6). The box creates no keys,
+    /// tenant is the exact context `{pb:kind, pb:tenant, pb:seq}`. The box creates no keys,
     /// aliases or tags. The key is checked (box-awsrules: template policy and tags, cached for one
-    /// refresh) before every use (§15.1, §43); a failed check, AccessDenied, KeyState and other
+    /// refresh) before every use; a failed check, AccessDenied, KeyState and other
     /// live-settings faults are `CipherError::Settings`: refused, retried and alarmed, never a
-    /// tenant stop (§67.6).
+    /// tenant stop.
     fn rulebook_key(
         &self,
         mode_c_key: Option<&str>,
     ) -> impl Future<Output = Result<(String, Vec<KmsReceipt>), CipherError>> + Send;
     /// The mode A key's ARN, from the image: the newest of [`Self::mode_a_arns`].
     fn mode_a_arn(&self) -> String;
-    /// Every mode A key ARN the image has ever used, grow-only (§71.15).
+    /// Every mode A key ARN the image has ever used, grow-only.
     fn mode_a_arns(&self) -> Vec<String>;
     /// The same per-use check for a key already known (before `Decrypt`).
     fn check_key(
@@ -54,10 +54,10 @@ pub trait TenantKms: Send + Sync {
         context: &BTreeMap<String, String>,
     ) -> impl Future<Output = Result<DataKey, CipherError>> + Send;
     /// KMS `Decrypt` with `KeyId = key_arn` ALWAYS (without it KMS would use
-    /// whatever key the unsigned ciphertext blob embeds, defeating the allow-list, §26.3/§27.1).
+    /// whatever key the unsigned ciphertext blob embeds, defeating the allow-list).
     /// Faults of the stored object (`IncorrectKeyException`, `InvalidCiphertextException`) are
     /// `CipherError::Rejected`; AccessDenied, KeyState and other settings faults are
-    /// `CipherError::Settings` (§67.6); network faults and throttling are `Unavailable`.
+    /// `CipherError::Settings`; network faults and throttling are `Unavailable`.
     fn decrypt_data_key(
         &self,
         key_arn: &str,
@@ -163,7 +163,7 @@ impl<K: TenantKms> TenantCipher for EnvelopeCipher<K> {
             .await
             .map_err(|e| e.after(receipts.clone()))?;
         receipts.push(dk.receipt.clone());
-        // From here a failure still reports every KMS call made (§52.5, §61.1).
+        // From here a failure still reports every KMS call made.
         let fail = |m: &str| rejected(m).after(receipts.clone());
         let mut nonce = [0u8; NONCE_LEN];
         self.rng.fill(&mut nonce).map_err(|_| fail("rng"))?;
@@ -211,7 +211,7 @@ impl<K: TenantKms> TenantCipher for EnvelopeCipher<K> {
                 "encryption context does not match the object's name",
             ));
         }
-        // §26.3 / §27.1: only a key the box already knows; refused before KMS is called.
+        // Only a key the box already knows; refused before KMS is called.
         if !allowed_keys.contains(&obj.kms_key_arn) {
             return Err(rejected("envelope names another KMS key"));
         }
@@ -235,7 +235,7 @@ impl<K: TenantKms> TenantCipher for EnvelopeCipher<K> {
             .ciphertext
             .decode()
             .map_err(|_| rejected("ciphertext"))?;
-        // The per-use key check comes first (§15.1).
+        // The per-use key check comes first.
         let mut receipts = self.kms.check_key(&obj.kms_key_arn).await?;
         let (key, receipt) = self
             .kms
@@ -243,7 +243,7 @@ impl<K: TenantKms> TenantCipher for EnvelopeCipher<K> {
             .await
             .map_err(|e| e.after(receipts.clone()))?;
         receipts.push(receipt);
-        // The Decrypt reached AWS: a failure from here still reports it (§52.5).
+        // The Decrypt reached AWS: a failure from here still reports it.
         let fail = |m: String| rejected(m).after(receipts.clone());
         let aad = canonical_bytes(&expected).map_err(|e| fail(e.to_string()))?;
         let pt = aead_key(&key)

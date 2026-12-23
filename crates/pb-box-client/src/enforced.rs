@@ -1,4 +1,4 @@
-//! The rule-book version the box enforces for a tenant (FORMATS §71.62; rulebook-flow's acceptance and
+//! The rule-book version the box enforces for a tenant (rulebook-flow's acceptance and
 //! `rulebook_version_seen`).
 //!
 //! Sidecar route `GET /v1/tenants/{tenant}/enforced` → the same path on the box's PB (mutual-TLS) listener. The box

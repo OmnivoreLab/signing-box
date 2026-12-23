@@ -1,5 +1,5 @@
-//! contracts-v0.5 / v0.6: pinned record keys (FORMATS 16), boot chaining in Startup (FORMATS 16),
-//! chain heads in StatementAccepted (FORMATS 17.3).
+//! contracts-v0.5 / v0.6: pinned record keys, boot chaining in Startup,
+//! chain heads in StatementAccepted.
 
 use box_records::testing::{block_on, sign_raw, test_pin, FixedClock, MemoryLedger};
 use box_records::*;
@@ -57,12 +57,12 @@ fn resign(mut rec: BoxRecord) -> BoxRecord {
 // ---------- pinned record keys ----------
 
 #[test]
-fn formats_16_record_verifies_against_its_pin() {
+fn record_verifies_against_its_pin() {
     verify_record(&one_record(), &test_pin(&key(), PCR0)).unwrap();
 }
 
 #[test]
-fn formats_16_record_without_a_pin_for_its_key_is_refused() {
+fn record_without_a_pin_for_its_key_is_refused() {
     let other = RecordKey::from_seed(&[9u8; 32]).unwrap();
     assert_eq!(
         verify_record(&one_record(), &test_pin(&other, PCR0)),
@@ -71,7 +71,7 @@ fn formats_16_record_without_a_pin_for_its_key_is_refused() {
 }
 
 #[test]
-fn formats_16_record_from_another_pcr0_than_pinned_is_refused() {
+fn record_from_another_pcr0_than_pinned_is_refused() {
     assert_eq!(
         verify_record(&one_record(), &test_pin(&key(), &"b".repeat(96))),
         Err(VerifyError::WrongBox)
@@ -79,7 +79,7 @@ fn formats_16_record_from_another_pcr0_than_pinned_is_refused() {
 }
 
 #[test]
-fn formats_16_inconsistent_pin_is_refused() {
+fn inconsistent_pin_is_refused() {
     let rec = one_record();
     let mut pin = test_pin(&key(), PCR0);
     pin.record_key_id = h("not the key");
@@ -100,7 +100,7 @@ fn formats_16_inconsistent_pin_is_refused() {
 }
 
 #[test]
-fn formats_16_pinned_verifier_still_checks_the_signature() {
+fn pinned_verifier_still_checks_the_signature() {
     let mut rec = one_record();
     rec.at += 1;
     assert_eq!(
@@ -112,7 +112,7 @@ fn formats_16_pinned_verifier_still_checks_the_signature() {
 // ---------- boot chaining ----------
 
 #[test]
-fn formats_16_startup_carries_the_previous_boot_as_the_ledger_reported_it() {
+fn startup_carries_the_previous_boot_as_the_ledger_reported_it() {
     let (r, ledger) = recorder();
     let prev = B64u::encode(&[0x11u8; 16]);
     block_on(r.startup(4, Some((prev.clone(), 42)), true)).unwrap();
@@ -127,8 +127,8 @@ fn formats_16_startup_carries_the_previous_boot_as_the_ledger_reported_it() {
 }
 
 #[test]
-fn formats_32_1_startup_with_a_bad_verified_report_starts_unverified() {
-    // FORMATS 32.1: a "verified" claim that fails the strict check never stops the start.
+fn startup_with_a_bad_verified_report_starts_unverified() {
+    // A "verified" claim that fails the strict check never stops the start.
     for (len, seq) in [(8usize, 3u64), (16, 0)] {
         let (r, ledger) = recorder();
         let id = B64u::encode(&vec![1u8; len]);
@@ -163,7 +163,7 @@ fn head(chain: &str, seq: u64) -> RecordHead {
 }
 
 #[test]
-fn formats_17_3_statement_accepted_carries_the_chain_head() {
+fn statement_accepted_carries_the_chain_head() {
     let (r, ledger) = recorder();
     for chain in ["identity", "key", "rulebook"] {
         block_on(r.statement_accepted(
@@ -188,7 +188,7 @@ fn formats_17_3_statement_accepted_carries_the_chain_head() {
 }
 
 #[test]
-fn formats_17_3_malformed_head_is_refused() {
+fn malformed_head_is_refused() {
     let (r, ledger) = recorder();
     for bad in [
         head("tenant", 1),
@@ -206,7 +206,7 @@ fn formats_17_3_malformed_head_is_refused() {
 }
 
 #[test]
-fn formats_8_pb_formats_vector_verifies_against_its_pin() {
+fn pb_formats_vector_verifies_against_its_pin() {
     // The copy published in pb-formats (contracts-v0.5) must verify with this crate.
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -225,9 +225,9 @@ fn formats_8_pb_formats_vector_verifies_against_its_pin() {
     verify_record(&rec, &pin).unwrap();
 }
 
-/// FORMATS §71.146: the published read-grant vector verifies; the tampered grant and the wrong prefix do not.
+/// The published read-grant vector verifies; the tampered grant and the wrong prefix do not.
 #[test]
-fn formats_71_146_read_grant_vector_verifies() {
+fn read_grant_vector_verifies() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../pb-formats/vectors/record.read_grant.signed.json"
@@ -262,9 +262,9 @@ fn formats_71_146_read_grant_vector_verifies() {
     assert!(key.sign_read_grant(&mut bad).is_err());
 }
 
-/// FORMATS §71.149: the vector's paged grant verifies with its `before`; a changed `before` value does not.
+/// The vector's paged grant verifies with its `before`; a changed `before` value does not.
 #[test]
-fn formats_71_149_paged_read_grant_vector_verifies() {
+fn paged_read_grant_vector_verifies() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../pb-formats/vectors/record.read_grant.signed.json"

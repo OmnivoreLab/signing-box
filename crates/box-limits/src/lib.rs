@@ -1,8 +1,8 @@
 //! box-limits: every order against the tenant's rule book, and each account's turnover and
-//! `request_id` index rebuilt from the box's own verified ledger records (FORMATS §13, §14.7,
-//! §40, §52.9, §56, §57.4–57.5, §61.4–61.7). Pure: no I/O, no cryptography, no clock (trusted now
-//! is always a parameter, §47). All arithmetic is exact (`rust_decimal`); anything that would
-//! round or overflow refuses with `Malformed` (§56.1).
+//! `request_id` index rebuilt from the box's own verified ledger records.
+//! Pure: no I/O, no cryptography, no clock (trusted now
+//! is always a parameter). All arithmetic is exact (`rust_decimal`); anything that would
+//! round or overflow refuses with `Malformed`.
 
 pub mod check;
 pub mod exact;

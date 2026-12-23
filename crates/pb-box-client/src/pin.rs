@@ -1,9 +1,9 @@
-//! The box's TLS key pin (FORMATS §10, §27.3, §33).
+//! The box's TLS key pin.
 //!
 //! PB never chains the box's certificate to a CA. It fetches `/.well-known/attestation?nonce=…` from the keys host,
-//! verifies the document (box-attest-seal's verifier, §25), and pins `SHA-256(SPKI)` for the PCR0 the document
+//! verifies the document (box-attest-seal's verifier), and pins `SHA-256(SPKI)` for the PCR0 the document
 //! names. The order link then accepts only a certificate with that SPKI, and only while that PCR0 is still on the
-//! allow-list (§33.2). TLS's own `CertificateVerify` proves possession (§33.1, [`crate::tls`]).
+//! allow-list. TLS's own `CertificateVerify` proves possession ([`crate::tls`]).
 
 use box_attest_seal::verify::{verify_document, CheckTime, VerifyError};
 use pb_formats::attestation::AttestationResponse;
@@ -21,7 +21,7 @@ pub struct BoxPin {
     pub pcr0: String,
     pub record_key_id: Hash32,
     /// The box version's ML-DSA-65 record public key, bound by the same attestation (user_data[32..64]). Used to
-    /// verify box-signed records PB reads (FORMATS §10 "Who trusts the record key").
+    /// verify box-signed records PB reads.
     pub record_public_key: pb_formats::B64u,
     /// SHA-256 of the attestation document the pin came from.
     pub attestation_sha256: Hash32,
@@ -56,7 +56,7 @@ pub enum PinError {
     /// The response's `attestation_root_sha256` is not the root this sidecar pins (the document itself chained to
     /// the pinned root, or it would be [`PinError::Document`]): a box reporting another root is refused.
     RootMismatch,
-    /// A second TLS key for a PCR0 that is already pinned (FORMATS §33.2): the same image launched elsewhere, or a
+    /// A second TLS key for a PCR0 that is already pinned: the same image launched elsewhere, or a
     /// re-seal bug. Refused, with an alarm; the existing pin stays.
     SecondKeyForPcr0,
 }
@@ -118,7 +118,7 @@ pub fn verify_response(
     })
 }
 
-/// Pins by PCR0. Exactly one TLS key per PCR0 (FORMATS §33.2).
+/// Pins by PCR0. Exactly one TLS key per PCR0.
 #[derive(Default)]
 pub struct PinStore {
     pins: RwLock<Vec<BoxPin>>,
@@ -182,7 +182,7 @@ mod tests {
         }
     }
 
-    // FORMATS §33.2: exactly one TLS key per PCR0; a second one is refused and the first stays.
+    // Exactly one TLS key per PCR0; a second one is refused and the first stays.
     #[test]
     fn second_key_for_a_pinned_pcr0_is_refused() {
         let s = PinStore::new();

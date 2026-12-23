@@ -1,4 +1,4 @@
-//! FORMATS 4 (registering an identity) with rules 13.5 and 13.6. Test names carry the rule they cover.
+//! Registering an identity, with the keys-host and attestation-format rules. Test names carry the rule they cover.
 
 // Test tables pair a case name with a tamper function.
 #![allow(clippy::type_complexity)]
@@ -38,7 +38,7 @@ fn refused_planted(
 // ------------------------------------------------------------------ positives
 
 #[test]
-fn formats_4_registers_es256_eddsa_rs256() {
+fn registers_es256_eddsa_rs256() {
     for alg in ALL_ALGS {
         let store = ChallengeStore::new();
         let key = SoftKey::new(alg);
@@ -69,9 +69,9 @@ fn formats_4_registers_es256_eddsa_rs256() {
         assert_eq!(
             rec.cause,
             canonical_hash(&reg).unwrap(),
-            "FORMATS 4.4: cause = canonical hash of the registration"
+            "cause = canonical hash of the registration"
         );
-        // FORMATS 17.1: the stored file is self-proving.
+        // The stored file is self-proving.
         assert_eq!(
             t.file().proof,
             pb_formats::identity::IdentityProof::Registration {
@@ -84,7 +84,7 @@ fn formats_4_registers_es256_eddsa_rs256() {
 }
 
 #[test]
-fn formats_4_4_registration_ledger_record() {
+fn registration_ledger_record() {
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::EdDsa);
     let reg = reg_parts(&store, &key).build();
@@ -111,16 +111,16 @@ fn formats_4_4_registration_ledger_record() {
                     id: key.identity(),
                     seq: 1
                 }),
-                "FORMATS 17.3"
+                "the record head is the identity chain's first seq"
             );
-            assert!(!backfilled, "FORMATS 29.3: live acceptance, not a backfill");
+            assert!(!backfilled, "live acceptance, not a backfill");
         }
         other => panic!("{other:?}"),
     }
 }
 
 #[test]
-fn formats_4_1_cross_origin_absent_is_accepted() {
+fn cross_origin_absent_is_accepted() {
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
     let mut parts = reg_parts(&store, &key);
@@ -129,7 +129,7 @@ fn formats_4_1_cross_origin_absent_is_accepted() {
 }
 
 #[test]
-fn formats_4_2_extensions_are_parsed_exactly() {
+fn extensions_are_parsed_exactly() {
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
     let mut parts = reg_parts(&store, &key);
@@ -138,7 +138,7 @@ fn formats_4_2_extensions_are_parsed_exactly() {
 }
 
 #[test]
-fn formats_4_2_backup_flags_be_and_bs_accepted() {
+fn backup_flags_be_and_bs_accepted() {
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
     let mut parts = reg_parts(&store, &key);
@@ -149,7 +149,7 @@ fn formats_4_2_backup_flags_be_and_bs_accepted() {
 // ------------------------------------------------------------------ 4.1 clientDataJSON and challenge
 
 #[test]
-fn formats_4_1_refuses_wrong_type() {
+fn refuses_wrong_type() {
     assert_eq!(
         refused(|p| p.typ = "webauthn.get".into()),
         Refusal::WrongCeremonyType
@@ -161,7 +161,7 @@ fn formats_4_1_refuses_wrong_type() {
 }
 
 #[test]
-fn formats_4_1_refuses_client_data_challenge_not_the_issued_one() {
+fn refuses_client_data_challenge_not_the_issued_one() {
     assert_eq!(
         refused(|p| p.cd_challenge = vec![9; 32]),
         Refusal::ChallengeMismatch
@@ -169,7 +169,7 @@ fn formats_4_1_refuses_client_data_challenge_not_the_issued_one() {
 }
 
 #[test]
-fn formats_4_1_refuses_challenge_never_issued() {
+fn refuses_challenge_never_issued() {
     assert_eq!(
         refused(|p| {
             p.cd_challenge = vec![7; 32];
@@ -180,7 +180,7 @@ fn formats_4_1_refuses_challenge_never_issued() {
 }
 
 #[test]
-fn formats_4_1_challenge_is_single_use() {
+fn challenge_is_single_use() {
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
     let parts = reg_parts(&store, &key);
@@ -192,7 +192,7 @@ fn formats_4_1_challenge_is_single_use() {
 }
 
 #[test]
-fn formats_4_1_a_failed_attempt_does_not_burn_the_challenge() {
+fn a_failed_attempt_does_not_burn_the_challenge() {
     // Verified before it is spent: a junk body can't burn the user's challenge; the honest one still works, once.
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
@@ -208,7 +208,7 @@ fn formats_4_1_a_failed_attempt_does_not_burn_the_challenge() {
 }
 
 #[test]
-fn formats_12_challenge_expires_after_5_minutes() {
+fn challenge_expires_after_5_minutes() {
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
     let parts = reg_parts(&store, &key);
@@ -220,7 +220,7 @@ fn formats_12_challenge_expires_after_5_minutes() {
 }
 
 #[test]
-fn formats_13_5_challenge_bound_to_its_keys_host() {
+fn challenge_bound_to_its_keys_host() {
     let two = PasskeyConfig::new(&[HOST, OTHER_HOST], &[DOCS_ORIGIN]).unwrap();
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
@@ -238,7 +238,7 @@ fn formats_13_5_challenge_bound_to_its_keys_host() {
 }
 
 #[test]
-fn formats_4_1_refuses_docs_origin_and_near_misses() {
+fn refuses_docs_origin_and_near_misses() {
     for origin in [
         DOCS_ORIGIN.to_string(),
         format!("http://{HOST}"),
@@ -261,7 +261,7 @@ fn formats_4_1_refuses_docs_origin_and_near_misses() {
 }
 
 #[test]
-fn formats_4_1_refuses_cross_origin() {
+fn refuses_cross_origin() {
     for extra in [
         r#","crossOrigin":true"#,
         r#","crossOrigin":null"#,
@@ -281,14 +281,14 @@ fn formats_4_1_refuses_cross_origin() {
 }
 
 #[test]
-fn formats_4_1_refuses_duplicate_client_data_members() {
+fn refuses_duplicate_client_data_members() {
     // A second "origin" must not be able to override the first.
     let r = refused(|p| p.cd_extra = format!(r#","origin":"{DOCS_ORIGIN}""#));
     assert!(matches!(r, Refusal::Malformed(_)), "{r:?}");
 }
 
 #[test]
-fn formats_13_5_refuses_keys_host_not_served() {
+fn refuses_keys_host_not_served() {
     assert_eq!(
         refused(|p| p.keys_host = OTHER_HOST.into()),
         Refusal::KeysHostNotServed
@@ -300,7 +300,7 @@ fn formats_13_5_refuses_keys_host_not_served() {
 }
 
 #[test]
-fn formats_1_refuses_unknown_version() {
+fn refuses_unknown_version() {
     assert_eq!(refused(|p| p.v = 2), Refusal::UnsupportedVersion);
     assert_eq!(
         Refusal::UnsupportedVersion.to_api(),
@@ -311,7 +311,7 @@ fn formats_1_refuses_unknown_version() {
 // ------------------------------------------------------------------ 4.2 authenticator data and attestation
 
 #[test]
-fn formats_4_2_refuses_rp_id_hash_of_other_hosts() {
+fn refuses_rp_id_hash_of_other_hosts() {
     for host in [
         "example.org",
         "docs.example.org",
@@ -327,7 +327,7 @@ fn formats_4_2_refuses_rp_id_hash_of_other_hosts() {
 }
 
 #[test]
-fn formats_4_2_refuses_without_up_or_uv() {
+fn refuses_without_up_or_uv() {
     assert_eq!(
         refused(|p| p.flags = FLAG_UV | FLAG_AT),
         Refusal::UserNotPresent
@@ -339,12 +339,12 @@ fn formats_4_2_refuses_without_up_or_uv() {
 }
 
 #[test]
-fn formats_4_2_refuses_backup_state_without_backup_eligible() {
+fn refuses_backup_state_without_backup_eligible() {
     assert_eq!(refused(|p| p.flags |= FLAG_BS), Refusal::InvalidBackupFlags);
 }
 
 #[test]
-fn formats_4_2_refuses_missing_attested_credential_data() {
+fn refuses_missing_attested_credential_data() {
     assert_eq!(
         refused(|p| p.flags = FLAG_UP | FLAG_UV),
         Refusal::AttestedCredentialData
@@ -352,7 +352,7 @@ fn formats_4_2_refuses_missing_attested_credential_data() {
 }
 
 #[test]
-fn formats_13_6_refuses_attestation_other_than_none() {
+fn refuses_attestation_other_than_none() {
     assert_eq!(
         refused(|p| p.fmt = text("packed")),
         Refusal::UnsupportedAttestation
@@ -372,19 +372,19 @@ fn formats_13_6_refuses_attestation_other_than_none() {
 }
 
 #[test]
-fn formats_4_2_refuses_trailing_bytes_in_authenticator_data() {
+fn refuses_trailing_bytes_in_authenticator_data() {
     let r = refused(|p| p.auth_suffix = vec![0]);
     assert!(matches!(r, Refusal::Malformed(_)), "{r:?}");
 }
 
 #[test]
-fn formats_4_2_refuses_extension_flag_without_extensions() {
+fn refuses_extension_flag_without_extensions() {
     let r = refused(|p| p.flags |= keys_passkeys::authdata::FLAG_ED);
     assert!(matches!(r, Refusal::Malformed(_)), "{r:?}");
 }
 
 #[test]
-fn formats_4_2_refuses_credential_id_mismatch() {
+fn refuses_credential_id_mismatch() {
     assert_eq!(
         refused(|p| p.cred_id_field = vec![1; 16]),
         Refusal::CredentialIdMismatch
@@ -392,7 +392,7 @@ fn formats_4_2_refuses_credential_id_mismatch() {
 }
 
 #[test]
-fn formats_4_2_refuses_credential_id_length_lies() {
+fn refuses_credential_id_length_lies() {
     // The length field claims more bytes than the authenticator data holds.
     let r = refused_planted(|p| {
         let mut ad = p.auth_data();
@@ -431,7 +431,7 @@ fn formats_4_2_refuses_credential_id_length_lies() {
 }
 
 #[test]
-fn formats_4_2_credential_id_of_1023_bytes_accepted() {
+fn credential_id_of_1023_bytes_accepted() {
     // WebAuthn's upper bound is inclusive.
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
@@ -443,7 +443,7 @@ fn formats_4_2_credential_id_of_1023_bytes_accepted() {
 }
 
 #[test]
-fn formats_4_2_refuses_empty_or_oversized_credential_id_field() {
+fn refuses_empty_or_oversized_credential_id_field() {
     assert_eq!(
         refused(|p| p.cred_id_field = vec![]),
         Refusal::Malformed("credential_id")
@@ -463,7 +463,7 @@ fn formats_4_2_refuses_empty_or_oversized_credential_id_field() {
 }
 
 #[test]
-fn formats_4_2_refuses_authenticator_data_too_short_or_too_long() {
+fn refuses_authenticator_data_too_short_or_too_long() {
     // Shorter than rpIdHash | flags | signCount.
     let r = refused_planted(|p| (Some(p.auth_data()[..36].to_vec()), None));
     assert_eq!(r, Refusal::Malformed("authenticator data length"));
@@ -478,7 +478,7 @@ fn formats_4_2_refuses_authenticator_data_too_short_or_too_long() {
 }
 
 #[test]
-fn formats_4_2_refuses_truncated_attested_credential_data() {
+fn refuses_truncated_attested_credential_data() {
     // AT set, but the aaguid / length header is cut short.
     let r = refused_planted(|p| (Some(p.auth_data()[..37 + 17].to_vec()), None));
     assert_eq!(r, Refusal::Malformed("attested credential data"));
@@ -499,12 +499,12 @@ fn formats_4_2_refuses_truncated_attested_credential_data() {
 }
 
 #[test]
-fn formats_4_3_refuses_attested_data_without_cose_key() {
+fn refuses_attested_data_without_cose_key() {
     assert_eq!(refused(|p| p.cose = vec![]), Refusal::UnsupportedKey);
 }
 
 #[test]
-fn formats_4_2_refuses_malformed_extensions() {
+fn refuses_malformed_extensions() {
     let many = |n: i64| C::M((0..n).map(|i| (int(i), int(0))).collect());
     let cases: Vec<(&str, Vec<u8>)> = vec![
         ("not a map", enc(&int(1))),
@@ -540,7 +540,7 @@ fn formats_4_2_refuses_malformed_extensions() {
 }
 
 #[test]
-fn formats_13_6_refuses_malformed_attestation_objects() {
+fn refuses_malformed_attestation_objects() {
     fn refused_att(make: impl FnOnce(Vec<u8>) -> C) -> Refusal {
         let store = ChallengeStore::new();
         let key = SoftKey::new(Alg::Es256);
@@ -612,8 +612,8 @@ fn formats_13_6_refuses_malformed_attestation_objects() {
 }
 
 #[test]
-fn formats_13_7_refuses_cose_keys_outside_the_allowed_shapes() {
-    // FORMATS 13.7 allows exactly: ES256 P-256 point on curve, Ed25519, RSA 2048-8192. Each tweak
+fn refuses_cose_keys_outside_the_allowed_shapes() {
+    // The allowed COSE keys are exactly: ES256 P-256 point on curve, Ed25519, RSA 2048-8192. Each tweak
     // below keeps the map otherwise honest, so the named check is the one that refuses.
     type Tweak = Box<dyn Fn(&mut Vec<(C, C)>)>;
     fn tw(f: impl Fn(&mut Vec<(C, C)>) + 'static) -> Tweak {
@@ -717,7 +717,7 @@ fn formats_13_7_refuses_cose_keys_outside_the_allowed_shapes() {
 }
 
 #[test]
-fn formats_4_1_refuses_malformed_challenge_field() {
+fn refuses_malformed_challenge_field() {
     assert_eq!(
         refused(|p| p.field_challenge = vec![]),
         Refusal::Malformed("challenge")
@@ -743,7 +743,7 @@ fn formats_4_1_refuses_malformed_challenge_field() {
 }
 
 #[test]
-fn formats_1_refuses_recovery_code_hash_not_64_lowercase_hex() {
+fn refuses_recovery_code_hash_not_64_lowercase_hex() {
     let good = recovery_code_hash(RECOVERY_CODE).0;
     for bad in [
         good.to_uppercase(),
@@ -760,7 +760,7 @@ fn formats_1_refuses_recovery_code_hash_not_64_lowercase_hex() {
 }
 
 #[test]
-fn formats_4_1_refuses_unparseable_client_data() {
+fn refuses_unparseable_client_data() {
     let ch = |p: &RegParts| pb_formats::B64u::encode(&p.cd_challenge).0;
     type Make = Box<dyn Fn(&RegParts) -> Vec<u8>>;
     fn mk(f: impl Fn(&RegParts) -> Vec<u8> + 'static) -> Make {
@@ -810,7 +810,7 @@ fn formats_4_1_refuses_unparseable_client_data() {
 }
 
 #[test]
-fn formats_4_2_refuses_trailing_bytes_after_attestation_object() {
+fn refuses_trailing_bytes_after_attestation_object() {
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
     let parts = reg_parts(&store, &key);
@@ -825,7 +825,7 @@ fn formats_4_2_refuses_trailing_bytes_after_attestation_object() {
 // ------------------------------------------------------------------ 4.3 COSE key and identity
 
 #[test]
-fn formats_4_3_refuses_other_algorithms() {
+fn refuses_other_algorithms() {
     let key = SoftKey::new(Alg::Es256);
     let mut es384 = key.cose_entries();
     es384[1] = (int(3), int(-35));
@@ -848,7 +848,7 @@ fn formats_4_3_refuses_other_algorithms() {
 }
 
 #[test]
-fn formats_13_7_refuses_extra_cose_parameters() {
+fn refuses_extra_cose_parameters() {
     let key = SoftKey::new(Alg::EdDsa);
     let mut extra = key.cose_entries();
     extra.push((int(2), C::B(vec![1, 2, 3]))); // kid
@@ -859,7 +859,7 @@ fn formats_13_7_refuses_extra_cose_parameters() {
 }
 
 #[test]
-fn formats_13_7_refuses_point_not_on_curve() {
+fn refuses_point_not_on_curve() {
     let key = SoftKey::new(Alg::Es256);
     let mut bad = key.cose_entries();
     bad[4] = (int(-3), C::B(vec![1; 32]));
@@ -870,7 +870,7 @@ fn formats_13_7_refuses_point_not_on_curve() {
 }
 
 #[test]
-fn formats_13_7_refuses_short_rsa_and_bad_exponent() {
+fn refuses_short_rsa_and_bad_exponent() {
     let rsa1024 = vec![
         (int(1), int(3)),
         (int(3), int(-257)),
@@ -891,7 +891,7 @@ fn formats_13_7_refuses_short_rsa_and_bad_exponent() {
 }
 
 #[test]
-fn formats_4_3_refuses_non_canonical_cose_encoding() {
+fn refuses_non_canonical_cose_encoding() {
     // kty encoded as 0x18 0x02 instead of 0x02: same key, different bytes, so a different identity.
     let key = SoftKey::new(Alg::Es256);
     let mut long = key.cose_entries();
@@ -903,7 +903,7 @@ fn formats_4_3_refuses_non_canonical_cose_encoding() {
 }
 
 #[test]
-fn formats_4_3_identity_must_not_exist() {
+fn identity_must_not_exist() {
     let key = SoftKey::new(Alg::Es256);
     let existing = register(&key);
     let store = ChallengeStore::new();
@@ -921,7 +921,7 @@ fn formats_4_3_identity_must_not_exist() {
     );
 }
 #[test]
-fn formats_1_refuses_bad_base64_and_oversized_fields() {
+fn refuses_bad_base64_and_oversized_fields() {
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
     let tweaks: [fn(&mut pb_formats::identity::IdentityRegistration); 4] = [
@@ -939,7 +939,7 @@ fn formats_1_refuses_bad_base64_and_oversized_fields() {
 }
 
 #[test]
-fn formats_4_1_client_data_json_size_limit() {
+fn client_data_json_size_limit() {
     // MAX_CLIENT_DATA_JSON bytes are accepted; one more is refused before parsing.
     let pad_to = |p: &mut RegParts, total: usize| {
         p.cd_extra = r#","pad":"""#.into();
@@ -959,7 +959,7 @@ fn formats_4_1_client_data_json_size_limit() {
 }
 
 #[test]
-fn formats_4_1_refuses_challenge_in_another_encoding() {
+fn refuses_challenge_in_another_encoding() {
     // The same 32 bytes, but not as unpadded base64url: compared exactly, so refused.
     let variants: [(&str, fn(&[u8]) -> String); 3] = [
         ("padded", |c| format!("{}=", pb_formats::B64u::encode(c).0)),
@@ -985,7 +985,7 @@ fn formats_4_1_refuses_challenge_in_another_encoding() {
 }
 
 #[test]
-fn formats_4_1_attempt_for_another_host_leaves_the_challenge() {
+fn attempt_for_another_host_leaves_the_challenge() {
     let two = PasskeyConfig::new(&[HOST, OTHER_HOST], &[DOCS_ORIGIN]).unwrap();
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
@@ -1024,7 +1024,7 @@ fn formats_4_1_attempt_for_another_host_leaves_the_challenge() {
 }
 
 #[test]
-fn formats_4_1_one_challenge_one_registration_under_concurrency() {
+fn one_challenge_one_registration_under_concurrency() {
     // Single use must hold when the same registration races itself on many threads.
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let cfg = cfg();
@@ -1051,7 +1051,7 @@ fn formats_4_1_one_challenge_one_registration_under_concurrency() {
 // ------------------------------------------------------------------ 20.1 proof of possession
 
 #[test]
-fn formats_20_1_registration_needs_possession_by_the_new_credential() {
+fn registration_needs_possession_by_the_new_credential() {
     assert_eq!(
         refused(|p| p.pop = Pop::Omit),
         Refusal::ProofOfPossession("registration needs possession")
@@ -1091,7 +1091,7 @@ fn formats_20_1_registration_needs_possession_by_the_new_credential() {
 }
 
 #[test]
-fn formats_20_1_possession_covers_every_registration_field() {
+fn possession_covers_every_registration_field() {
     // Changing any field after possession was signed invalidates it.
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::EdDsa);
@@ -1106,7 +1106,7 @@ fn formats_20_1_possession_covers_every_registration_field() {
 }
 
 #[test]
-fn formats_20_2_cose_key_must_be_canonical() {
+fn cose_key_must_be_canonical() {
     let key = SoftKey::new(Alg::Es256);
     for (a, b) in [(0, 1), (2, 3), (3, 4), (0, 4)] {
         let mut entries = key.cose_entries();
@@ -1120,7 +1120,7 @@ fn formats_20_2_cose_key_must_be_canonical() {
 }
 
 #[test]
-fn formats_20_5_rsa_needs_e_65537_and_at_most_4096_bits() {
+fn rsa_needs_e_65537_and_at_most_4096_bits() {
     let key = SoftKey::new(Alg::Rs256);
     for e in [vec![3u8], vec![1, 0, 0, 1], vec![0, 1, 0, 1], vec![1, 0, 3]] {
         let mut entries = key.cose_entries();
@@ -1140,7 +1140,7 @@ fn formats_20_5_rsa_needs_e_65537_and_at_most_4096_bits() {
 }
 
 #[test]
-fn formats_20_5_refuses_small_order_and_non_canonical_ed25519() {
+fn refuses_small_order_and_non_canonical_ed25519() {
     let mut p_minus_1 = [0xffu8; 32];
     p_minus_1[0] = 0xec;
     p_minus_1[31] = 0x7f;
@@ -1175,7 +1175,7 @@ fn formats_20_5_refuses_small_order_and_non_canonical_ed25519() {
 }
 
 #[test]
-fn formats_4_1_client_data_must_be_a_json_object() {
+fn client_data_must_be_a_json_object() {
     // A derived serde struct would also take the positional array form; the box refuses it.
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
@@ -1199,7 +1199,7 @@ fn formats_4_1_client_data_must_be_a_json_object() {
 }
 
 #[test]
-fn formats_20_5_accepts_rsa_4096() {
+fn accepts_rsa_4096() {
     // The upper bound is inclusive: a real 4096-bit RS256 authenticator registers.
     let store = ChallengeStore::new();
     let key = SoftKey::rsa4096();
@@ -1213,10 +1213,10 @@ fn formats_20_5_accepts_rsa_4096() {
     assert_eq!(v.identity(), &key.identity());
 }
 
-// ---------------------------------------------------------------- FORMATS 71.43 / 71.44: PB-issued challenges
+// ---------------------------------------------------------------- PB-issued challenges
 
 #[test]
-fn formats_71_43_first_registration_needs_a_pb_challenge() {
+fn first_registration_needs_a_pb_challenge() {
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
     // A public challenge (the anonymous listener) lets no new identity in, ever.
@@ -1255,7 +1255,7 @@ fn formats_71_43_first_registration_needs_a_pb_challenge() {
 }
 
 #[test]
-fn formats_71_48_pb_challenge_status_needs_the_completion_code_once() {
+fn pb_challenge_status_needs_the_completion_code_once() {
     let store = ChallengeStore::new();
     let key = SoftKey::new(Alg::Es256);
     let ch = store
@@ -1347,7 +1347,7 @@ fn formats_71_48_pb_challenge_status_needs_the_completion_code_once() {
 }
 
 #[test]
-fn formats_71_43_a_public_challenge_flood_never_evicts_a_pb_challenge() {
+fn a_public_challenge_flood_never_evicts_a_pb_challenge() {
     let store = ChallengeStore::new();
     let pb = store
         .issue_pb(&cfg(), HOST, tn(NOW))

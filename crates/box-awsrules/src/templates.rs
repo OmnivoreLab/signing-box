@@ -1,4 +1,4 @@
-//! The image's AWS templates (FORMATS §43.1), compiled in so PCR0 covers them.
+//! The image's AWS templates, compiled in so PCR0 covers them.
 //! Source: `signing-box/aws-templates/` (shared with infra, which deploys them).
 
 pub const SEALING_KEY: &str = include_str!("../../../aws-templates/sealing-key.policy.json");
@@ -6,23 +6,23 @@ pub const PASSPHRASE_KEY: &str = include_str!("../../../aws-templates/passphrase
 pub const RULEBOOK_KEY: &str = include_str!("../../../aws-templates/rulebook-key.policy.json");
 pub const EXCHANGE_KEY: &str = include_str!("../../../aws-templates/exchange-key.policy.json");
 pub const BOX_ROLE_TRUST: &str = include_str!("../../../aws-templates/box-role.trust.json");
-/// The door EC2 instance role (FORMATS §63): assumable only by EC2.
+/// The door EC2 instance role: assumable only by EC2.
 pub const DOOR_ROLE_TRUST: &str = include_str!("../../../aws-templates/door-role.trust.json");
-/// The door instance role's only permissions (FORMATS §63.7): S3 `sealed/` list, read, create-only put.
+/// The door instance role's only permissions: S3 `sealed/` list, read, create-only put.
 pub const DOOR_ROLE_PERMISSIONS: &str =
     include_str!("../../../aws-templates/door-role.permissions.json");
 pub const BOX_ROLE_PERMISSIONS: &str =
     include_str!("../../../aws-templates/box-role.permissions.json");
-/// The signing bucket's policy (FORMATS §71.10, §71.12): deny-only, every prefix.
+/// The signing bucket's policy: deny-only, every prefix.
 pub const SIGNING_BUCKET: &str = include_str!("../../../aws-templates/signing-bucket.policy.json");
-/// The release-log (ops) bucket's policy (FORMATS §67.3, §69.1, §71.8); checked by pb-watch.
+/// The release-log (ops) bucket's policy; checked by pb-watch.
 pub const OPS_BUCKET: &str = include_str!("../../../aws-templates/ops-bucket.policy.json");
 
 #[cfg(test)]
 mod tests {
     //! What the templates themselves say. The check compares deployments with these files, so a
-    //! bad edit here would pass every check test; these pin each rule from FORMATS §26.4, §42.1,
-    //! §43, §50–§53 directly.
+    //! bad edit here would pass every check test; these pin each rule of the
+    //! templates directly.
     use super::*;
     use crate::check::render_template;
     use crate::policy::Vars;
@@ -107,10 +107,10 @@ mod tests {
             )
     }
 
-    // FORMATS §63.4: the sealing key grants the door role only GenerateDataKey/Decrypt, under exactly
+    // The sealing key grants the door role only GenerateDataKey/Decrypt, under exactly
     // the box's attested conditions plus its network pins; the door is named in no other template.
     #[test]
-    fn formats_63_4_sealing_key_grants_the_door_role_only_gdk_and_decrypt_under_recipient() {
+    fn sealing_key_grants_the_door_role_only_gdk_and_decrypt_under_recipient() {
         let b = sid(SEALING_KEY, "AttestedBoxOnly");
         let d = sid(SEALING_KEY, "AttestedDoorUnseal");
         assert_eq!(d["Principal"], json!({"AWS": "{door_role_arn}"}));
@@ -130,7 +130,7 @@ mod tests {
             .filter(|s| s["Principal"]["AWS"] == "{door_role_arn}")
             .count();
         assert_eq!(door_statements, 2);
-        // §71.32: the only other door statement is read-only (find the key by alias, check it).
+        // The only other door statement is read-only (find the key by alias, check it).
         let r = sid(SEALING_KEY, "DoorReadsKey");
         assert_eq!(r["Principal"], json!({"AWS": "{door_role_arn}"}));
         assert_eq!(acts(&r), ["kms:DescribeKey", "kms:GetKeyPolicy"]);
@@ -149,15 +149,15 @@ mod tests {
         }
     }
 
-    // FORMATS §67.2: the door's KMS and S3 grants require its VPC and its endpoints (copied credentials
+    // The door's KMS and S3 grants require its VPC and its endpoints (copied credentials
     // get nothing elsewhere); the trust policy carries no such pin (it would lock the door out).
     #[test]
-    fn formats_67_2_sourcevpc_and_sourcevpce_on_door_kms_and_s3_statements_not_trust() {
+    fn sourcevpc_and_sourcevpce_on_door_kms_and_s3_statements_not_trust() {
         let pinned = |s: &Value| {
             let se = &s["Condition"]["StringEquals"];
             se["aws:SourceVpc"] == "{door_vpc_id}" && se["aws:SourceVpce"] == "{door_vpce_ids}"
         };
-        // Security review (§67 batch) finding 1: NOT in the sealing key policy. It can never be
+        // Security review finding 1: NOT in the sealing key policy. It can never be
         // re-policied, so a fixed endpoint id there would lock the door out of every existing
         // sealing key if the endpoint were ever recreated. The door role's IAM policy (repairable,
         // checked by box-awsrules) carries the pins; KMS needs both policies to allow.
@@ -174,7 +174,7 @@ mod tests {
         {
             assert!(pinned(s), "{}", s["Sid"]);
         }
-        // §71.3:the sealing key policy and the bucket policy grant the door directly
+        // The sealing key policy and the bucket policy grant the door directly
         // (same account: no IAM allow needed), so IAM allows restrict nothing. Only explicit IAM
         // DENIES bind every path: one statement per key (conditions in a statement are ANDed, so a
         // combined one would deny only when both mismatch). A request with no such key (not via the
@@ -208,9 +208,9 @@ mod tests {
         }
     }
 
-    // FORMATS §63.3: no IfExists on any Recipient or encryption-context key (an absent key must fail).
+    // No IfExists on any Recipient or encryption-context key (an absent key must fail).
     #[test]
-    fn formats_63_3_no_ifexists_on_recipient_or_context_keys() {
+    fn no_ifexists_on_recipient_or_context_keys() {
         for t in ALL {
             for s in stmts(t) {
                 for (op, keys) in s["Condition"].as_object().into_iter().flatten() {
@@ -229,10 +229,10 @@ mod tests {
         }
     }
 
-    // FORMATS §63.8: wherever the attested PCR0 and the context PCR0 are paired, they take the same
+    // Wherever the attested PCR0 and the context PCR0 are paired, they take the same
     // placeholder, and the sealing key renders a single PCR0 (check_own_key enforces "exactly own").
     #[test]
-    fn formats_63_8_one_statement_per_pcr0_pinning_both_keys() {
+    fn one_statement_per_pcr0_pinning_both_keys() {
         for t in ALL {
             for s in stmts(t).iter().filter(|s| s["Effect"] == "Allow") {
                 let c = &s["Condition"]["StringEqualsIgnoreCase"];
@@ -264,9 +264,9 @@ mod tests {
         }
     }
 
-    // FORMATS §63.7: the door's own policy is S3 sealed/ only: list with the prefix, read, and
+    // The door's own policy is S3 sealed/ only (list with the prefix, read, create-only put); and per
     // security review M1: the box role carries the door role's two endpoint Denies, identical (kms:* and s3:*, one
-    // statement per key so either mismatch denies; IAM only, never a key policy: §71.3).
+    // statement per key so either mismatch denies; IAM only, never a key policy, which can never be re-policied).
     #[test]
     fn box_role_only_through_the_door_endpoints() {
         for s in ["OnlyFromTheDoorVpc", "OnlyThroughTheDoorEndpoints"] {
@@ -286,7 +286,7 @@ mod tests {
 
     // create-only put; no KMS, no other prefix.
     #[test]
-    fn formats_63_7_door_s3_is_list_get_and_create_only_put_on_sealed() {
+    fn door_s3_is_list_get_and_create_only_put_on_sealed() {
         let all = stmts(DOOR_ROLE_PERMISSIONS);
         for s in all.iter().filter(|s| s["Effect"] == "Allow") {
             for a in acts(s) {
@@ -306,7 +306,7 @@ mod tests {
                     assert!(
                         r == "arn:aws:s3:::{signing_bucket}/sealed/*"
                             || r == "arn:aws:s3:::{signing_bucket}/sealed/*/box-keys-*.json"
-                            // §71.30: read-only on the ops bucket's eif/ (EifRead).
+                            // Read-only on the ops bucket's eif/ (EifRead).
                             || (r == "arn:aws:s3:::{ops_bucket}/eif/*" && acts(s) == ["s3:GetObject"]),
                         "{r}"
                     );
@@ -337,7 +337,7 @@ mod tests {
             sid(DOOR_ROLE_TRUST, "DoorInstanceOnly")["Principal"],
             json!({"Service": "ec2.amazonaws.com"})
         );
-        // §71.30: EifRead carries the same network pins as SealedRead, and NothingOutsideSealed
+        // EifRead carries the same network pins as SealedRead, and NothingOutsideSealed
         // carves out exactly the eif/ prefix (no other ops-bucket object).
         assert_eq!(
             sid(DOOR_ROLE_PERMISSIONS, "EifRead")["Condition"],
@@ -353,7 +353,7 @@ mod tests {
         );
     }
 
-    // §43.1: every template renders with its own placeholders' values and has no duplicate keys.
+    // Every template renders with its own placeholders' values and has no duplicate keys.
     #[test]
     fn templates_render() {
         for t in ALL {
@@ -361,7 +361,7 @@ mod tests {
         }
     }
 
-    // §50.8 / §53: no "kms:*" or "*" allows anywhere; the root holds reads only on every key.
+    // No "kms:*" or "*" allows anywhere; the root holds reads only on every key.
     #[test]
     fn no_wildcard_allows_and_root_reads_only() {
         for t in ALL {
@@ -394,7 +394,7 @@ mod tests {
         }
     }
 
-    // §26.4 / §43.3: every key template denies Encrypt, ReEncrypt and grants to everyone, unconditionally.
+    // Every key template denies Encrypt, ReEncrypt and grants to everyone, unconditionally.
     #[test]
     fn keys_deny_encrypt_reencrypt_grants() {
         for t in KEYS {
@@ -439,7 +439,7 @@ mod tests {
         (allowed, hard, except)
     }
 
-    // §50.8: PutKeyPolicy only key-admin on keys following the live PCR0 set; hard-denied on sealing and exchange keys.
+    // PutKeyPolicy only key-admin on keys following the live PCR0 set; hard-denied on sealing and exchange keys.
     #[test]
     fn put_key_policy_rules() {
         let ka = "{key_admin_role_arn}".to_string();
@@ -454,7 +454,7 @@ mod tests {
         }
     }
 
-    // §50.8 / §52.4: deletion hard-denied on rule-book and passphrase keys; sealing key only by
+    // Deletion hard-denied on rule-book and passphrase keys; sealing key only by
     // key-admin; exchange keys only by the box role with a window of at least 30 days.
     #[test]
     fn deletion_rules() {
@@ -466,7 +466,7 @@ mod tests {
             rule(SEALING_KEY, "kms:ScheduleKeyDeletion"),
             (vec![ka.clone()], false, Some(ka.clone()))
         );
-        // §67.8: exchange keys: the box, and key-admin for orphans (§61.12), both with >= 30 days;
+        // Exchange keys: the box, and key-admin for orphans, both with >= 30 days;
         // the deny exempts exactly those two roles.
         let br = "{box_role_arn}".to_string();
         assert_eq!(
@@ -486,7 +486,7 @@ mod tests {
         }
     }
 
-    // §26.4 / §42.1 / §50.6 / §50.9: the attested decrypt statement of each symmetric key.
+    // The attested decrypt statement of each symmetric key.
     #[test]
     fn attested_box_only_statements() {
         let cases = [
@@ -538,13 +538,13 @@ mod tests {
                 );
             }
         }
-        // §50.1: the sealing key binds the same PCR0 list to both the attestation and the context.
+        // The sealing key binds the same PCR0 list to both the attestation and the context.
         let s = sid(SEALING_KEY, "AttestedBoxOnly");
         assert_eq!(
             s["Condition"]["StringEqualsIgnoreCase"]["kms:EncryptionContext:pb:pcr0"],
             "{pcr0s}"
         );
-        // §67.1: ONE rule-book key for all tenants: no tenant pinned, but pb:tenant and pb:seq must
+        // ONE rule-book key for all tenants: no tenant pinned, but pb:tenant and pb:seq must
         // be present (bound by the exact context keys).
         let rb = sid(RULEBOOK_KEY, "AttestedBoxOnly");
         assert!(rb["Condition"]["StringEquals"]["kms:EncryptionContext:pb:tenant"].is_null());
@@ -555,7 +555,7 @@ mod tests {
         assert!(!RULEBOOK_KEY.contains("{tenant}"));
     }
 
-    // §67.1: the box creates no rule-book keys, aliases or tags: no CreateAlias or tenant TagResource
+    // The box creates no rule-book keys, aliases or tags: no CreateAlias or tenant TagResource
     // anywhere, no rule-book CreateKey in the box role, and CreateAlias is denied outright.
     #[test]
     fn rulebook_create_statements() {
@@ -581,10 +581,10 @@ mod tests {
         );
     }
 
-    // §67.9: every Recipient-bound key policy and both role policies deny the all-zero PCR0.
-    // §71.32 follow-up:KMS needs CreateAlias allowed on the key itself so
+    // Every Recipient-bound key policy and both role policies deny the all-zero PCR0.
+    // Also, KMS needs CreateAlias allowed on the key itself so
     // infra can name it alias/pb/sealing/<pcr0>; the account root gets exactly that beyond its reads
-    // (no kms:AliasName condition, §67.1), and the alias can never be moved off or deleted.
+    // (no kms:AliasName condition), and the alias can never be moved off or deleted.
     #[test]
     fn sealing_key_alias_created_once_never_moved() {
         let root = "arn:aws:iam::{account}:root";
@@ -651,11 +651,11 @@ mod tests {
         }
     }
 
-    // §57.8 (amended): key policies must NOT condition key-admin on aws:MultiFactorAuthPresent.
+    // Key policies must NOT condition key-admin on aws:MultiFactorAuthPresent.
     // AWS documents that AssumeRole credentials don't carry MFA context to resource-based policies
     // (IAM "Secure API access with MFA"), and the key is absent for federated sessions and role
     // chains, so such a condition risks locking key-admin out of PutKeyPolicy and restores with no
-    // in-account recovery. MFA is enforced in key-admin's trust policy instead (§53.9).
+    // in-account recovery. MFA is enforced in key-admin's trust policy instead.
     #[test]
     fn key_admin_statements_carry_no_mfa_condition() {
         for t in ALL {
@@ -671,7 +671,7 @@ mod tests {
                 .filter(|s| s["Principal"]["AWS"] == "{key_admin_role_arn}")
             {
                 assert_eq!(s["Effect"], "Allow");
-                // No MFA (or any session) condition; the only condition allowed is §67.8's
+                // No MFA (or any session) condition; the only condition allowed is the
                 // deletion window on orphan cleanup.
                 match s.get("Condition") {
                     None => {}
@@ -711,7 +711,7 @@ mod tests {
             .contains(&"kms:DisableKey".to_string()));
     }
 
-    // §52.4 (G1): only key-admin may cancel an exchange key's deletion and re-enable it; nothing
+    // G1: only key-admin may cancel an exchange key's deletion and re-enable it; nothing
     // else allows either action on any key.
     #[test]
     fn key_admin_restores_exchange_keys_only() {
@@ -745,7 +745,7 @@ mod tests {
             .any(|a| matches(a, "kms:CancelKeyDeletion") || matches(a, "kms:EnableKey"))));
     }
 
-    // §50.3: the box uses exchange keys only to sign, MAC, read and import (never expiring).
+    // The box uses exchange keys only to sign, MAC, read and import (never expiring).
     #[test]
     fn exchange_key_use() {
         let u = sid(EXCHANGE_KEY, "BoxUse");
@@ -824,7 +824,7 @@ mod tests {
         }
     }
 
-    // §53 (N1): any decrypt by the role needs an attestation; signing only on exchange-tagged keys.
+    // N1: any decrypt by the role needs an attestation; signing only on exchange-tagged keys.
     #[test]
     fn role_attestation_mandatory_and_signing_scoped() {
         let d = sid(BOX_ROLE_PERMISSIONS, "AttestationMandatoryForDecrypt");
@@ -861,10 +861,10 @@ mod tests {
         );
     }
 
-    // §50.9 / §50.10 / box-rulebook: CreateKey conditions; TagResource in its own statements.
+    // The box role's CreateKey conditions (box-rulebook relies on them); TagResource in its own statements.
     #[test]
     fn role_create_key_statements() {
-        // §67.1: the box creates exchange keys only (no rule-book keys), tagged pb:purpose.
+        // The box creates exchange keys only (no rule-book keys), tagged pb:purpose.
         let e = sid(BOX_ROLE_PERMISSIONS, "CreateExchangeKeysOnlyTagged");
         assert_eq!(acts(&e), ["kms:CreateKey"]);
         let c = &e["Condition"];
@@ -912,7 +912,7 @@ mod tests {
         );
     }
 
-    // §15.4 / §50.10 (coverage rank 17): `ForAllValues` on aws:TagKeys is vacuously true when a request
+    // Coverage rank 17: `ForAllValues` on aws:TagKeys is vacuously true when a request
     // carries no tags, so every Allow using it must also require the tag to be present.
     #[test]
     fn tag_key_sets_also_require_presence() {
@@ -938,10 +938,10 @@ mod tests {
         }
     }
 
-    // §53.2 (coverage rank 17): the box role's Allow set is exactly this list; a new grant must be added
+    // Coverage rank 17: the box role's Allow set is exactly this list; a new grant must be added
     // here on purpose (and reviewed).
     #[test]
-    fn formats_53_2_the_iam_allow_set_is_exactly() {
+    fn the_iam_allow_set_is_exactly() {
         let mut got: Vec<String> = stmts(BOX_ROLE_PERMISSIONS)
             .iter()
             .filter(|s| s["Effect"] == "Allow")
@@ -975,14 +975,14 @@ mod tests {
             "ReadSettings:rolesanywhere:GetTrustAnchor",
             "ReadSettings:rolesanywhere:ListProfiles",
             "ReadSettings:rolesanywhere:ListTrustAnchors",
-            // FORMATS §71.10 / §71.12: read-only, bucket-level, the signing bucket only.
+            // Read-only, bucket-level, the signing bucket only.
             "ReadSigningBucketSettings:s3:GetBucketObjectLockConfiguration",
             "ReadSigningBucketSettings:s3:GetBucketOwnershipControls",
             "ReadSigningBucketSettings:s3:GetBucketPolicy",
             "ReadSigningBucketSettings:s3:GetBucketVersioning",
             "ReadSigningBucketSettings:s3:GetEncryptionConfiguration",
             "ReadSigningBucketSettings:s3:GetLifecycleConfiguration",
-            // FORMATS §71.27 (amends §70.7): read the sealed file's retention after the sealed-keys step.
+            // Read the sealed file's retention after the sealed-keys step.
             "ReadSealedRetention:s3:GetObjectRetention",
             "SigningObjects:s3:GetObject",
             "SigningObjects:s3:GetObjectVersion",
@@ -996,7 +996,7 @@ mod tests {
             rb["Resource"], "arn:aws:s3:::{signing_bucket}",
             "bucket ARN only: no object ARNs, no other bucket"
         );
-        // §71.27: read-only on sealed/* only; PutObjectRetention there stays denied (RetentionOnlyThere).
+        // Read-only on sealed/* only; PutObjectRetention there stays denied (RetentionOnlyThere).
         let rs = sid(BOX_ROLE_PERMISSIONS, "ReadSealedRetention");
         assert_eq!(rs["Resource"], "arn:aws:s3:::{signing_bucket}/sealed/*");
         let deny = sid(BOX_ROLE_PERMISSIONS, "RetentionOnlyThere");
@@ -1004,7 +1004,7 @@ mod tests {
         assert!(!deny["NotResource"].to_string().contains("sealed/"));
     }
 
-    // §52.4: the role may delete only exchange-tagged keys and only with a window of at least 30 days.
+    // The role may delete only exchange-tagged keys and only with a window of at least 30 days.
     #[test]
     fn role_deletion_rules() {
         // The grant itself lives in the exchange-key policy (BoxRetiresAfter30Days); IAM only denies.
@@ -1023,7 +1023,7 @@ mod tests {
         );
     }
 
-    // §50 / §51.5: S3 writes only with If-None-Match: * and only under the signing prefixes;
+    // S3 writes only with If-None-Match: * and only under the signing prefixes;
     // retention extension only there; deletes and governance bypass denied.
     #[test]
     fn role_s3_rules() {
@@ -1070,7 +1070,7 @@ mod tests {
         );
     }
 
-    // §43.4: the role trusts only Roles Anywhere from exactly the anchor set.
+    // The role trusts only Roles Anywhere from exactly the anchor set.
     #[test]
     fn trust_template() {
         let st = stmts(BOX_ROLE_TRUST);

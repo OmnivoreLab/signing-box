@@ -1,8 +1,8 @@
-//! box-ex-coinbase — Coinbase Advanced Trade spot for the box gate (FORMATS §23, §52, §56, §57, §61). No
+//! box-ex-coinbase — Coinbase Advanced Trade spot for the box gate. No
 //! Go reference covers Coinbase; the source is Coinbase's CDP docs ("JWT authentication",
 //! advanced-trade-spec.yaml: Create Order, List Orders, Get Public Product, Get API Key Permissions).
 //!
-//! **Categories (FORMATS §57.4, §61.7):** `spot:` + Coinbase's product id (`spot:BTC-USD`).
+//! **Categories:** `spot:` + Coinbase's product id (`spot:BTC-USD`).
 //!
 //! **Signing:** every private request carries `Authorization: Bearer <JWT>`, the JWT signed by the
 //! account's KMS key: ES256 for ECDSA P-256 keys (KMS returns DER; the JWS takes raw r‖s) or EdDSA for
@@ -38,9 +38,9 @@
 //! **Fills:** `orders/historical/fills`, every page. A fill carries no client order id, so it is read from
 //! the fills' orders, many per request.
 //!
-//! **Reference (§56.6):** public `/api/v3/brokerage/market/products/{id}` `price` (last trade).
-//! **Rules (§57.5):** the same product's `price_increment` (tick), `base_increment` (lot),
-//! `base_min_size`, `quote_currency_id`, status `online`; cached per boot. **Status (§23.4, §52.6):**
+//! **Reference:** public `/api/v3/brokerage/market/products/{id}` `price` (last trade).
+//! **Rules:** the same product's `price_increment` (tick), `base_increment` (lot),
+//! `base_min_size`, `quote_currency_id`, status `online`; cached per boot. **Status:**
 //! List Orders has no client-order-id filter, so the adapter pages `orders/historical/batch` for the
 //! product and matches `client_order_id`; `NotFound` only when every page was read without it.
 
@@ -68,7 +68,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-/// Categories this adapter trades (FORMATS §61.7).
+/// Categories this adapter trades.
 pub const CATEGORIES: &[&str] = &["spot"];
 
 const ORDERS: &str = "/api/v3/brokerage/orders";
@@ -94,8 +94,8 @@ pub const PUBLIC_PRODUCT: &str = "/api/v3/brokerage/market/products/";
 /// JWT lifetime (`exp - nbf`; Coinbase allows at most 120 s).
 pub const JWT_LIFETIME_S: i64 = 30;
 
-/// Settle window (FORMATS §23.4, §57.6). Source: Coinbase refuses a JWT after its `exp` (CDP "JWT
-/// authentication"; `exp` is at most trusted now + 2 s + `JWT_LIFETIME_S`, FORMATS §47), but documents no
+/// Settle window. Source: Coinbase refuses a JWT after its `exp` (CDP "JWT
+/// authentication"; `exp` is at most trusted now + 2 s + `JWT_LIFETIME_S`), but documents no
 /// leeway after it, and common JWT validators allow 60 s: lifetime 30 s + 60 s leeway + 10 s for List
 /// Orders. Shorten once a live probe measures Coinbase's leeway.
 pub const SETTLE_WINDOW: Duration = Duration::from_secs(100);
@@ -214,7 +214,7 @@ pub struct Coinbase<K, H> {
     base_url: String,
     /// `host` as the JWT `uri` claim names it: no scheme, no port.
     host: String,
-    /// Request time comes from here (FORMATS §47: bounded by the trusted now).
+    /// Request time comes from here (bounded by the trusted now).
     clock: std::sync::Arc<dyn box_ex_core::Clock>,
     /// What the exchange's signed integration makes stricter here.
     tighten: Tighten,
@@ -247,7 +247,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Coinbase<K, H> {
         }
     }
 
-    /// The box's clock (box-main: its `TrustedClock`, FORMATS §47). Without one, nothing is sent.
+    /// The box's clock (box-main: its `TrustedClock`). Without one, nothing is sent.
     pub fn with_trusted_clock(mut self, clock: std::sync::Arc<dyn box_ex_core::Clock>) -> Self {
         self.clock = clock;
         self
@@ -371,7 +371,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Coinbase<K, H> {
         Err(AdapterError::Exchange { code, message: msg })
     }
 
-    /// The product's rules from the public product endpoint, cached per boot (FORMATS §57.5).
+    /// The product's rules from the public product endpoint, cached per boot.
     pub async fn rules(&self, i: &Instrument) -> Result<InstrumentRules, AdapterError> {
         self.rules
             .get_or_read(&i.qualified(), self.read_rules(i))
@@ -815,7 +815,7 @@ fn canonical_uuid(s: &str) -> bool {
         })
 }
 
-/// How a Create Order answer maps (FORMATS §23.4, §57.3).
+/// How a Create Order answer maps.
 pub fn sent_of(resp: Result<HttpResponse, HttpError>) -> Sent {
     let (status, v) = match answer_of(resp) {
         Ok(a) => a,
@@ -946,7 +946,7 @@ fn state_of(status: &str) -> Option<OrderState> {
     })
 }
 
-/// What Get API Key Permissions says (FORMATS §52.7): Coinbase reports no IP data.
+/// What Get API Key Permissions says: Coinbase reports no IP data.
 pub fn key_verification(
     v: &Value,
     checked_at: UnixMillis,

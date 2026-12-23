@@ -1,7 +1,7 @@
-//! The box's AWS login (SPEC "Its keys": login authority, 1-hour certificate and 1-hour AWS login
+//! The box's AWS login (one of its keys: the login authority, 1-hour certificate and 1-hour AWS login
 //! through IAM Roles Anywhere; renewed every hour).
 //!
-//! - The login authority is a P-256 CA key sealed with the box keys (FORMATS §26.1). Its CA
+//! - The login authority is a P-256 CA key sealed with the box keys. Its CA
 //!   certificate is made once per box version ([`create_ca_cert`]) and is what the managers
 //!   register as the Roles Anywhere trust anchor.
 //! - Every hour a fresh in-memory P-256 key gets a 1-hour leaf from the authority
@@ -10,7 +10,7 @@
 //!   AWS's "IAM Roles Anywhere authentication signing process". box-main sends it.
 //! - [`parse_create_session`] checks the reply; [`refresh_due`] says when to renew.
 //!
-//! The ARNs, region and endpoint host come from the box image (FORMATS §26.3 rule), never from
+//! The ARNs, region and endpoint host come from the box image itself, never from
 //! stored objects.
 
 use aws_lc_rs::rand::SystemRandom;
@@ -85,7 +85,7 @@ pub fn create_ca_cert(
     p.not_before = now - time::Duration::seconds(BACKDATE_SECS);
     p.not_after = now + time::Duration::days(CA_CERT_DAYS);
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-    // FORMATS §37.2: keyUsage keyCertSign (exactly).
+    // keyUsage keyCertSign (exactly).
     p.key_usages = vec![KeyUsagePurpose::KeyCertSign];
     p.serial_number = Some(random_serial()?.0);
     Ok(p.self_signed(&key)
@@ -410,7 +410,7 @@ mod tests {
         }
     }
 
-    // SPEC "Its keys": the login authority CA certificate is a CA for exactly the sealed key.
+    // The login authority CA certificate is a CA for exactly the sealed key.
     #[test]
     fn ca_cert_shape() {
         let k = p256();
@@ -434,7 +434,7 @@ mod tests {
             KeyPair::try_from(&k[..]).unwrap().public_key_raw()
         );
         c.verify_signature(None).unwrap();
-        // FORMATS §37.2: CA:true, pathLen 0, keyUsage exactly keyCertSign; valid from now - 60 s.
+        // CA:true, pathLen 0, keyUsage exactly keyCertSign; valid from now - 60 s.
         let bc = c.basic_constraints().unwrap().unwrap().value;
         assert!(bc.ca);
         assert_eq!(bc.path_len_constraint, Some(0));
@@ -466,7 +466,7 @@ mod tests {
         assert!(format!("{a:?}").contains("redacted"));
     }
 
-    // SPEC "1-hour certificate": leaf valid 1 h (+60 s back-dating), client auth, chains to the authority.
+    // The 1-hour certificate: the leaf is valid 1 h (+60 s back-dating), is for client auth and chains to the authority.
     #[test]
     fn session_cert_shape() {
         let a = authority();
@@ -484,7 +484,7 @@ mod tests {
         let eku = c.extended_key_usage().unwrap().unwrap().value;
         assert!(eku.client_auth && !eku.server_auth);
         assert_eq!(c.issuer(), ca.subject());
-        // FORMATS §37.4: now - 60 s .. now + 3600 s, digitalSignature only, CN, 128-bit serial.
+        // Validity now - 60 s .. now + 3600 s, digitalSignature only, CN, 128-bit serial.
         assert_eq!(
             c.validity().not_before.timestamp(),
             NOW / 1000 - BACKDATE_SECS
@@ -586,7 +586,7 @@ mod tests {
         );
         assert!(refresh_due(r.expiration_ms - REFRESH_MARGIN_MS, &r, &s));
         assert!(refresh_due(r.expiration_ms + 1, &r, &s));
-        // The certificate expiring first also triggers a refresh (§37.4).
+        // The certificate expiring first also triggers a refresh.
         let early_cert = authority()
             .issue_session_cert(PCR0, NOW - 30 * 60 * 1000)
             .unwrap();

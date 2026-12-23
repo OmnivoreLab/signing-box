@@ -1,4 +1,4 @@
-//! Category-qualified instruments (FORMATS §57.4): `<category>:<native symbol>`, e.g. `linear:BTCUSDT`,
+//! Category-qualified instruments: `<category>:<native symbol>`, e.g. `linear:BTCUSDT`,
 //! `spot:BTC-USDT`, `future:BTC-PERPETUAL`. Each adapter lists the categories it supports; any other is
 //! `Malformed`. Native symbols are ASCII letters, digits, `-` and `_` only: none of the five exchanges
 //! uses anything else, and `.` or `/` could turn a symbol placed in a URL path into another endpoint.
@@ -48,7 +48,7 @@ impl Instrument {
 mod tests {
     use super::*;
 
-    /// FORMATS §57.4: category-qualified symbols; unknown categories and bare symbols are Malformed.
+    /// Category-qualified symbols; unknown categories and bare symbols are Malformed.
     #[test]
     fn parses_category_qualified_symbols() {
         let cats = ["spot", "linear"];
@@ -75,7 +75,7 @@ mod tests {
         }
     }
 
-    /// FORMATS §57.4: the documented native forms round-trip; the native part is at most 64 bytes; a
+    /// The documented native forms round-trip; the native part is at most 64 bytes; a
     /// second colon, a category in another case, and URL-significant or non-ASCII characters are
     /// Malformed (the native symbol ends up in exchange URLs and query strings).
     #[test]

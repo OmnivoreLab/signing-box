@@ -1,4 +1,4 @@
-//! The keys hosts the box serves (FORMATS §5 item 5).
+//! The keys hosts the box serves.
 //!
 //! Sidecar route `GET /v1/keys-hosts` (no body; any other method 405) → the same path on the box's PB (mutual-TLS)
 //! listener, pinned like orders (the attested SPKI, the PB client certificate). The box answers

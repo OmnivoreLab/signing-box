@@ -347,7 +347,7 @@ fn te_revoke_parked_beyond_a_gap_is_refused() {
 fn cel_template_span_is_exactly_the_ttl_from_one_backdated_instant() {
     let b = cel_role_body(&cfg(), "ledger", &srv(7, "192.0.2.5"));
     // One instant, backdated 30 s; notAfter is that same instant + ttl, so the span is the ttl (<= max), never
-    // ttl + 30 s (§71.33: peers refuse a span over 1 h).
+    // ttl + 30 s (peers refuse a span over 1 h).
     assert_eq!(var(&b, "nb"), r#"now - duration("30s")"#);
     let t = var(&b, "tmpl");
     assert!(t.contains("NotBefore: nb, NotAfter: nb + ttl_d,"), "{t}");

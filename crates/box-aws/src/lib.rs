@@ -1,4 +1,4 @@
-//! The box's production AWS client (FORMATS §57.2).
+//! The box's production AWS client.
 //!
 //! No I/O here: [`sigv4`] signs requests with the 1-hour Roles Anywhere session credentials, the
 //! service modules build requests and parse replies strictly, and every request goes out through

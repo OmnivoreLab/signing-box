@@ -14,15 +14,15 @@ path = "src/main.rs"
 default = []
 # Accepted so build commands that pass `--features nitro` keep working; it enables nothing: box-attest-seal's `nitro`
 # (the /dev/nsm attester) is always on below. One binary with the same features on x86_64 and aarch64 for every log
-# (FORMATS §71.192); the baked config differs, the code does not.
+# (no per-log code); the baked config differs, the code does not.
 nitro = []
-# FORMATS §71.197: the `dev-log` path. With it, a config whose release-log trust root equals the build input
+# The `dev-log` path. With it, a config whose release-log trust root equals the build input
 # CAPHUB_BOX_DEV_LOG_ROOT (64 lowercase hex, required at compile time; release/trust-root.capdev.sha256) supplies its
 # own AWS TLS and attestation roots. Without it (`--features nitro` alone) there is no `dev-log` code path and no `dev-log`
 # constant: the box trusts only the compiled Amazon Root CA 1-4 and AWS Nitro root. Not in `default`, not enabled by
 # `nitro`; scripts/check-no-standin.sh refuses it in the release set, ci/images/box-eif/Dockerfile enables it only for
 # LOG=capdev, scripts/check-binary-no-standin.sh refuses its marker in a `prod`/`dev` binary.
-# §71.205: the dev-log build also gives pb-releaselog the capdev log (its box-fields ceiling) via the same input.
+# The dev-log build also gives pb-releaselog the capdev log (its box-fields ceiling) via the same input.
 dev-log = ["pb-releaselog/dev-log"]
 
 [dependencies]

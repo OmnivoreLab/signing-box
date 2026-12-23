@@ -1,5 +1,5 @@
 {
-  "description": "Signed epoch roots (FORMATS §49.6): sig = ML-DSA-65 (FIPS 204 pure, empty context, deterministic here) over signing_prefix ‖ RFC 8785 statement; statement_hash = SHA-256(signing bytes); mu_hex = FIPS 204 μ (empty context) over the signing bytes, as sent to KMS with EXTERNAL_MU. The pin has two keys (FORMATS §71.49): a root for epoch n verifies only under the key with the largest from_epoch \u003c= n; invalid_pins are pins every reader must refuse. The file holds public values only: the test keys' seeds are derived at test time (FIPS 204 ML-DSA.KeyGen_internal from SHA-256 of fixed labels in the test code), never committed.",
+  "description": "Signed epoch roots: sig = ML-DSA-65 (FIPS 204 pure, empty context, deterministic here) over signing_prefix ‖ RFC 8785 statement; statement_hash = SHA-256(signing bytes); mu_hex = FIPS 204 μ (empty context) over the signing bytes, as sent to KMS with EXTERNAL_MU. The pin has two keys: a root for epoch n verifies only under the key with the largest from_epoch \u003c= n; invalid_pins are pins every reader must refuse. The file holds public values only: the test keys' seeds are derived at test time (FIPS 204 ML-DSA.KeyGen_internal from SHA-256 of fixed labels in the test code), never committed.",
   "signing_prefix": "pb-ledger-root-v1\n",
   "pin": {
     "v": 1,

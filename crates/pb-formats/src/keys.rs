@@ -11,12 +11,12 @@ pub struct KeyVerification {
     pub trade_only: bool,
     pub withdrawals_disabled: bool,
     /// Whether the exchange reports an IP restriction at all; None = the exchange doesn't report it
-    /// (FORMATS §52.7).
+    /// (not every exchange does).
     pub ip_restricted: Option<bool>,
     /// IPs the exchange reports the key is locked to (empty when it doesn't report the list).
     pub ip_locked_to: Vec<String>,
     pub checked_at: UnixMillis,
-    /// FORMATS 71.138: the exchange refused the check call itself because the box's egress IP is not in the key's
+    /// The exchange refused the check call itself because the box's egress IP is not in the key's
     /// list (Bybit 10010, OKX 50110). When set, every other field is a worst-case placeholder, never a fact read from
     /// the exchange; `ip_lock_acceptable` is false. Omitted when false, so existing bodies and hashes are unchanged.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -28,7 +28,7 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl KeyVerification {
-    /// FORMATS 71.138: the exchange refused the check call from the box's egress IP. Nothing was read from the
+    /// The exchange refused the check call from the box's egress IP. Nothing was read from the
     /// exchange; every other field is the worst case.
     pub fn source_ip_refused(checked_at: UnixMillis) -> Self {
         KeyVerification {
@@ -45,8 +45,8 @@ impl KeyVerification {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KeyStatus {
-    /// FORMATS §71.125: a bring-your-own key whose KMS key pair exists and whose public key was shown, but whose
-    /// exchange key id is not set yet (`exchange_key_id` None). Counts as unverified for §52.3; never checked or used.
+    /// A bring-your-own key whose KMS key pair exists and whose public key was shown, but whose
+    /// exchange key id is not set yet (`exchange_key_id` None). Counts as the identity's one unverified key; never checked or used.
     AwaitingKeyId,
     PendingVerification,
     Active,
@@ -69,7 +69,7 @@ pub struct KeyRecord {
     pub prev_hash: Option<Hash32>,
     pub owner: IdentityId,
     pub exchange: Exchange,
-    /// The exchange's public key identifier (not secret). None only while `AwaitingKeyId` (FORMATS §71.125);
+    /// The exchange's public key identifier (not secret). None only while `AwaitingKeyId`;
     /// `Some(x)` encodes exactly as the former plain field.
     pub exchange_key_id: Option<String>,
     pub key_spec: KeySpec,
@@ -80,14 +80,14 @@ pub struct KeyRecord {
     /// Hash of the signed statement that produced this version.
     pub cause: Hash32,
     pub at: UnixMillis,
-    /// The exchange passphrase (e.g. OKX), sealed to the box (contracts-v0.24, FORMATS §42.1). Set at
+    /// The exchange passphrase (e.g. OKX), sealed to the box (contracts-v0.24). Set at
     /// connect/replace, carried unchanged by other transitions, cleared on remove.
     pub passphrase: Option<crate::envelope::SealedPassphrase>,
-    /// FORMATS §71.125: for `bring_your_own`, the KMS public key (SubjectPublicKeyInfo DER) the user registers at the
+    /// For `bring_your_own`, the KMS public key (SubjectPublicKeyInfo DER) the user registers at the
     /// exchange. Omitted when None, so records without it encode exactly as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_key: Option<B64u>,
-    /// FORMATS 71.140: the role the connect statement named for a canary key, carried by every later version.
+    /// The role the connect statement named for a canary key, carried by every later version.
     /// None: expected refused (W/X/N), as before. Omitted when None.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canary_role: Option<CanaryRole>,
@@ -101,7 +101,7 @@ pub struct KeyRecord {
     pub exchange_host: Option<String>,
 }
 
-/// FORMATS 71.140: a canary key's role. G (good) must be Active; W (withdrawals), X (IP lock elsewhere) and N (no IP
+/// A canary key's role. G (good) must be Active; W (withdrawals), X (IP lock elsewhere) and N (no IP
 /// lock) must be refused. Serialized as "G", "W", "X", "N".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum CanaryRole {
@@ -124,7 +124,7 @@ impl CanaryRole {
 pub struct KeyRecordFile {
     pub record: KeyRecord,
     pub proof: KeyProof,
-    /// The box's signature over this file (contracts-v0.13, FORMATS §29). `None` only while computing it.
+    /// The box's signature over this file (contracts-v0.13). `None` only while computing it.
     pub box_signature: Option<crate::record::BoxFileSignature>,
 }
 
@@ -139,12 +139,12 @@ pub enum KeyProof {
     BoxCheck { record: crate::record::BoxRecord },
 }
 
-/// The §52.7 activation rule, shared by every crate that decides it (contracts-v0.26, FORMATS §55.3).
+/// The IP-lock activation rule, shared by every crate that decides it (contracts-v0.26).
 /// Refused: `ip_restricted == Some(false)`, or a reported list that is not exactly `door_ips` (raw string
 /// comparison, as sets; duplicates in either list refuse). Allowed: no IP data (None + empty), or a
 /// restriction reported without its list (Some(true) + empty).
 pub fn ip_lock_acceptable(v: &KeyVerification, door_ips: &[String]) -> bool {
-    // FORMATS 71.138: the exchange refused the call from the door IP, so the key is not locked to it.
+    // The exchange refused the call from the door IP, so the key is not locked to it.
     if v.source_ip_refused {
         return false;
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression tests for scripts/check-no-standin.sh (permanent negative tests; FORMATS §71.192).
+# Regression tests for scripts/check-no-standin.sh (permanent negative tests).
 # Rules covered: no Cargo.toml declares or enables a feature whose name contains `standin` (a stand-in is never a
 # build switch), no stand-in module in a component crate (anything outside the skipped stand-in directory), plus the
 # release-set rules (test-only features, rustflags, debug-assertions). Each case builds a tiny offline workspace (path
@@ -51,7 +51,7 @@ case_() {
     printf '[workspace]\nresolver = "2"\nmembers = ["crates/box-attest-seal", "crates/boxbin", "crates/box-transport"]\n' > "$d/Cargo.toml"
   fi
   if [ "$extra" = devlog ]; then
-    # A box-main crate with its `dev-log` feature (FORMATS §71.197: capdev builds only).
+    # A box-main crate with its `dev-log` feature (capdev builds only).
     mkdir -p "$d/crates/box-main/src"; : > "$d/crates/box-main/src/lib.rs"
     printf '[package]\nname = "box-main"\nversion = "0.1.0"\nedition = "2021"\n[features]\nnitro = []\ndev-log = []\n' > "$d/crates/box-main/Cargo.toml"
     printf '[workspace]\nresolver = "2"\nmembers = ["crates/box-attest-seal", "crates/boxbin", "crates/box-main"]\n' > "$d/Cargo.toml"
@@ -100,7 +100,7 @@ DEP='box-attest-seal = { path = "../box-attest-seal"'
 CLEAN="[dependencies]
 $DEP }"
 
-# Layer 1: no Cargo.toml declares or enables a feature whose name contains `standin` (FORMATS §71.192), wherever and
+# Layer 1: no Cargo.toml declares or enables a feature whose name contains `standin`, wherever and
 # however spelled.
 case_ seal-declares-standin        fail - "nitro = []
 local-standin = []" "$CLEAN"
@@ -124,7 +124,7 @@ case_ dev-dep-enabling-is-refused  fail - "nitro = []
 local-standin = []" "[dev-dependencies]
 $DEP, features = [\"local-standin\"] }"
 case_ comment-mention-is-ok        pass - "$SEAL
-# local-standin was removed (FORMATS 71.192)" "$CLEAN"
+# local-standin was removed" "$CLEAN"
 # Layer 2: no stand-in module in a component crate (anything outside the skipped stand-in directory).
 case_ standin-module-file          fail - "$SEAL" "$CLEAN" modfile
 case_ standin-mod-declaration      fail - "$SEAL" "$CLEAN" moddecl
@@ -182,7 +182,7 @@ $DEP }
 $TR }
 [dev-dependencies]
 $TR, features = [\"loopback-tests\"] }" transport
-# box-main `dev-log` (FORMATS §71.197) never reaches a staging/prod release set; only ALLOW_DEV_LOG=1 (capdev builds) lifts
+# box-main `dev-log` never reaches a staging/prod release set; only ALLOW_DEV_LOG=1 (capdev builds) lifts
 # that one rule; a dev-dependency enabling it is fine.
 BM='box-main = { path = "../box-main"'
 case_ dev-log-in-eif-set           fail "REQUIRE_EIF=1 EIF_PACKAGE=boxbin" "$SEAL" "[dependencies]

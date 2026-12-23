@@ -35,7 +35,7 @@ pub struct EncryptedObject {
     pub ciphertext: B64u,
 }
 
-/// AAD and KMS EncryptionContext for the sealed box keys (contracts-v0.10, FORMATS §26):
+/// AAD and KMS EncryptionContext for the sealed box keys (contracts-v0.10):
 /// `{"pb:kind":"box-seal","pb:pcr0":<hex96>}`; AAD = canonical bytes of this struct.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -46,7 +46,7 @@ pub struct SealContext {
     pub pcr0: String,
 }
 
-/// Stored at `sealed/<pcr0 hex96>/box-keys-<n:04>.json` (signing account; Object Lock; If-None-Match; FORMATS §53.8), one valid file per box
+/// Stored at `sealed/<pcr0 hex96>/box-keys-<n:04>.json` (signing account; Object Lock; If-None-Match), one valid file per box
 /// version. The plaintext layout is private to box-attest-seal.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -62,7 +62,7 @@ pub struct SealedBoxKeys {
     pub ciphertext: B64u,
 }
 
-/// AAD and KMS EncryptionContext for a sealed exchange passphrase (contracts-v0.24, FORMATS §42.1):
+/// AAD and KMS EncryptionContext for a sealed exchange passphrase (contracts-v0.24):
 /// `{"pb:kind":"passphrase","pb:key_ref":<hex>}`; AAD = canonical bytes of this struct.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -79,7 +79,7 @@ pub struct PassphraseContext {
 pub struct SealedPassphrase {
     /// `AES-256-GCM`.
     pub alg: String,
-    /// Informational only; the box decrypts with the passphrase-key ARN from its image (§26.3).
+    /// Informational only; the box decrypts with the passphrase-key ARN from its image, never with this field, so a planted file cannot choose the key.
     pub kms_key_arn: String,
     pub encrypted_data_key: B64u,
     pub nonce: B64u,

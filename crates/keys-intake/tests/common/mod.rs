@@ -68,14 +68,14 @@ pub fn connect_body(
         exchange,
         intake,
         key_spec: spec,
-        // FORMATS §71.125: a pasted connect names its id; bring-your-own gets it later (SetExchangeKeyId).
+        // A pasted connect names its id; bring-your-own gets it later (SetExchangeKeyId).
         exchange_key_id: (intake == pb_formats::statement::KeyIntake::Pasted)
             .then(|| "XKEYID-1".into()),
         label: None,
     }
 }
 
-/// box-rulebook's real key-chain check (FORMATS 17.1, 39.4) on a file built here.
+/// Runs box-rulebook's real key-chain check on a file built here.
 pub fn rulebook_accepts(
     prev: Option<&KeyRecord>,
     file: &KeyRecordFile,
@@ -84,7 +84,7 @@ pub fn rulebook_accepts(
     rulebook_accepts_with(prev, file, owner, &[DOOR_IP.to_string()])
 }
 
-/// As [`rulebook_accepts`], with the door's egress IPs as box-main configures them (FORMATS 52.7).
+/// As [`rulebook_accepts`], with the door's egress IPs as box-main configures them.
 pub fn rulebook_accepts_with(
     prev: Option<&KeyRecord>,
     file: &KeyRecordFile,
@@ -181,23 +181,23 @@ pub struct FakeKms {
     pub imported: Mutex<Vec<(String, Vec<u8>)>>,
     /// Passphrase data keys handed out (plaintext), with their contexts.
     pub data_keys: Mutex<Vec<([u8; 32], Vec<(String, String)>)>>,
-    /// ARNs scheduled for deletion (FORMATS 52.4).
+    /// ARNs scheduled for deletion.
     pub deleted: Mutex<Vec<String>>,
-    /// ARNs whose AWS settings were checked (FORMATS 53.3), and the answer to give.
+    /// ARNs whose AWS settings were checked, and the answer to give.
     pub settings_checked: Mutex<Vec<String>>,
     pub settings: Mutex<Option<KmsError>>,
-    /// ARNs given the pre-import settings check (FORMATS 53.3), and its answer.
+    /// ARNs given the pre-import settings check, and its answer.
     pub pre_import_checked: Mutex<Vec<String>>,
     pub pre_import: Mutex<Option<KmsError>>,
     /// The key holds material other than what keys-intake imported (an attacker got there first).
     pub foreign_material: Mutex<bool>,
-    /// (operation, client nonce) of every call, in order (FORMATS 61.1).
+    /// The (operation, client nonce) of every call, in order.
     pub nonces: Mutex<Vec<(String, String)>>,
     /// Fail the named operation only on its first call.
     pub fail_once: Mutex<bool>,
     /// A second operation to fail (with `fail`, two ops can fail in one flow).
     pub fail_also: Mutex<Option<(&'static str, KmsError)>>,
-    /// Answers carry no request id (FORMATS 63.9: they count as lost).
+    /// Answers carry no request id (they count as lost).
     pub blank_ids: Mutex<bool>,
     /// The ARN CreateKey returns (default [`ARN`]).
     pub arn: Mutex<Option<String>>,
@@ -243,7 +243,7 @@ impl FakeKms {
     }
 }
 
-/// AWS's request id form (a lowercase UUID, FORMATS 63.9): the fake KMS's n-th answer.
+/// AWS's request id form (a lowercase UUID): the fake KMS's n-th answer.
 pub fn req(n: usize) -> String {
     format!("00000000-0000-4000-8000-{n:012x}")
 }
@@ -471,13 +471,13 @@ pub fn spki_of(pkcs8: &[u8]) -> Vec<u8> {
 #[derive(Default)]
 pub struct FakeLog {
     pub records: Mutex<Vec<(KmsOp, Option<KeyRef>, String, IdentityId)>>,
-    /// `KmsCall.statement_hash` of each record above, in the same order (FORMATS 52.1).
+    /// `KmsCall.statement_hash` of each record above, in the same order.
     pub statements: Mutex<Vec<Option<Hash32>>>,
-    /// `KmsCall.client_nonce` of each record above (FORMATS 61.1).
+    /// `KmsCall.client_nonce` of each record above.
     pub nonces: Mutex<Vec<String>>,
-    /// `KmsCall.kms_key_arn` of each record above (FORMATS 55.1: CreateKey only).
+    /// `KmsCall.kms_key_arn` of each record above (CreateKey only).
     pub arns: Mutex<Vec<Option<String>>>,
-    /// `IntakeStarted` claims (FORMATS 52.1).
+    /// `IntakeStarted` claims.
     pub started: Mutex<Vec<(Hash32, IdentityId)>>,
     pub down: Mutex<bool>,
 }
@@ -647,7 +647,7 @@ impl StatementPreflight for FakePreflight {
 pub struct FakeExchange {
     pub check: Mutex<Result<KeyVerification, ExchangeError>>,
     pub requests: Mutex<Vec<KeyCheckRequest>>,
-    /// Result of the pre-import check of a pasted secret (FORMATS 52.2).
+    /// Result of the pre-import check of a pasted secret.
     pub pasted_check: Mutex<Result<KeyVerification, ExchangeError>>,
     pub pasted_requests: Mutex<Vec<(PastedCheckRequest, Vec<u8>, Option<String>)>>,
 }
@@ -735,7 +735,7 @@ impl ExchangePort for FakeExchange {
     }
 }
 
-/// One known KMS key per statement (61.12, 65.5); one unverified bring-your-own key per identity
+/// One known KMS key per statement; one unverified bring-your-own key per identity
 /// (when `byo_pending`).
 #[derive(Default)]
 pub struct FakeGuard {
@@ -755,13 +755,13 @@ pub struct FakeGuard {
     pub claims: Mutex<std::collections::HashMap<Hash32, TestClaim>>,
     /// Statements whose CreateKey is in flight: no outcome learned yet.
     pub in_flight: Mutex<std::collections::HashSet<Hash32>>,
-    /// Statements marked retired (FORMATS 52.4): `begin` refuses them.
+    /// Statements marked retired: `begin` refuses them.
     pub retired: Mutex<std::collections::HashSet<Hash32>>,
     pub busy: Mutex<std::collections::HashSet<Hash32>>,
     pub begins: Mutex<Vec<(Hash32, KeyIntake)>>,
     pub ended: Mutex<Vec<Hash32>>,
     pub refuse: Mutex<Option<GuardError>>,
-    /// Identities that already have an unverified bring-your-own key (FORMATS 52.3).
+    /// Identities that already have an unverified bring-your-own key.
     pub byo_pending: Mutex<std::collections::HashSet<IdentityId>>,
 }
 
@@ -881,7 +881,7 @@ impl IntakeGuard for FakeGuard {
     }
 }
 
-/// The apply path's replay claims (FORMATS 67.16), like box-records' `claim_statement`.
+/// The apply path's replay claims, like box-records' `claim_statement`.
 #[derive(Default)]
 pub struct FakeReplay {
     /// (identity, statement hash) claimed and not released.
@@ -927,8 +927,8 @@ impl ReplayClaims for FakeReplay {
     }
 }
 
-/// Trusted time for tests (FORMATS 67.15, 70.13: test code may construct it).
-// §71.13: test code may construct trusted time (allowed on this helper only).
+/// Trusted time for tests (test code may construct it).
+// Test code may construct trusted time (allowed on this helper only).
 #[allow(clippy::disallowed_methods)]
 pub fn tn(ms: UnixMillis) -> TrustedNow {
     TrustedNow::from_trusted_clock(ms as u64)
@@ -1250,7 +1250,7 @@ pub fn timeline(i: &ScriptedIntake) -> Vec<String> {
     i.kms.timeline.lock().unwrap().clone()
 }
 
-/// Opens a sealed passphrase with `data_key`, with the AAD built from `context` (FORMATS 42.1).
+/// Opens a sealed passphrase with `data_key`, with the AAD built from `context`.
 pub fn open_sealed(
     data_key: &[u8],
     sealed: &pb_formats::envelope::SealedPassphrase,

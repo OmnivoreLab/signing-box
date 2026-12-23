@@ -1,5 +1,5 @@
 //! level: ci
-//! CI and build rules (S:Release flow, S:Testing; F§13.8, F§16) checked against the repository's own
+//! CI and build rules (release flow and testing) checked against the repository's own
 //! files. Spec gate only: these files belong to CI and pb-cli-release.
 
 use pb_spec_tests::sut::pending;
@@ -126,13 +126,13 @@ fn ci_runs_tests_advisories_and_the_standin_guard() {
     let read =
         |p: &str| std::fs::read_to_string(repo().join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
     let guard = read("scripts/check-no-standin.sh");
-    // F§71.192: no stand-in feature or module in any component, and box-main's release set has no test-only
+    // No stand-in feature or module in any component, and box-main's release set has no test-only
     // feature (box-transport loopback-tests among them).
     assert!(
         guard.contains("standin") && guard.contains("box-transport:loopback-tests"),
         "the guard refuses stand-in features and box-transport's loopback-tests in a release set"
     );
-    // F§71.192: the staging/prod configs are AWS-only (Nitro root, Amazon Root CA 1-4, *.amazonaws.com, vsock).
+    // The staging/prod configs are AWS-only (Nitro root, Amazon Root CA 1-4, *.amazonaws.com, vsock).
     let configs = read("scripts/check-release-configs.sh");
     assert!(
         configs.contains("roots_pem") && configs.contains("amazonaws") && configs.contains("vsock"),
@@ -175,7 +175,7 @@ fn ci_runs_tests_advisories_and_the_standin_guard() {
 #[test]
 #[ignore = "spec gate"]
 fn the_dev_image_builds_the_eif_binary() {
-    // F§71.192: one box-main binary. The capdev box image repeats the EIF's cargo build (same features, --locked,
+    // One box-main binary. The capdev box image repeats the EIF's cargo build (same features, --locked,
     // same determinism flags, same binary scan) and bakes its committed config byte for byte at the same path.
     const EIF: &str = "ci/images/box-eif/Dockerfile";
     const DEV: &str = "ci/images/box-dev/Dockerfile";
@@ -332,7 +332,7 @@ fn every_dockerfile_pins_its_base_image_by_digest() {
 #[test]
 #[ignore = "spec gate"]
 fn no_private_key_is_ever_committed() {
-    // F§13.8: the stand-in root (and any other private key) is created per machine, never in git.
+    // The stand-in root (and any other private key) is created per machine, never in git.
     let mut found = Vec::new();
     // The working tree, minus what .gitignore keeps out of git (*.pem, *.key, .env, build output):
     // such files are never committed (the per-machine stand-in root lives outside the repo anyway).
@@ -432,7 +432,7 @@ fn ci_builds_the_enclave_image_reproducibly() {
 #[test]
 #[ignore = "spec gate"]
 fn the_committed_build_manifest_fixture_is_a_build_manifest() {
-    // CI's reproducible-build manifest (F§46.3) is read as outside JSON (F§1: from_slice_checked)
+    // CI's reproducible-build manifest is read as outside JSON (from_slice_checked)
     // into the one shared type, pb_formats::releaselog::BuildManifest. If it doesn't parse into that
     // type, that is a finding for CI and pb-formats, never a reason to read it as another type.
     // The fixture sits outside ci/images/box-eif on purpose: that directory feeds the image fingerprint.
@@ -445,7 +445,7 @@ fn the_committed_build_manifest_fixture_is_a_build_manifest() {
     };
     let m: pb_formats::releaselog::BuildManifest =
         pb_formats::canonical::from_slice_checked(&bytes).unwrap_or_else(|e| {
-            panic!("{FIXTURE} is not a pb_formats::releaselog::BuildManifest (F§46.3): {e}")
+            panic!("{FIXTURE} is not a pb_formats::releaselog::BuildManifest: {e}")
         });
     // The field set, exactly (the type refuses unknown and missing fields; this names any difference).
     let v: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
@@ -477,7 +477,7 @@ fn the_committed_build_manifest_fixture_is_a_build_manifest() {
             "box_config_sha256",
             "rulebook_mode_a_kms_arns"
         ]),
-        "{FIXTURE}: BuildManifest's fields (F§46.3, §71.17–71.18)"
+        "{FIXTURE}: BuildManifest's fields"
     );
     assert_eq!(
         keys(&v["pcrs"]),
@@ -514,7 +514,7 @@ fn the_committed_build_manifest_fixture_is_a_build_manifest() {
     {
         assert!(
             is_hex(&h.0, 64),
-            "{FIXTURE}: {name} is SHA-256 as 64 lowercase hex (F§1), got {}",
+            "{FIXTURE}: {name} is SHA-256 as 64 lowercase hex, got {}",
             h.0
         );
     }
@@ -522,7 +522,7 @@ fn the_committed_build_manifest_fixture_is_a_build_manifest() {
         m.docker_image_id
             .strip_prefix("sha256:")
             .is_some_and(|h| is_hex(h, 64)),
-        "{FIXTURE}: docker_image_id is sha256:<64 lowercase hex> (F§46.4), got {}",
+        "{FIXTURE}: docker_image_id is sha256:<64 lowercase hex>, got {}",
         m.docker_image_id
     );
     for (name, pcr) in [
@@ -532,10 +532,10 @@ fn the_committed_build_manifest_fixture_is_a_build_manifest() {
     ] {
         assert!(
             is_hex(pcr, 96),
-            "{FIXTURE}: {name} is SHA-384 as 96 lowercase hex (F§1)"
+            "{FIXTURE}: {name} is SHA-384 as 96 lowercase hex"
         );
     }
-    // F§71.17–71.18: the mode A rule-book key list (oldest first, the last encrypts): non-empty, key
+    // The mode A rule-book key list (oldest first, the last encrypts): non-empty, key
     // ARNs only (never aliases), no duplicates. The fixture comes from CI's fake build
     // (scripts/test-image-inputs.sh, placeholder inputs), so it is checked for shape and validity only:
     // box_config_sha256 = SHA-256 of release/box-config.<log>.json is enforced where real manifests are
@@ -578,7 +578,7 @@ fn ci_writes_a_sigstore_slsa_build_record() {
 #[test]
 #[ignore = "spec gate"]
 fn the_committed_aws_nitro_root_matches_the_published_fingerprint() {
-    // F§28.5: AWS_NitroEnclaves_Root-G1, SHA-256 of the DER certificate.
+    // AWS_NitroEnclaves_Root-G1, SHA-256 of the DER certificate.
     const PIN: &str = "641a0321a3e244efe456463195d606317ed7cdcc3c1756e09893f3c68f79bb5b";
     let candidates: Vec<PathBuf> = files(&repo())
         .into_iter()
@@ -622,7 +622,7 @@ fn the_committed_aws_nitro_root_matches_the_published_fingerprint() {
 #[test]
 #[ignore = "spec gate"]
 fn committed_vectors_hold_public_values_only() {
-    // F§61.8: no vector file holds a private key, seed or secret, not even a test one; test keys are
+    // No vector file holds a private key, seed or secret, not even a test one; test keys are
     // derived at test time from a fixed label. Scans every JSON key in pb-formats' vectors.
     fn secret_shaped(v: &serde_json::Value, path: &str, out: &mut Vec<String>) {
         match v {

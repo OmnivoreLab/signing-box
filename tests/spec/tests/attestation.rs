@@ -1,5 +1,5 @@
 //! level: component
-//! Attestation verification (F§10, F§25) through every wired verifier, against the shared vectors
+//! Attestation verification through every wired verifier, against the shared vectors
 //! box-attest-seal generated (`crates/pb-formats/vectors/attestation.vectors.json`).
 
 use pb_formats::B64u;

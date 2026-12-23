@@ -1,4 +1,4 @@
-// keys-ui core.js against pb-formats' vectors (FORMATS 1, 5, 13.3, 20.1, 52.7, 65.1).
+// keys-ui core.js against pb-formats' vectors.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,7 +8,7 @@ const json = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
 const statementVector = json("../../../pb-formats/vectors/statement.connect_key.json");
 const recoveryVector = json("../../../../tests/spec/vectors/recovery_code.json");
 
-test("formats_1_canonical_json_matches_the_statement_vector_byte_for_byte", async () => {
+test("canonical_json_matches_the_statement_vector_byte_for_byte", async () => {
   assert.equal(core.canonical(statementVector.object), statementVector.canonical);
   // Member order in the input never matters.
   const shuffled = Object.fromEntries(Object.entries(statementVector.object).reverse());
@@ -16,7 +16,7 @@ test("formats_1_canonical_json_matches_the_statement_vector_byte_for_byte", asyn
   assert.equal(core.hex(await core.statementChallenge(statementVector.object)), statementVector.sha256);
 });
 
-test("formats_1_canonical_json_refuses_floats_unsafe_integers_and_undefined", () => {
+test("canonical_json_refuses_floats_unsafe_integers_and_undefined", () => {
   for (const bad of [1.5, 2 ** 53, -(2 ** 53), NaN, Infinity, { a: undefined }, [() => 1]]) {
     assert.throws(() => core.canonical(bad), String(bad));
   }
@@ -25,7 +25,7 @@ test("formats_1_canonical_json_refuses_floats_unsafe_integers_and_undefined", ()
   assert.equal(core.canonical({ "\u{1F600}": 1, "￿": 2 }), '{"\u{1F600}":1,"￿":2}');
 });
 
-test("formats_1_base64url_has_no_padding_and_refuses_other_alphabets", () => {
+test("base64url_has_no_padding_and_refuses_other_alphabets", () => {
   const bytes = Uint8Array.from([0xfb, 0xff, 0xbf, 0x00]);
   assert.equal(core.b64u(bytes), "-_-_AA");
   assert.deepEqual(core.fromB64u("-_-_AA"), bytes);
@@ -33,7 +33,7 @@ test("formats_1_base64url_has_no_padding_and_refuses_other_alphabets", () => {
   assert.throws(() => core.fromB64u("AA=="));
 });
 
-test("formats_13_3_recovery_code_normalises_and_hashes_like_the_vector", async () => {
+test("recovery_code_normalises_and_hashes_like_the_vector", async () => {
   assert.equal(core.normalizeRecoveryCode(recoveryVector.equivalent_inputs[0]), recoveryVector.normalised);
   for (const s of recoveryVector.equivalent_inputs) {
     assert.equal(await core.recoveryCodeHash(s), recoveryVector.normalised_sha256, JSON.stringify(s));
@@ -43,7 +43,7 @@ test("formats_13_3_recovery_code_normalises_and_hashes_like_the_vector", async (
   }
 });
 
-test("formats_13_3_a_new_recovery_code_is_26_crockford_symbols_from_128_bits", () => {
+test("a_new_recovery_code_is_26_crockford_symbols_from_128_bits", () => {
   const zero = core.recoveryCode(new Uint8Array(16));
   assert.equal(zero, "00000-00000-00000-00000-00000-0");
   const ones = core.recoveryCode(new Uint8Array(16).fill(0xff));
@@ -53,14 +53,14 @@ test("formats_13_3_a_new_recovery_code_is_26_crockford_symbols_from_128_bits", (
   assert.throws(() => core.recoveryCode(new Uint8Array(15)));
 });
 
-test("formats_20_1_possession_challenge_is_over_the_registration_with_possession_null", async () => {
+test("possession_challenge_is_over_the_registration_with_possession_null", async () => {
   const reg = { v: 1, keys_host: "keys.caphub.app", challenge: "AA", possession: { x: 1 }, recovers: null };
   const expect = await core.sha256Text(core.canonical({ ...reg, possession: null }));
   assert.deepEqual(await core.possessionChallenge(reg), expect);
   assert.deepEqual(reg.possession, { x: 1 }, "the input is not changed");
 });
 
-test("formats_65_1_connect_key_body_has_no_label_and_checks_its_fields", () => {
+test("connect_key_body_has_no_label_and_checks_its_fields", () => {
   const body = core.connectKeyBody({
     exchange: "bybit", intake: "pasted", keySpec: "hmac_sha256", exchangeKeyId: "XKEY-1", tenant: "aa".repeat(32), exchangeHost: "api.bybit.com",
   });
@@ -79,7 +79,7 @@ test("formats_65_1_connect_key_body_has_no_label_and_checks_its_fields", () => {
   }
 });
 
-test("formats_5_a_statement_carries_a_16_byte_nonce_and_this_keys_host", () => {
+test("a_statement_carries_a_16_byte_nonce_and_this_keys_host", () => {
   const st = core.statement("ab".repeat(32), "keys.caphub.app", { kind: "remove_key", key_ref: "cd".repeat(32) },
     1796600000000, new Uint8Array(16).fill(7));
   assert.equal(st.nonce, statementVector.object.nonce);
@@ -87,7 +87,7 @@ test("formats_5_a_statement_carries_a_16_byte_nonce_and_this_keys_host", () => {
   assert.deepEqual(Object.keys(st).sort(), Object.keys(statementVector.object).sort());
 });
 
-test("formats_5_a_handed_statement_is_signed_only_for_this_host_and_identity", () => {
+test("a_handed_statement_is_signed_only_for_this_host_and_identity", () => {
   const st = structuredClone(statementVector.object);
   st.body = { kind: "remove_key", key_ref: "cd".repeat(32) };
   const id = st.identity;
@@ -105,7 +105,7 @@ test("formats_5_a_handed_statement_is_signed_only_for_this_host_and_identity", (
   for (const [s, host, who] of variants) assert.throws(() => core.checkHandedStatement(s, host, who));
 });
 
-test("formats_5_the_review_shows_every_field_exactly_as_signed", () => {
+test("the_review_shows_every_field_exactly_as_signed", () => {
   const lines = core.reviewLines(statementVector.object);
   assert.deepEqual(lines.map(([k]) => k), [
     "body.exchange", "body.exchange_key_id", "body.intake", "body.key_spec", "body.kind", "body.label",
@@ -115,18 +115,18 @@ test("formats_5_the_review_shows_every_field_exactly_as_signed", () => {
   assert.deepEqual(lines[7], ["issued_at", "1796600000000"]);
 });
 
-test("formats_52_7_ip_lock_texts", () => {
+test("ip_lock_texts", () => {
   assert.equal(core.ipLockText({ ip_restricted: null, ip_locked_to: [] }), "not verifiable on this exchange");
   assert.equal(core.ipLockText({ ip_restricted: true, ip_locked_to: [] }), "IP-restricted (list not reported)");
   assert.equal(core.ipLockText({ ip_restricted: true, ip_locked_to: ["203.0.113.7"] }), "locked to 203.0.113.7");
   assert.match(core.ipLockText({ ip_restricted: false, ip_locked_to: ["203.0.113.7"] }), /refused/);
 });
 
-test("formats_4_3_only_the_allowed_cose_algorithms_are_offered", () => {
+test("only_the_allowed_cose_algorithms_are_offered", () => {
   assert.deepEqual(core.PUB_KEY_CRED_PARAMS.map((p) => p.alg), [-7, -8, -257]);
 });
 
-test("formats_5_a_link_may_hand_only_key_statements_in_printable_ascii", () => {
+test("a_link_may_hand_only_key_statements_in_printable_ascii", () => {
   const st = structuredClone(statementVector.object);
   st.body.label = null;
   const id = st.identity;
@@ -143,19 +143,19 @@ test("formats_5_a_link_may_hand_only_key_statements_in_printable_ascii", () => {
   assert.equal(core.printableOnly({ a: ["x y", 1, null] }), true);
 });
 
-// ---------------------------------------------------------------- PB account link handoff (FORMATS 71.40, 71.41)
+// ---------------------------------------------------------------- PB account link handoff
 
 const CB = "https://pb.example.org/box-link/callback";
 const STATE = "A".repeat(42) + "_";
 const T = "ab".repeat(32);
 const K = "cd".repeat(32);
-// The box config's list (FORMATS 71.41: the only source).
+// The box config's list (the only source).
 const DEV = core.configCallbacks(["https://pb-temp.example.org/box-link/callback", CB]);
 const hashOf = (o) => "#link?" + new URLSearchParams(o).toString();
 
-// FORMATS 71.41 negatives (permanent): exact string equality against the box's list; lookalikes and an empty list
+// Negative cases (permanent): exact string equality against the box's list; lookalikes and an empty list
 // are refused before anything happens (no navigation, nothing stored).
-test("formats_71_41_return_to_only_exactly_on_the_box_list", () => {
+test("return_to_only_exactly_on_the_box_list", () => {
   assert.deepEqual(DEV, ["https://pb-temp.example.org/box-link/callback", CB]);
   const link = (r) => hashOf({ op: "identity", state: STATE, return_to: r });
   assert.equal(core.parseLink(link(CB), DEV).returnTo, CB);
@@ -177,7 +177,7 @@ test("formats_71_41_return_to_only_exactly_on_the_box_list", () => {
   assert.throws(() => core.parseLink(link(CB), []), /doesn't return to that address/);
 });
 
-test("formats_71_41_a_config_list_is_taken_whole_or_not_at_all", () => {
+test("a_config_list_is_taken_whole_or_not_at_all", () => {
   const good = ["https://pb.example/box-link/callback"];
   assert.deepEqual(core.configCallbacks(good), good);
   for (const bad of [
@@ -197,7 +197,7 @@ test("formats_71_41_a_config_list_is_taken_whole_or_not_at_all", () => {
   assert.equal(core.linkCallbacks, undefined);
 });
 
-test("formats_71_40_link_parses_exactly", () => {
+test("link_parses_exactly", () => {
   assert.equal(core.parseLink("#sign=abc", DEV), null);
   assert.equal(core.parseLink("", DEV), null);
   assert.deepEqual(core.parseLink(hashOf({ state: STATE, return_to: CB, tenant: T }), DEV), {
@@ -212,7 +212,7 @@ test("formats_71_40_link_parses_exactly", () => {
   });
 });
 
-test("formats_71_40_link_refuses_anything_else", () => {
+test("link_refuses_anything_else", () => {
   const ok = { state: STATE, return_to: CB, tenant: T };
   const bad = [
     { ...ok, state: STATE.slice(1) },
@@ -241,7 +241,7 @@ test("formats_71_40_link_refuses_anything_else", () => {
   assert.throws(() => core.parseLink(hashOf(ok), []));
 });
 
-test("formats_71_40_link_return_urls", () => {
+test("link_return_urls", () => {
   const link = core.parseLink(hashOf({ state: STATE, return_to: CB, tenant: T }), DEV);
   const attach = core.linkBody(link, K);
   assert.deepEqual(attach, { kind: "attach_to_tenant", key_ref: K, tenant: T });
@@ -262,20 +262,20 @@ test("formats_71_40_link_return_urls", () => {
   const ident = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: "Q".repeat(42) + "w" }), DEV);
   const CODE = "C".repeat(42) + "A";
   assert.equal(core.linkReturn(ident, { done: { identity: T, completion: CODE } }), `${CB}?state=${STATE}&op=identity&identity=${T}&completion=${CODE}`);
-  // FORMATS 71.48: never without the box's completion code.
+  // Never without the box's completion code.
   assert.throws(() => core.linkReturn(ident, { done: { identity: T } }));
   assert.throws(() => core.linkReturn(ident, { done: { identity: T, completion: CODE + "A" } }));
   assert.throws(() => core.linkReturn(ident, { done: { identity: "nope", completion: CODE } }));
 });
 
-test("formats_71_40_a_link_naming_a_key_returns_only_that_key", () => {
+test("a_link_naming_a_key_returns_only_that_key", () => {
   const named = core.parseLink(hashOf({ state: STATE, return_to: CB, tenant: T, key_ref: K }), DEV);
   assert.equal(core.linkReturn(named, { done: core.linkBody(named, K) }), `${CB}?state=${STATE}&box_tenant=${T}&key_ref=${K}`);
   // An attach of any other key (e.g. one connected after Cancel) never goes back as this link's result.
   assert.throws(() => core.linkReturn(named, { done: core.linkBody(named, "ef".repeat(32)) }), /not this link's key/);
 });
 
-test("formats_71_44_identity_link_carries_the_pb_registration_challenge", () => {
+test("identity_link_carries_the_pb_registration_challenge", () => {
   const CH = "Q".repeat(42) + "w";
   assert.equal(core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH }), DEV).challenge, CH);
   for (const bad of [CH.slice(1), CH + "A", CH.slice(1) + "=", CH.slice(1) + "/"]) {
@@ -285,7 +285,7 @@ test("formats_71_44_identity_link_carries_the_pb_registration_challenge", () => 
   assert.throws(() => core.parseLink(hashOf({ state: STATE, return_to: CB, tenant: T, challenge: CH }), DEV));
 });
 
-test("formats_71_45_identity_link_carries_a_link_challenge_too", () => {
+test("identity_link_carries_a_link_challenge_too", () => {
   const CH = "Q".repeat(42) + "w";
   const LC = "R".repeat(42) + "g";
   // An account PB knows (PB's list of its passkeys) is only asked for its key: never a registration challenge.
@@ -299,9 +299,9 @@ test("formats_71_45_identity_link_carries_a_link_challenge_too", () => {
   assert.throws(() => core.parseLink(hashOf({ op: "unlink", state: STATE, return_to: CB, tenant: T, key_ref: K, link_challenge: LC }), DEV));
 });
 
-// FORMATS 71.44: "A new person gets no link challenge." A new person is an identity link without PB's passkey list: it
+// A new person gets no link challenge. A new person is an identity link without PB's passkey list: it
 // only creates, so it must carry the registration challenge and is refused with a link challenge.
-test("formats_71_44_a_new_person_gets_no_link_challenge_and_only_creates", () => {
+test("a_new_person_gets_no_link_challenge_and_only_creates", () => {
   const CH = "Q".repeat(42) + "w";
   const LC = "R".repeat(42) + "g";
   const l = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, challenge: CH }), DEV);
@@ -314,7 +314,7 @@ test("formats_71_44_a_new_person_gets_no_link_challenge_and_only_creates", () =>
     () => core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB, link_challenge: LC }), DEV),
     /never carries a link challenge/,
   );
-  // PB's first hop (FORMATS 71.43): no challenge yet; still a new person.
+  // PB's first hop: no challenge yet; still a new person.
   const first = core.parseLink(hashOf({ op: "identity", state: STATE, return_to: CB }), DEV);
   assert.deepEqual([first.newUser, first.challenge, first.linkChallenge], [true, null, null]);
 });
@@ -327,13 +327,13 @@ test("app.js: a new person goes straight to creating; the passkey picker is only
   assert.ok(app.indexOf("link.newUser") < app.indexOf('show("choose");'));
   assert.equal(app.match(/core\.discoverableGet\(/g).length, 1);
   assert.ok(/function usePasskey\(\) \{[\s\S]*?core\.discoverableGet\(/.test(app));
-  // A new person's only get() is the registration's possession proof of the passkey just created (FORMATS 20.1).
+  // A new person's only get() is the registration's possession proof of the passkey just created.
   // get() itself: the possession proof, the key in use, and promptGet (statements and rule books, prepared before the click).
   assert.equal(app.match(/navigator\.credentials\.get\(/g).length, 3);
   assert.equal(app.match(/promptGet\(/g).length, 3); // its definition and the two signing clicks
 });
 
-test("formats_71_52_recovery_link_names_the_identity_and_its_challenge", () => {
+test("recovery_link_names_the_identity_and_its_challenge", () => {
   const CH = "Q".repeat(42) + "w";
   const CODE = "C".repeat(42) + "A";
   const r = core.parseLink(hashOf({ op: "recover", state: STATE, return_to: CB, identity: T, challenge: CH }), DEV);
@@ -357,7 +357,7 @@ test("formats_71_52_recovery_link_names_the_identity_and_its_challenge", () => {
   }
 });
 
-// ---------------------------------------------------------------- rule-book approval (FORMATS 6, 35.4)
+// ---------------------------------------------------------------- rule-book approval
 
 const ME = "11".repeat(32);
 const KH = "keys.example.org";
@@ -387,7 +387,7 @@ function ruleBook(over = {}) {
 }
 const enc = (rb) => core.b64u(new TextEncoder().encode(core.canonical(rb)));
 
-test("formats_6_a_handed_rule_book_is_shown_and_approved_exactly", async () => {
+test("a_handed_rule_book_is_shown_and_approved_exactly", async () => {
   const p = core.parseRuleBook(enc(ruleBook()), KH, ME);
   const body = await core.ruleBookBody(p);
   assert.deepEqual(Object.keys(body).sort(), ["kind", "rulebook_hash", "tenant", "version"]);
@@ -407,7 +407,7 @@ test("formats_6_a_handed_rule_book_is_shown_and_approved_exactly", async () => {
   assert.equal((await core.ruleBookBody(core.parseRuleBook(enc(v2), KH, ME))).tenant, "aa".repeat(32));
 });
 
-test("formats_6_a_rule_book_the_page_cant_show_faithfully_is_refused", () => {
+test("a_rule_book_the_page_cant_show_faithfully_is_refused", () => {
   const ok = ruleBook();
   // Not canonical (member order), so the signed hash would not be over what is shown.
   const shuffled = core.b64u(new TextEncoder().encode(JSON.stringify(Object.fromEntries(Object.entries(ok).reverse()))));
@@ -437,7 +437,7 @@ test("formats_6_a_rule_book_the_page_cant_show_faithfully_is_refused", () => {
   for (const [rb, why] of bad) assert.throws(() => core.parseRuleBook(enc(rb), KH, ME), why, JSON.stringify(rb).slice(0, 80));
 });
 
-test("formats_6_the_signed_hash_is_over_the_checked_text_even_with_a_bom", async () => {
+test("the_signed_hash_is_over_the_checked_text_even_with_a_bom", async () => {
   const text = core.canonical(ruleBook());
   const withBom = core.b64u(new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(text)]));
   const p = core.parseRuleBook(withBom, KH, ME);
@@ -447,7 +447,7 @@ test("formats_6_the_signed_hash_is_over_the_checked_text_even_with_a_bom", async
   assert.equal(core.parseRuleBook(enc(ruleBook({ rulebook_kms_key_arn: arn })), KH, ME).rulebook.rulebook_kms_key_arn, arn);
 });
 
-test("formats_52_key_type_choices_follow_the_exchange_with_the_right_default", () => {
+test("key_type_choices_follow_the_exchange_with_the_right_default", () => {
   // Pasted is offered first everywhere, and its default is the exchange's own secret type.
   const want = { bybit: "hmac_sha256", okx: "hmac_sha256", binance: "hmac_sha256", deribit: "hmac_sha256", coinbase: "ecdsa_p256" };
   for (const ex of core.EXCHANGES) {
@@ -463,7 +463,7 @@ test("formats_52_key_type_choices_follow_the_exchange_with_the_right_default", (
   for (const ex of core.EXCHANGES) for (const i of core.INTAKES) for (const s of core.keySpecOptions(ex, i)) assert.ok(core.KEY_SPECS.includes(s));
 });
 
-// ---------------------------------------------------------------- the tenant's first key (FORMATS 71.121)
+// ---------------------------------------------------------------- the tenant's first key
 
 const v1Vector = json("../../../pb-formats/vectors/rulebook.v1_no_limits.json");
 const newTenantVector = json("../../../pb-formats/vectors/statement.connect_key_new_tenant_exchange_host.json");
@@ -472,7 +472,7 @@ const VME = v1Vector.object.approvers.identities[0];
 const genesisLink = (rb, tenant) =>
   core.parseLink(hashOf({ state: STATE, return_to: CB, tenant, rulebook: core.b64u(new TextEncoder().encode(rb)) }), DEV);
 
-test("formats_71_121_v1_no_limits_and_connect_key_new_tenant_match_the_vectors_byte_for_byte", async () => {
+test("v1_no_limits_and_connect_key_new_tenant_match_the_vectors_byte_for_byte", async () => {
   assert.equal(core.canonical(v1Vector.object), v1Vector.canonical);
   assert.equal(core.hex(await core.sha256Text(v1Vector.canonical)), v1Vector.sha256);
   // The page's own path: the handed v1 is parsed, checked and hashed to the vector's hash.
@@ -489,11 +489,11 @@ test("formats_71_121_v1_no_limits_and_connect_key_new_tenant_match_the_vectors_b
   const st = core.statement(VME, VKH, body, o.issued_at, nonce);
   assert.equal(core.canonical(st), newTenantVector.canonical);
   assert.equal(core.hex(await core.statementChallenge(st)), newTenantVector.sha256);
-  // The page itself sends no label (keys carry none, 65.1).
+  // The page itself sends no label (keys carry none).
   assert.equal(core.connectKeyNewTenantBody({ ...{ exchange: "bybit", intake: "pasted", keySpec: "hmac_sha256", exchangeKeyId: "K", exchangeHost: "api.bybit.com" }, rulebookHash: g.hash }).label, null);
 });
 
-test("formats_71_121_the_review_says_no_limit_for_every_null_cap", async () => {
+test("the_review_says_no_limit_for_every_null_cap", async () => {
   const g = await core.parseGenesis(genesisLink(v1Vector.canonical, v1Vector.sha256), VKH, VME);
   const lines = new Map(core.ruleBookLines(g.rulebook));
   for (const f of ["daily_turnover_usd", "max_leverage", "max_order_notional_usd", "price_band_bps"]) {
@@ -509,7 +509,7 @@ test("formats_71_121_the_review_says_no_limit_for_every_null_cap", async () => {
   assert.equal(ml.get("defaults.max_order_notional_usd"), '"1000"');
 });
 
-test("formats_71_121_a_tampered_or_limiting_v1_is_refused_before_signing", async () => {
+test("a_tampered_or_limiting_v1_is_refused_before_signing", async () => {
   const v = v1Vector.object;
   const refuse = async (rbText, tenant, why) =>
     assert.rejects(core.parseGenesis(genesisLink(rbText, tenant), VKH, VME), why, rbText.slice(0, 80));
@@ -535,7 +535,7 @@ test("formats_71_121_a_tampered_or_limiting_v1_is_refused_before_signing", async
   assert.throws(() => core.connectKeyNewTenantBody({ exchange: "bybit", intake: "pasted", keySpec: "hmac_sha256", exchangeKeyId: "K", rulebookHash: "nope" }));
 });
 
-test("formats_71_121_first_key_link_parses_and_returns_the_new_tenant", () => {
+test("first_key_link_parses_and_returns_the_new_tenant", () => {
   const RB = core.b64u(new TextEncoder().encode(v1Vector.canonical));
   const l = core.parseLink(hashOf({ state: STATE, return_to: CB, tenant: v1Vector.sha256, rulebook: RB }), DEV);
   assert.deepEqual(l, { op: "link", state: STATE, returnTo: CB, tenant: v1Vector.sha256, keyRef: null, rulebook: RB });
@@ -696,7 +696,7 @@ test("back_to_pb_is_the_root_of_the_configured_pb_origin_and_carries_nothing", (
   }
   assert.equal(core.pbHome([S], { returnTo: 42 }), "https://pb.example/");
   assert.equal(core.pbHome([S, "https://pb.example/other/callback"], null), "https://pb.example/");
-  // https only (FORMATS 71.41): a local http callback is never a way back, even on the list.
+  // https only: a local http callback is never a way back, even on the list.
   assert.equal(core.pbHome(["http://localhost:5173/box-link/callback"], { returnTo: "http://localhost:5173/box-link/callback" }), null);
 });
 
@@ -731,7 +731,7 @@ test("door_ips_come_only_from_a_strict_config_list", () => {
   assert.equal(core.doorIpLine([]), "");
 });
 
-// FORMATS 71.146: my events, the page side.
+// My events, the page side.
 test("my_events_reader_key_is_x25519_non_extractable_and_its_public_half_goes_in_the_body", async () => {
   const { privateKey, readerPub } = await core.newReaderKey();
   assert.equal(privateKey.extractable, false);
@@ -813,7 +813,7 @@ test("my_events_summary_is_FAILED_unless_every_record_is_ok_true", () => {
   }
   assert.equal(core.eventsSummary({ items: [rec(true), null] }).failed, true);
   for (const r of [null, undefined, {}, { items: "x" }]) assert.equal(core.eventsSummary(r).text, "FAILED: the records could not be checked.");
-  // 71.149: a read cut at the cap says how many are shown (the page offers "Show older"); the interim 2,000 text
+  // A read cut at the cap says how many are shown (the page offers "Show older"); the interim 2,000 text
   // is gone. A truncated read of fewer than the cap is FAILED. Across pages the line counts every page.
   const full = Array.from({ length: 2000 }, () => rec(true));
   assert.deepEqual(core.eventsSummary({ items: full, truncated: true }), {

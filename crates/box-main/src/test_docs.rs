@@ -1,7 +1,7 @@
 //! Tests only (`#[cfg(test)]`): an in-memory signer of Nitro-shaped attestation documents under a fresh root, so the
 //! box's verifiers (pins, carry-over) can be tested against a root the test pins. Never in the binary.
 //!
-//! Format (FORMATS §10, §13.8): untagged COSE_Sign1 `[protected {1: -35}, {}, payload, ES384 r||s]`; payload =
+//! Format: untagged COSE_Sign1 `[protected {1: -35}, {}, payload, ES384 r||s]`; payload =
 //! `module_id`, `digest`, `timestamp`, `pcrs` (0..2 given, 3..15 zero), `certificate` (leaf), `cabundle` (root),
 //! `public_key`, `user_data`, `nonce`.
 

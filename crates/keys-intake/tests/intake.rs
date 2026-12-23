@@ -1,4 +1,4 @@
-//! The intake flows against port doubles (SPEC "Exchange keys"; FORMATS 8, 14.2, 15.3, 21, 42).
+//! The intake flows against port doubles (exchange keys).
 //! Test names carry the rule they cover.
 
 mod common;
@@ -20,7 +20,7 @@ use pb_formats::{B64u, Exchange, Hash32, KeySpec};
 use std::collections::BTreeSet;
 use zeroize::Zeroizing;
 
-/// FORMATS §71.125 step 2 on a bring-your-own key `r` (AwaitingKeyId): its id `id` set, now PendingVerification.
+/// Bring-your-own step 2 on key `r` (AwaitingKeyId): its id `id` set, now PendingVerification.
 macro_rules! set_id {
     ($i:expr, $o:expr, $r:expr, $id:expr, $nonce:expr) => {{
         let s = $o.sign(
@@ -74,7 +74,7 @@ async fn spec_bring_your_own_creates_the_key_in_kms_and_returns_its_public_half(
 }
 
 #[tokio::test]
-async fn formats_14_2_every_kms_call_is_recorded_with_awss_request_id() {
+async fn every_kms_call_is_recorded_with_awss_request_id() {
     let i = intake();
     let o = owner(1);
     let signed = o.sign(
@@ -101,7 +101,7 @@ async fn formats_14_2_every_kms_call_is_recorded_with_awss_request_id() {
             KmsOp::GenerateMac
         ]
     );
-    // FORMATS 52.1: claimed first, and every call names the intake statement.
+    // The replay claim is taken first, and every call names the intake statement.
     let h = signed.statement.hash().unwrap();
     assert_eq!(
         i.log.started.lock().unwrap().as_slice(),
@@ -159,7 +159,7 @@ async fn spec_pasted_hmac_secret_is_imported_wrapped_and_the_passphrase_sealed()
         b"0123456789abcdef0123456789abcdef"
     );
     assert!(p.public_key.is_none());
-    // FORMATS 42.1: the passphrase is sealed into the record and opens with the data key.
+    // The passphrase is sealed into the record and opens with the data key.
     let sp = p.file.record.passphrase.clone().expect("sealed passphrase");
     let (dk, ctx) = i.kms.data_keys.lock().unwrap()[0].clone();
     let key_ref = Hash32::of(ARN.as_bytes());
@@ -192,7 +192,7 @@ async fn spec_pasted_hmac_secret_is_imported_wrapped_and_the_passphrase_sealed()
 }
 
 #[tokio::test]
-async fn formats_42_2_pasted_p256_private_key_is_imported_with_rsa_aes_key_wrap() {
+async fn pasted_p256_private_key_is_imported_with_rsa_aes_key_wrap() {
     let i = intake();
     let o = owner(1);
     let signed = o.sign(
@@ -221,7 +221,7 @@ async fn formats_42_2_pasted_p256_private_key_is_imported_with_rsa_aes_key_wrap(
 }
 
 #[tokio::test]
-async fn formats_42_2_a_key_type_kms_cannot_import_is_refused_before_any_kms_call() {
+async fn a_key_type_kms_cannot_import_is_refused_before_any_kms_call() {
     let i = intake();
     let o = owner(1);
     let signed = o.sign(
@@ -335,7 +335,7 @@ async fn spec_exchange_keys_cheap_checks_run_before_preflight_and_parsing_before
 }
 
 #[tokio::test]
-async fn formats_5_a_refused_statement_creates_no_kms_key() {
+async fn a_refused_statement_creates_no_kms_key() {
     let i = intake();
     *i.preflight.refuse.lock().unwrap() =
         Some(PreflightError::Refused(StatementRefusal::BadSignature));
@@ -361,7 +361,7 @@ async fn formats_5_a_refused_statement_creates_no_kms_key() {
 }
 
 #[tokio::test]
-async fn formats_14_2_a_failed_kms_record_stops_before_the_result_is_used() {
+async fn a_failed_kms_record_stops_before_the_result_is_used() {
     let i = intake();
     *i.log.down.lock().unwrap() = true;
     let o = owner(1);
@@ -380,12 +380,12 @@ async fn formats_14_2_a_failed_kms_record_stops_before_the_result_is_used() {
     assert_eq!(e.to_api(), Err(ApiErrorCode::LedgerUnavailable));
     assert!(
         i.kms.calls().is_empty(),
-        "FORMATS 52.1: the claim could not be written, so no KMS call at all"
+        "the claim could not be written, so no KMS call at all"
     );
 }
 
 #[tokio::test]
-async fn formats_23_3_kms_failures_map_to_503_or_a_refusal() {
+async fn kms_failures_map_to_503_or_a_refusal() {
     let o = owner(1);
     let signed = o.sign(
         connect_body(Exchange::Binance, KeyIntake::Pasted, KeySpec::HmacSha256),
@@ -426,7 +426,7 @@ async fn formats_23_3_kms_failures_map_to_503_or_a_refusal() {
 // ------------------------------------------------------------------ apply
 
 #[tokio::test]
-async fn formats_17_1_apply_builds_owner_transitions_without_kms() {
+async fn apply_builds_owner_transitions_without_kms() {
     let i = intake();
     let o = owner(1);
     let connect = i
@@ -485,7 +485,7 @@ async fn formats_17_1_apply_builds_owner_transitions_without_kms() {
 }
 
 #[tokio::test]
-async fn formats_42_1_replace_seals_the_new_passphrase() {
+async fn replace_seals_the_new_passphrase() {
     let i = intake();
     let o = owner(1);
     let connect = i
@@ -525,7 +525,7 @@ async fn formats_42_1_replace_seals_the_new_passphrase() {
 // ------------------------------------------------------------------ checks
 
 #[tokio::test]
-async fn formats_39_4_check_names_the_version_and_key_id_it_checks() {
+async fn check_names_the_version_and_key_id_it_checks() {
     let i = intake();
     let o = owner(1);
     let r1 = i
@@ -593,7 +593,7 @@ async fn spec_exchange_key_check_failures() {
         })
     );
     *i.exchange.check.lock().unwrap() = Err(ExchangeError::Unavailable("timeout".into()));
-    // FORMATS 55.2: an exchange outage, never reported as a KMS one.
+    // An exchange outage, never reported as a KMS one.
     assert_eq!(
         i.check(&r1).await.unwrap_err().to_api(),
         Err(ApiErrorCode::ExchangeUnavailable)
@@ -654,7 +654,7 @@ fn malformed(e: &IntakeError, needle: &str) -> bool {
 }
 
 #[tokio::test]
-async fn formats_14_2_spec_preflight_first_then_every_kms_call_recorded_before_the_next() {
+async fn spec_preflight_first_then_every_kms_call_recorded_before_the_next() {
     // Pasted secret with a passphrase: the longest flow.
     let i = scripted();
     let o = owner(1);
@@ -691,14 +691,14 @@ async fn formats_14_2_spec_preflight_first_then_every_kms_call_recorded_before_t
             "log:IntakeStarted",
             "kms:CreateKey",
             "log:CreateKey",
-            "kms:GetPublicKey", // read-only: no record (FORMATS 61.10)
+            "kms:GetPublicKey", // read-only: no record
             "kms:CheckExchangeKey",
         ]
     );
 }
 
 #[tokio::test]
-async fn formats_14_2_a_kms_call_the_ledger_cannot_record_ends_the_flow_right_there() {
+async fn a_kms_call_the_ledger_cannot_record_ends_the_flow_right_there() {
     let o = owner(1);
     let cases = [
         (KmsOp::CreateKey, true),
@@ -736,7 +736,7 @@ async fn formats_14_2_a_kms_call_the_ledger_cannot_record_ends_the_flow_right_th
 }
 
 #[tokio::test]
-async fn formats_5_spec_a_failed_preflight_means_no_kms_call_for_pasted_and_passphrase_intake() {
+async fn spec_a_failed_preflight_means_no_kms_call_for_pasted_and_passphrase_intake() {
     let o = owner(1);
     let coinbase = o.sign(
         connect_body(Exchange::Coinbase, KeyIntake::Pasted, KeySpec::EcdsaP256),
@@ -789,7 +789,7 @@ async fn spec_exchange_keys_bring_your_own_hmac_is_refused_before_preflight_and_
 /// SUSPECTED BUG (src/intake.rs `connect`): the blank `exchange_key_id` check lives in
 /// `connect_record`, which runs after the pre-flight and all KMS work. Such a statement creates
 /// (and for pasted intake fills) a KMS key that no key record will ever name. That key can't be
-/// removed (no record, so no RemoveKey) or deleted (FORMATS 15.4: no key deletion). The crate's
+/// removed (no record, so no RemoveKey) or deleted (no key deletion). The crate's
 /// own order says cheap checks come before the pre-flight and KMS.
 #[tokio::test]
 async fn spec_exchange_keys_a_blank_exchange_key_id_is_refused_before_preflight_and_kms() {
@@ -829,10 +829,10 @@ async fn spec_exchange_keys_a_blank_exchange_key_id_is_refused_before_preflight_
     }
 }
 
-// ------------------------------------------------------------------ passphrases (42.1)
+// ------------------------------------------------------------------ passphrases
 
 #[tokio::test]
-async fn formats_42_1_passphrase_must_be_non_empty_and_at_most_max_passphrase_len() {
+async fn passphrase_must_be_non_empty_and_at_most_max_passphrase_len() {
     let o = owner(1);
     for pp in [String::new(), "p".repeat(MAX_PASSPHRASE_LEN + 1)] {
         let i = scripted();
@@ -867,7 +867,7 @@ async fn formats_42_1_passphrase_must_be_non_empty_and_at_most_max_passphrase_le
 }
 
 #[tokio::test]
-async fn formats_42_1_bring_your_own_seals_the_passphrase_and_returns_the_public_half() {
+async fn bring_your_own_seals_the_passphrase_and_returns_the_public_half() {
     let profile = ExchangeProfile {
         bring_your_own: vec![KeySpec::Ed25519],
         pasted: vec![],
@@ -913,7 +913,7 @@ async fn formats_42_1_bring_your_own_seals_the_passphrase_and_returns_the_public
 }
 
 #[tokio::test]
-async fn formats_42_1_a_passphrase_data_key_that_is_unusable_or_unavailable_is_a_kms_outage() {
+async fn a_passphrase_data_key_that_is_unusable_or_unavailable_is_a_kms_outage() {
     let o = owner(1);
     // Not 256 bits.
     let mut i = scripted();
@@ -933,14 +933,14 @@ async fn formats_42_1_a_passphrase_data_key_that_is_unusable_or_unavailable_is_a
         .await
         .unwrap_err();
     assert_eq!(e.to_api(), Err(ApiErrorCode::KmsUnavailable), "{e:?}");
-    // It may have reached KMS: recorded, with no request id (FORMATS 61.13).
+    // It may have reached KMS: recorded, with no request id.
     assert_eq!(
         timeline(&i).last().map(String::as_str),
         Some("log:GenerateDataKey")
     );
 }
 
-// ------------------------------------------------------------------ import (42.2)
+// ------------------------------------------------------------------ import
 
 #[tokio::test]
 async fn spec_exchange_keys_a_pasted_secret_over_max_pasted_len_is_refused_first() {
@@ -960,7 +960,7 @@ async fn spec_exchange_keys_a_pasted_secret_over_max_pasted_len_is_refused_first
 }
 
 #[tokio::test]
-async fn formats_42_2_hmac_material_beyond_rsa_oaep_capacity_is_malformed_and_never_imported() {
+async fn hmac_material_beyond_rsa_oaep_capacity_is_malformed_and_never_imported() {
     // RSAES_OAEP_SHA_256 under RSA-4096 carries at most 512 - 2*32 - 2 = 446 bytes.
     let o = owner(1);
     let signed = o.sign(
@@ -988,8 +988,7 @@ async fn formats_42_2_hmac_material_beyond_rsa_oaep_capacity_is_malformed_and_ne
 }
 
 #[tokio::test]
-async fn formats_42_2_a_wrapping_key_that_is_not_rsa_4096_is_a_kms_outage_and_nothing_is_imported()
-{
+async fn a_wrapping_key_that_is_not_rsa_4096_is_a_kms_outage_and_nothing_is_imported() {
     let o = owner(1);
     let rsa2048_spki = rsa2048().public_key().as_der().unwrap().as_ref().to_vec();
     for spki in [rsa2048_spki, b"not a SubjectPublicKeyInfo".to_vec(), vec![]] {
@@ -1010,7 +1009,7 @@ async fn formats_42_2_a_wrapping_key_that_is_not_rsa_4096_is_a_kms_outage_and_no
 }
 
 #[tokio::test]
-async fn formats_23_3_71_1_kms_failures_after_create_are_503_and_a_create_refusal_is_internal() {
+async fn kms_failures_after_create_are_503_and_a_create_refusal_is_internal() {
     let o = owner(1);
     // GetParametersForImport down: no import.
     let i = scripted();
@@ -1025,7 +1024,7 @@ async fn formats_23_3_71_1_kms_failures_after_create_are_503_and_a_create_refusa
     assert_eq!(
         timeline(&i).last().map(String::as_str),
         Some("log:GetParametersForImport"),
-        "a timeout may have reached KMS: recorded (61.13), then nothing"
+        "a timeout may have reached KMS: recorded, then nothing"
     );
     // GetPublicKey down: no public half, no record.
     let i = scripted();
@@ -1041,8 +1040,8 @@ async fn formats_23_3_71_1_kms_failures_after_create_are_503_and_a_create_refusa
         !timeline(&i).iter().any(|e| e == "log:GetPublicKey"),
         "61.10: not recorded, failed or not"
     );
-    // CreateKey refused (71.1): the box's fault, never the user's. Internal (an alarm), recorded with
-    // AWS's request id and no key (55.1).
+    // CreateKey refused: the box's fault, never the user's. Internal (an alarm), recorded with
+    // AWS's request id and no key.
     let i = scripted();
     i.kms.inner.fail_on(
         "CreateKey",
@@ -1073,10 +1072,10 @@ async fn formats_23_3_71_1_kms_failures_after_create_are_503_and_a_create_refusa
 /// src/wrap.rs `MAX_ASYMMETRIC_MATERIAL`): the crate offers pasted RSA-2048/4096 import with an
 /// 8 KiB material bound ("PKCS#8 of an RSA-4096 key is about 2.4 KiB"). But `connect` refuses any
 /// pasted secret over 512 bytes before key material is derived, and PKCS#8 DER of RSA-2048 alone
-/// is about 1.2 KiB (more in any text encoding). So FORMATS 42.2 pasted RSA can never be imported,
+/// is about 1.2 KiB (more in any text encoding). So pasted RSA can never be imported,
 /// and the user is told "pasted intake needs the secret".
 #[tokio::test]
-async fn formats_42_2_a_pasted_rsa_2048_pkcs8_private_key_is_imported() {
+async fn a_pasted_rsa_2048_pkcs8_private_key_is_imported() {
     let mut i = scripted();
     i.exchange.profile = Some(ExchangeProfile {
         bring_your_own: vec![],
@@ -1131,7 +1130,7 @@ fn replace_of(o: &Owner, r: &KeyRecord, nonce: u8) -> pb_formats::statement::Sig
             key_ref: r.key_ref.clone(),
             intake: r.intake,
             key_spec: r.key_spec,
-            // §71.125: a bring-your-own replace names no id (it awaits a new one).
+            // A bring-your-own replace names no id (it awaits a new one).
             exchange_key_id: (r.intake == KeyIntake::Pasted).then(|| "XKEYID-2".into()),
         },
         nonce,
@@ -1139,7 +1138,7 @@ fn replace_of(o: &Owner, r: &KeyRecord, nonce: u8) -> pb_formats::statement::Sig
 }
 
 #[tokio::test]
-async fn formats_42_1_replace_without_an_exchange_passphrase_seals_nothing_and_calls_no_kms() {
+async fn replace_without_an_exchange_passphrase_seals_nothing_and_calls_no_kms() {
     let i = scripted();
     let o = owner(1);
     let r1 = connected(&i, &o, false).await;
@@ -1163,7 +1162,7 @@ async fn formats_42_1_replace_without_an_exchange_passphrase_seals_nothing_and_c
 }
 
 #[tokio::test]
-async fn formats_42_1_replace_with_a_required_passphrase_seals_it_for_this_key_after_preflight() {
+async fn replace_with_a_required_passphrase_seals_it_for_this_key_after_preflight() {
     let o = owner(1);
     let i = scripted();
     let r1 = connected(&i, &o, true).await;
@@ -1219,7 +1218,7 @@ async fn formats_42_1_replace_with_a_required_passphrase_seals_it_for_this_key_a
 }
 
 #[tokio::test]
-async fn formats_17_1_apply_refusals_name_their_reason_and_cost_no_preflight() {
+async fn apply_refusals_name_their_reason_and_cost_no_preflight() {
     let i = scripted();
     let o = owner(1);
     let r1 = connected(&i, &o, false).await;
@@ -1255,7 +1254,7 @@ async fn formats_17_1_apply_refusals_name_their_reason_and_cost_no_preflight() {
 }
 
 #[tokio::test]
-async fn formats_14_2_replace_seal_failures_are_503_and_build_nothing() {
+async fn replace_seal_failures_are_503_and_build_nothing() {
     let o = owner(1);
     let mut i = scripted();
     let r1 = connected(&i, &o, true).await;
@@ -1266,7 +1265,7 @@ async fn formats_14_2_replace_seal_failures_are_503_and_build_nothing() {
         .await
         .unwrap_err();
     assert_eq!(e.to_api(), Err(ApiErrorCode::LedgerUnavailable));
-    // 67.16: nothing was written, so the claim is given back.
+    // Nothing was written, so the claim is given back.
     assert!(i.replay.taken.lock().unwrap().is_empty());
     assert_eq!(i.replay.released.lock().unwrap().len(), 1);
     i.log.fail_on = None;
@@ -1291,7 +1290,7 @@ async fn formats_14_2_replace_seal_failures_are_503_and_build_nothing() {
 // ------------------------------------------------------------------ checks (audit)
 
 #[tokio::test]
-async fn formats_39_4_a_check_after_replace_names_the_new_seq_and_exchange_key_id() {
+async fn a_check_after_replace_names_the_new_seq_and_exchange_key_id() {
     let i = scripted();
     let o = owner(1);
     let r1 = connected(&i, &o, false).await;
@@ -1358,10 +1357,10 @@ async fn spec_exchange_keys_a_removed_key_is_not_checked_and_the_exchange_is_not
     assert!(i.exchange.inner.requests.lock().unwrap().is_empty());
 }
 
-// ------------------------------------------------------------------ wrap (42.2)
+// ------------------------------------------------------------------ wrap
 
 #[test]
-fn formats_42_2_wrap_refuses_a_malformed_or_non_rsa_4096_wrapping_key() {
+fn wrap_refuses_a_malformed_or_non_rsa_4096_wrapping_key() {
     let good = wrapping_spki();
     let rsa2048_spki = rsa2048().public_key().as_der().unwrap().as_ref().to_vec();
     for alg in [
@@ -1384,7 +1383,7 @@ fn formats_42_2_wrap_refuses_a_malformed_or_non_rsa_4096_wrapping_key() {
 }
 
 #[test]
-fn formats_42_2_rsaes_oaep_sha_256_takes_1_to_446_bytes() {
+fn rsaes_oaep_sha_256_takes_1_to_446_bytes() {
     let spki = wrapping_spki();
     let alg = WrappingAlgorithm::RsaesOaepSha256;
     assert_eq!(
@@ -1404,7 +1403,7 @@ fn formats_42_2_rsaes_oaep_sha_256_takes_1_to_446_bytes() {
 }
 
 #[test]
-fn formats_42_2_rsa_aes_key_wrap_takes_1_byte_to_8_kib() {
+fn rsa_aes_key_wrap_takes_1_byte_to_8_kib() {
     let spki = wrapping_spki();
     let alg = WrappingAlgorithm::RsaAesKeyWrapSha256;
     assert_eq!(
@@ -1425,7 +1424,7 @@ fn formats_42_2_rsa_aes_key_wrap_takes_1_byte_to_8_kib() {
 }
 
 #[test]
-fn formats_42_2_rsa_aes_key_wrap_uses_a_fresh_aes_key_every_time() {
+fn rsa_aes_key_wrap_uses_a_fresh_aes_key_every_time() {
     let spki = wrapping_spki();
     let alg = WrappingAlgorithm::RsaAesKeyWrapSha256;
     let m = b"the same PKCS#8 bytes".to_vec();
@@ -1435,7 +1434,7 @@ fn formats_42_2_rsa_aes_key_wrap_uses_a_fresh_aes_key_every_time() {
     assert_eq!((unwrap(alg, &a), unwrap(alg, &b)), (m.clone(), m));
 }
 
-// ------------------------------------------------------------------ seal (42.1)
+// ------------------------------------------------------------------ seal
 
 fn data_key(len: usize) -> PassphraseDataKey {
     PassphraseDataKey {
@@ -1446,7 +1445,7 @@ fn data_key(len: usize) -> PassphraseDataKey {
 }
 
 #[test]
-fn formats_42_1_seal_refuses_a_data_key_that_is_not_256_bits() {
+fn seal_refuses_a_data_key_that_is_not_256_bits() {
     let key_ref = Hash32::of(ARN.as_bytes());
     for len in [0, 16, 31, 33, 64] {
         assert_eq!(
@@ -1458,7 +1457,7 @@ fn formats_42_1_seal_refuses_a_data_key_that_is_not_256_bits() {
 }
 
 #[test]
-fn formats_42_1_seal_takes_a_fresh_96_bit_nonce_every_time() {
+fn seal_takes_a_fresh_96_bit_nonce_every_time() {
     let key_ref = Hash32::of(ARN.as_bytes());
     let dk = data_key(32);
     let mut nonces = BTreeSet::new();
@@ -1473,7 +1472,7 @@ fn formats_42_1_seal_takes_a_fresh_96_bit_nonce_every_time() {
 }
 
 #[test]
-fn formats_42_1_a_sealed_passphrase_opens_only_in_its_own_key_ref_context() {
+fn a_sealed_passphrase_opens_only_in_its_own_key_ref_context() {
     let a = Hash32::of(ARN.as_bytes());
     let b = Hash32::of(b"arn:aws:kms:eu-central-1:111122223333:key/another");
     let dk = data_key(32);
@@ -1528,7 +1527,7 @@ fn formats_42_1_a_sealed_passphrase_opens_only_in_its_own_key_ref_context() {
 // ------------------------------------------------------------------ KMS names
 
 #[test]
-fn formats_42_2_spec_kms_key_specs_and_wrapping_algorithms_use_awss_names() {
+fn spec_kms_key_specs_and_wrapping_algorithms_use_awss_names() {
     let table = [
         (KeySpec::Ed25519, "ECC_NIST_EDWARDS25519", "SIGN_VERIFY"),
         (KeySpec::EcdsaP256, "ECC_NIST_P256", "SIGN_VERIFY"),
@@ -1551,10 +1550,10 @@ fn formats_42_2_spec_kms_key_specs_and_wrapping_algorithms_use_awss_names() {
     );
 }
 
-// ------------------------------------------------------------------ FORMATS 52 and the security review
+// ------------------------------------------------------------------ Key intake checks and the security review
 
 #[tokio::test]
-async fn formats_52_2_a_pasted_secret_is_checked_with_the_exchange_before_any_key_exists() {
+async fn a_pasted_secret_is_checked_with_the_exchange_before_any_key_exists() {
     let o = owner(1);
     let signed = o.sign(
         connect_body(Exchange::Okx, KeyIntake::Pasted, KeySpec::HmacSha256),
@@ -1630,7 +1629,7 @@ async fn formats_52_2_a_pasted_secret_is_checked_with_the_exchange_before_any_ke
 }
 
 #[tokio::test]
-async fn formats_52_1_a_resubmitted_statement_resumes_on_the_same_kms_key() {
+async fn a_resubmitted_statement_resumes_on_the_same_kms_key() {
     let i = intake();
     let o = owner(1);
     let signed = o.sign(
@@ -1664,7 +1663,7 @@ async fn formats_52_1_a_resubmitted_statement_resumes_on_the_same_kms_key() {
 }
 
 #[tokio::test]
-async fn formats_52_3_one_unverified_bring_your_own_key_per_identity() {
+async fn one_unverified_bring_your_own_key_per_identity() {
     let i = intake();
     let o = owner(1);
     i.guard.byo_pending.lock().unwrap().insert(o.id().clone());
@@ -1674,14 +1673,14 @@ async fn formats_52_3_one_unverified_bring_your_own_key_per_identity() {
     );
     assert_eq!(
         i.connect(&signed, None, tn(NOW)).await.unwrap_err(),
-        IntakeError::Refused(StatementRefusal::KeyPending), // FORMATS 70.3
+        IntakeError::Refused(StatementRefusal::KeyPending), // another key is pending
     );
     assert!(i.kms.calls().is_empty() && i.log.started.lock().unwrap().is_empty());
     assert_eq!(i.guard.begins.lock().unwrap()[0].1, KeyIntake::BringYourOwn);
 }
 
 #[tokio::test]
-async fn formats_52_4_a_key_kms_refused_for_good_is_retired_and_failed_calls_are_recorded() {
+async fn a_key_kms_refused_for_good_is_retired_and_failed_calls_are_recorded() {
     let i = intake();
     i.kms.fail_on(
         "ImportKeyMaterial",
@@ -1708,7 +1707,7 @@ async fn formats_52_4_a_key_kms_refused_for_good_is_retired_and_failed_calls_are
         "{e:?}"
     );
     let recs = i.log.records.lock().unwrap().clone();
-    // The failed import reached AWS, so it is recorded with AWS's request id (FORMATS 8, 52.5).
+    // The failed import reached AWS, so it is recorded with AWS's request id.
     assert!(
         recs.iter()
             .any(|r| r.0 == KmsOp::ImportKeyMaterial && r.2 == aws_req(1)),
@@ -1736,7 +1735,7 @@ async fn formats_52_4_a_key_kms_refused_for_good_is_retired_and_failed_calls_are
 }
 
 #[tokio::test]
-async fn formats_52_4_retire_abandoned_schedules_deletion_and_records_it() {
+async fn retire_abandoned_schedules_deletion_and_records_it() {
     let i = intake();
     let o = owner(1);
     let h = Hash32::of(b"the ConnectKey statement");
@@ -1776,7 +1775,7 @@ async fn spec_exchange_keys_adapter_errors_never_echo_the_secret() {
 }
 
 #[tokio::test]
-async fn formats_41_exchange_key_ids_are_printable_ascii_without_spaces() {
+async fn exchange_key_ids_are_printable_ascii_without_spaces() {
     let o = owner(1);
     for bad in [
         "key\r\nX-Injected: 1",
@@ -1809,7 +1808,7 @@ async fn formats_41_exchange_key_ids_are_printable_ascii_without_spaces() {
 }
 
 #[tokio::test]
-async fn formats_42_2_a_pasted_private_key_of_another_type_is_refused_before_kms() {
+async fn a_pasted_private_key_of_another_type_is_refused_before_kms() {
     let i = intake();
     let o = owner(1);
     // An RSA key pasted where the statement says P-256.
@@ -1846,7 +1845,7 @@ fn binance_pasted(o: &Owner) -> pb_formats::statement::SignedStatement {
 }
 
 #[tokio::test]
-async fn formats_52_4_a_refused_import_on_a_resumed_key_never_deletes_it() {
+async fn a_refused_import_on_a_resumed_key_never_deletes_it() {
     // N1 scenario A: the first attempt was stored; a resubmission's import is refused.
     let i = intake();
     let o = owner(1);
@@ -1879,7 +1878,7 @@ async fn formats_52_4_a_refused_import_on_a_resumed_key_never_deletes_it() {
 }
 
 #[tokio::test]
-async fn formats_52_4_retire_deletes_only_a_key_with_no_chain_or_a_removed_one() {
+async fn retire_deletes_only_a_key_with_no_chain_or_a_removed_one() {
     // N1 scenario B: box-rulebook refused a replay's second file; the stored key must survive.
     let o = owner(1);
     let h = Hash32::of(b"the ConnectKey statement");
@@ -1931,7 +1930,7 @@ async fn formats_52_4_retire_deletes_only_a_key_with_no_chain_or_a_removed_one()
 }
 
 #[tokio::test]
-async fn formats_52_4_an_abandoned_intake_is_never_retired_while_an_attempt_holds_it() {
+async fn an_abandoned_intake_is_never_retired_while_an_attempt_holds_it() {
     // Re-review F2: a resume still writing its file near the end of the window.
     let i = intake();
     let o = owner(1);
@@ -1956,7 +1955,7 @@ async fn formats_52_4_an_abandoned_intake_is_never_retired_while_an_attempt_hold
 }
 
 #[tokio::test]
-async fn formats_52_1_a_resume_must_name_this_statements_recorded_key_in_the_boxs_account() {
+async fn a_resume_must_name_this_statements_recorded_key_in_the_boxs_account() {
     // N2: the guard's ARN must hash to the key ref recorded for this statement, and be ours.
     let o = owner(1);
     let signed = o.sign(
@@ -2001,7 +2000,7 @@ async fn formats_52_1_a_resume_must_name_this_statements_recorded_key_in_the_box
 }
 
 #[tokio::test]
-async fn formats_52_2_a_busy_statement_costs_no_exchange_request_and_rejections_are_counted() {
+async fn a_busy_statement_costs_no_exchange_request_and_rejections_are_counted() {
     // N3: the guard comes before the exchange check.
     let o = owner(1);
     let signed = binance_pasted(&o);
@@ -2089,7 +2088,7 @@ async fn spec_exchange_keys_exchange_error_text_never_reaches_the_client() {
 }
 
 #[tokio::test]
-async fn formats_52_1_a_key_the_guard_could_not_note_is_deleted_at_once() {
+async fn a_key_the_guard_could_not_note_is_deleted_at_once() {
     // N6: nothing else knows the ARN, and a retry would create another key.
     let i = intake();
     *i.guard.fail_created.lock().unwrap() = true;
@@ -2120,7 +2119,7 @@ async fn formats_52_1_a_key_the_guard_could_not_note_is_deleted_at_once() {
 }
 
 #[tokio::test]
-async fn formats_53_3_the_keys_aws_settings_are_checked_after_the_import_and_before_the_record() {
+async fn the_keys_aws_settings_are_checked_after_the_import_and_before_the_record() {
     let o = owner(1);
     // Pasted: after ImportKeyMaterial (an EXTERNAL key is PendingImport before).
     let i = scripted();
@@ -2163,7 +2162,7 @@ async fn formats_53_3_the_keys_aws_settings_are_checked_after_the_import_and_bef
 }
 
 #[tokio::test]
-async fn formats_52_4_a_new_key_kms_refused_retires_its_statement() {
+async fn a_new_key_kms_refused_retires_its_statement() {
     // Re-review: after connect deletes its own new key, the statement never resumes onto it.
     let i = intake();
     i.kms.fail_on(
@@ -2204,7 +2203,7 @@ fn made_for(i: &TestIntake, h: &Hash32) {
 }
 
 #[tokio::test]
-async fn formats_52_4_retire_abandoned_deletes_only_the_key_the_statement_made() {
+async fn retire_abandoned_deletes_only_the_key_the_statement_made() {
     // Re-review G3: box-main hands the ARN and the statement separately.
     let h = Hash32::of(b"the ConnectKey statement");
     let other = "arn:aws:kms:eu-central-1:111122223333:key/99999999-1111-2222-3333-444455556666";
@@ -2221,7 +2220,7 @@ async fn formats_52_4_retire_abandoned_deletes_only_the_key_the_statement_made()
 }
 
 #[tokio::test]
-async fn formats_53_3_a_new_key_failing_its_settings_check_is_deleted_at_once() {
+async fn a_new_key_failing_its_settings_check_is_deleted_at_once() {
     // Re-review G2: the secret is already in it.
     let o = owner(1);
     let signed = binance_pasted(&o);
@@ -2250,7 +2249,7 @@ async fn formats_53_3_a_new_key_failing_its_settings_check_is_deleted_at_once() 
 }
 
 #[tokio::test]
-async fn formats_52_1_a_resume_must_carry_this_statements_claim() {
+async fn a_resume_must_carry_this_statements_claim() {
     // box-records: intake KMS calls are recorded only under the statement's confirmed claim.
     let o = owner(1);
     let signed = o.sign(
@@ -2298,7 +2297,7 @@ async fn formats_52_1_a_resume_must_carry_this_statements_claim() {
 }
 
 #[tokio::test]
-async fn formats_52_1_a_created_key_whose_record_failed_is_retired_never_used_or_doubled() {
+async fn a_created_key_whose_record_failed_is_retired_never_used_or_doubled() {
     // Security review N2: the CreateKey record may never land (a refused shape, a restart before
     // the queue drains), and then no record would name the key. It holds nothing yet: the
     // statement is retired and the key deleted; nothing is ever imported into it.
@@ -2339,7 +2338,7 @@ async fn formats_52_1_a_created_key_whose_record_failed_is_retired_never_used_or
 }
 
 #[tokio::test]
-async fn formats_52_4_a_failed_deletion_in_connect_is_retried_by_retire_abandoned() {
+async fn a_failed_deletion_in_connect_is_retried_by_retire_abandoned() {
     // QA item 2: retiring is repeatable; the deletion after it can fail.
     let o = owner(1);
     let signed = binance_pasted(&o);
@@ -2364,7 +2363,7 @@ async fn formats_52_4_a_failed_deletion_in_connect_is_retried_by_retire_abandone
 }
 
 #[tokio::test]
-async fn formats_71_1_only_a_user_input_import_refusal_reaches_the_client_and_only_its_code() {
+async fn only_a_user_input_import_refusal_reaches_the_client_and_only_its_code() {
     let o = owner(1);
     for (detail, want) in [
         // The material doesn't meet the key spec: the user's input, named by its short code.
@@ -2401,10 +2400,10 @@ async fn formats_71_1_only_a_user_input_import_refusal_reaches_the_client_and_on
     }
 }
 
-// ------------------------------------------------------------------ box-awsrules 138e3b7 (53.3)
+// ------------------------------------------------------------------ box-awsrules 138e3b7
 
 #[tokio::test]
-async fn formats_53_3_a_fresh_imported_key_is_checked_before_anything_secret_goes_near_it() {
+async fn a_fresh_imported_key_is_checked_before_anything_secret_goes_near_it() {
     let o = owner(1);
     let signed = binance_pasted(&o);
     // Checked once, on the ARN this attempt's CreateKey returned.
@@ -2465,7 +2464,7 @@ async fn formats_53_3_a_fresh_imported_key_is_checked_before_anything_secret_goe
 }
 
 #[tokio::test]
-async fn formats_53_3_the_key_must_prove_it_holds_the_pasted_secret() {
+async fn the_key_must_prove_it_holds_the_pasted_secret() {
     let o = owner(1);
     // HMAC: a known-answer GenerateMac, recorded under the claim; the MAC itself is not kept.
     let i = intake();
@@ -2530,7 +2529,7 @@ async fn formats_53_3_the_key_must_prove_it_holds_the_pasted_secret() {
 }
 
 #[tokio::test]
-async fn formats_53_3_a_resumed_key_is_checked_before_the_import_in_either_state() {
+async fn a_resumed_key_is_checked_before_the_import_in_either_state() {
     // Security review H1: a resumed key may be PendingImport or, after a lost reply, Enabled.
     let o = owner(1);
     let signed = binance_pasted(&o);
@@ -2591,7 +2590,7 @@ fn okx(o: &Owner) -> pb_formats::statement::SignedStatement {
 }
 
 #[tokio::test]
-async fn formats_61_1_every_kms_call_has_a_fresh_nonce_and_its_record_carries_it() {
+async fn every_kms_call_has_a_fresh_nonce_and_its_record_carries_it() {
     let o = owner(1);
     let i = intake();
     let _done = i
@@ -2650,7 +2649,7 @@ async fn formats_61_1_every_kms_call_has_a_fresh_nonce_and_its_record_carries_it
 }
 
 #[tokio::test]
-async fn formats_61_10_get_public_key_carries_a_nonce_but_gets_no_record() {
+async fn get_public_key_carries_a_nonce_but_gets_no_record() {
     let o = owner(1);
     // Bring your own: the public half.
     let i = intake();
@@ -2674,7 +2673,7 @@ async fn formats_61_10_get_public_key_carries_a_nonce_but_gets_no_record() {
 }
 
 #[tokio::test]
-async fn formats_55_1_create_key_is_recorded_with_the_arn_exactly_as_aws_returned_it() {
+async fn create_key_is_recorded_with_the_arn_exactly_as_aws_returned_it() {
     let o = owner(1);
     let i = intake();
     let signed = byo_connect(&o);
@@ -2692,7 +2691,7 @@ async fn formats_55_1_create_key_is_recorded_with_the_arn_exactly_as_aws_returne
 }
 
 #[tokio::test]
-async fn formats_61_13_a_kms_call_whose_answer_was_lost_is_recorded_with_its_nonce() {
+async fn a_kms_call_whose_answer_was_lost_is_recorded_with_its_nonce() {
     let o = owner(1);
     // CreateKey lost: exactly one KmsCall { CreateKey, "", the call's nonce, statement } before
     // the 503.
@@ -2759,7 +2758,7 @@ async fn formats_61_13_a_kms_call_whose_answer_was_lost_is_recorded_with_its_non
             }
         }
     }
-    // An error answer without a request id counts as lost (62.7).
+    // An error answer without a request id counts as lost.
     let i = intake();
     i.kms
         .fail_on("GenerateDataKey", KmsError::refused("ValidationException"));
@@ -2774,13 +2773,13 @@ async fn formats_61_13_a_kms_call_whose_answer_was_lost_is_recorded_with_its_non
         .find(|r| r.op == KmsOp::GenerateDataKey)
         .unwrap();
     assert_eq!(seal.aws_request_id, "");
-    // 71.1: a definite refusal of the seal is the box's fault; the fresh key is deleted.
+    // A definite refusal of the seal is the box's fault; the fresh key is deleted.
     assert_eq!(e, IntakeError::Refused(StatementRefusal::Internal));
     assert_eq!(i.kms.deleted.lock().unwrap().as_slice(), &[ARN.to_string()]);
 }
 
 #[tokio::test]
-async fn formats_61_13_a_lost_deletion_is_recorded_too() {
+async fn a_lost_deletion_is_recorded_too() {
     let i = intake();
     let h = Hash32::of(b"the ConnectKey statement");
     made_for(&i, &h);
@@ -2804,7 +2803,7 @@ async fn formats_61_13_a_lost_deletion_is_recorded_too() {
 }
 
 #[tokio::test]
-async fn formats_61_12_67_14_a_create_key_answered_with_a_key_is_resumed_never_repeated() {
+async fn a_create_key_answered_with_a_key_is_resumed_never_repeated() {
     let o = owner(1);
     let i = intake();
     let signed = byo_connect(&o);
@@ -2821,7 +2820,7 @@ async fn formats_61_12_67_14_a_create_key_answered_with_a_key_is_resumed_never_r
 }
 
 #[tokio::test]
-async fn formats_61_12_67_14_a_create_key_with_no_known_key_is_retried_under_the_same_claim() {
+async fn a_create_key_with_no_known_key_is_retried_under_the_same_claim() {
     let o = owner(1);
     let signed = byo_connect(&o);
     let h = signed.statement.hash().unwrap();
@@ -2872,7 +2871,7 @@ async fn formats_61_12_67_14_a_create_key_with_no_known_key_is_retried_under_the
 }
 
 #[tokio::test]
-async fn formats_61_12_a_retry_claim_for_another_statement_or_identity_is_internal() {
+async fn a_retry_claim_for_another_statement_or_identity_is_internal() {
     let o = owner(1);
     let signed = byo_connect(&o);
     let h = signed.statement.hash().unwrap();
@@ -2898,7 +2897,7 @@ async fn formats_61_12_a_retry_claim_for_another_statement_or_identity_is_intern
 }
 
 #[tokio::test]
-async fn formats_65_5_an_answered_create_key_the_guard_could_not_keep_never_leads_to_a_second() {
+async fn an_answered_create_key_the_guard_could_not_keep_never_leads_to_a_second() {
     let o = owner(1);
     let signed = byo_connect(&o);
     let i = intake();
@@ -2916,7 +2915,7 @@ async fn formats_65_5_an_answered_create_key_the_guard_could_not_keep_never_lead
 }
 
 #[tokio::test]
-async fn formats_65_5_a_failed_deletion_of_that_key_is_the_error_reported() {
+async fn a_failed_deletion_of_that_key_is_the_error_reported() {
     let o = owner(1);
     let i = intake();
     *i.guard.fail_created.lock().unwrap() = true;
@@ -2938,7 +2937,7 @@ async fn formats_65_5_a_failed_deletion_of_that_key_is_the_error_reported() {
 }
 
 #[tokio::test]
-async fn formats_65_5_a_guard_that_cannot_note_the_create_key_stops_before_it() {
+async fn a_guard_that_cannot_note_the_create_key_stops_before_it() {
     let o = owner(1);
     let i = intake();
     *i.guard.fail_creating.lock().unwrap() = true;
@@ -2951,7 +2950,7 @@ async fn formats_65_5_a_guard_that_cannot_note_the_create_key_stops_before_it() 
 }
 
 #[tokio::test]
-async fn formats_61_12_a_guard_that_cannot_hear_no_key_keeps_the_statement_refused() {
+async fn a_guard_that_cannot_hear_no_key_keeps_the_statement_refused() {
     let o = owner(1);
     let signed = byo_connect(&o);
     let i = intake();
@@ -2968,7 +2967,7 @@ async fn formats_61_12_a_guard_that_cannot_hear_no_key_keeps_the_statement_refus
 }
 
 #[tokio::test]
-async fn formats_65_5_a_crash_between_create_key_and_its_outcome_leaves_the_statement_refused() {
+async fn a_crash_between_create_key_and_its_outcome_leaves_the_statement_refused() {
     // `creating` noted, the attempt died before `created` / `no_key` (e.g. a panic).
     let o = owner(1);
     let signed = byo_connect(&o);
@@ -2982,7 +2981,7 @@ async fn formats_65_5_a_crash_between_create_key_and_its_outcome_leaves_the_stat
 }
 
 #[tokio::test]
-async fn formats_65_5_retire_removed_checks_the_owner_on_the_removed_record() {
+async fn retire_removed_checks_the_owner_on_the_removed_record() {
     let o = owner(1);
     let stranger = owner(2);
     let h = Hash32::of(b"the ConnectKey statement");
@@ -3013,8 +3012,8 @@ async fn formats_65_5_retire_removed_checks_the_owner_on_the_removed_record() {
 }
 
 #[tokio::test]
-async fn formats_52_4_a_key_already_pending_deletion_counts_as_retired() {
-    // 65.5: box-main re-drives deletions at start until one is recorded; an earlier one may have
+async fn a_key_already_pending_deletion_counts_as_retired() {
+    // Box-main re-drives deletions at start until one is recorded; an earlier one may have
     // reached KMS with its answer or record lost.
     let o = owner(1);
     let key_ref = Hash32::of(ARN.as_bytes());
@@ -3047,13 +3046,13 @@ async fn formats_52_4_a_key_already_pending_deletion_counts_as_retired() {
     );
     assert!(matches!(
         i.retire_removed(ARN, o.id()).await.unwrap_err(),
-        IntakeError::Refused(StatementRefusal::Internal) // 71.1: the box's fault
+        IntakeError::Refused(StatementRefusal::Internal) // a definite refusal is the box's fault
     ));
 }
 
 #[tokio::test]
-async fn formats_52_2_pasted_check_with_no_door_ips_creates_no_key() {
-    // 55.3: an empty door list, or one with duplicates, activates nothing; the intake stops before
+async fn pasted_check_with_no_door_ips_creates_no_key() {
+    // An empty door list, or one with duplicates, activates nothing; the intake stops before
     // the exchange is asked, so the user's pasted-check budget is untouched.
     let o = owner(1);
     for doors in [vec![], vec![DOOR_IP.to_string(), DOOR_IP.to_string()]] {
@@ -3079,7 +3078,7 @@ async fn formats_52_2_pasted_check_with_no_door_ips_creates_no_key() {
 }
 
 #[test]
-fn formats_61_1_kms_errors_default_to_recorded() {
+fn kms_errors_default_to_recorded() {
     // Leaving out a call that reached AWS halts the box; recording one that didn't costs nothing.
     assert_eq!(KmsError::unavailable("x").reach, KmsReach::MaybeReached);
     assert_eq!(KmsError::refused("x").reach, KmsReach::MaybeReached);
@@ -3093,10 +3092,10 @@ fn formats_61_1_kms_errors_default_to_recorded() {
     );
 }
 
-// ------------------------------------------------------------------ review follow-ups (53.3, 63.9, 70.11)
+// ------------------------------------------------------------------ review follow-ups
 
 #[tokio::test]
-async fn formats_53_3_a_resumed_key_whose_settings_cannot_be_read_is_not_imported() {
+async fn a_resumed_key_whose_settings_cannot_be_read_is_not_imported() {
     // 31afa26: the pre-import check refuses a resumed key (e.g. Enabled after an earlier import);
     // the full check that may stand in for it can't be read. Nothing secret goes near the key.
     let o = owner(1);
@@ -3119,7 +3118,7 @@ async fn formats_53_3_a_resumed_key_whose_settings_cannot_be_read_is_not_importe
 }
 
 #[tokio::test]
-async fn formats_53_3_a_short_or_empty_proof_is_not_proof() {
+async fn a_short_or_empty_proof_is_not_proof() {
     // `same` compares lengths too: a prefix of the right answer proves nothing.
     let o = owner(1);
     let (_, pasted) = p256_pkcs8();
@@ -3147,7 +3146,7 @@ async fn formats_53_3_a_short_or_empty_proof_is_not_proof() {
 }
 
 #[tokio::test]
-async fn formats_70_11_a_proof_call_aws_refuses_is_internal_and_the_new_key_is_deleted() {
+async fn a_proof_call_aws_refuses_is_internal_and_the_new_key_is_deleted() {
     let o = owner(1);
     let (_, pasted) = p256_pkcs8();
     let coinbase = o.sign(
@@ -3204,7 +3203,7 @@ async fn formats_70_11_a_proof_call_aws_refuses_is_internal_and_the_new_key_is_d
 }
 
 #[tokio::test]
-async fn formats_63_9_an_answer_without_a_request_id_counts_as_lost() {
+async fn an_answer_without_a_request_id_counts_as_lost() {
     let o = owner(1);
     let signed = byo_connect(&o);
     // CreateKey: the ARN can't be recorded without the id, so the key is never used.
@@ -3223,7 +3222,7 @@ async fn formats_63_9_an_answer_without_a_request_id_counts_as_lost() {
         (KmsOp::CreateKey, "", None)
     );
     assert_eq!(r[0].client_nonce, kms_nonces(&i, "CreateKey")[0]);
-    // 71.2: the ARN is in hand, so that key is deleted at once, as its own recorded call.
+    // The ARN is in hand, so that key is deleted at once, as its own recorded call.
     assert_eq!(
         (r[1].op, r[1].key_ref.clone()),
         (KmsOp::ScheduleKeyDeletion, Some(Hash32::of(ARN.as_bytes())))
@@ -3233,7 +3232,7 @@ async fn formats_63_9_an_answer_without_a_request_id_counts_as_lost() {
         i.guard.created.lock().unwrap().is_empty(),
         "never resumed onto"
     );
-    // The retry creates under the same claim (61.12).
+    // The retry creates under the same claim.
     *i.kms.blank_ids.lock().unwrap() = false;
     let _done = i.connect(&signed, None, tn(NOW + 1)).await.unwrap();
     assert_eq!(
@@ -3277,7 +3276,7 @@ async fn formats_63_9_an_answer_without_a_request_id_counts_as_lost() {
 }
 
 #[test]
-fn formats_53_3_mac_algorithms_use_awss_names() {
+fn mac_algorithms_use_awss_names() {
     let table = [
         (KeySpec::HmacSha256, Some("HMAC_SHA_256")),
         (KeySpec::HmacSha512, Some("HMAC_SHA_512")),
@@ -3296,7 +3295,7 @@ fn formats_53_3_mac_algorithms_use_awss_names() {
 }
 
 #[tokio::test]
-async fn formats_53_3_a_pasted_hmac_512_secret_proves_with_sha_512() {
+async fn a_pasted_hmac_512_secret_proves_with_sha_512() {
     let o = owner(1);
     let mut i = scripted();
     i.exchange.profile = Some(ExchangeProfile {
@@ -3323,9 +3322,9 @@ async fn formats_53_3_a_pasted_hmac_512_secret_proves_with_sha_512() {
 }
 
 #[tokio::test]
-async fn formats_52_4_71_1_a_refused_import_keeps_its_refusal_when_the_deletion_fails() {
+async fn a_refused_import_keeps_its_refusal_when_the_deletion_fails() {
     // The refusal is what the user (or the alarm) needs to see; a 503 would invite a retry that the
-    // retired statement refuses anyway. The failed deletion is re-driven (70.10).
+    // retired statement refuses anyway. The failed deletion is re-driven.
     let o = owner(1);
     let signed = binance_pasted(&o);
     let h = signed.statement.hash().unwrap();
@@ -3373,7 +3372,7 @@ async fn formats_52_4_71_1_a_refused_import_keeps_its_refusal_when_the_deletion_
 }
 
 #[tokio::test]
-async fn formats_55_1_the_arn_is_kept_byte_for_byte() {
+async fn the_arn_is_kept_byte_for_byte() {
     let exact = "arn:aws:kms:eu-central-1:111122223333:key/0B7FD7DD-AaBb-2222-3333-444455556666";
     let o = owner(1);
     let i = intake();
@@ -3389,7 +3388,7 @@ async fn formats_55_1_the_arn_is_kept_byte_for_byte() {
 }
 
 #[tokio::test]
-async fn formats_61_13_lost_answers_in_the_owners_stream_are_recorded_too() {
+async fn lost_answers_in_the_owners_stream_are_recorded_too() {
     let o = owner(1);
     // ReplaceKey's passphrase seal, lost.
     let i = intake();
@@ -3462,7 +3461,7 @@ async fn formats_61_13_lost_answers_in_the_owners_stream_are_recorded_too() {
 }
 
 #[tokio::test]
-async fn formats_52_4_a_key_whose_create_record_failed_is_deleted_even_if_the_retire_mark_fails() {
+async fn a_key_whose_create_record_failed_is_deleted_even_if_the_retire_mark_fails() {
     // Security re-review hardening: fail closed on a double fault.
     let o = owner(1);
     let mut i = scripted();
@@ -3483,7 +3482,7 @@ async fn formats_52_4_a_key_whose_create_record_failed_is_deleted_even_if_the_re
 // ------------------------------------------------------------------ contracts v0.28 (65, 67.16, 71)
 
 #[tokio::test]
-async fn formats_65_1_a_connect_key_with_a_label_is_malformed_before_any_work() {
+async fn a_connect_key_with_a_label_is_malformed_before_any_work() {
     // Key files sit in plaintext under 10-year locks: a name, or a passphrase pasted into the
     // wrong field, would become permanent.
     let o = owner(1);
@@ -3526,7 +3525,7 @@ fn claim_key(
 }
 
 #[tokio::test]
-async fn formats_67_16_apply_claims_the_statement_after_the_preflight_and_before_any_kms_call() {
+async fn apply_claims_the_statement_after_the_preflight_and_before_any_kms_call() {
     let o = owner(1);
     let i = scripted();
     let r1 = connected(&i, &o, true).await;
@@ -3536,7 +3535,7 @@ async fn formats_67_16_apply_claims_the_statement_after_the_preflight_and_before
         .apply(&r1, &replace, secret("", Some("new")), tn(NOW + 1))
         .await
         .unwrap();
-    // The claim names this statement, with not_before = issued_at − 5 min (13.2).
+    // The claim names this statement, with not_before = issued_at − 5 min.
     let (id, h) = claim_key(&o, &replace);
     assert_eq!(a.claimed, TestReplayClaim(id.clone(), h.clone()));
     assert_eq!(
@@ -3568,7 +3567,7 @@ async fn formats_67_16_apply_claims_the_statement_after_the_preflight_and_before
 }
 
 #[tokio::test]
-async fn formats_67_16_every_apply_path_statement_is_claimed_and_refusals_before_it_take_none() {
+async fn every_apply_path_statement_is_claimed_and_refusals_before_it_take_none() {
     let o = owner(1);
     let i = intake();
     let connect = i.connect(&byo_connect(&o), None, tn(NOW)).await.unwrap();
@@ -3629,7 +3628,7 @@ async fn formats_67_16_every_apply_path_statement_is_claimed_and_refusals_before
 }
 
 #[tokio::test]
-async fn formats_67_16_a_seal_that_fails_after_the_claim_gives_the_claim_back() {
+async fn a_seal_that_fails_after_the_claim_gives_the_claim_back() {
     let o = owner(1);
     let i = scripted();
     let r1 = connected(&i, &o, true).await;
@@ -3643,7 +3642,7 @@ async fn formats_67_16_a_seal_that_fails_after_the_claim_gives_the_claim_back() 
             .apply(&r1, &replace, secret("", Some("new")), tn(NOW + 1))
             .await
             .unwrap_err();
-        // 71.1: a definite refusal is the box's fault; the stored key is never deleted here.
+        // A definite refusal is the box's fault; the stored key is never deleted here.
         let want = if err.kind == keys_intake::ports::KmsErrorKind::Refused {
             Err(StatementRefusal::Internal)
         } else {
@@ -3669,8 +3668,7 @@ async fn formats_67_16_a_seal_that_fails_after_the_claim_gives_the_claim_back() 
 }
 
 #[tokio::test]
-async fn formats_71_1_a_definite_kms_refusal_after_create_deletes_the_new_key_never_a_resumed_one()
-{
+async fn a_definite_kms_refusal_after_create_deletes_the_new_key_never_a_resumed_one() {
     let o = owner(1);
     for (op, signed, pasted) in [
         (
@@ -3738,7 +3736,7 @@ async fn formats_71_1_a_definite_kms_refusal_after_create_deletes_the_new_key_ne
 }
 
 #[tokio::test]
-async fn formats_71_2_a_create_key_answer_without_a_request_id_is_deleted_even_if_that_fails() {
+async fn a_create_key_answer_without_a_request_id_is_deleted_even_if_that_fails() {
     let o = owner(1);
     let signed = byo_connect(&o);
     let h = signed.statement.hash().unwrap();
@@ -3785,7 +3783,7 @@ async fn formats_71_2_a_create_key_answer_without_a_request_id_is_deleted_even_i
 }
 
 #[tokio::test]
-async fn formats_71_2_an_unchecked_arn_is_never_deleted_on_the_word_of_a_lost_answer() {
+async fn an_unchecked_arn_is_never_deleted_on_the_word_of_a_lost_answer() {
     // Security review S3: the answer is otherwise treated as lost, so its ARN is checked first.
     let o = owner(1);
     let signed = byo_connect(&o);
@@ -3819,7 +3817,7 @@ async fn formats_71_2_an_unchecked_arn_is_never_deleted_on_the_word_of_a_lost_an
 }
 
 #[tokio::test]
-async fn formats_67_16_connect_key_never_uses_the_apply_path_replay_port() {
+async fn connect_key_never_uses_the_apply_path_replay_port() {
     // ConnectKey keeps its 52.1 IntakeStarted claim; box-rulebook claims it at write.
     let o = owner(1);
     let i = intake();
@@ -3834,7 +3832,7 @@ async fn formats_67_16_connect_key_never_uses_the_apply_path_replay_port() {
 }
 
 #[test]
-fn formats_42_1_open_passphrase_round_trips_and_refuses_anything_else() {
+fn open_passphrase_round_trips_and_refuses_anything_else() {
     use keys_intake::seal::open_passphrase;
     let a = Hash32::of(ARN.as_bytes());
     let b = Hash32::of(b"arn:aws:kms:eu-central-1:111122223333:key/another");
@@ -3864,10 +3862,10 @@ fn formats_42_1_open_passphrase_round_trips_and_refuses_anything_else() {
     assert_eq!(open_passphrase(&dk.plaintext, &t, &a), Err(SealError));
 }
 
-/// FORMATS 42.1: a key whose exchange signs with a passphrase (OKX) gets it opened for the check only:
+/// A key whose exchange signs with a passphrase (OKX) gets it opened for the check only:
 /// Decrypt recorded in the owner's stream before use, the plaintext handed to the exchange's check, redacted in Debug.
 #[tokio::test]
-async fn formats_42_1_a_key_check_opens_the_sealed_passphrase() {
+async fn a_key_check_opens_the_sealed_passphrase() {
     let i = scripted();
     let o = owner(1);
     let mut r1 = connected(&i, &o, false).await;
@@ -3929,10 +3927,10 @@ async fn formats_42_1_a_key_check_opens_the_sealed_passphrase() {
     assert_eq!(i.log.inner.records.lock().unwrap().len(), before);
 }
 
-/// FORMATS 71.57: a key of an exchange that requires a passphrase but has none sealed is the box's fault (Internal),
+/// A key of an exchange that requires a passphrase but has none sealed is the box's fault (Internal),
 /// never ExchangeUnavailable; no exchange call is made.
 #[tokio::test]
-async fn formats_71_57_a_required_passphrase_missing_is_internal() {
+async fn a_required_passphrase_missing_is_internal() {
     let i = scripted();
     let o = owner(1);
     let mut r1 = connected(&i, &o, false).await;
@@ -3946,10 +3944,10 @@ async fn formats_71_57_a_required_passphrase_missing_is_internal() {
     assert_eq!(i.exchange.inner.requests.lock().unwrap().len(), before);
 }
 
-/// FORMATS 71.75: a canary identity's pasted key that the exchange check refuses is still sealed (it is meant to be
+/// A canary identity's pasted key that the exchange check refuses is still sealed (it is meant to be
 /// refused and stays connected for the re-checks); an ordinary identity's is refused before any key exists.
 #[tokio::test]
-async fn formats_71_75_a_canary_refused_pasted_key_is_still_sealed() {
+async fn a_canary_refused_pasted_key_is_still_sealed() {
     let o = owner(1);
     let signed = o.sign(
         connect_body(Exchange::Okx, KeyIntake::Pasted, KeySpec::HmacSha256),
@@ -4007,10 +4005,10 @@ async fn formats_71_75_a_canary_refused_pasted_key_is_still_sealed() {
     assert!(i.expect_refused(o.id()) && !i.expect_refused(owner(2).id()));
 }
 
-/// FORMATS 71.140: a canary's G key connects when its exchange reports it acceptable, and the record carries the
+/// A canary's G key connects when its exchange reports it acceptable, and the record carries the
 /// role; a G the exchange refuses is not connected (G must be Active); a role from an ordinary identity is malformed.
 #[tokio::test]
-async fn formats_71_140_a_g_canary_key_connects_when_acceptable() {
+async fn a_g_canary_key_connects_when_acceptable() {
     use pb_formats::keys::CanaryRole;
     let o = owner(1);
     let with_role = |role: Option<CanaryRole>| {
@@ -4065,12 +4063,12 @@ async fn formats_71_140_a_g_canary_key_connects_when_acceptable() {
     ));
 }
 
-// ------------------------------------------------------------------ FORMATS §71.125: bring-your-own in two steps
+// ------------------------------------------------------------------ Bring-your-own in two steps
 
 /// Step 1: a bring-your-own connect names no id and a pasted one needs it; either mismatch is Malformed before any KMS
 /// call or exchange request.
 #[tokio::test]
-async fn spec_71_125_step_1_id_rules_are_checked_before_any_kms_call() {
+async fn step_1_id_rules_are_checked_before_any_kms_call() {
     let i = intake();
     let o = owner(1);
     let mut byo = connect_body(Exchange::Binance, KeyIntake::BringYourOwn, KeySpec::Ed25519);
@@ -4107,7 +4105,7 @@ async fn spec_71_125_step_1_id_rules_are_checked_before_any_kms_call() {
 /// Step 1: the bring-your-own key is made in KMS and recorded AwaitingKeyId, with no id and its public key; it is not
 /// checkable until step 2.
 #[tokio::test]
-async fn spec_71_125_byo_connect_awaits_its_id_with_the_kms_public_key() {
+async fn byo_connect_awaits_its_id_with_the_kms_public_key() {
     let i = intake();
     let o = owner(1);
     let p = i.connect(&byo_connect(&o), None, tn(NOW)).await.unwrap();
@@ -4132,7 +4130,7 @@ async fn spec_71_125_byo_connect_awaits_its_id_with_the_kms_public_key() {
 
 /// Step 2: SetExchangeKeyId only on a bring-your-own key awaiting its id, by its owner.
 #[tokio::test]
-async fn spec_71_125_set_exchange_key_id_only_on_an_awaiting_byo_key_by_its_owner() {
+async fn set_exchange_key_id_only_on_an_awaiting_byo_key_by_its_owner() {
     let i = intake();
     let o = owner(1);
     let p = i.connect(&byo_connect(&o), None, tn(NOW)).await.unwrap();
@@ -4202,7 +4200,7 @@ async fn spec_71_125_set_exchange_key_id_only_on_an_awaiting_byo_key_by_its_owne
 /// What binds the id to the key is the check: an id whose registered public key isn't this key fails authentication at
 /// the exchange, and the check is Refused.
 #[tokio::test]
-async fn spec_71_125_an_id_registered_with_another_public_key_is_refused_at_the_check() {
+async fn an_id_registered_with_another_public_key_is_refused_at_the_check() {
     let i = intake();
     let o = owner(1);
     let r1 = i
@@ -4227,9 +4225,9 @@ async fn spec_71_125_an_id_registered_with_another_public_key_is_refused_at_the_
     );
 }
 
-/// RemoveKey works while the key awaits its id, and the removed key's KMS key is scheduled for deletion (§52.4).
+/// RemoveKey works while the key awaits its id, and the removed key's KMS key is scheduled for deletion.
 #[tokio::test]
-async fn spec_71_125_remove_while_awaiting_the_id_schedules_the_deletion() {
+async fn remove_while_awaiting_the_id_schedules_the_deletion() {
     let i = intake();
     let o = owner(1);
     let p = i.connect(&byo_connect(&o), None, tn(NOW)).await.unwrap();
@@ -4253,12 +4251,12 @@ async fn spec_71_125_remove_while_awaiting_the_id_schedules_the_deletion() {
     assert_eq!(i.kms.deleted.lock().unwrap().as_slice(), &[ARN.to_string()]);
 }
 
-/// FORMATS 71.143: right after this attempt's own import, KMS may still see the key as PendingImport. An
+/// Right after this attempt's own import, KMS may still see the key as PendingImport. An
 /// InvalidState proof answer is re-asked with a fresh nonce: once → accepted, key kept, two GenerateMac nonces;
 /// every time → a resumable 503 (KmsUnavailable), never Internal, never a deletion. IncorrectKeyMaterial stays the
 /// user's KeyCheckFailed; AccessDenied on the proof stays Internal with the deletion.
 #[tokio::test]
-async fn formats_71_143_pending_import_after_our_own_import_is_transient() {
+async fn pending_import_after_our_own_import_is_transient() {
     let o = owner(1);
     let invalid = || KmsError::refused("KMSInvalidStateException").with_request_id(aws_req(1));
     let macs = |i: &TestIntake| {
@@ -4284,7 +4282,7 @@ async fn formats_71_143_pending_import_after_our_own_import_is_transient() {
     assert!(i.kms.deleted.lock().unwrap().is_empty());
     let n = macs(&i);
     assert_eq!(n.len(), 2, "{n:?}");
-    assert_ne!(n[0], n[1], "a fresh nonce per attempt (61.1)");
+    assert_ne!(n[0], n[1], "a fresh nonce per attempt");
 
     // Every time: a 503 after the bound, the key kept for the resume.
     let i = intake();

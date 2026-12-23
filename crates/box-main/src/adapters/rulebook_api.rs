@@ -90,7 +90,7 @@ impl RuleBookApi {
         }
     }
 
-    /// POST /v1/rulebooks: a new version, its approvals checked live (box-rulebook `submit`, trusted now §47).
+    /// POST /v1/rulebooks: a new version, its approvals checked live (box-rulebook `submit`, at trusted now).
     pub async fn submit_rulebook(&self, file: RuleBookFile) -> ApiResult<RuleBookOutcome> {
         let Some(now) = self.deps.trusted_now() else {
             return Err(api_error(ApiErrorCode::Starting, "no trusted time yet"));
@@ -107,10 +107,10 @@ impl RuleBookApi {
         }
     }
 
-    /// GET /v1/tenants/{tenant}/enforced: the newest keyed `EnforcingVersion` the box signed (§71.38), as the ledger
+    /// GET /v1/tenants/{tenant}/enforced: the newest keyed `EnforcingVersion` the box signed, as the ledger
     /// returns it and the box re-verified it. 404 when there is none.
     pub async fn enforced(&self, tenant: Hash32) -> ApiResult<BoxRecord> {
-        // FORMATS §71.153: adopt the tenant first, so an enforcing record another box signed is re-attested under this
+        // Adopt the tenant first, so an enforcing record another box signed is re-attested under this
         // box's key before it is answered. Best effort: a tenant that can't be refreshed now (stopped, unreadable,
         // no trusted time) still gets the ledger's record; the read itself never changes a rule.
         if let Some(now) = self.deps.trusted_now() {

@@ -1,5 +1,5 @@
 //! level: stack
-//! Rule books (S:Rule books; F§6, F§13, F§17, F§21) through `POST /v1/rulebooks` and
+//! Rule books (S:Rule books) through `POST /v1/rulebooks` and
 //! `GET /v1/tenants/{t}/enforced`. Stack level: PENDING(box-main) until the box runs in the stack.
 
 use pb_formats::api::*;
@@ -40,7 +40,7 @@ fn file(rb: &RuleBook, approvals: Vec<pb_formats::statement::SignedStatement>) -
     RuleBookFile {
         rulebook: rb.clone(),
         approvals,
-        // Written by the box (F§29); never part of a submission.
+        // Written by the box; never part of a submission.
         box_signature: None,
     }
 }
@@ -113,7 +113,7 @@ fn version_1_is_accepted_and_published_as_enforced() {
         ),
         other => panic!("enforced endpoint must return an enforcing_version record, got {other:?}"),
     }
-    // Signed (ML-DSA-65) by the record key the box attests to (F§10), checked independently here.
+    // Signed (ML-DSA-65) by the record key the box attests to, checked independently here.
     let att = b.attestation(&fresh_bytes(32));
     let record_pk = att.record_public_key.decode().expect("b64u record key");
     assert_eq!(
@@ -227,7 +227,7 @@ fn approvals_must_meet_the_threshold_with_distinct_approvers() {
     assert_refused!(
         b.submit_rulebook(&file(&v1, vec![a1.clone(), a1_again])),
         R::Malformed { .. },
-        "the same approver twice is Malformed (RB-36, F§68.7)"
+        "the same approver twice is Malformed (RB-36)"
     );
     assert_accepted!(
         b.submit_rulebook(&file(&v1, vec![a1, approve(b, &pk2, &who2.identity, &v1)])),
@@ -260,7 +260,7 @@ fn approvals_must_meet_the_threshold_with_distinct_approvers() {
             vec![approve(b, &t.pk, &t.who.identity, &v1b), by_second_key]
         )),
         R::Malformed { .. },
-        "two credentials of one identity are one approver twice: Malformed (RB-36, F§68.7)"
+        "two credentials of one identity are one approver twice: Malformed (RB-36)"
     );
     // An approval naming another tenant does not count.
     let v2 = t.v2();
@@ -345,7 +345,7 @@ fn approval_must_match_the_exact_rule_book() {
     assert_refused!(
         t.b.submit_rulebook(&file(&v2, vec![docs])),
         R::OriginMismatch,
-        "approval signed in on the docs site (F§35.4)"
+        "approval signed in on the docs site"
     );
     assert_accepted!(t.submit(&v2), "the untouched v2 is still acceptable");
 }

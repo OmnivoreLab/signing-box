@@ -1,5 +1,5 @@
 // Commitment, tag, leaf, padding, Merkle tree, root chain and leaf-set file
-// (spec 06 §5, §6, §18). Mirrors the Go package core.
+// of the ledger. Mirrors the Go package core.
 
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -28,7 +28,7 @@ export function commitment(salt: Bytes, eventJCS: Bytes, seq: number | bigint, p
 /** tag = HMAC-SHA256(key = stream_tag_key, msg = u64be(seq)). */
 export const tagOf = (tagKey: Bytes, seq: number | bigint): Bytes => hmac256(tagKey, u64be(seq));
 
-/** The leaf domain, a contract constant (FORMATS §49.3; pb-formats LEAF_DOMAIN). */
+/** The leaf domain, a contract constant (pb-formats LEAF_DOMAIN). */
 export const LEAF_DOMAIN = "pb-ledger-leaf-v1";
 
 /** leaf = SHA-256(0x00 ‖ domain ‖ tag ‖ c), domain LEAF_DOMAIN. */
@@ -38,7 +38,7 @@ export const leafOf = (domain: string, tag: Bytes, c: Bytes): Bytes =>
 /** pad_key_n = HMAC-SHA256(padding_secret, "pad" ‖ u64be(n)). */
 export const padKey = (paddingSecret: Bytes, n: number | bigint): Bytes => hmac256(paddingSecret, utf8("pad"), u64be(n));
 
-/** Padding pair i (FORMATS §49.3): leaf = SHA-256(0x02 ‖ HMAC(pad_key_n, "leaf" ‖ u32be(i))). */
+/** Padding pair i: leaf = SHA-256(0x02 ‖ HMAC(pad_key_n, "leaf" ‖ u32be(i))). */
 export const padPair = (padKeyN: Bytes, i: number): Pair => ({
   tag: hmac256(padKeyN, utf8("tag"), u32be(i)),
   leaf: sha(Uint8Array.of(0x02), hmac256(padKeyN, utf8("leaf"), u32be(i))),
@@ -102,7 +102,7 @@ export function validateBuckets(buckets: readonly number[]): void {
   });
 }
 
-/** The smallest bucket that holds count records (§18). */
+/** The smallest bucket that holds count records. */
 export function bucketFor(count: number, buckets: readonly number[]): number {
   validateBuckets(buckets);
   const b = buckets.find((x) => count <= x);

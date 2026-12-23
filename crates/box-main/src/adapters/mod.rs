@@ -6,7 +6,7 @@
 //! Rules for adapter authors:
 //! - Edit only your own `adapters/<file>.rs`, and put its tests in it. Ask box-transport for any change to this file
 //!   or any other box-main file.
-//! - Time is `TrustedNow`, only from [`BoxDeps::trusted_now`] (§67.15). Never construct one, and never read the host
+//! - Time is `TrustedNow`, only from [`BoxDeps::trusted_now`]. Never construct one, and never read the host
 //!   clock.
 //! - AWS goes through [`BoxDeps::aws`] (the one client that feeds trusted time). The ledger goes through
 //!   [`BoxDeps::ledger`]. Records go through [`BoxDeps::recorder`].
@@ -15,7 +15,7 @@
 //!
 //! | file          | owner (session)                    | implements                                              |
 //! |---------------|------------------------------------|---------------------------------------------------------|
-//! | `limits.rs`   | caphub-box-rulebook-3b             | box-limits `PageVerifier`, `Switches` (§71.7), the index |
+//! | `limits.rs`   | caphub-box-rulebook-3b             | box-limits `PageVerifier`, `Switches`, the index |
 //! | `rulebook.rs` | caphub-box-rulebook-3b             | box-rulebook ports: StatementVerifier (ReplayClaimed),   |
 //! |               |                                    | TenantKms/TenantCipher (`mode_a_arns`), ObjectStore, …   |
 //! | `intake.rs`   | caphub-keys-passkeys-d3            | keys-intake `KmsPort`, `ReplayClaims`, guard seeding     |
@@ -55,9 +55,9 @@ pub type BoxRecorder = Recorder<HttpLedgerWriter<MtlsLedger>, RecorderClock>;
 pub struct BoxDeps {
     /// The measured image config.
     pub config: Arc<BoxConfig>,
-    /// §47 trusted time, fed only by AWS replies through [`Self::aws`].
+    /// Trusted time, fed only by AWS replies through [`Self::aws`].
     pub clock: Arc<TrustedClock>,
-    /// The AWS client: per-host TLS profile, KMS post-quantum, Amazon roots only (§71.29). Feeds the clock.
+    /// The AWS client: per-host TLS profile, KMS post-quantum, Amazon roots only. Feeds the clock.
     pub aws: Arc<BoxAwsHttp>,
     /// The ledger's box listener (mTLS; one connection per request). Queries go here; records go through
     /// [`Self::recorder`].
@@ -77,12 +77,12 @@ pub struct BoxDeps {
     /// The fixed outbound routes (door vsock-proxy ports, `config.outbound`), shared by every client that dials out:
     /// exchanges build their TLS links on it.
     pub connector: Arc<box_transport::connect::Connector>,
-    /// The box's own AWS session (IAM Roles Anywhere, §37), for every signed S3 and KMS call after the sealed-keys
-    /// step. S3 calls also pass `expected_bucket_owner` = `config.aws.account_id` (§71.16).
+    /// The box's own AWS session (IAM Roles Anywhere), for every signed S3 and KMS call after the sealed-keys
+    /// step. S3 calls also pass `expected_bucket_owner` = `config.aws.account_id`.
     pub session: Arc<crate::session::BoxSession>,
 }
 
-/// An alarm for operators. `source` names the adapter and rule (e.g. `"rulebook §51(c)"`); `detail` may hold
+/// An alarm for operators. `source` names the adapter and rule (e.g. the rule-book signing store's retention rule); `detail` may hold
 /// attacker-chosen text, so sinks print it escaped.
 pub trait AlarmSink: Send + Sync {
     fn alarm(&self, source: &'static str, detail: &str);
@@ -150,7 +150,7 @@ impl AlarmSink for ThrottledAlarms {
 }
 
 impl BoxDeps {
-    /// Trusted now (§67.15), or `None` before the first AWS reply. Adapters refuse (fail closed) on `None`.
+    /// Trusted now, or `None` before the first AWS reply. Adapters refuse (fail closed) on `None`.
     pub fn trusted_now(&self) -> Option<TrustedNow> {
         self.clock.trusted_now()
     }

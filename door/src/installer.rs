@@ -1,18 +1,18 @@
-//! The door installer (FORMATS §71.24): runs only activated box versions, one at a time.
+//! The door installer: runs only activated box versions, one at a time.
 //!
 //! Every tick: read the release log to its end (box-freshness follower → pb-releaselog), pick the version for this moment
 //! ([`schedule::desired`]), and if it differs from what runs, verify and swap:
 //!
 //! 1. `eif/<pcr0>.build.json`: a `BuildManifest` whose PCR0–2 equal the activation's, whose trust root is the door's
 //!    own, and whose `box_config_sha256` equals the SIGNED one (it is unsigned, so it never decides anything alone).
-//! 2. `eif/<pcr0>.box-config.json`: SHA-256 equal to the `box_config_sha256` the activated release SIGNS (FORMATS
-//!    §71.205); it gives the inbound map and the vsock-proxy allow-list. A release that signs none is refused.
+//! 2. `eif/<pcr0>.box-config.json`: SHA-256 equal to the `box_config_sha256` the activated release SIGNS;
+//!    it gives the inbound map and the vsock-proxy allow-list. A release that signs none is refused.
 //! 3. `eif/<pcr0>.eif`: `nitro-cli describe-eif` PCR0–2 equal the activation's.
 //! 4. Terminate the old box, close the relays, set the proxies, run the new box (never two at once).
 //! 5. Healthy = RUNNING (not debug) and the attestation endpoint answers within 120 s; then the relays open.
 //!    Otherwise the previous version is restarted and the failed one is skipped until the next 00:00 UTC.
 //!
-//! 0. Once the log registered Kd (staging, FORMATS §71.161), an activation after that needs `dev_gate` to admit its
+//! 0. Once the log registered Kd (staging), an activation after that needs `dev_gate` to admit its
 //!    release: a matching all-green `dev_passed` and no All/BoxVersion off switch after it.
 //!
 //! Any failed check refuses with an alarm and leaves the running box alone. A log that is not fresh changes nothing.
@@ -32,7 +32,7 @@ use crate::relay::{inbound_map, Target, TargetCell};
 use crate::schedule::{desired, last_midnight};
 
 pub const HEALTH_DEADLINE: Duration = Duration::from_secs(120);
-/// While a first boot has not answered, an alarm this often instead of a kill (§63.6: it may wait on the anchor).
+/// While a first boot has not answered, an alarm this often instead of a kill (it may wait on the anchor).
 pub const FIRST_BOOT_ALARM_MS: i64 = 10 * 60 * 1000;
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 pub const MAX_BOX_CONFIG_BYTES: usize = 256 * 1024;
@@ -193,7 +193,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
             self.failed.clear();
             self.failed_day = day;
         }
-        // "No box running" (§71.78) means nitro-cli shows no enclave either: after a door restart the record is empty
+        // "No box running" means nitro-cli shows no enclave either: after a door restart the record is empty
         // while the old enclave still serves, and it must not be replaced mid-day. A describe error counts as running.
         let box_running = self.running.is_some() || self.any_enclave().await;
         let running_pcr0 = self.running.as_ref().map(|p| p.activation.pcr0.clone());
@@ -205,8 +205,8 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
             running_pcr0.as_deref(),
         )
         .cloned();
-        // §71.82(b): the running version was switched off (or failed) and nothing is eligible under the midnight rule:
-        // the newest version still on starts at once (§71.78), in this tick, rather than a stop now and a start later.
+        // The running version was switched off (or failed) and nothing is eligible under the midnight rule:
+        // the newest version still on starts at once, in this tick, rather than a stop now and a start later.
         let want = match want {
             None if self.running.is_some() => {
                 desired(report, now, &self.failed, false, None).cloned()
@@ -250,7 +250,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
                 ));
             }
         }
-        // FORMATS §71.161: once the log has registered Kd, no activation after that runs without a matching
+        // Once the log has registered Kd, no activation after that runs without a matching
         // dev_passed (staging). Prod never registers Kd, so it never applies there; no setting can turn it off.
         let gated = match report.dev_runner_since {
             Some(k) if want.seq > k => report
@@ -261,7 +261,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
         };
         let prepared = match gated {
             Ok(()) => {
-                // FORMATS §71.205: the config is bound by the activated release's SIGNED field, never by the
+                // The config is bound by the activated release's SIGNED field, never by the
                 // unsigned build manifest.
                 let signed = report
                     .releases
@@ -304,7 +304,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
                 return TickOutcome::Swapped { pcr0: want.pcr0 };
             }
             Started::Pending => {
-                // First boot (§63.6): RUNNING but silent. Kept, relays closed; an alarm every 10 min, never a kill.
+                // First boot: RUNNING but silent. Kept, relays closed; an alarm every 10 min, never a kill.
                 self.alarms.alarm(&format!(
                     "box {} first boot: running but not answering yet; waiting (no kill, §63.6)",
                     short(&want.pcr0)
@@ -330,7 +330,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
                     .iter()
                     .any(|a| a.pcr0 == p.activation.pcr0)
         }) {
-            // §71.24: the previous version comes back. Its files are re-checked before it starts.
+            // The previous version comes back. Its files are re-checked before it starts.
             match self.recheck(&prev).await {
                 Ok(()) if self.start(&prev).await != Started::Failed => self.running = Some(prev),
                 Ok(()) => self.alarms.alarm(&format!(
@@ -361,7 +361,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
     }
 
     /// Checks 1–3. The EIF is downloaded only if the small files pass. `signed_box_config` is the activated
-    /// release's signed `box_config_sha256` (FORMATS §71.205); without one nothing is installed.
+    /// release's signed `box_config_sha256`; without one nothing is installed.
     pub async fn prepare(
         &self,
         a: &Activation,
@@ -532,7 +532,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
             self.stop_box().await;
             return Started::Failed;
         }
-        // §63.6: a version that never booted here may wait on its login anchor; it is not killed for silence.
+        // A version that never booted here may wait on its login anchor; it is not killed for silence.
         let first_boot = !self.booted_flag(&p.activation.pcr0).exists();
         let started = tokio::time::Instant::now();
         let deadline = started + self.health_deadline;
@@ -560,7 +560,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
     }
 }
 
-/// sha256 of the committed trust-root file for this root: its 64 hex characters and a newline (FORMATS §16).
+/// SHA-256 of the committed trust-root file for this root: its 64 hex characters and a newline.
 pub fn trust_root_file_sha256(root: &Hash32) -> Hash32 {
     Hash32::of(format!("{}\n", root.0).as_bytes())
 }

@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Server certificates from the release log (FORMATS §71.26): turns the enrolled set into OpenBao CEL sign roles and IP-bound AppRole logins. Plans only; pb-enroll.sh applies. No I/O in the library."
+description = "Server certificates from the release log: turns the enrolled set into OpenBao CEL sign roles and IP-bound AppRole logins. Plans only; pb-enroll.sh applies. No I/O in the library."
 
 [lints]
 workspace = true

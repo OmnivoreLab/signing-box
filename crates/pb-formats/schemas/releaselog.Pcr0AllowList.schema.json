@@ -22,7 +22,7 @@
       "type": "object"
     }
   },
-  "description": "The box versions pb-ledger accepts on its box listener (contracts-v0.15, FORMATS §31). Derived ONLY from the verified release log by `caphub verify release`; never hand-edited.",
+  "description": "The box versions pb-ledger accepts on its box listener (contracts-v0.15). Derived ONLY from the verified release log by `caphub verify release`; never hand-edited.",
   "properties": {
     "entries": {
       "description": "Sorted by pcr0.",

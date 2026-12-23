@@ -1,4 +1,4 @@
-//! Refusals. Each variant names the FORMATS.md step that refused ([`Refusal::rule`]) and maps to
+//! Refusals. Each variant names the format rule that refused ([`Refusal::rule`]) and maps to
 //! the contract's `api::StatementRefusal`, or to an `api::ApiErrorCode` for a 4xx/5xx ([`Refusal::to_api`]).
 
 use pb_formats::api::{ApiErrorCode, StatementRefusal};
@@ -11,31 +11,31 @@ pub enum Refusal {
     Malformed(&'static str),
     /// `v` is not `FORMAT_VERSION`.
     UnsupportedVersion,
-    /// FORMATS 13.5: the keys host is not one this box serves.
+    /// The keys host is not one this box serves.
     KeysHostNotServed,
 
-    // clientDataJSON (FORMATS 4.1 / 5.3)
+    // clientDataJSON
     /// `type` is not `webauthn.create` / `webauthn.get` as required.
     WrongCeremonyType,
     /// clientDataJSON's challenge (or the registration's `challenge` field) differs from the expected one.
     ChallengeMismatch,
     /// The registration challenge was never issued, was already used, has expired, or was issued for another keys host.
     ChallengeUnknownOrExpired,
-    /// FORMATS 71.43: a first registration against a challenge not issued on the PB listener.
+    /// A first registration against a challenge not issued on the PB listener.
     ChallengeNotFromPb,
-    /// FORMATS 71.45: a challenge of another kind (a link challenge for a registration or recovery, or any other
+    /// A challenge of another kind (a link challenge for a registration or recovery, or any other
     /// challenge for a link).
     ChallengeWrongKind,
-    /// FORMATS 71.52, 71.53: another recovery of this identity is in flight (409 RecoveryInFlight).
+    /// Another recovery of this identity is in flight (409 RecoveryInFlight).
     RecoveryInFlight,
-    /// FORMATS 71.52: the recovery challenge was issued for another identity (PB names its user's linked identity).
+    /// The recovery challenge was issued for another identity (PB names its user's linked identity).
     RecoveryNotForIdentity,
     /// `origin` is not exactly `https://<keys_host>`, for example a `docs.example.org` sign-in.
     WrongOrigin,
     /// `crossOrigin` is present and not `false`, or `topOrigin` is present.
     CrossOrigin,
 
-    // authenticatorData (FORMATS 4.2 / 5.4)
+    // authenticatorData
     /// `rpIdHash` is not SHA-256 of the exact keys host.
     RpIdHashMismatch,
     /// The UP flag is not set.
@@ -48,49 +48,49 @@ pub enum Refusal {
     AttestedCredentialData,
     /// The credential id in authenticator data differs from the one submitted.
     CredentialIdMismatch,
-    /// FORMATS 13.6: attestation format other than `none`, or `none` with a non-empty `attStmt`.
+    /// Attestation format other than `none`, or `none` with a non-empty `attStmt`.
     UnsupportedAttestation,
 
-    // COSE key (FORMATS 4.3, 13.7)
-    /// The COSE key is not ES256 (P-256 point on curve), EdDSA (Ed25519) or RS256 (RSA 2048-4096, e = 65537), or is not canonical COSE (FORMATS 20.2, 20.5).
+    // COSE key
+    /// The COSE key is not ES256 (P-256 point on curve), EdDSA (Ed25519) or RS256 (RSA 2048-4096, e = 65537), or is not canonical COSE.
     UnsupportedKey,
-    /// FORMATS 4.3: an identity with this COSE key already exists.
+    /// An identity with this COSE key already exists.
     IdentityExists,
 
-    // statements (FORMATS 5)
-    /// FORMATS 5.1: there is no IdentityRecord for this identity, or the record given is not this identity's.
+    // statements
+    /// There is no IdentityRecord for this identity, or the record given is not this identity's.
     UnknownIdentity,
-    /// FORMATS 5.1: `statement.keys_host` differs from the identity record's.
+    /// `statement.keys_host` differs from the identity record's.
     KeysHostMismatch,
-    /// FORMATS 5.2: the assertion's credential is not in the identity's newest record.
+    /// The assertion's credential is not in the identity's newest record.
     UnknownCredential,
-    /// FORMATS 5.5: the signature does not verify.
+    /// The signature does not verify.
     BadSignature,
-    /// FORMATS 5.6: `issued_at` is more than 5 minutes away from box time.
+    /// `issued_at` is more than 5 minutes away from box time.
     StatementTime,
-    /// FORMATS 5.6 / 13.2: a statement with this canonical hash was already accepted.
+    /// A statement with this canonical hash was already accepted.
     NonceReused,
-    /// FORMATS 13.2: the box cannot tell whether the statement was already accepted (ledger unreachable).
+    /// The box cannot tell whether the statement was already accepted (ledger unreachable).
     ReplayCheckUnavailable,
-    /// FORMATS 5.7: the statement body is not allowed for this identity.
+    /// The statement body is not allowed for this identity.
     NotAllowed(String),
 
     // identity records and recovery
-    /// FORMATS 5 / 13.3: SHA-256 of the normalised recovery code does not match the record.
+    /// SHA-256 of the normalised recovery code does not match the record.
     RecoveryCodeMismatch,
-    /// FORMATS 13.7: the statement would remove the identity's last credential.
+    /// The statement would remove the identity's last credential.
     LastCredential,
-    /// FORMATS 13.7: the credential id is already on this identity.
+    /// The credential id is already on this identity.
     DuplicateCredential,
-    /// FORMATS 13.7: the identity would hold more than [`crate::MAX_CREDENTIALS`] credentials.
+    /// The identity would hold more than [`crate::MAX_CREDENTIALS`] credentials.
     TooManyCredentials,
     /// An identity record does not follow its predecessor (seq, prev_hash, identity, keys host).
     BrokenRecordChain(&'static str),
-    /// FORMATS 20.1: a registration without `possession`, an `AddPasskey` without `co_signature`, or a
+    /// A registration without `possession`, an `AddPasskey` without `co_signature`, or a
     /// `co_signature` on any other kind. (A possession or co-signature assertion that is present but
-    /// wrong is refused by the 5.3-5.5 refusal for what is wrong with it.)
+    /// wrong is refused by the clientDataJSON, authenticatorData or signature refusal for what is wrong with it.)
     ProofOfPossession(&'static str),
-    /// FORMATS 28.1: the registration names another purpose: `recovers` must be `None` for a first
+    /// The registration names another purpose: `recovers` must be `None` for a first
     /// registration and `Some(identity)` inside that identity's recovery.
     RegistrationPurpose,
     /// The box could not complete the check (no randomness, hashing failed).
@@ -98,7 +98,7 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// The FORMATS.md rule that this refusal enforces.
+    /// The format rule ID that this refusal enforces.
     pub fn rule(&self) -> &'static str {
         use Refusal::*;
         match self {

@@ -1,5 +1,5 @@
 //! box-ex-okx against scripted HTTP answers: the exact prehash and headers, the send mapping
-//! (FORMATS §23.4, §57.3), order status, key checks (§52.7), instrument rules (§57.5).
+//! for orders, order status, key checks and instrument rules.
 
 use aws_lc_rs::hmac;
 use base64::engine::general_purpose::STANDARD;
@@ -166,7 +166,7 @@ fn iso_timestamps() {
     assert_eq!(iso_ms(1_798_761_599_999), "2026-12-31T23:59:59.999Z");
 }
 
-/// FORMATS §35.5, §57.5: in cash mode a limit buy is `ordType: limit` at its own price and a market buy
+/// In cash mode a limit buy is `ordType: limit` at its own price and a market buy
 /// `ordType: market` with no price; the signature covers timestamp + method + path + the exact body.
 #[tokio::test]
 async fn limit_and_market_buys_are_signed_in_cash_mode() {
@@ -221,7 +221,7 @@ async fn limit_and_market_buys_are_signed_in_cash_mode() {
         json!({"instId": "BTC-USDT", "tdMode": "cash", "side": "buy", "ordType": "limit",
         "px": "64960.3", "sz": "0.00123", "clOrdId": CID})
     );
-    // FORMATS §71.151: no band → OKX's own market order; tgtCcy keeps sz in the base currency.
+    // No band → OKX's own market order; tgtCcy keeps sz in the base currency.
     let native = a
         .plan(
             &order(
@@ -360,7 +360,7 @@ fn place(s_code: &str, ord_id: &str, code: &str) -> Result<HttpResponse, HttpErr
     )
 }
 
-/// FORMATS §23.4, §57.3: Rejected only for listed codes; duplicates, timeouts, busy, 5xx and unclear
+/// Rejected only for listed codes; duplicates, timeouts, busy, 5xx and unclear
 /// answers are Unknown; nothing sent is NotSent.
 #[test]
 fn send_mapping() {
@@ -461,7 +461,7 @@ fn send_mapping() {
     }
 }
 
-/// FORMATS §23.4, §52.6: status by instId + clOrdId, then as a waiting order; only 51603 for both is NotFound.
+/// Status by instId + clOrdId, then as a waiting order; only 51603 for both is NotFound.
 #[tokio::test]
 async fn order_status_mapping() {
     let found = |state: &str| {
@@ -548,7 +548,7 @@ async fn order_status_mapping() {
     assert_eq!(r.len(), 10);
 }
 
-/// FORMATS §52.7: trade-only = `trade` and nothing beyond read/trade; the bound IP list as reported.
+/// Trade-only = `trade` and nothing beyond read/trade; the bound IP list as reported.
 #[test]
 fn key_verification_rules() {
     let v = |perm: &str, ip: &str| key_verification(&json!([{"perm": perm, "ip": ip}]), 3).unwrap();
@@ -569,7 +569,7 @@ fn key_verification_rules() {
     assert!(key_verification(&json!([]), 3).is_err());
 }
 
-/// FORMATS §56.6, §57.5: last trade as reference; bad instrument data refused; unreachable → unavailable.
+/// Last trade as reference; bad instrument data refused; unreachable → unavailable.
 #[tokio::test]
 async fn reference_and_instruments() {
     let (kms, http) = (
@@ -739,7 +739,7 @@ mod review_gaps {
             .unwrap()
     }
 
-    /// FORMATS §23.4, §57.3: every listed code is a definite refusal, as the order's `sCode` under
+    /// Every listed code is a definite refusal, as the order's `sCode` under
     /// code "1" and as the top-level code with or without an empty `data`, at the statuses OKX
     /// answers them with (200 business, 400 parameter, 401 authentication). The same bodies behind
     /// 403, 429 or a 5xx are Unknown: the status is read first.
@@ -945,7 +945,7 @@ mod review_gaps {
         );
     }
 
-    /// FORMATS §23.4, §52.6: every state OKX documents for an order maps; anything else (another
+    /// Every state OKX documents for an order maps; anything else (another
     /// spelling, another case, missing) is Protocol, never a guess.
     #[tokio::test]
     async fn order_status_maps_every_okx_state() {
@@ -990,7 +990,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §23.4: only the string code 51603 is NotFound. Every answer the adapter cannot read,
+    /// Only the string code 51603 is NotFound. Every answer the adapter cannot read,
     /// another order, another code (51001 "instrument does not exist" included), code "0" behind a
     /// non-200 status, and every transport failure is an error, never NotFound. One KMS receipt per
     /// signed query.
@@ -1231,7 +1231,7 @@ mod review_gaps {
         assert!(r.is_empty() && kms.calls().is_empty() && http.sent().is_empty());
     }
 
-    /// FORMATS §52.2: a pasted secret (plaintext HMAC in enclave memory, before any KMS key exists)
+    /// A pasted secret (plaintext HMAC in enclave memory, before any KMS key exists)
     /// signs the key check, an order and a status query locally: no KMS call, no receipt. Each
     /// signature is base64 HMAC-SHA256 with the pasted secret over timestamp + METHOD + path(+query) +
     /// body; the passphrase header is the account's and never shows in Debug. GETs carry no body and
@@ -1299,7 +1299,7 @@ mod review_gaps {
         assert_eq!(header(post, "Content-Type"), "application/json");
     }
 
-    /// FORMATS §57.1, §61.1: a KMS failure stops prepare, the status query and the key check before
+    /// A KMS failure stops prepare, the status query and the key check before
     /// anything is sent. A call that may have reached AWS (answer lost, or refused) keeps its receipt;
     /// one that never left records nothing. The KMS message is exactly the prehash.
     #[tokio::test]
@@ -1367,7 +1367,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §52.7: account/config shapes the first test leaves out. Items are trimmed and empty
+    /// The account/config shapes the first test leaves out. Items are trimmed and empty
     /// items dropped; trade-only is exact and case-sensitive (anything unrecognised fails closed);
     /// withdrawals are detected in any case; unreadable shapes are Protocol, never a verification.
     #[test]
@@ -1426,7 +1426,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §52.7, §55.2: the key check is a signed GET of /api/v5/account/config (one receipt);
+    /// The key check is a signed GET of /api/v5/account/config (one receipt);
     /// an exchange refusal is Exchange, an unreachable or overloaded exchange ExchangeUnavailable, an
     /// unreadable answer Protocol: never a verification.
     #[tokio::test]
@@ -1489,7 +1489,7 @@ mod review_gaps {
         );
     }
 
-    /// FORMATS 71.138: code 50110 (the call came from an IP not in the key's list) is a verification flagged
+    /// Code 50110 (the call came from an IP not in the key's list) is a verification flagged
     /// `source_ip_refused` with worst-case placeholders, never an error; a later good answer is ordinary.
     #[tokio::test]
     async fn check_key_source_ip_refused_is_a_verification() {
@@ -1514,7 +1514,7 @@ mod review_gaps {
         );
     }
 
-    /// FORMATS §57.5: instruments answers that must refuse rather than switch a check off. The
+    /// Instruments answers that must refuse rather than switch a check off. The
     /// instrument's own refusal (51001, not live, another instId only) is Malformed; another exchange
     /// code is that Exchange error; anything unreadable is Protocol / Malformed.
     #[tokio::test]
@@ -1612,7 +1612,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §57.5: the rules as read (our instrument found among others, USD-like quotes accepted,
+    /// The rules as read (our instrument found among others, USD-like quotes accepted,
     /// spot leverage mode), from one unsigned GET per instrument, then cached per boot. A failed or
     /// refused read is not cached: the next plan reads again.
     #[tokio::test]
@@ -1700,7 +1700,7 @@ mod review_gaps {
         assert_eq!(http.sent().len(), 6, "failed reads are not cached");
     }
 
-    /// FORMATS §56.6: the reference is the ticker's `last` for our instId (found among others), as a
+    /// The reference is the ticker's `last` for our instId (found among others), as a
     /// plain positive decimal string; anything else is refused. An exchange error keeps its code with
     /// the message capped at 200 characters and stripped of control characters. Unsigned GET.
     #[tokio::test]
@@ -1844,7 +1844,7 @@ mod review_gaps {
         }
     }
 
-    /// FORMATS §35.5, §57.5: a market sell is OKX's own market order, with no price and its size in the base
+    /// A market sell is OKX's own market order, with no price and its size in the base
     /// currency; the quantity goes out normalised but unchanged. prepare refuses a plan
     /// carrying leverage or reduce-only, or another category, before any KMS call.
     #[tokio::test]

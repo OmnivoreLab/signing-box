@@ -1,4 +1,4 @@
-//! Inbound: the door relays TCP to the enclave's vsock ports; TLS ends inside the box (SPEC "The door").
+//! Inbound: the door relays TCP to the enclave's vsock ports; TLS ends inside the box.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +20,7 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub enum BindAddr {
     /// vsock port inside the enclave (any CID); the door relays its public TCP port here.
     Vsock { port: u32 },
-    /// TCP on loopback, for tests only (feature `loopback-tests`, never in a shipped build; FORMATS §71.192).
+    /// TCP on loopback, for tests only (feature `loopback-tests`, never in a shipped build).
     #[cfg(any(test, feature = "loopback-tests"))]
     Tcp(std::net::SocketAddr),
 }
@@ -306,7 +306,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------------------------------------------
-    // SPEC-TLS-11 / FORMATS 71.84: the keys-host listener's ACME tls-alpn-01 dispatch
+    // The keys-host listener's ACME tls-alpn-01 dispatch
     // -----------------------------------------------------------------------------------------------------------
 
     fn slot_for(name: &str) -> (Arc<CertSlot>, CertificateDer<'static>) {
@@ -386,7 +386,7 @@ mod tests {
         (r, seen)
     }
 
-    // covers: FORMATS-71.84
+    // ACME ALPN alone: the challenge certificate, even over classical X25519.
     #[tokio::test]
     async fn acme_alpn_alone_gets_the_challenge_cert_even_over_classical_x25519() {
         let a = acme_listener();
@@ -398,7 +398,7 @@ mod tests {
         }
     }
 
-    // covers: FORMATS-71.84
+    // Browsers: the keys certificate, post-quantum key exchange only.
     #[tokio::test]
     async fn browsers_get_the_keys_cert_and_stay_pq_only() {
         let a = acme_listener();
@@ -412,7 +412,7 @@ mod tests {
         }
     }
 
-    // covers: FORMATS-71.84
+    // ACME ALPN offered beside another protocol: treated as an ordinary browser.
     #[tokio::test]
     async fn acme_alpn_beside_another_protocol_is_an_ordinary_browser() {
         let a = acme_listener();
@@ -432,7 +432,7 @@ mod tests {
         }
     }
 
-    // covers: FORMATS-71.84
+    // ACME ALPN with no pending challenge: refused.
     #[tokio::test]
     async fn acme_with_no_pending_challenge_is_refused() {
         let (normal, _) = slot_for("keys.test");
@@ -444,7 +444,7 @@ mod tests {
         assert!(r.is_err() && seen.is_none());
     }
 
-    // covers: FORMATS-71.84
+    // A silent client still hits the handshake deadline.
     #[tokio::test]
     async fn a_silent_client_still_hits_the_handshake_deadline() {
         let h = acme_listener()

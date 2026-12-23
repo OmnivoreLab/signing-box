@@ -29,7 +29,7 @@
       "type": "object"
     }
   },
-  "description": "GET /v1/watch/streams (pb-ledger main mTLS API, role LEDGER_API_BOX_WATCHERS only; contracts-v0.31, FORMATS §71.31).",
+  "description": "GET /v1/watch/streams (pb-ledger main mTLS API, role LEDGER_API_BOX_WATCHERS only; contracts-v0.31).",
   "properties": {
     "next_cursor": {
       "type": [

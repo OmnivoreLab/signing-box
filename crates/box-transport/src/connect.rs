@@ -1,5 +1,5 @@
 //! Outbound: the enclave has no network. Every outbound connection goes to the parent's (door's) vsock-proxy,
-//! one vsock port per destination on a fixed list (SPEC "The door"). Destinations not on the list are refused
+//! one vsock port per destination on a fixed list. Destinations not on the list are refused
 //! before any socket is opened, in every build.
 
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ use crate::{tls, Error};
 pub const DOOR_CID: u32 = 3;
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DEFAULT_TLS_TIMEOUT: Duration = Duration::from_secs(10);
-/// The instance metadata service on the door (IMDSv2), reached through its own vsock-proxy route (FORMATS §63).
+/// The instance metadata service on the door (IMDSv2), reached through its own vsock-proxy route.
 pub const IMDS_HOST: &str = "169.254.169.254";
 pub const IMDS_PORT: u16 = 80;
 
@@ -27,8 +27,8 @@ pub const IMDS_PORT: u16 = 80;
 pub enum Via {
     /// vsock-proxy on the door listening on this vsock port, forwarding to the destination.
     VsockProxy { port: u32 },
-    /// Plain TCP to `addr` ("host:port"), for tests only (feature `loopback-tests`, never in a shipped build;
-    /// FORMATS §71.192).
+    /// Plain TCP to `addr` ("host:port"), for tests only (feature `loopback-tests`, never in a shipped
+    /// build).
     #[cfg(any(test, feature = "loopback-tests"))]
     Tcp { addr: String },
 }
@@ -143,7 +143,7 @@ impl Connector {
         Ok(s)
     }
 
-    /// The door's instance metadata service (FORMATS §63): the ONLY plain-HTTP dial, to a fixed address and port that
+    /// The door's instance metadata service: the ONLY plain-HTTP dial, to a fixed address and port that
     /// must be on the outbound list like any route. Used only for the door's instance-role credentials during the
     /// sealed-keys step; nothing it answers is trusted beyond that (its time never feeds trusted time).
     pub async fn connect_imds(&self) -> Result<BoxStream, Error> {
@@ -195,7 +195,7 @@ impl Connector {
         Ok(s)
     }
 
-    /// As [`Self::connect_mtls`], dialling `host:port` but presenting and verifying `server_name` (FORMATS §71.39: the
+    /// As [`Self::connect_mtls`], dialling `host:port` but presenting and verifying `server_name` (the
     /// ledger is dialled at its deployment's host but is always `ledger.pb.internal`).
     pub async fn connect_mtls_as(
         &self,

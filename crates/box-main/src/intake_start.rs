@@ -1,4 +1,4 @@
-//! The start-up half of key intake (FORMATS §71.55, §70.10): load the one-key-per-statement guard's seed, retrying
+//! The start-up half of key intake: load the one-key-per-statement guard's seed, retrying
 //! with backoff until it loads (ConnectKey answers Busy meanwhile), then re-drive every deletion it knows of. `main`
 //! runs [`seed_then_redrive`] in a background task, so serving never waits on it.
 
@@ -121,10 +121,10 @@ mod tests {
         (s, r, waits.into_inner().unwrap())
     }
 
-    // §71.55: a failed seed load is retried (never given up), backoff 1 s doubling to 60 s; the re-drive runs only
+    // A failed seed load is retried (never given up), backoff 1 s doubling to 60 s; the re-drive runs only
     // after the seed has loaded, exactly once.
     #[tokio::test]
-    async fn formats_71_55_seed_is_retried_with_capped_backoff_before_the_redrive() {
+    async fn seed_is_retried_with_capped_backoff_before_the_redrive() {
         let f = Arc::new(fake(8, Ok(RedriveReport::default())));
         let a = Arc::new(Alarms::default());
         let (seed, r, waits) = run(&f, &a).await;
@@ -136,9 +136,9 @@ mod tests {
         assert!(a.0.lock().unwrap().is_empty());
     }
 
-    // §70.10: a clean re-drive raises no alarm; one with alarms or failures does, and so does a re-drive that died.
+    // A clean re-drive raises no alarm; one with alarms or failures does, and so does a re-drive that died.
     #[tokio::test]
-    async fn formats_70_10_redrive_problems_raise_an_alarm() {
+    async fn redrive_problems_raise_an_alarm() {
         let clean = RedriveReport {
             done: 1,
             retired: 2,

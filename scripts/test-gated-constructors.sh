@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression tests for scripts/check-gated-constructors.sh on throwaway git repos. Rule: FORMATS §67.15 and the
+# Regression tests for scripts/check-gated-constructors.sh on throwaway git repos. Rule: gated constructors
 # (from_trusted_clock and VersionSnapshot::new only in their allowed files; test
 # code exempt; renaming imports refused).
 # Usage: scripts/test-gated-constructors.sh
@@ -146,7 +146,7 @@ fresh; put crates/box-main/src/x.rs '#[cfg(test)]
 mod tests {
     fn t() {}'
 [ "$(check)" = 1 ] && said "cannot scan" && ok "a #[cfg(test)] item that never ends fails closed" || bad "unclosed cfg(test)"
-# Security review (2026-12-08) and §71.13 duties.
+# Security review (2026-12-08) and VersionSnapshot duties.
 fresh; put crates/box-main/src/x.rs 'pub fn prod() { let s = cr"\"; let _ = VersionSnapshot::new(1, []); // "; }'
 refused_at 1 "a C raw string (cr\"..\") ends at its first quote: the call after it is seen"
 fresh; put crates/box-main/src/trusted_time.rs 'pub fn now() -> TrustedNow { let _s = VersionSnapshot::new(1, []); TrustedNow::from_trusted_clock(t) }'
@@ -165,7 +165,7 @@ refused_at 1 "allowing clippy::disallowed_methods outside a listed file refused"
 fresh; put crates/box-records/src/testing.rs '#![allow(clippy::disallowed_methods)]
 pub fn mem() -> crate::VersionSnapshot { crate::VersionSnapshot::new(1, []) }'
 [ "$(check)" = 1 ] && said "crate/module-level allow" && ok "a crate-level #![allow] is refused even in a listed file" || { bad "crate-level allow"; cat "$W/out.txt"; }
-fresh; put crates/box-records/src/testing.rs '#[allow(clippy::disallowed_methods)] // §71.13: test-util in-memory ledger
+fresh; put crates/box-records/src/testing.rs '#[allow(clippy::disallowed_methods)] // test-util in-memory ledger
 pub fn mem() -> crate::VersionSnapshot { crate::VersionSnapshot::new(1, []) }'
 [ "$(check)" = 0 ] && ok "an item-level allow in a listed file is fine" || { bad "item-level allow"; cat "$W/out.txt"; }
 fresh; put crates/box-main/src/x.rs 'fn f() {}
@@ -175,7 +175,7 @@ mod tests { fn t() { let s = VersionSnapshot::new(1, []); } }'
 [ "$(check)" = 0 ] && ok "an allow on a #[cfg(test)] module is test code" || { bad "cfg(test) allow"; cat "$W/out.txt"; }
 fresh; put crates/box-main/tests/t.rs '#![allow(clippy::disallowed_methods)]
 fn t() { let s = VersionSnapshot::new(1, []); }'
-[ "$(check)" = 0 ] && ok "a test crate root under tests/ may allow it (§71.13)" || bad "tests/ root allow"
+[ "$(check)" = 0 ] && ok "a test crate root under tests/ may allow it" || bad "tests/ root allow"
 fresh; rm "$R/clippy.toml"
 [ "$(check)" = 1 ] && said "clippy.toml must list" && ok "without clippy.toml (the primary gate) the check fails" || bad "missing clippy.toml"
 fresh; grep -v 'TrustedNow::from_trusted_clock' "$SRC/clippy.toml" > "$R/clippy.toml"
@@ -217,7 +217,7 @@ pub mod sidecar;'
 fresh; put crates/box-records/src/testing.rs '#[allow(clippy::disallowed_methods)]
 impl Versions { pub fn snap(&self) -> crate::VersionSnapshot { crate::VersionSnapshot::new(1, []) } }'
 [ "$(check)" = 1 ] && said "must sit directly on a fn item" && ok "an allow on an impl block is refused" || bad "allow on impl"
-fresh; put crates/box-records/src/testing.rs '    // §71.13: helper
+fresh; put crates/box-records/src/testing.rs '    // helper
     #[allow(clippy::disallowed_methods)]
     #[inline]
 
@@ -261,7 +261,7 @@ fresh; printf '[package]\nname = "box-records"\n' > "$R/crates/box-records/Cargo
 N="$W/nogit"; mkdir -p "$N/scripts" "$N/.github/workflows"; cp "$SRC/Cargo.toml" "$N/"; cp "$SRC/scripts/check-gated-constructors.sh" "$SRC/scripts/gated-constructors.list" "$N/scripts/"; cp "$SRC/clippy.toml" "$N/"; cp "$SRC/.github/workflows/ci.yml" "$N/.github/workflows/"
 rc=0; (cd "$N" && GIT_CEILING_DIRECTORIES="$W" scripts/check-gated-constructors.sh) >"$W/out.txt" 2>&1 || rc=$?
 [ "$rc" != 0 ] && ! said "^OK" && ok "outside a git repository: fails (never 'OK' over an empty file list)" || bad "no-git run passed: $(cat "$W/out.txt")"
-# FORMATS §71.198: the ONE allowed unsafe item, pinned by path, name and text hash.
+# The ONE allowed unsafe item, pinned by path, name and text hash.
 ITEM="$(awk '/^#\[allow\(unsafe_code\)\]$/{p=1} p{print} p&&/^}$/{exit}' "$SRC/crates/box-attest-seal/src/nitro.rs")"
 NITRO=crates/box-attest-seal/src/nitro.rs
 fresh; put "$NITRO" "fn safe() {}

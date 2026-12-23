@@ -1,5 +1,5 @@
 //! box → pb-ledger client (box-main `ledger.rs`) against an in-process ledger over real box-transport mTLS.
-//! Rules: SPEC "Connections" (box → ledger mutual TLS 1.3, X25519MLKEM768), box-records obligation 5
+//! Rules: connections (box → ledger mutual TLS 1.3, X25519MLKEM768), box-records obligation 5
 //! (the transport owns per-call deadlines and backoff, because HttpLedgerWriter retries without pause).
 
 use std::collections::VecDeque;
@@ -18,7 +18,7 @@ use hyper::{Request, Response};
 use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
-/// The ledger's enrolled identity (§71.39); the tests dial it by this name unless they say otherwise.
+/// The ledger's enrolled identity; the tests dial it by this name unless they say otherwise.
 const LEDGER: &str = "ledger.pb.internal";
 
 struct Ca {
@@ -223,7 +223,7 @@ fn client_dialling(
     MtlsLedger::new(connector, tls, cfg)
 }
 
-// FORMATS §71.39: the box dials the ledger at its deployment's host (here `ledger-dev.example.org`) but presents SNI
+// The box dials the ledger at its deployment's host (here `ledger-dev.example.org`) but presents SNI
 // `ledger.pb.internal` and verifies the certificate against that name. A certificate for ledger.pb.internal is
 // accepted; one for any other name (even the dialled host) is refused.
 #[tokio::test]

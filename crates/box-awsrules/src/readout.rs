@@ -1,4 +1,4 @@
-//! Attested read-out of the box's AWS settings for the watcher (FORMATS §43.6).
+//! Attested read-out of the box's AWS settings for the watcher.
 //!
 //! `GET /.well-known/aws-settings?nonce=` returns an `AwsSettingsReadout` built from the last
 //! passing [`Report`]. The attestation document's `user_data` is
@@ -119,7 +119,7 @@ mod tests {
         B64u::encode(&[9u8; 32]).0
     }
 
-    // FORMATS §43.6: body sorted by (kind, arn); user_data binds prefix + canonical body; nonce echoed.
+    // The body is sorted by (kind, arn); user_data binds prefix + canonical body; nonce echoed.
     #[test]
     fn readout_binds_body_and_nonce() {
         let a = Rec {
@@ -184,7 +184,7 @@ mod tests {
             base,
             "an item is bound"
         );
-        // Domain separation from the login-authority proof (§37.3), which is also 32 bytes.
+        // Domain separation from the login-authority proof, which is also 32 bytes.
         let canon = canonical_bytes(&body(&report(), 1)).unwrap();
         assert_ne!(
             box_attest_seal::attest::login_authority_user_data(&canon),

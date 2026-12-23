@@ -2,7 +2,7 @@
 //!
 //! No lock is held across an await: per-tenant state is read as a snapshot, the I/O runs, and the
 //! result is committed only if it moves the tenant forward. Concurrent writers for one tenant are
-//! serialised by S3's `If-None-Match`; a stop always wins (§19).
+//! serialised by S3's `If-None-Match`; a stop always wins.
 
 use crate::accept::{check_version_claiming, tenant_of, Checked};
 use crate::chain::{detected, s3, Head};
@@ -22,7 +22,7 @@ use std::sync::Mutex;
 /// What the box now enforces for a tenant (also written as an `EnforcingVersion` record).
 pub type Accepted = EnforcedVersion;
 
-/// One pass of the boot carry-over walk (FORMATS §71.153): every tenant in the store refreshed, so each one
+/// One pass of the boot carry-over walk: every tenant in the store refreshed, so each one
 /// whose enforcing record another box signed is re-attested under this box's key while the previous release is still
 /// in the release log.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub struct CarryOver {
     pub current: Vec<TenantId>,
     /// Stopped (a recorded stop): nothing to carry over.
     pub stopped: Vec<TenantId>,
-    /// FORMATS §71.158: signed by a box version absent from this boot's release report: no box running this report can
+    /// Stranded: signed by a box version absent from this boot's release report: no box running this report can
     /// verify or re-sign it. Terminal for the boot: attempted once, counted, never retried.
     /// With the signer's PCR0 (as the stranded error names it).
     pub stranded: Vec<(TenantId, String)>,
@@ -52,14 +52,14 @@ struct Active {
     /// Highest version whose `EnforcingVersion` record reached the ledger.
     published: u64,
     /// Must-keep ledger records (StatementAccepted for approvals) whose write failed; retried
-    /// before the next `EnforcingVersion` (§21.1).
+    /// before the next `EnforcingVersion`.
     pending: Vec<(Option<IdentityId>, RecordBody)>,
 }
 
 pub struct RuleBooks<S, C, V, B, L, W, X> {
     env: Env<S, C, V, B, L, W, X>,
     tenants: Mutex<BTreeMap<TenantId, Active>>,
-    /// FORMATS §71.158: tenants found stranded this boot (attempted once, never retried by the carry-over walk).
+    /// Tenants found stranded this boot (attempted once, never retried by the carry-over walk).
     stranded: Mutex<BTreeMap<TenantId, String>>,
 }
 
@@ -108,7 +108,7 @@ where
             .map(|a| a.head.rulebook.clone())
     }
 
-    /// [`Self::enforced`] for the order path (§71.89): `Ok(None)` only when nothing is loaded and the tenant is not
+    /// [`Self::enforced`] for the order path: `Ok(None)` only when nothing is loaded and the tenant is not
     /// stopped. A stop is `TenantStopped` and a poisoned lock `Internal`, never "no rule book" (which means no limits).
     pub fn enforced_checked(&self, tenant: &TenantId) -> Result<Option<RuleBook>, RuleBookError> {
         if let Some(stop) = self.stopped(tenant) {
@@ -165,9 +165,9 @@ where
     }
 
     /// Flush must-keep records, then "tenant T: enforcing version N" (signed by box-records) for
-    /// watchers and the rollback check at the next start (§17.3, §21.1).
+    /// watchers and the rollback check at the next start.
     /// Returns whether every record landed. Queued or dropped records are never resent
-    /// (box-records owns their delivery), but the caller must not acknowledge yet (§21.1).
+    /// (box-records owns their delivery), but the caller must not acknowledge yet.
     async fn publish(&self, tenant: &TenantId, a: &Active) -> Result<bool, RuleBookError> {
         let mut landed = true;
         for (identity, body) in &a.pending {
@@ -200,10 +200,10 @@ where
             tenant: tenant.clone(),
             version: a.head.rulebook.version,
             rulebook_hash: a.head.hash.clone(),
-            // §71.14: the tenant's key, bound through the ledger (always set on new records).
+            // The tenant's key, bound through the ledger (always set on new records).
             rulebook_kms_key_arn: Some(a.head.key_arn.clone()),
         };
-        // FORMATS §71.158: the same record in the tenant's stream, then a copy in the identity stream of EVERY listed
+        // The same record in the tenant's stream, then a copy in the identity stream of EVERY listed
         // approver (signed or not), so the ledger can answer which tenants name a reader. Published only once all
         // landed or are queued; a dropped tenant record rewrites the set at the next refresh (identical content).
         let streams =
@@ -232,26 +232,26 @@ where
         Ok(landed)
     }
 
-    /// Before every order (SPEC "Checks the box runs" 3, FORMATS §13.1): list S3 versions of N+1,
+    /// Before every order (the box's rule-book check): list S3 versions of N+1,
     /// adopt and verify it if present, and return the version to enforce. S3, KMS or ledger
     /// unreachable → refuse; a broken chain → the tenant is stopped and the stop recorded.
-    /// `now` = the box's trusted now (FORMATS §47), never the enclave clock.
+    /// `now` = the box's trusted now, never the enclave clock.
     pub async fn refresh(
         &self,
         tenant: &TenantId,
         now: TrustedNow,
     ) -> Result<RuleBook, RuleBookError> {
         let r = self.refresh_inner(tenant, now).await;
-        // FORMATS §71.158 (retention is inside "no other tenant is ever touched"): a refresh does no retention
+        // Retention falls under "no other tenant is ever touched": a refresh does no retention
         // work. A reader's My events refresh must not read or extend another tenant's objects, and the pass walks
         // every chain noted this boot. Retention runs in the carry-over pass, on the tenant's own writes, and on
         // the per-boot timer in the walk's task ([`Self::retention_pass`]).
         self.env.finish(r).await
     }
 
-    /// One retention pass over every chain object noted this boot (FORMATS §51, §67.4): replaced versions to
+    /// One retention pass over every chain object noted this boot: replaced versions to
     /// now + 10 years, a predecessor with < 9 years left and a head with < 1 year left extended. Failures stay
-    /// queued for the next pass. For the carry-over walk's own task only (FORMATS §71.158), never a reader's call.
+    /// queued for the next pass. For the carry-over walk's own task only, never a reader's call.
     pub async fn retention_pass(&self, now: TrustedNow) {
         self.env.maintain_retention(now_ms(now)).await;
     }
@@ -288,7 +288,7 @@ where
                         ))
                     }
                     Some(_) => {
-                        // §17.1: an approver identity stopped in this process (its chain
+                        // An approver identity stopped in this process (its chain
                         // broke) stops the tenants it approves for at once, not at the next load.
                         // Through `guard`, so a stop an on_switch has cleared is dropped, never
                         // re-raised against the tenant.
@@ -337,7 +337,7 @@ where
                 )
                 .await?;
             let hash = file.rulebook.hash().map_err(canon)?;
-            // §51: adopting N+1 extends N.
+            // Adopting N+1 extends N's retention.
             self.env.note_replaced(
                 &rulebook_key(tenant, head.rulebook.version),
                 &head.version_id,
@@ -353,28 +353,28 @@ where
             };
         }
         let active = self.commit(tenant, head)?;
-        // The version in force is what S3 holds (§21.1): orders proceed even while its
+        // The version in force is what S3 holds: orders proceed even while its
         // EnforcingVersion is queued or dropped (written again at the next refresh); only a failed
         // write, which leaves nothing in flight, refuses the order.
         self.publish(tenant, &active).await?;
-        // A stop recorded while this call was waiting on I/O wins (§19).
+        // A stop recorded while this call was waiting on I/O wins.
         self.ensure_not_stopped(tenant)?;
         Ok(active.head.rulebook)
     }
 
-    /// A new rule-book version signed by the tenant's passkey(s) on the keys page (FORMATS §6).
-    /// §21.1 order: checks, S3 write (conditional; an ambiguous reply is settled by re-reading),
+    /// A new rule-book version signed by the tenant's passkey(s) on the keys page.
+    /// Steps, in order: checks, S3 write (conditional; an ambiguous reply is settled by re-reading),
     /// then the approvals' `StatementAccepted { head }` and `EnforcingVersion` in the ledger.
     /// `Ok` only after both; a ledger failure after the S3 write leaves the version in force and
-    /// its records pending (retried before the next order). §21.4: resubmitting the version in
+    /// its records pending (retried before the next order). Resubmitting the version in
     /// force returns its outcome again.
-    /// `now` = the box's trusted now (FORMATS §47): it bounds the approvals' ±5-minute window.
+    /// `now` = the box's trusted now: it bounds the approvals' ±5-minute window.
     pub async fn submit(
         &self,
         file: &RuleBookFile,
         now: TrustedNow,
     ) -> Result<Accepted, RuleBookError> {
-        // §71.121: a first-key statement approves a v1 only through POST /v1/statements, together with its key.
+        // A first-key statement approves a v1 only through POST /v1/statements, together with its key.
         if file
             .approvals
             .iter()
@@ -387,7 +387,7 @@ where
         self.submit_with(file, now, None).await
     }
 
-    /// FORMATS §71.121: the tenant's first key in one approval. `v1` is the silent rule book that
+    /// Accepts the tenant's first key in one approval. `v1` is the silent rule book that
     /// `key`'s `connect_key_new_tenant` statement names; `key` is its seq 1, already attached to
     /// `T = hash(v1)`. The statement is checked live and its replay slot claimed ONCE, here; then v1
     /// is written with `approvals = [statement]` (or found already in force with the same hash: a
@@ -438,7 +438,7 @@ where
         now: TrustedNow,
         prechecked: Option<&SignedStatement>,
     ) -> Result<Accepted, RuleBookError> {
-        // `prechecked`: the one approval already checked live, its claim held by the caller (§71.121):
+        // `prechecked`: the one approval already checked live, its claim held by the caller:
         // never checked or released here.
         let release = |s: &SignedStatement| {
             if prechecked.is_none() {
@@ -457,7 +457,7 @@ where
         let current = match self.refresh(&tenant, now).await {
             Ok(c) => Some(c),
             Err(RuleBookError::NoRuleBook(_)) => None,
-            // §71.14 / §71.23: a v1 in S3 without its ledger record; the same v1 submitted again
+            // A v1 in S3 without its ledger record; the same v1 submitted again
             // recovers it, before any live check or claim.
             Err(RuleBookError::UnledgeredModeC(_)) if rb.version == 1 => {
                 unledgered = true;
@@ -475,7 +475,7 @@ where
                 });
             }
         }
-        // §71.23: an unledgered v1 is recovered before any live check or claim (a fault found in it
+        // An unledgered v1 is recovered before any live check or claim (a fault found in it
         // is recorded as a stop through `finish`).
         let recovered = if unledgered {
             self.env
@@ -573,8 +573,8 @@ where
             }
         };
 
-        // In S3: from here the version is in force; the ledger records follow (§21.1).
-        // §51: this write replaced the version in force; extend it (and keep the new head alive).
+        // In S3: from here the version is in force; the ledger records follow.
+        // This write replaced the version in force; extend it (and keep the new head alive).
         if let Some(prev) = self
             .snapshot(&tenant)?
             .filter(|a| a.head.rulebook.version + 1 == rb.version)
@@ -655,12 +655,12 @@ where
         })
     }
 
-    /// §71.14 / §71.23 recovery, BEFORE any live check or replay claim: version 1 of a mode C
+    /// Recovery of an unledgered v1, BEFORE any live check or replay claim: version 1 of a mode C
     /// tenant is in S3, written and box-signed by a box that never recorded its `EnforcingVersion`
     /// (it restarted in between), so every box refuses to load it. The same v1 submitted again is
     /// matched against it: only an envelope naming exactly the key configured for the submission's
     /// keys host is decrypted (the tenant's own key, T's exact context; anything else: no KMS
-    /// call, `Ok(None)`). Same content, box signature aside, with approvals valid AS STORED (§21.4:
+    /// call, `Ok(None)`). Same content, box signature aside, with approvals valid AS STORED (checked
     /// against the identity records at S3's time; no freshness, no claim: the writing box already
     /// checked and claimed them live) → treated as written. Other content → `Ok(None)`, and the
     /// submission goes the normal claim-first way. A fault in an object at T's own path under T's
@@ -729,7 +729,7 @@ where
         file: &RuleBookFile,
     ) -> Result<Option<(String, String)>, RuleBookError> {
         let rb = &file.rulebook;
-        // §27.1: a mode C version 1 must name the key configured for its keys host.
+        // A mode C version 1 must name the key configured for its keys host.
         if let Some(a) = &rb.rulebook_kms_key_arn {
             if self.env.mode_c_rulebook_keys.get(&rb.keys_host) != Some(a) {
                 return Err(RuleBookError::InvalidRuleBook(
@@ -737,7 +737,7 @@ where
                 ));
             }
         }
-        // §29: the box signs the rule book it accepts; the signature is inside the encrypted file.
+        // The box signs the rule book it accepts; the signature is inside the encrypted file.
         let mut signed = file.clone();
         signed.box_signature = None;
         let sig = self
@@ -780,7 +780,7 @@ where
         }
     }
 
-    /// FORMATS §71.158: the tenants verified this boot whose enforced rule book lists `identity` among its approvers
+    /// The tenants verified this boot whose enforced rule book lists `identity` among its approvers
     /// (the in-memory heads; no I/O).
     pub fn tenants_approved_by(&self, identity: &IdentityId) -> Vec<TenantId> {
         self.tenants
@@ -794,7 +794,7 @@ where
             .unwrap_or_default()
     }
 
-    /// One carry-over pass (FORMATS §71.153): refresh every tenant in the store, so `publish` re-attests each
+    /// One carry-over pass: refresh every tenant in the store, so `publish` re-attests each
     /// enforcing record another box signed. One tenant's failure never stops the pass; `Err` only if the store can't
     /// be listed. `now` = the box's trusted now.
     pub async fn carry_over(&self, now: TrustedNow) -> Result<CarryOver, RuleBookError> {
@@ -819,7 +819,7 @@ where
                 Err(e) => c.failing.push((t, format!("{e:?}"))),
             }
         }
-        // §51 / §71.158: the pass's own retention, after every tenant was refreshed (so each chain's head and
+        // The pass's own retention, after every tenant was refreshed (so each chain's head and
         // predecessor are noted). It runs in the walk's task, never on a reader's call.
         self.retention_pass(now).await;
         Ok(c)

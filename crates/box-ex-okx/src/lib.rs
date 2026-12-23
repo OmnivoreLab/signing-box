@@ -111,13 +111,13 @@ const RECENT_MS: i64 = 3 * DAY_MS - 3_600_000;
 const HISTORY_MS: i64 = 89 * DAY_MS;
 
 /// Code 50110 "your IP is not in the linking trusted IP addresses": OKX refused the call because its source IP is
-/// not in the key's list (FORMATS 71.138).
+/// not in the key's list.
 pub const SOURCE_IP_REFUSED: &str = "50110";
 
-/// Settle window (FORMATS §23.4, §57.6). Source: OKX accepts a request whose `OK-ACCESS-TIMESTAMP` is
+/// Settle window. Source: OKX accepts a request whose `OK-ACCESS-TIMESTAMP` is
 /// within 30 seconds of its server time ("REST Authentication"; otherwise `50102` "Timestamp request
 /// expired"), so a request in flight can still be accepted up to 30 s after its timestamp, which is at
-/// most trusted now + 2 s (FORMATS §47): 2 s + 30 s, plus an 8 s margin.
+/// most trusted now + 2 s: 2 s + 30 s, plus an 8 s margin.
 pub const SETTLE_WINDOW: Duration = Duration::from_secs(40);
 
 /// Codes that mean the order was definitely not placed ("Error Code": API class 501xx — rejected before
@@ -175,7 +175,7 @@ pub struct Okx<K, H> {
     kms: K,
     http: H,
     base_url: String,
-    /// Request time comes from here (FORMATS §47: bounded by the trusted now).
+    /// Request time comes from here (bounded by the trusted now).
     clock: std::sync::Arc<dyn box_ex_core::Clock>,
     /// What the exchange's signed integration makes stricter here.
     tighten: Tighten,
@@ -195,7 +195,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Okx<K, H> {
         }
     }
 
-    /// The box's clock (box-main: its `TrustedClock`, FORMATS §47). Without one, nothing is sent.
+    /// The box's clock (box-main: its `TrustedClock`). Without one, nothing is sent.
     pub fn with_trusted_clock(mut self, clock: std::sync::Arc<dyn box_ex_core::Clock>) -> Self {
         self.clock = clock;
         self
@@ -796,7 +796,7 @@ fn requests_of(plan: &OrderPlan) -> Result<Vec<(&'static str, Value)>, AdapterEr
     Ok(out)
 }
 
-/// How an order answer maps (FORMATS §23.4, §57.3): the order's own `sCode` decides when present.
+/// How an order answer maps: the order's own `sCode` decides when present.
 pub fn sent_of(resp: Result<HttpResponse, HttpError>) -> Sent {
     answer_of(resp, "ordId", &[])
 }
@@ -909,7 +909,7 @@ fn found(
     Ok((id.to_string(), state))
 }
 
-/// What `/api/v5/account/config` says about a key (FORMATS §52.7): `perm` and the bound `ip` list
+/// What `/api/v5/account/config` says about a key: `perm` and the bound `ip` list
 /// (empty string = no IP bound).
 pub fn key_verification(
     data: &Value,
@@ -1289,7 +1289,7 @@ impl<K: KmsSigner, H: ExchangeHttp> ExchangeAdapter for Okx<K, H> {
             .signed(account, "GET", ACCOUNT_CONFIG, "", receipts)
             .await?;
         match self.read(&req).await {
-            // FORMATS 71.138: OKX refused the call for its source IP (the door's is not in the key's list).
+            // OKX refused the call for its source IP (the door's is not in the key's list).
             Err(AdapterError::Exchange { code, .. }) if code == SOURCE_IP_REFUSED => {
                 Ok(KeyVerification::source_ip_refused(checked_at))
             }

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# FORMATS §71.192: no stand-in code in ANY shipped component binary (box-main / caphub-box, caphub-door,
+# No stand-in code in ANY shipped component binary (box-main / caphub-box, caphub-door,
 # pb-box-client). Stand-ins are separate services outside the component crates; a component reaches one only through generic
 # config. This is the last line of defence on the built artefact: FAIL if the binary holds any stand-in material.
 # Usage: [ALLOW_CAPDEV_TRUST_ROOT=1] [ALLOW_DEV_LOG=1] [ALLOW_CAPDEV_ATTESTATION_ROOT=1] scripts/check-binary-no-standin.sh <binary>...
 #   ALLOW_CAPDEV_ATTESTATION_ROOT=1: the capdev sidecar only (see below); drops exactly the capdev attestation-root hash.
 #   ALLOW_CAPDEV_TRUST_ROOT=1 drops exactly the capdev release-log trust-root hash from the markers; every other marker
-#   stays. CAPDEV BUILDS ONLY (FORMATS §71.197: a staging/prod build holds no capdev constant): the capdev door
+#   stays. CAPDEV BUILDS ONLY (a staging/prod build holds no capdev constant): the capdev door
 #   (ci/door/build.sh LOG=capdev), the capdev sidecar (LOG=capdev), the capdev box image and a LOG=capdev EIF.
 #   Staging/prod binaries are always scanned with the marker.
-# ALLOW_DEV_LOG=1 lifts exactly the `dev-log` build marker (`dev-log build (FORMATS 71.197)`, printed at startup by
+# ALLOW_DEV_LOG=1 lifts exactly the `dev-log` build marker (`dev-log build`, printed at startup by
 #   box-main's and pb-box-client's DEV_LOG_BUILD_MARKER, compiled only with their `dev-log` feature) and nothing
 #   else, the capdev root included (that needs its own ALLOW_CAPDEV_TRUST_ROOT=1). Capdev builds only.
 # Needs only grep (binary-safe with -a) and coreutils; runs in the build images. Negative tests:
@@ -55,7 +55,7 @@ if [ "${ALLOW_CAPDEV_TRUST_ROOT:-0}" = 1 ]; then
   kept=(); for m in "${MARKERS[@]}"; do [ "$m" = "$CAPDEV_TRUST_ROOT" ] || kept+=("$m"); done; MARKERS=("${kept[@]}")
   echo "NOTE: ALLOW_CAPDEV_TRUST_ROOT=1: the capdev release-log trust-root hash is allowed (capdev builds only)"
 fi
-# FORMATS §71.197: the capdev sidecar (pb-box-client LOG=capdev, `dev-log`) bakes in the capdev attestation
+# The capdev sidecar (pb-box-client LOG=capdev, `dev-log`) bakes in the capdev attestation
 # root's DER SHA-256 (release/standin-attestation-root.capdev.sha256) and refuses any other root at boot. Only that
 # build passes ALLOW_CAPDEV_ATTESTATION_ROOT=1, which drops exactly the hash marker; the root's PEM text and DER stay refused.
 # The waiver is honoured only for a binary that is itself a capdev sidecar build, decided from the binary's own compiled
@@ -69,7 +69,7 @@ if [ "${ALLOW_CAPDEV_ATTESTATION_ROOT:-0}" = 1 ]; then
   kept=(); for m in "${MARKERS[@]}"; do [ "$m" = "$CAPDEV_ATTESTATION_ROOT_MARKER" ] || kept+=("$m"); done; MARKERS=("${kept[@]}")
   echo "NOTE: ALLOW_CAPDEV_ATTESTATION_ROOT=1: the capdev attestation-root hash is allowed (capdev sidecar only)"
 fi
-# FORMATS §71.197: a `dev-log` build (box-main / pb-box-client `dev-log` feature) carries this text; a staging/prod
+# A `dev-log` build (box-main / pb-box-client `dev-log` feature) carries this text; a staging/prod
 # binary never does.
 DEV_LOG_MARKER="dev-log build (FORMATS 71.197)"
 if [ "${ALLOW_DEV_LOG:-0}" = 1 ]; then
@@ -84,7 +84,7 @@ for bin in "$@"; do
   if [ "$att_waiver" = 1 ]; then
     rc=0; LC_ALL=C grep -a -q -F -e "$CAPDEV_SIDECAR_MARKER" -- "$bin" || rc=$?
     if [ "$rc" = 1 ]; then
-      echo "FAIL: ALLOW_CAPDEV_ATTESTATION_ROOT=1, but $bin is not a capdev sidecar build (no \"$CAPDEV_SIDECAR_MARKER\"); refusing (FORMATS §71.197)" >&2
+      echo "FAIL: ALLOW_CAPDEV_ATTESTATION_ROOT=1, but $bin is not a capdev sidecar build (no \"$CAPDEV_SIDECAR_MARKER\"); refusing" >&2
       bad=1
     elif [ "$rc" != 0 ]; then
       echo "FAIL: grep error $rc on $bin; refusing (fail-closed)" >&2; exit 1
@@ -93,7 +93,7 @@ for bin in "$@"; do
   for m in "${MARKERS[@]}"; do
     rc=0; LC_ALL=C grep -a -q -F -e "$m" -- "$bin" || rc=$?
     if [ "$rc" = 0 ]; then
-      echo "FAIL: $bin contains stand-in material: \"$m\" (FORMATS §71.192: no stand-in code in a component)" >&2
+      echo "FAIL: $bin contains stand-in material: \"$m\" (no stand-in code in a component)" >&2
       bad=1
     elif [ "$rc" != 1 ]; then
       echo "FAIL: grep error $rc on $bin; refusing (fail-closed)" >&2; exit 1
@@ -103,7 +103,7 @@ for bin in "$@"; do
     pat="$(printf '%b' "$(sed 's/../\\x&/g' <<<"$h")")"
     rc=0; LC_ALL=C grep -a -q -F -e "$pat" -- "$bin" || rc=$?
     if [ "$rc" = 0 ]; then
-      echo "FAIL: $bin contains a capdev root certificate in DER form ($h) (FORMATS §71.192)" >&2
+      echo "FAIL: $bin contains a capdev root certificate in DER form ($h)" >&2
       bad=1
     elif [ "$rc" != 1 ]; then
       echo "FAIL: grep error $rc on $bin; refusing (fail-closed)" >&2; exit 1

@@ -1,12 +1,12 @@
 //! box-freshness's `ObjectStore` over box-aws `PublicS3`: the public release-log bucket, read anonymously with the
-//! operations account as expected bucket owner (FORMATS §24, §34.1, §45.4, §47; box-freshness's port contract).
+//! operations account as expected bucket owner (box-freshness's port contract).
 //!
 //! - `list_key`: ListObjectVersions for one exact key, every page down to the oldest version (s3list's fold: exact
 //!   counts, newest few kept, delete markers counted apart, never truncated; an impossible listing is refused).
 //!   `server_time` is the last page's `Date`, from a TLS-authenticated response (box-aws parses it per reply).
 //! - `get_version`: a checksum-mode GET of one version. `full_object_checksum` holds only if the stored checksum is a
 //!   SHA-256, its type is exactly `FULL_OBJECT`, and it equals base64(SHA-256(body)). A stored full-object SHA-256
-//!   that does not match is `ChecksumMismatch` (transient, §24.5). A declared size over the cap is
+//!   that does not match is `ChecksumMismatch` (transient). A declared size over the cap is
 //!   `Fetched::TooLarge`; a body over the cap with no declared size is a pause (`Unavailable`).
 //! - Errors are short (they end up in alarms): 403 → `Denied`, 404 → `NotFound`, everything else → `Unavailable`.
 
@@ -150,7 +150,7 @@ impl<H: AwsHttp> ObjectStore for ReleaseLogStore<'_, H> {
             match fold.page(&entries, more) {
                 Ok(Step::Done) => break,
                 Ok(Step::NextPage) => match page.next {
-                    // §68.3: a repeated marker or an empty truncated page ends the listing as a failure.
+                    // A repeated marker or an empty truncated page ends the listing as a failure.
                     Some(m) => {
                         progress
                             .next(entries.len(), &m.key_marker, &m.version_id_marker)

@@ -1,15 +1,15 @@
 //! box-rulebook: the box's rule books and identity records.
 //!
-//! - Accepts a new rule-book version only per FORMATS.md section 6 (version + 1, previous hash,
+//! - Accepts a new rule-book version only as a valid successor (version + 1, previous hash,
 //!   tenant id, unchanged keys host, threshold of distinct passkey approvals by the current approvers).
 //! - Writes versions to S3 with `If-None-Match: *`, encrypted with the tenant's KMS key.
-//! - Reads and checks the S3 chains (FORMATS.md section 3): a gap, two copies of one number,
+//! - Reads and checks the S3 chains: a gap, two copies of one number,
 //!   an unreadable object or a bad signature stops that tenant.
 //! - Publishes "tenant T: enforcing version N" as a box record.
 //! - Reads and appends identity records (passkey = identity), chain-checked.
 //!
 //! All I/O goes through the traits in [`ports`] so the box wires in the real S3, KMS, passkey
-//! verifier (keys-passkeys) and ledger writer (box-records). Every SPEC rule covered here is named
+//! verifier (keys-passkeys) and ledger writer (box-records). Every specification rule covered here is named
 //! in the tests.
 
 pub mod accept;

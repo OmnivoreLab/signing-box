@@ -1,11 +1,11 @@
-//! Registration challenges (FORMATS 4.1, 12, 71.43, 71.44): 32 random bytes, bound to one keys host, single
+//! Registration challenges: 32 random bytes, bound to one keys host, single
 //! use, expiring 5 minutes after issue. Held in box memory only. A restart drops them and the
 //! user simply starts the ceremony again.
 //!
-//! Each challenge carries its source (71.43). A first registration needs one issued on the PB mTLS
+//! Each challenge carries its source. A first registration needs one issued on the PB mTLS
 //! listener ([`ChallengeStore::issue_pb`]): an anonymous caller can't mint identities. Recovery stays public
 //! ([`ChallengeStore::issue`]). For PB-issued challenges the store remembers, until the challenge expires, which
-//! identity consumed it (71.44, 71.47), readable once with the completion code it minted (71.48) ([`ChallengeStore::pb_status`]).
+//! identity consumed it, readable once with the completion code it minted ([`ChallengeStore::pb_status`]).
 //!
 //! The tables are bounded. When one is full, the oldest entry is dropped, so a flood of
 //! challenge requests can never stop issuing altogether. The HTTP layer (box-transport) should
@@ -20,42 +20,42 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
-/// FORMATS 12: a registration challenge expires 5 minutes after issue.
+/// A registration challenge expires 5 minutes after issue.
 pub const CHALLENGE_TTL_MS: i64 = 5 * 60 * 1000;
 /// Most outstanding challenges. Beyond this the oldest is dropped.
 pub const MAX_OUTSTANDING: usize = 10_000;
 
-/// Where a challenge was issued (FORMATS 71.43).
+/// Where a challenge was issued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChallengeSource {
     /// The PB mTLS listener, for a PB user: the only source a first registration accepts.
     Pb,
     /// The public keys-page listener: recovery only.
     Public,
-    /// FORMATS 71.45: a link challenge from the PB listener (`POST /v1/link/challenge`): an existing passkey proves
+    /// A link challenge from the PB listener (`POST /v1/link/challenge`): an existing passkey proves
     /// itself for PB ([`crate::verify_link`]); never a registration.
     Link,
-    /// FORMATS 71.52: a recovery challenge from the PB listener, for the authenticated PB user whose linked identity
+    /// A recovery challenge from the PB listener, for the authenticated PB user whose linked identity
     /// is recovered: the recovery code and the PB login together (two factors).
     Recovery,
-    /// FORMATS 71.146: a "my events" read challenge from the public keys-page listener. Burnt on the first read
+    /// A "my events" read challenge from the public keys-page listener. Burnt on the first read
     /// attempt, pass or fail ([`crate::verify_read_my_events`]); never a registration, link or recovery.
     Read,
 }
 
-/// What box-main's status route reports for a PB-issued challenge (FORMATS 71.44).
+/// What box-main's status route reports for a PB-issued challenge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PbChallengeStatus {
     /// Never issued by PB, evicted, or its status window is over.
     Unknown,
     /// Issued (or taken) but no identity registered with it yet.
     Pending,
-    /// This identity registered with it (71.44), with the credential it registered or, for a link, the one that
-    /// signed (71.47). All public values.
+    /// This identity registered with it, with the credential it registered or, for a link, the one that
+    /// signed. All public values.
     Registered(ConsumedBy),
 }
 
-/// Who consumed a PB challenge (FORMATS 71.44, 71.47).
+/// Who consumed a PB challenge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsumedBy {
     pub identity: IdentityId,
@@ -63,7 +63,7 @@ pub struct ConsumedBy {
     pub cose_public_key: B64u,
 }
 
-/// A used PB challenge's outcome and the SHA-256 of its completion code (FORMATS 71.48).
+/// A used PB challenge's outcome and the SHA-256 of its completion code.
 type Outcome = (ConsumedBy, [u8; 32]);
 
 #[derive(Default)]
@@ -72,11 +72,11 @@ struct Table {
     /// Issue order. It can hold challenges already taken; those are skipped when evicting.
     order: VecDeque<[u8; 32]>,
     /// Taken PB challenges: (status readable until = the challenge's expiry, outcome and SHA-256 of its completion
-    /// code, FORMATS 71.48).
+    /// code).
     pb_used: HashMap<[u8; 32], (UnixMillis, Option<Outcome>)>,
-    /// FORMATS 71.52: identities with a recovery in flight (until this time), at most one each.
+    /// Identities with a recovery in flight (until this time), at most one each.
     recovering: HashMap<IdentityId, UnixMillis>,
-    /// FORMATS 71.52: the identity each recovery challenge was issued for (PB names its user's linked identity).
+    /// The identity each recovery challenge was issued for (PB names its user's linked identity).
     recovery_for: HashMap<[u8; 32], IdentityId>,
 }
 
@@ -100,7 +100,7 @@ impl ChallengeStore {
     }
 
     /// Issues a fresh public challenge for `keys_host`, which must be a host this box serves: good for recovery
-    /// only (FORMATS 71.43).
+    /// only.
     pub fn issue(
         &self,
         cfg: &PasskeyConfig,
@@ -110,7 +110,7 @@ impl ChallengeStore {
         self.issue_from(cfg, keys_host, now, ChallengeSource::Public)
     }
 
-    /// FORMATS 71.52: a recovery challenge, on the PB mTLS listener only.
+    /// Issues a recovery challenge, on the PB mTLS listener only.
     /// Bound to `identity`, the one linked to the authenticated PB user: only that identity can be recovered with it,
     /// so the PB login is a real second factor next to the recovery code.
     pub fn issue_recovery(
@@ -165,7 +165,7 @@ impl ChallengeStore {
         }
     }
 
-    /// FORMATS 71.52: marks a recovery of `identity` in flight until `now` + the challenge TTL. `false` while another
+    /// Marks a recovery of `identity` in flight until `now` + the challenge TTL. `false` while another
     /// one is. box-main ends it with [`Self::end_recovery`] once the write is over, whatever its outcome.
     pub fn begin_recovery(&self, identity: &IdentityId, now: TrustedNow) -> bool {
         let now = crate::millis(now);
@@ -188,7 +188,7 @@ impl ChallengeStore {
         t.recovering.remove(identity);
     }
 
-    /// FORMATS 71.146: a "my events" read challenge, on the public keys-page listener (`POST /v1/my-events/challenge`).
+    /// Issues a "my events" read challenge, on the public keys-page listener (`POST /v1/my-events/challenge`).
     /// Bound to nothing at issue (no identity lookup oracle); bound by the signed `ReadMyEvents` that spends it. Shares
     /// the bounded table: a flood evicts public and read challenges before PB's.
     pub fn issue_read(
@@ -200,7 +200,7 @@ impl ChallengeStore {
         self.issue_from(cfg, keys_host, now, ChallengeSource::Read)
     }
 
-    /// FORMATS 71.45: a link challenge, on the PB mTLS listener only.
+    /// Issues a link challenge, on the PB mTLS listener only.
     pub fn issue_link(
         &self,
         cfg: &PasskeyConfig,
@@ -210,7 +210,7 @@ impl ChallengeStore {
         self.issue_from(cfg, keys_host, now, ChallengeSource::Link)
     }
 
-    /// Issues a challenge on the PB mTLS listener (FORMATS 71.43): the only kind a first registration accepts.
+    /// Issues a challenge on the PB mTLS listener: the only kind a first registration accepts.
     /// box-main calls it only for an authenticated PB caller.
     pub fn issue_pb(
         &self,
@@ -245,7 +245,7 @@ impl ChallengeStore {
             }
             t.order.pop_front();
         }
-        // Full: drop the oldest PUBLIC challenge first, so an anonymous flood never pushes out PB's (71.43); only a
+        // Full: drop the oldest PUBLIC challenge first, so an anonymous flood never pushes out PB's; only a
         // table of PB challenges alone loses its oldest PB one.
         if t.live.len() >= MAX_OUTSTANDING {
             let Table { live, order, .. } = &mut *t;
@@ -297,7 +297,7 @@ impl ChallengeStore {
                     source,
                     ChallengeSource::Pb | ChallengeSource::Link | ChallengeSource::Recovery
                 ) {
-                    // 71.48: the outcome and its completion code expire with the challenge.
+                    // The outcome and its completion code expire with the challenge.
                     let keep = expires_at;
                     t.pb_used.retain(|_, (until, _)| *until > now);
                     if t.pb_used.len() >= MAX_OUTSTANDING {
@@ -319,10 +319,10 @@ impl ChallengeStore {
         }
     }
 
-    /// box-main, after the first registration that used PB challenge `challenge` was written (FORMATS 71.44, 71.47):
+    /// Box-main calls this after the first registration that used PB challenge `challenge` was written, with
     /// the identity and the credential it registered (`VerifiedRegistration::facts`). Ignored for a challenge that isn't a used PB one, or already has an identity.
     ///
-    /// Returns the completion code (FORMATS 71.48): 32 fresh random bytes, of which the store keeps only the SHA-256.
+    /// Returns the completion code: 32 fresh random bytes, of which the store keeps only the SHA-256.
     /// It goes back only to the completing browser (`RegistrationOutcome::Accepted.completion`), and PB's status
     /// query must carry it. `None` (no code, so the status never confirms) for a challenge that isn't a used PB one,
     /// one that already has an outcome, or if the CSPRNG fails.
@@ -357,9 +357,9 @@ impl ChallengeStore {
         matches!(t.live.get(&key), Some((h, exp, s)) if h == host && now < *exp && *s == source)
     }
 
-    /// FORMATS 71.44: a PB-issued challenge's outcome, for box-main's status route (PB listener only).
+    /// Returns a PB-issued challenge's outcome, for box-main's status route (PB listener only).
     ///
-    /// FORMATS 71.48: `Registered` only when `completion` is the code minted when the challenge was consumed, and only
+    /// `Registered` only when `completion` is the code minted when the challenge was consumed, and only
     /// once: a match spends the outcome. Without a matching code a consumed challenge reads `Pending`, like one not
     /// used yet, so the status tells a caller without the code nothing.
     pub fn pb_status(
@@ -418,14 +418,14 @@ impl ChallengeStore {
 mod tests {
     use super::*;
 
-    // §71.13: test code may construct trusted time (allowed on this helper only).
+    // Test code may construct trusted time (allowed on this helper only).
     #[allow(clippy::disallowed_methods)]
     fn tn(ms: UnixMillis) -> TrustedNow {
         TrustedNow::from_trusted_clock(ms as u64)
     }
 
     #[test]
-    fn formats_4_1_full_table_evicts_oldest_instead_of_refusing() {
+    fn full_table_evicts_oldest_instead_of_refusing() {
         let cfg = PasskeyConfig::new(&["keys.example.org"], &["https://docs.example.org"]).unwrap();
         let host = cfg.served_host("keys.example.org").unwrap().clone();
         let store = ChallengeStore::new();

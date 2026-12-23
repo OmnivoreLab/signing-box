@@ -1,8 +1,8 @@
-//! Inbound: public TCP to the enclave's vsock listeners (FORMATS §71.24: TCP 443 → keys page, TCP 8443 → order
+//! Inbound: public TCP to the enclave's vsock listeners (TCP 443 → keys page, TCP 8443 → order
 //! API). TLS ends inside the box; the relay only copies encrypted bytes and never reads them.
 //!
 //! Abuse limits here (per-IP new-connection rate, per-IP and total open connections, connection lifetime) are a
-//! cost guard, not a security boundary (§71.24); the box applies its own limits.
+//! cost guard, not a security boundary; the box applies its own limits.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};

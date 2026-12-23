@@ -30,8 +30,8 @@ pub enum Role {
     Engineer,
     Manager,
     StagingRunner,
-    /// Dev's test runner key Kd (FORMATS §71.161): may sign `dev_passed` only. Registering it in a
-    /// staging key set is a trust change that needs the user's words.
+    /// Dev's test runner key Kd: may sign `dev_passed` only. Registering it in a
+    /// staging key set is a trust change that needs explicit owner approval.
     DevRunner,
     /// The watcher's robot key: may sign `off_switch` only.
     WatcherOff,
@@ -52,9 +52,9 @@ pub struct ImageRef {
     pub name: String,
     /// OCI image config digest `sha256:<hex>` of the reproducible container image. For the box it is the
     /// container nitro-cli takes as input; the .eif file itself is not reproducible, so PCR0–2 identify it
-    /// (FORMATS §46.2).
+    /// instead.
     pub digest: String,
-    /// The input fingerprint (FORMATS §46.1).
+    /// The input fingerprint: SHA-256 over the image's listed build inputs.
     pub inputs_sha256: Hash32,
 }
 
@@ -106,12 +106,12 @@ pub enum EntryBody {
         images: Vec<ImageRef>,
         pcrs: Option<Pcrs>,
         build_record: Option<String>,
-        /// FORMATS §71.187: SHA-256 of the committed `release/box-config.<log>.json` this box Release
-        /// runs (closes the line-1807 provenance gap). Box Releases only. Absent in pre-`box_main` entries,
+        /// SHA-256 of the committed `release/box-config.<log>.json` this box Release
+        /// runs, so the Release names its exact config. Box Releases only. Absent in pre-`box_main` entries,
         /// and omitted from the JSON when absent, so those entries keep their exact bytes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         box_config_sha256: Option<Hash32>,
-        /// FORMATS §71.186: the box-main binary inside the box image. Box Releases only; absent in
+        /// The box-main binary inside the box image. Box Releases only; absent in
         /// pre-`box_main` entries.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         box_main: Option<BoxMain>,
@@ -127,29 +127,29 @@ pub enum EntryBody {
         release_seq: u64,
         report_sha256: Hash32,
     },
-    /// The gate into staging (FORMATS §71.161), written into the STAGING log by dev's runner (Kd).
+    /// The gate into staging, written into the STAGING log by dev's runner (Kd).
     /// It names no release_seq: dev passes before the staging Release exists, so it matches a
     /// Release by content.
     DevPassed {
         /// Must equal the staging Release's `source_sha256`.
         source_sha256: Hash32,
         /// Without `box_main`: each image tested except the box and its sidecar; must
-        /// equal the Release's images minus the stand-in ones (box, pb-box-client; §71.164).
-        /// `box_main` present (§71.187): ALL images tested, box and pb-box-client included.
+        /// equal the Release's images minus the stand-in ones (box, pb-box-client).
+        /// `box_main` present: ALL images tested, box and pb-box-client included.
         images: Vec<ImageRef>,
-        /// Pre-`box_main` only, informational (§71.160's box exception). Absent from `box_main` entries.
+        /// Pre-`box_main` only, informational (dev ran a stand-in box, not the promoted one). Absent from `box_main` entries.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         box_standin_fingerprint: Option<String>,
-        /// Pre-`box_main` only, informational: the box builds dev ran (§71.164). Absent
+        /// Pre-`box_main` only, informational: the box builds dev ran. Absent
         /// from `box_main` entries.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         standin_images: Option<Vec<StandinImage>>,
-        /// `box_main` (§71.186/187): the box-main binary dev tested. Present on every `box_main` entry; it
+        /// `box_main`: the box-main binary dev tested. Present on every `box_main` entry; it
         /// marks the entry as a `box_main` one (no stand-in fields, `images` = all).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         box_main: Option<BoxMain>,
         dev_log_id: Hash32,
-        /// The exact suite manifest run (includes the rejection cases and G/W/X/N, §71.75).
+        /// The exact suite manifest run (includes the rejection cases and G/W/X/N).
         suite_sha256: Hash32,
         counts: TestCounts,
     },
@@ -207,7 +207,7 @@ pub enum EntryBody {
     },
 }
 
-/// The box-main binary inside a box image (FORMATS §71.186). Each env's box EIF differs by its baked
+/// The box-main binary inside a box image. Each env's box EIF differs by its baked
 /// config only; this names the binary itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -217,16 +217,16 @@ pub struct BoxMain {
     /// Target triple it was built for: `aarch64-unknown-linux-gnu` (the EIF) or
     /// `x86_64-unknown-linux-gnu` (the dev stand-in on the dev server).
     pub arch: String,
-    /// Fingerprint of the arch-independent build inputs (§46.1 style): source commit, Cargo.lock,
+    /// Fingerprint of the arch-independent build inputs (computed like an image input fingerprint): source commit, Cargo.lock,
     /// resolved feature set and build definition. Equal across arch targets of one build definition.
     pub inputs_sha256: Hash32,
-    /// box-main's enabled cargo features, sorted and unique. Identical in every environment (user
-    /// rule 2026-12-12: no stand-in code in any build; only the arch differs); no name contains
+    /// box-main's enabled cargo features, sorted and unique. Identical in every environment
+    /// (no stand-in code in any build; only the arch differs); no name contains
     /// "standin".
     pub features: Vec<String>,
 }
 
-/// Pre-`box_main` only: an image dev ran in place of the promoted one (FORMATS §71.164).
+/// Pre-`box_main` only: an image dev ran in place of the promoted one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StandinImage {
@@ -235,7 +235,7 @@ pub struct StandinImage {
     pub digest: String,
 }
 
-/// Test counts of one dev run (FORMATS §71.161). All green, no skips: any non-zero `failed`,
+/// Test counts of one dev run. All green, no skips: any non-zero `failed`,
 /// `skipped` or `not_run` refuses the entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -250,10 +250,10 @@ pub struct TestCounts {
 #[serde(deny_unknown_fields)]
 pub struct LogEntry {
     pub v: u16,
-    /// 32 random bytes chosen at genesis and carried by every entry of that log (contracts-v0.10,
-    /// FORMATS §24.2). Entries from any other log (a rehearsal or an abandoned genesis, for example) never apply.
+    /// 32 random bytes chosen at genesis and carried by every entry of that log (contracts-v0.10).
+    /// Entries from any other log (a rehearsal or an abandoned genesis, for example) never apply.
     pub log_id: Hash32,
-    /// Number of this entry among the log's VALID entries (FORMATS §24); not the S3 key number.
+    /// Number of this entry among the log's VALID entries; not the S3 key number.
     pub seq: u64,
     /// Hash of the stored bytes of the previous VALID entry (including its signatures); None only for seq 1.
     pub prev_hash: Option<Hash32>,
@@ -274,7 +274,7 @@ impl LogEntry {
     }
 }
 
-/// The box versions pb-ledger accepts on its box listener (contracts-v0.15, FORMATS §31). Derived ONLY from
+/// The box versions pb-ledger accepts on its box listener (contracts-v0.15). Derived ONLY from
 /// the verified release log by `caphub verify release`; never hand-edited.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -296,10 +296,10 @@ pub struct Pcr0Allowed {
     pub activation_seq: u64,
 }
 
-/// `v` of a [`Pcr0AllowListV2`] (FORMATS §31.5).
+/// `v` of a [`Pcr0AllowListV2`].
 pub const PCR0_ALLOW_LIST_V2: u16 = 2;
 
-/// FORMATS §31.5: the PCR0 allow-list bound to an attestation root. §31.2's fields plus a REQUIRED
+/// The PCR0 allow-list bound to an attestation root. The v1 list's fields plus a REQUIRED
 /// `attestation_root_sha256`. `caphub verify release --pcr0-allow-out` writes it; pb-ledger enforces a
 /// list only when `v == 2` and its root equals the ledger's own configured root. v1 ([`Pcr0AllowList`])
 /// keeps its bytes. Parse external bytes with [`parse_pcr0_allow_list_v2`], never with serde alone.
@@ -322,7 +322,7 @@ pub struct Pcr0AllowListV2 {
 /// Why bytes are not a valid [`Pcr0AllowListV2`].
 #[derive(Debug)]
 pub enum Pcr0AllowListError {
-    /// Not JSON, a missing or unknown field, a wrong type, or a §1 number/duplicate-key violation.
+    /// Not JSON, a missing or unknown field, a wrong type, or an out-of-range number, float or duplicate key.
     Parse(crate::canonical::CanonicalError),
     /// `v` is not 2.
     Version(u16),
@@ -362,7 +362,7 @@ fn lower_hex(s: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// FORMATS §31.5: the one rule set for reading a v2 allow-list (pb-ledger's port mirrors it). Refuses a
+/// The one rule set for reading a v2 allow-list (pb-ledger's port mirrors it). Refuses a
 /// missing or unknown field, `v != 2`, a malformed log id / head hash / root, a malformed pcr0, entries
 /// not strictly sorted by pcr0, and bytes that are not the list's canonical form.
 pub fn parse_pcr0_allow_list_v2(bytes: &[u8]) -> Result<Pcr0AllowListV2, Pcr0AllowListError> {
@@ -394,7 +394,7 @@ pub fn parse_pcr0_allow_list_v2(bytes: &[u8]) -> Result<Pcr0AllowListV2, Pcr0All
 }
 
 /// `build-<log>.json` written by the reproducible build (CI) and read by `caphub verify rebuild` and
-/// the release tooling (contracts-v0.24, FORMATS §46.3).
+/// the release tooling (contracts-v0.24).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BuildManifest {
@@ -410,14 +410,14 @@ pub struct BuildManifest {
     pub pcrs: Pcrs,
     /// Build tools with their pinned versions and digests, sorted by name.
     pub tools: Vec<BuildTool>,
-    /// SHA-256 of the committed `release/box-config.<log>.json` baked into the image (contracts-v0.29, FORMATS §71.18).
+    /// SHA-256 of the committed `release/box-config.<log>.json` baked into the image (contracts-v0.29).
     pub box_config_sha256: Hash32,
-    /// Every mode A rule-book key ARN, oldest first; the last is the encrypt key (FORMATS §71.17).
+    /// Every mode A rule-book key ARN, oldest first; the last is the encrypt key.
     /// Check with [`check_mode_a_kms_arns`].
     pub rulebook_mode_a_kms_arns: Vec<String>,
 }
 
-/// `release/historic-certs.<log>.json` (contracts-v0.29, FORMATS §71.19, §71.21): certificates covering a keys
+/// `release/historic-certs.<log>.json` (contracts-v0.29): certificates covering a keys
 /// host that `caphub verify cert` treats as known. Written only by the release tool.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -430,7 +430,7 @@ pub struct HistoricCerts {
 }
 
 /// One activated box version's attestation, archived at `attestations/<pcr0>.json` in the release-log bucket
-/// (FORMATS §71.95): public-read, create-only. `document` is the only authority; the rest is checked against it.
+/// (public-read, create-only). `document` is the only authority; the rest is checked against it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ArchivedAttestation {
@@ -448,11 +448,11 @@ pub struct ArchivedAttestation {
     pub document_sha256: Hash32,
     /// Informational only, never verified.
     pub captured_at: UnixMillis,
-    /// Informational only ("activation" or "backfill pb-ledger §19.5"); at most 64 printable ASCII characters.
+    /// Informational only (e.g. "activation" or "backfill"); at most 64 printable ASCII characters.
     pub captured_by: String,
 }
 
-/// True for a commercial-partition KMS **key** ARN `arn:aws:kms:<region>:<12 digits>:key/<id>` (FORMATS §71.18).
+/// True for a commercial-partition KMS **key** ARN `arn:aws:kms:<region>:<12 digits>:key/<id>`.
 /// Aliases, other partitions and uppercase key ids are refused (one spelling per key, so string compares
 /// are exact); `mrk-` multi-region ids pass.
 pub fn is_kms_key_arn(s: &str) -> bool {
@@ -479,7 +479,7 @@ pub fn is_kms_key_arn(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// Why a mode A key list is refused (FORMATS §71.17).
+/// Why a mode A key list is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModeAListError {
     Empty,
@@ -489,7 +489,7 @@ pub enum ModeAListError {
     DoesNotExtend,
 }
 
-/// Checks a mode A rule-book key list (FORMATS §71.17): non-empty, key ARNs only, no duplicates, and, when
+/// Checks a mode A rule-book key list: non-empty, key ARNs only, no duplicates, and, when
 /// `previous` is given (the last activated release's list), `previous` is a prefix of `list`.
 pub fn check_mode_a_kms_arns(
     list: &[String],

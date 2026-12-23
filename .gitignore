@@ -2,13 +2,13 @@
 **/*.rs.bk
 .env
 *.pem
-# Public root certificates the box trusts (FORMATS §71.29): no key material, pinned by SHA-256 in box-main tests.
+# Public root certificates the box trusts: no key material, pinned by SHA-256 in box-main tests.
 !crates/box-main/roots/amazon-root-ca-1-4.pem
 !tests/fixtures/amazon-root-ca-1-4.pem
 *.key
 # Public Amazon Root CA 1-4 for the door AMI (no private key; fingerprints in door/README.md).
 !door/ami/amazon-roots.pem
-# Two public throwaway self-signed roots (no key material) the capdev sidecar must refuse (FORMATS §71.197,
+# Two public throwaway self-signed roots (no key material) the capdev sidecar must refuse (see
 # pb-box-client tests/boot.rs; DER sha256 73d2d062…, 999d278e…).
 !crates/pb-box-client/tests/fixtures/wrong-root-a.pem
 !crates/pb-box-client/tests/fixtures/wrong-root-b.pem

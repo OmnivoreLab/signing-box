@@ -31,10 +31,10 @@
               "type": "null"
             }
           ],
-          "description": "Proof of possession (contracts-v0.8, FORMATS §20.1): a webauthn.get() by the NEW credential over challenge = SHA-256(canonical registration with `possession` = null). Required; `null` only while the challenge is being computed."
+          "description": "Proof of possession (contracts-v0.8): a webauthn.get() by the NEW credential over challenge = SHA-256(canonical registration with `possession` = null). Required; `null` only while the challenge is being computed."
         },
         "recovers": {
-          "description": "Which identity this registration recovers (contracts-v0.12, FORMATS §28.1). None for a first registration (stored seq 1); Some(identity) inside a RecoveryRequest for that same identity. Covered by `possession`, so a stored registration cannot be replayed into another identity.",
+          "description": "Which identity this registration recovers (contracts-v0.12). None for a first registration (stored seq 1); Some(identity) inside a RecoveryRequest for that same identity. Covered by `possession`, so a stored registration cannot be replayed into another identity.",
           "type": [
             "string",
             "null"
@@ -102,7 +102,7 @@
       "$ref": "#/definitions/IdentityRegistration"
     },
     "recovery_code": {
-      "description": "Sent once over TLS to the box and compared by hash. Never logged; stored only after it is spent, as the proof of the recovery transition (FORMATS §20.4).",
+      "description": "Sent once over TLS to the box and compared by hash. Never logged; stored only after it is spent, as the proof of the recovery transition.",
       "type": "string"
     },
     "v": {

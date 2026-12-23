@@ -1,16 +1,16 @@
 //! box → AWS (KMS, S3, STS, Roles Anywhere) for box-aws, which builds, signs and parses; this module only sends
-//! (box-aws `AwsHttp` port; FORMATS §47, §57.2).
+//! (box-aws `AwsHttp` port).
 //!
 //! - **TLS profile per destination**, fixed in config and never chosen per call: KMS → X25519MLKEM768 required
 //!   (`connect_public_pq`); S3, STS, Roles Anywhere → hybrid preferred, classic allowed (`connect_public`). TLS 1.3
 //!   only, no resumption, through the door's vsock-proxy routes, with roots from the image config. A host that is not
 //!   configured is never dialled.
-//! - **Trusted time**: every response's `Date` feeds the §47 clock. This is the only place that does,
+//! - **Trusted time**: every response's `Date` feeds the trusted clock. This is the only place that does,
 //!   so trusted time only ever moves on AWS time received over TLS from a configured AWS endpoint.
 //! - One connection per request ([`KeptConnection`] is the one exception), one deadline per call, and the body capped
 //!   at the request's `max_response_bytes` before it is buffered.
 //! - **Failures**: before any byte of the request could be written (unknown host, connect, TLS, HTTP setup) →
-//!   `NotSent`; after → `MaybeSent` (a KMS call that may have reached AWS is recorded with an empty request id, §61);
+//!   `NotSent`; after → `MaybeSent` (a KMS call that may have reached AWS is recorded with an empty request id);
 //!   body over the cap → `TooLarge`.
 
 use std::collections::HashMap;
@@ -34,7 +34,7 @@ use crate::trusted_time::{PublicTlsTime, TrustedClock};
 pub enum AwsTls {
     /// KMS: X25519MLKEM768 required.
     PqRequired,
-    /// S3, STS, Roles Anywhere: X25519MLKEM768 preferred, classic allowed (SPEC lists their PQ support as open).
+    /// S3, STS, Roles Anywhere: X25519MLKEM768 preferred, classic allowed (their post-quantum support is not yet settled).
     PqPreferred,
 }
 
@@ -192,7 +192,7 @@ impl BoxAwsHttp {
                 )
             })
             .collect();
-        // §47: AWS time received over TLS from a configured endpoint, whatever the status. Unparseable or repeated
+        // Trusted time takes AWS time received over TLS from a configured endpoint, whatever the status. Unparseable or repeated
         // values never move it.
         let mut dates = resp.headers().get_all(hyper::header::DATE).iter();
         if let (Some(date), None) = (dates.next(), dates.next()) {

@@ -1,4 +1,4 @@
-//! FORMATS 41: pb-ledger refuses records with a field name that looks like a secret (its
+//! pb-ledger refuses records with a field name that looks like a secret (its
 //! `SecretName` filter, pb-ledger event/event.go). Every field name in every record kind the box
 //! writes must pass it, or the ledger could never store that record (and the action would fail).
 //! The word lists below are copied from event.go; keep them in sync.
@@ -12,7 +12,7 @@ use pb_formats::{Decimal, Exchange, Hash32, FORMAT_VERSION};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// A rule-book KMS key ARN (FORMATS 71.14).
+/// A rule-book KMS key ARN.
 const RB_ARN: &str =
     "arn:aws:kms:eu-central-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
 
@@ -141,7 +141,7 @@ fn h(s: &str) -> Hash32 {
 
 #[test]
 fn the_ported_filter_matches_pb_ledger_examples() {
-    // From event.go's doc comment and the FORMATS 41 case.
+    // From event.go's doc comment and the `api_key_id` case.
     assert!(secret_name("apiKey") && secret_name("api_key") && secret_name("API-KEY"));
     assert!(secret_name("api_key_id"));
     assert!(!secret_name("key_id") && !secret_name("footprint"));
@@ -149,7 +149,7 @@ fn the_ported_filter_matches_pb_ledger_examples() {
 }
 
 #[test]
-fn formats_41_no_box_record_field_name_trips_the_ledger_secret_filter() {
+fn no_box_record_field_name_trips_the_ledger_secret_filter() {
     let ledger = Arc::new(MemoryLedger::new());
     let r = Recorder::with_clock(
         RecordKey::from_seed(&[7u8; 32]).unwrap(),

@@ -6,7 +6,7 @@
       "additionalProperties": false,
       "properties": {
         "daily_turnover_usd": {
-          "description": "None = no box cap (§71.121).",
+          "description": "None = no box cap.",
           "type": [
             "string",
             "null"
@@ -23,21 +23,21 @@
           ]
         },
         "max_leverage": {
-          "description": "None = no box cap (§71.121).",
+          "description": "None = no box cap.",
           "type": [
             "string",
             "null"
           ]
         },
         "max_order_notional_usd": {
-          "description": "None = no box cap (FORMATS §71.121). `Some(x)` encodes exactly as the former plain field.",
+          "description": "None = no box cap. `Some(x)` encodes exactly as the former plain field.",
           "type": [
             "string",
             "null"
           ]
         },
         "price_band_bps": {
-          "description": "Allowed distance from the exchange's own price, in basis points. None = a limit order is never refused for its price; market orders are still priced as IOC limits at the reference ±500 bps (§71.111/§71.121).",
+          "description": "Allowed distance from the exchange's own price, in basis points. None = a limit order is never refused for its price; market orders are still priced as IOC limits at the reference ±500 bps.",
           "format": "uint32",
           "minimum": 0.0,
           "type": [
@@ -71,7 +71,7 @@
       "type": "object"
     },
     "CanaryRole": {
-      "description": "FORMATS 71.140: a canary key's role. G (good) must be Active; W (withdrawals), X (IP lock elsewhere) and N (no IP lock) must be refused. Serialized as \"G\", \"W\", \"X\", \"N\".",
+      "description": "A canary key's role. G (good) must be Active; W (withdrawals), X (IP lock elsewhere) and N (no IP lock) must be refused. Serialized as \"G\", \"W\", \"X\", \"N\".",
       "enum": [
         "G",
         "W",
@@ -324,7 +324,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Connect a new exchange key. For `pasted`, the secret travels separately over TLS to the box. `exchange_key_id`: required (Some) for `pasted`; must be None for `bring_your_own`, whose id the exchange issues only after the shown public key is registered, and which `SetExchangeKeyId` sets (FORMATS §71.125). `Some(x)` encodes exactly as the former plain field.",
+          "description": "Connect a new exchange key. For `pasted`, the secret travels separately over TLS to the box. `exchange_key_id`: required (Some) for `pasted`; must be None for `bring_your_own`, whose id the exchange issues only after the shown public key is registered, and which `SetExchangeKeyId` sets. `Some(x)` encodes exactly as the former plain field.",
           "properties": {
             "canary_role": {
               "anyOf": [
@@ -335,7 +335,7 @@
                   "type": "null"
                 }
               ],
-              "description": "FORMATS 71.140: a canary identity's key role (G must be Active; W/X/N refused). None: W/X/N, as before. Omitted when None, so existing statements and hashes are unchanged."
+              "description": "A canary identity's key role (G must be Active; W/X/N refused). None: W/X/N, as before. Omitted when None, so existing statements and hashes are unchanged."
             },
             "exchange": {
               "$ref": "#/definitions/Exchange"
@@ -389,7 +389,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "`exchange_key_id`: as for ConnectKey (FORMATS §71.125).",
+          "description": "`exchange_key_id`: as for ConnectKey.",
           "properties": {
             "exchange_key_id": {
               "type": [
@@ -488,7 +488,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "FORMATS §71.121: the tenant's FIRST key, in one approval. Creates rule-book version 1 (canonical hash `rulebook_hash`; `tenant` None, approvers exactly `{1, [identity]}`, same `keys_host`) and connects this key already attached to the tenant derived from it. Refused once that tenant exists with another v1.",
+          "description": "The tenant's FIRST key, in one approval. Creates rule-book version 1 (canonical hash `rulebook_hash`; `tenant` None, approvers exactly `{1, [identity]}`, same `keys_host`) and connects this key already attached to the tenant derived from it. Refused once that tenant exists with another v1.",
           "properties": {
             "exchange": {
               "$ref": "#/definitions/Exchange"
@@ -501,7 +501,7 @@
               ]
             },
             "exchange_key_id": {
-              "description": "As for ConnectKey (FORMATS §71.125).",
+              "description": "As for ConnectKey.",
               "type": [
                 "string",
                 "null"
@@ -540,7 +540,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "FORMATS §71.125: set the exchange key id of a bring-your-own key that is `AwaitingKeyId`, after the user registered its shown public key at the exchange. Signed by the key's owner; refused in any other state.",
+          "description": "Set the exchange key id of a bring-your-own key that is `AwaitingKeyId`, after the user registered its shown public key at the exchange. Signed by the key's owner; refused in any other state.",
           "properties": {
             "exchange_key_id": {
               "type": "string"
@@ -596,7 +596,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "FORMATS §71.146: read the identity's own ledger records. Never a state change: only the read route accepts it. `challenge`: the box's one-time read challenge (32 bytes); `reader_pub`: the browser's X25519 key (32 raw bytes). Identity and issued_at are the Statement's own.",
+          "description": "Read the identity's own ledger records. Never a state change: only the read route accepts it. `challenge`: the box's one-time read challenge (32 bytes); `reader_pub`: the browser's X25519 key (32 raw bytes). Identity and issued_at are the Statement's own.",
           "properties": {
             "before": {
               "additionalProperties": {
@@ -604,7 +604,7 @@
                 "minimum": 0.0,
                 "type": "integer"
               },
-              "description": "FORMATS §71.149: an older page. Per granted stream, only records with `seq < before[stream]`; each key a stream the grant carries, each value ≥ 1. Omitted when None (the newest page; hashes unchanged).",
+              "description": "An older page. Per granted stream, only records with `seq < before[stream]`; each key a stream the grant carries, each value ≥ 1. Omitted when None (the newest page; hashes unchanged).",
               "type": [
                 "object",
                 "null"
@@ -674,7 +674,7 @@
           "type": "null"
         }
       ],
-      "description": "Required for AddPasskey, refused for every other kind: the NEW credential's assertion over the same statement challenge (contracts-v0.8, FORMATS §20.1)."
+      "description": "Required for AddPasskey, refused for every other kind: the NEW credential's assertion over the same statement challenge (contracts-v0.8), proving the new passkey is held."
     },
     "pasted": {
       "anyOf": [
@@ -696,7 +696,7 @@
           "type": "null"
         }
       ],
-      "description": "Required for ConnectKeyNewTenant, refused (Malformed) for every other kind: the genesis rule-book v1 whose canonical hash must equal the statement's `rulebook_hash` (contracts-v0.52, FORMATS §71.121). Omitted when None, so every existing body encodes unchanged."
+      "description": "Required for ConnectKeyNewTenant, refused (Malformed) for every other kind: the genesis rule-book v1 whose canonical hash must equal the statement's `rulebook_hash` (contracts-v0.52). Omitted when None, so every existing body encodes unchanged."
     },
     "signed": {
       "$ref": "#/definitions/SignedStatement"

@@ -6,7 +6,7 @@
 //! - is of that form). Header names must be unique; values must not contain CR or LF.
 //!
 //! The signing time is a parameter: box-main signs with the enclave clock until its trusted clock
-//! has a value, then with the trusted time (FORMATS §47); see [`crate::http::AwsError::is_clock_skew`].
+//! has a value, then with the trusted time; see [`crate::http::AwsError::is_clock_skew`].
 
 use aws_lc_rs::digest::{digest, SHA256};
 use aws_lc_rs::hmac;
@@ -52,7 +52,7 @@ pub struct Request {
     /// Largest response body box-main's transport may accept for this request.
     pub max_response_bytes: usize,
     /// Sent as `user-agent` and NOT signed (a rewrite on the way would otherwise break the
-    /// signature). KMS calls carry the watcher's client nonce here (FORMATS §61).
+    /// signature). KMS calls carry the watcher's client nonce here.
     pub user_agent: Option<String>,
 }
 

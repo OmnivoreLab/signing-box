@@ -1,4 +1,4 @@
-# Advisory check, daily and on every master push (RustSec via cargo deny; npm audit on every package-lock.json, §71.198) (FORMATS §71.77: "CI can never be broken").
+# Advisory check, daily and on every master push (RustSec via cargo deny; npm audit on every package-lock.json); it never breaks CI.
 # A new advisory or a yanked crate appears without any commit here, so it must not turn master CI red: this
 # workflow never fails. On findings it opens (or comments on) one issue linking the run. It does NOT weaken the
 # merge path: the local merge gate keeps `cargo deny check advisories` blocking.
@@ -45,7 +45,7 @@ jobs:
           cargo deny --locked check advisories || found=yes
           echo "found=$found" >> "$GITHUB_OUTPUT"
   npm:
-    # FORMATS §71.198: npm advisories are fixed (bump or replace), never ignored. Every committed package-lock.json
+    # npm advisories are fixed (bump or replace), never ignored. Every committed package-lock.json
     # is audited with no install (lockfile only), at the lowest level. Like cargo deny above, the run stays green and
     # a finding (or an audit that cannot run) reaches the report job.
     runs-on: ubuntu-24.04

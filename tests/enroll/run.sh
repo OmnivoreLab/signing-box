@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pb-enroll against the shared local stack's OpenBao (FORMATS §71.26). Uses the stack session `caphub-enroll`
+# pb-enroll against the shared local stack's OpenBao. Uses the stack session `caphub-enroll`
 # with the enrolment opt-in (`stack.sh session-init caphub-enroll --enroll`: its own PKI root and AppRole mount,
 # never pki_int). Logs are signed with the spec suite's TEST keys; no real log, key or OpenBao is touched.
 #

@@ -1,5 +1,5 @@
 //! The box's record-signing key: ML-DSA-65 (FIPS 204, pure mode, empty context), new for every box
-//! version, sealed by box-attest-seal (SPEC "Its keys": "Record-signing key (ML-DSA-65) … Sealed").
+//! version, sealed by box-attest-seal.
 //!
 //! Backend: aws-lc-rs (the same crypto library as our TLS). Signing is hedged (randomised), so two
 //! signatures over the same bytes differ; both verify.
@@ -74,12 +74,12 @@ impl RecordKey {
         &self.public_key
     }
 
-    /// `record_key_id` = SHA-256 of the public key bytes (FORMATS.md section 2).
+    /// `record_key_id` = SHA-256 of the public key bytes.
     pub fn record_key_id(&self) -> &Hash32 {
         &self.id
     }
 
-    /// ML-DSA-65, pure mode, empty context (FORMATS.md sections 7 and 8).
+    /// ML-DSA-65, pure mode, empty context.
     pub(crate) fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, KeyError> {
         let mut sig = vec![0u8; ML_DSA_65_SIGNATURE_LEN];
         let n = self.kp.sign(msg, &mut sig).map_err(|_| KeyError::Sign)?;

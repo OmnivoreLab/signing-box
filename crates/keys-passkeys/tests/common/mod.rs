@@ -1,7 +1,7 @@
 //! A software authenticator and browser for the tests. It builds real WebAuthn bytes
 //! (clientDataJSON, authenticator data, attestation objects, possession and co-signature
-//! assertions, statement signatures) with ES256, EdDSA and RS256 keys, so every FORMATS 4, 5
-//! and 20 check runs against genuine cryptography. Each piece can be tampered with to drive the
+//! assertions, statement signatures) with ES256, EdDSA and RS256 keys, so every registration,
+//! statement and possession check runs against genuine cryptography. Each piece can be tampered with to drive the
 //! negative cases.
 #![allow(dead_code)]
 
@@ -23,7 +23,7 @@ pub const HOST: &str = "keys.example.org";
 pub const OTHER_HOST: &str = "keys.caphub.app";
 pub const DOCS_ORIGIN: &str = "https://docs.example.org";
 pub const NOW: UnixMillis = 1_796_600_000_000;
-/// 26 lowercase Crockford base32 characters in groups (FORMATS 13.3).
+/// 26 lowercase Crockford base32 characters in groups.
 pub const RECOVERY_CODE: &str = "7k2m9-q4x8v-c3t6n-p1w5r-h0jzb-e";
 pub const NEW_CODE: &str = "aaaaa-bbbbb-ccccc-ddddd-eeeee-f";
 
@@ -144,7 +144,7 @@ fn shared_rsa() -> Arc<RsaKeyPair> {
 }
 
 impl SoftKey {
-    /// An RS256 key with a 4096-bit modulus, the largest FORMATS 20.5 allows (one shared key: slow
+    /// An RS256 key with a 4096-bit modulus, the largest size allowed (one shared key: slow
     /// to generate in debug builds).
     pub fn rsa4096() -> Self {
         static K: OnceLock<Arc<RsaKeyPair>> = OnceLock::new();
@@ -381,7 +381,7 @@ impl AssertParts {
 }
 
 /// Everything that goes into an IdentityRegistration, with honest defaults. The possession
-/// assertion (FORMATS 20.1) is computed last, over the finished registration, unless a test
+/// assertion is computed last, over the finished registration, unless a test
 /// overrides it.
 pub struct RegParts {
     pub typ: String,
@@ -407,7 +407,7 @@ pub struct RegParts {
     pub pop: Pop,
     pub pop_challenge: Option<Vec<u8>>,
     pub pop_signer: SoftKey,
-    /// FORMATS 28.1: `None` for a first registration, `Some(identity)` inside its recovery.
+    /// The identity being recovered: `None` for a first registration, `Some(identity)` inside its recovery.
     pub recovers: Option<IdentityId>,
 }
 
@@ -564,15 +564,15 @@ pub fn register_chain(key: &SoftKey) -> IdentityChain {
     chain_of(&[register_file(key)])
 }
 
-/// Trusted time for tests (FORMATS 67.15, 70.13: test code may construct it).
-// §71.13: test code may construct trusted time (allowed on this helper only).
+/// Trusted time for tests (test code may construct it).
+// Test code may construct trusted time (allowed on this helper only).
 #[allow(clippy::disallowed_methods)]
 pub fn tn(ms: UnixMillis) -> TrustedNow {
     TrustedNow::from_trusted_clock(ms as u64)
 }
 
-/// A stand-in for the box signature box-rulebook's store puts on a file before the S3 put (FORMATS
-/// 29): SHA-256 of box-rulebook's payload (the canonical file with `box_signature` = null), so it is
+/// A stand-in for the box signature box-rulebook's store puts on a file before the S3
+/// put: SHA-256 of box-rulebook's payload (the canonical file with `box_signature` = null), so it is
 /// bound to the file's bytes like a real one.
 pub fn box_sign(file: &IdentityRecordFile) -> pb_formats::record::BoxFileSignature {
     let unsigned = IdentityRecordFile {
@@ -626,7 +626,7 @@ pub fn recovery_request(
     code: &str,
     new_code: &str,
 ) -> RecoveryRequest {
-    // FORMATS 71.52: a PB-issued recovery challenge.
+    // A PB-issued recovery challenge.
     let ch = store
         .issue_recovery(&cfg(), HOST, &rec.identity, tn(NOW))
         .unwrap();
@@ -664,12 +664,12 @@ pub fn sign(key: &SoftKey, st: &Statement) -> SignedStatement {
     AssertParts::new(key, st).sign(key, st)
 }
 
-/// The new credential's honest co-signature over `st` (FORMATS 20.1).
+/// The new credential's honest co-signature over `st`.
 pub fn co_sign(new_key: &SoftKey, st: &Statement) -> WebAuthnAssertion {
     cosign_parts(new_key, st).assertion(new_key)
 }
 
-/// Honest co-signature parts: over the domain-separated challenge (FORMATS 28.2).
+/// Honest co-signature parts: over the domain-separated challenge.
 pub fn cosign_parts(new_key: &SoftKey, st: &Statement) -> AssertParts {
     AssertParts::for_challenge(
         new_key,
@@ -779,7 +779,7 @@ pub fn register_chained(key: &SoftKey) -> Chained {
     Chained(register_chain(key))
 }
 
-/// FORMATS 5 at submission against `ch`, with a fresh ledger and an allow-all policy.
+/// Verifies `signed` at submission against `ch`, with a fresh ledger and an allow-all policy.
 pub fn verify(signed: &SignedStatement, ch: &IdentityChain) -> Result<VerifiedStatement, Refusal> {
     verify_statement(&cfg(), signed, None, Some(ch), tn(NOW), &Fresh, &allow_all)
 }
@@ -813,7 +813,7 @@ pub fn der_to_raw_p256(der: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Honest parts for `key` over a PB-issued recovery challenge from `store` (FORMATS 71.52).
+/// Honest parts for `key` over a PB-issued recovery challenge from `store`.
 pub fn recovery_parts(store: &ChallengeStore, key: &SoftKey, identity: &IdentityId) -> RegParts {
     let ch = store
         .issue_recovery(&cfg(), HOST, identity, tn(NOW))

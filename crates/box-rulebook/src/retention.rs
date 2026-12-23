@@ -1,11 +1,11 @@
-//! Retention of chain objects (FORMATS §51; SPEC "Rule books → Retention").
+//! Retention of chain objects.
 //!
 //! Objects are written with the bucket's default retention (no header). When the box accepts or
 //! adopts number N+1 of a rule-book, identity or key chain, it extends N's retain-until to
 //! `max(current, now + 10 years)`. The head in force is extended to `now + 10 years` whenever
 //! less than a year is left, so nothing in force can lapse. Failures never fail the caller (N+1
 //! is durable and in force); the adapter alarms on every failure and box-rulebook retries at
-//! every maintenance pass. `now` is always the caller's trusted now (§47).
+//! every maintenance pass. `now` is always the caller's trusted now.
 
 use crate::env::Env;
 use crate::ports::*;
@@ -27,7 +27,7 @@ pub(crate) struct RetentionState {
     /// The version in force per chain (by S3 prefix).
     heads: BTreeMap<String, ObjectRef>,
     /// The version the head replaced (N−1) per chain (by its key's folder): checked and, when
-    /// short, extended at every pass (§67.4), so a failed extension is simply retried.
+    /// short, extended at every pass, so a failed extension is simply retried.
     preds: BTreeMap<String, ObjectRef>,
     /// Predecessors displaced from `preds` by a newer head before a pass confirmed them: checked
     /// like `preds` until one succeeds.
@@ -61,7 +61,7 @@ where
     }
 
     /// At a load: `key`@`version_id` is the version the head replaced (N−1). Checked at every pass and
-    /// extended only while short (§67.4), so repeated loads cost no extra retention calls (test
+    /// extended only while short, so repeated loads cost no extra retention calls (test
     /// review of 856d0ba); adoption and writes use [`Self::note_replaced`] (extend once to now+10y).
     pub(crate) fn note_pred(&self, key: &str, version_id: &str) {
         if let Ok(mut r) = self.retention.lock() {
@@ -112,7 +112,7 @@ where
         }
     }
 
-    /// One maintenance pass (§51): extend every replaced version and every head with less than a
+    /// One maintenance pass: extend every replaced version and every head with less than a
     /// year left. Best effort: failures stay queued and are retried at the next pass.
     pub async fn maintain_retention(&self, now: UnixMillis) {
         let until = now.saturating_add(TEN_YEARS_MS);
@@ -138,7 +138,7 @@ where
                 }
             }
         }
-        // §67.4: the head's predecessor at every pass, extended while it has less than 9 years
+        // the head's predecessor at every pass, extended while it has less than 9 years
         // left (a replaced version is set to now + 10 years); the head while it has less than 1.
         for obj in preds {
             self.keep_at_least(&obj, now.saturating_add(TEN_YEARS_MS - ONE_YEAR_MS), until)
@@ -161,7 +161,7 @@ where
     }
 
     /// Extend `obj` to `until` when its retain-until is before `floor`. A retain-until that cannot
-    /// be read is treated as short and extended anyway (§67.4): compliance mode only
+    /// be read is treated as short and extended anyway: compliance mode only
     /// lengthens, and the `known` cache keeps it to one call per object per process.
     /// True when `obj` is known to be kept until at least `floor` (already, or extended now).
     async fn keep_at_least(&self, obj: &ObjectRef, floor: UnixMillis, until: UnixMillis) -> bool {

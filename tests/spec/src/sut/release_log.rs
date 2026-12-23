@@ -1,4 +1,4 @@
-//! Release-log readers (F§7, F§13.9–13.10, F§24). Several components read the log (box-freshness in the
+//! Release-log readers. Several components read the log (box-freshness in the
 //! box, `caphub verify`, `caphub watch`, the door installer) and must agree on every scenario, so the
 //! scenarios run against each wired reader. Readers in the `verify` repo use the JSON scenario vectors
 //! (`tests/spec/vectors/releaselog/`, written by `spec-test.sh --vectors`).
@@ -15,25 +15,25 @@ pub enum Effect {
     /// The next valid entry: it takes effect.
     Applied,
     /// Anything else (junk, non-canonical, oversized, other log, wrong seq or prev_hash, too few or bad
-    /// signatures, kind rules broken, before entry 1): no effect + alarm (F§24.2).
+    /// signatures, kind rules broken, before entry 1): no effect + alarm.
     NoOp,
 }
 
 /// A reader's view of the listing: the effect of every key it read, in key order, and where it paused.
-/// Nothing anyone writes stops the log (F§24). `paused_at = Some(k)` only for a transient read failure
+/// Nothing anyone writes stops the log. `paused_at = Some(k)` only for a transient read failure
 /// at key k (unreadable, checksum missing or wrong); keys from k on are not read yet. The listing ends
 /// at the first key with no versions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Reading {
     pub effects: Vec<(u64, Effect)>,
     pub paused_at: Option<u64>,
-    /// Keys that raised the high-severity `equivocation` alarm (F§24.2): a validly signed entry with
+    /// Keys that raised the high-severity `equivocation` alarm: a validly signed entry with
     /// the next seq but a wrong `prev_hash`, or with an already-used seq and different content.
     pub equivocations: Vec<u64>,
 }
 
 pub struct Input<'a> {
-    /// SHA-256 of entry 1's stored bytes, pinned out of band (F§13.9, F§16).
+    /// SHA-256 of entry 1's stored bytes, pinned out of band.
     pub trust_root: &'a Hash32,
     /// The listing, in key order.
     pub objects: &'a [StoredObject],
@@ -67,7 +67,7 @@ fn pb_releaselog_reader(input: &Input) -> Reading {
                 full_object_checksum: false,
                 bytes: Err("no such key".into()),
             },
-            // F§34.1: a checksum mismatch or failed read is a transient pause (Err); a missing
+            // A checksum mismatch or failed read is a transient pause (Err); a missing
             // full-object checksum is a deterministic no-op (bytes, full_object_checksum = false).
             Some(o) => StoredEntry {
                 key: o.key_name(),

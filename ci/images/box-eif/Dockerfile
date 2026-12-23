@@ -3,12 +3,12 @@
 # x86 (no emulation). Build context = `git archive HEAD` (committed files only; see build.sh).
 # Reproducible: pinned bases by digest, --locked, SOURCE_DATE_EPOCH, path remapping, buildx
 # --provenance=false --sbom=false + rewrite-timestamp. Pinned inputs: ci/images/box-eif/inputs.list.
-# LOG (required) selects which committed box configuration is baked (release/box-config.$LOG.json, FORMATS §71.18) and
-# which trust-root file is laid out beside it (FORMATS §16):
+# LOG (required) selects which committed box configuration is baked (release/box-config.$LOG.json) and
+# which trust-root file is laid out beside it:
 #   prod -> release/trust-root.sha256 (production log)   `dev` -> release/trust-root.dev.sha256 (the `dev` log; staging continues it)
 #   capdev -> release/trust-root.capdev.sha256 (an x86_64 build with --platform linux/amd64 only; build.sh accepts
 #   only `prod|dev` and arm64, so no aarch64 or CI build bakes the capdev config)
-# §71.197: every `prod`/`dev` (staging) binary is the same, built with `--features nitro` only: it trusts the compiled
+# Every `prod`/`dev` (staging) binary is the same, built with `--features nitro` only: it trusts the compiled
 # Amazon Root CA 1-4 and AWS Nitro root, and the baked config may only repeat them. Only LOG=capdev builds box-main
 # with the `dev-log` feature (the capdev log root as a build input), as the `box-dev` image (`ci/images/box-dev`)
 # does with the same RUN.
@@ -33,10 +33,10 @@ RUN case "$LOG" in prod) f=trust-root.sha256;; dev) f=trust-root.dev.sha256;; \
       *) echo "LOG must be prod, dev or capdev" >&2; exit 1;; esac \
  && grep -qxE '[0-9a-f]{64}' "release/$f" && [ "$(wc -c < "release/$f")" = 65 ] \
  && install -D -m 0444 "release/$f" /out/trust-root.sha256
-# The box configuration (FORMATS §71.18), byte for byte as committed: it is what /etc/caphub-box/config.json holds.
+# The box configuration, byte for byte as committed: it is what /etc/caphub-box/config.json holds.
 RUN cfg="release/box-config.$LOG.json" \
  && [ -f "$cfg" ] && install -D -m 0444 "$cfg" /out/config.json && cmp "$cfg" /out/config.json
-# The box-main build, keyed on LOG (FORMATS §71.192, §71.197). LOG=`prod|dev` (every staging/prod image): box-main's
+# The box-main build, keyed on LOG. LOG=`prod|dev` (every staging/prod image): box-main's
 # `nitro` feature only (= box-attest-seal's real Nitro backend), so the binary has no `dev-log` code path and no capdev
 # constant; the release set must not contain `dev-log` (scripts/check-no-standin.sh with REQUIRE_EIF=1) and the binary
 # scan is strict (scripts/check-binary-no-standin.sh: no stand-in, shim or capdev material, the capdev trust-root hash
@@ -66,7 +66,7 @@ RUN install -D -m 0555 /out/caphub-box /rootfs/usr/local/bin/caphub-box \
  && install -D -m 0444 /out/config.json /rootfs/etc/caphub-box/config.json \
  && scripts/check-rootfs-libs.sh /rootfs \
  && find /rootfs -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
-# The EIF shared-object rule (FORMATS §71.192) on the EIF's FULL root filesystem (the pinned runtime base below plus
+# The EIF shared-object rule on the EIF's FULL root filesystem (the pinned runtime base below plus
 # /rootfs): no /etc/ld.so.preload, no LD_PRELOAD in its init/env or in this Dockerfile, and its .so set (path +
 # sha256) equal to the committed manifest of the target arch, ci/images/box-eif/base-so.$TARGETARCH.manifest
 # (amd64 or arm64, buildx's TARGETARCH; ci/images/box-eif/gen-base-so-manifest.sh).

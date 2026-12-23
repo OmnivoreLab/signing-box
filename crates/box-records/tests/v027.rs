@@ -1,4 +1,4 @@
-//! contracts-v0.27 (FORMATS 61.1): every KMS call carries a client nonce (also in its User-Agent),
+//! contracts-v0.27: every KMS call carries a client nonce (also in its User-Agent),
 //! and a call whose answer was lost is still recorded, with an empty request id.
 
 use box_records::testing::{block_on, FixedClock, MemoryLedger};
@@ -7,7 +7,7 @@ use pb_formats::record::{KmsOp, RecordBody};
 use pb_formats::Hash32;
 use std::sync::Arc;
 
-/// A rule-book KMS key ARN (FORMATS 71.14).
+/// A rule-book KMS key ARN.
 const RB_ARN: &str =
     "arn:aws:kms:eu-central-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
 
@@ -50,7 +50,7 @@ fn sign(
 }
 
 #[test]
-fn formats_61_1_every_kms_call_record_carries_its_nonce() {
+fn every_kms_call_record_carries_its_nonce() {
     let (r, ledger) = recorder();
     sign(&r, REQ, NONCE).unwrap();
     assert!(matches!(
@@ -60,7 +60,7 @@ fn formats_61_1_every_kms_call_record_carries_its_nonce() {
 }
 
 #[test]
-fn formats_61_1_a_call_whose_answer_was_lost_is_recorded_with_an_empty_request_id() {
+fn a_call_whose_answer_was_lost_is_recorded_with_an_empty_request_id() {
     let (r, ledger) = recorder();
     sign(&r, "", NONCE).unwrap();
     assert!(
@@ -78,7 +78,7 @@ fn formats_61_1_a_call_whose_answer_was_lost_is_recorded_with_an_empty_request_i
 }
 
 #[test]
-fn formats_61_1_only_32_lowercase_hex_nonces_are_recorded() {
+fn only_32_lowercase_hex_nonces_are_recorded() {
     let (r, ledger) = recorder();
     let long = "0".repeat(33);
     for bad in [
@@ -98,7 +98,7 @@ fn formats_61_1_only_32_lowercase_hex_nonces_are_recorded() {
 }
 
 #[test]
-fn formats_61_1_new_client_nonce_is_fresh_and_well_formed() {
+fn new_client_nonce_is_fresh_and_well_formed() {
     let a = new_client_nonce().unwrap();
     let b = new_client_nonce().unwrap();
     assert_ne!(a, b);
@@ -110,7 +110,7 @@ fn formats_61_1_new_client_nonce_is_fresh_and_well_formed() {
 }
 
 #[test]
-fn formats_61_1_unseal_calls_whose_answer_was_lost_are_recorded_at_start() {
+fn unseal_calls_whose_answer_was_lost_are_recorded_at_start() {
     let (r, ledger) = recorder();
     let calls = [
         UnsealCall {
@@ -169,8 +169,8 @@ fn formats_61_1_unseal_calls_whose_answer_was_lost_are_recorded_at_start() {
 }
 
 #[test]
-fn formats_62_1_an_outside_integer_beyond_2_53_is_refused_before_any_seq_is_used() {
-    // FORMATS 1 (v0.27): canonical JSON refuses integers outside ±(2^53 - 1). One copied from
+fn an_outside_integer_beyond_2_53_is_refused_before_any_seq_is_used() {
+    // Canonical JSON refuses integers outside ±(2^53 - 1). One copied from
     // outside (here a client's rulebook_version_seen) is an ordinary invalid input, not a halt.
     use pb_formats::order::{OrderRequest, OrderType, Side};
     use pb_formats::record::Decision;
@@ -211,7 +211,7 @@ fn formats_62_1_an_outside_integer_beyond_2_53_is_refused_before_any_seq_is_used
 }
 
 #[test]
-fn formats_62_1_record_fields_beyond_2_53_are_invalid_without_using_a_seq() {
+fn record_fields_beyond_2_53_are_invalid_without_using_a_seq() {
     use pb_formats::record::StopReason;
     let (r, ledger) = recorder();
     let big = validate::MAX_SAFE_INTEGER + 1;

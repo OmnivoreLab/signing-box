@@ -1,9 +1,9 @@
-//! The door role's own credentials (FORMATS §71.30): `eif/` in the ops bucket is readable only by the door role,
+//! The door role's own credentials: `eif/` in the ops bucket is readable only by the door role,
 //! so its reads are SigV4-signed with the instance role's IMDSv2 credentials (box-aws `fetch_door_credentials`,
 //! which also insists the instance's role is exactly the door role).
 //!
 //! The release log stays an anonymous public read. These credentials are only used for `eif/` GETs; the door
-//! role's IAM (§63, §71.3, §71.30) allows nothing else useful to the door.
+//! role's IAM allows nothing else useful to the door.
 
 use std::future::Future;
 use std::sync::Mutex;

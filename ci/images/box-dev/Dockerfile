@@ -1,7 +1,7 @@
-# Box image for the capdev log (FORMATS §13.8, §71.192, §71.197); never a staging or prod image.
+# Box image for the capdev log; never a staging or prod image.
 # The same box-main build as the capdev EIF: the build stage repeats ci/images/box-eif/Dockerfile's build RUN and
 # determinism settings byte for byte with LOG=capdev (`-p box-main --features nitro,dev-log` with the build input
-# CAPHUB_BOX_DEV_LOG_ROOT = release/trust-root.capdev.sha256, FORMATS §71.197; --locked, same RUSTFLAGS/CFLAGS, one
+# CAPHUB_BOX_DEV_LOG_ROOT = release/trust-root.capdev.sha256; --locked, same RUSTFLAGS/CFLAGS, one
 # codegen unit, fixed target dir, SOURCE_DATE_EPOCH, the same check-no-standin / check-binary-no-standin gates). A
 # staging/prod image never has `dev-log`. Beyond that, two things differ:
 #   - the target is the build host's own, not aarch64;
@@ -25,7 +25,7 @@ ENV SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH \
     CXXFLAGS="-ffile-prefix-map=/src=/build -ffile-prefix-map=/usr/local/cargo=/cargo"
 WORKDIR /src
 COPY . .
-# The capdev log's trust root (FORMATS §16), laid out where the EIF has its log's root.
+# The capdev log's trust root, laid out where the EIF has its log's root.
 RUN [ "$LOG" = capdev ] || { echo "the dev box image is LOG=capdev only" >&2; exit 1; } \
  && f=release/trust-root.capdev.sha256 \
  && grep -qxE '[0-9a-f]{64}' "$f" && [ "$(wc -c < "$f")" = 65 ] \
@@ -40,7 +40,7 @@ RUN cfg=/in/box-config.json root="$(cat release/trust-root.capdev.sha256)" \
  && grep -qE "\"release_log_trust_root_sha256\"[[:space:]]*:[[:space:]]*\"$root\"" "$cfg" \
  && install -D -m 0444 "$cfg" /out/config.json && cmp "$cfg" /out/config.json
 # The box-main build: the same RUN as ci/images/box-eif/Dockerfile, byte for byte, here always with LOG=capdev (a
-# `dev-log` build, FORMATS §71.197: `nitro,dev-log` with CAPHUB_BOX_DEV_LOG_ROOT = release/trust-root.capdev.sha256; the
+# `dev-log` build: `nitro,dev-log` with CAPHUB_BOX_DEV_LOG_ROOT = release/trust-root.capdev.sha256; the
 # `dev-log` release-set rule and the binary scan allow exactly the `dev-log` feature, its marker and the capdev root).
 RUN case "$LOG" in prod|dev) feats=nitro dev=0;; capdev) feats=nitro,dev-log dev=1;; \
       *) echo "LOG must be prod, dev or capdev" >&2; exit 1;; esac \

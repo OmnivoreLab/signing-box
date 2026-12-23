@@ -1,12 +1,12 @@
 //! Certificates of our own services on mutual-TLS links.
 //!
-//! Callers (PB → box), FORMATS §13.14:
+//! Callers (PB → box):
 //! - chain to the pinned OpenBao issuing CA only;
 //! - lifetime (notAfter − notBefore) at most 1 hour + 60 s slack;
 //! - EKU extension present and containing clientAuth (webpki alone accepts a certificate with no EKU);
 //! - a DNS SAN on the listener's exact allow-list (order API: enrolled PB servers only); the CN is never used.
 //!
-//! Services the box dials (box → ledger), SPEC "Connections" (1-hour OpenBao certificates for servers): the same
+//! Services the box dials (box → ledger) present 1-hour OpenBao server certificates and must have: the same
 //! pinned CA, the dialled name, lifetime at most 1 hour + 60 s, and EKU serverAuth present.
 
 use std::fmt;
@@ -88,8 +88,8 @@ pub struct PeerIdentity {
     pub dns_names: Vec<String>,
     /// SHA-256 of the caller certificate's SubjectPublicKeyInfo DER.
     pub spki_sha256: Hash32,
-    /// The certificate's notBefore and notAfter, Unix seconds: every order re-checks them against its own trusted now
-    /// (FORMATS §64.2).
+    /// The certificate's notBefore and notAfter, Unix seconds: every order re-checks them against its own
+    /// trusted now.
     pub not_before: i64,
     pub not_after: i64,
 }
@@ -121,7 +121,7 @@ impl PeerIdentity {
 pub fn is_dns_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 253
-        // RFC 3696 §2: a top-level label is never all digits, so an IPv4 literal is not a DNS name.
+        // RFC 3696 section 2: a top-level label is never all digits, so an IPv4 literal is not a DNS name.
         && !s
             .rsplit('.')
             .next()
@@ -260,7 +260,7 @@ impl CertInfo {
         Ok(())
     }
 
-    /// Caller policy (§13.14): lifetime, EKU clientAuth, DNS SAN on the allow-list.
+    /// Caller policy: lifetime, EKU clientAuth, DNS SAN on the allow-list.
     pub(crate) fn check(
         &self,
         max_lifetime: Duration,
@@ -398,7 +398,7 @@ impl ClientCertVerifier for PinnedCaVerifier {
 }
 
 /// webpki chain + name check against the pinned CA, then the service policy (≤ 1 h + 60 s, EKU serverAuth).
-/// With a pinned peer name (FORMATS §71.39: the ledger's enrolled identity), the name checked is that one, not the
+/// With a pinned peer name (the ledger's enrolled identity), the name checked is that one, not the
 /// host dialled, and the certificate must carry exactly that one DNS SAN.
 #[derive(Debug)]
 pub(crate) struct PinnedServerVerifier {
@@ -491,7 +491,7 @@ impl ServerCertVerifier for PinnedServerVerifier {
 mod tests {
     use super::*;
 
-    // Allow-lists and route hosts: lowercase DNS names only. RFC 3696 §2: an all-digit top-level label (an IPv4 literal)
+    // Allow-lists and route hosts: lowercase DNS names only. RFC 3696 section 2: an all-digit top-level label (an IPv4 literal)
     // is not a DNS name.
     #[test]
     fn dns_names_and_ip_literals() {
@@ -537,7 +537,7 @@ mod tests {
         ALLOWED.iter().map(|s| s.to_string()).collect()
     }
 
-    // FORMATS §13.14: lifetime ≤ 1 h + 60 s; boundary accepted, one second more refused, negative refused.
+    // Lifetime ≤ 1 h + 60 s; boundary accepted, one second more refused, negative refused.
     #[test]
     fn lifetime_boundary() {
         assert_eq!(
@@ -554,7 +554,7 @@ mod tests {
         );
     }
 
-    // FORMATS §13.14: EKU clientAuth required (serverAuth alone is not enough).
+    // EKU clientAuth required (serverAuth alone is not enough).
     #[test]
     fn eku_client_auth_required() {
         assert_eq!(
@@ -563,7 +563,7 @@ mod tests {
         );
     }
 
-    // FORMATS §13.14: per-listener SAN allow-list, exact match (no suffix or wildcard).
+    // Per-listener SAN allow-list, exact match (no suffix or wildcard).
     #[test]
     fn name_allow_list_is_exact() {
         for names in [
@@ -631,7 +631,7 @@ mod tests {
         }
     }
 
-    // FORMATS §13.14 allow-list: entries are normalised, and wildcards / trailing dots / bad labels fail at config.
+    // Allow-list: entries are normalised, and wildcards / trailing dots / bad labels fail at config.
     #[test]
     fn allow_list_entries_are_validated() {
         let ok = normalise_allow_list(&[" PB-API.Example.Test ".into()]).unwrap();
@@ -654,7 +654,7 @@ mod tests {
         assert!(matches!(normalise_allow_list(&[]), Err(Error::Config(_))));
     }
 
-    // SPEC "Connections" (1-hour OpenBao certificates for servers): box → ledger server policy.
+    // Box → ledger server policy for the 1-hour OpenBao server certificates.
     #[test]
     fn server_policy() {
         assert_eq!(info(3660, false, true, &[]).check_server(MAX), Ok(()));
@@ -668,7 +668,7 @@ mod tests {
         );
     }
 
-    // FORMATS §13.14: unparseable or trailing-garbage certificates are refused by the policy layer.
+    // Unparseable or trailing-garbage certificates are refused by the policy layer.
     #[test]
     fn unparseable_certificates() {
         assert!(matches!(

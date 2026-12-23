@@ -1,5 +1,5 @@
 {
-  "description": "FORMATS 71.146 LedgerReadGrant signed with ML-DSA-65 (FIPS 204, pure mode, empty context, hedged) by the box record key. signing_bytes = \"caphub-ledger-read-grant-v1\\n\" || JCS(grant with \"sig\": null). Test key: the same seed as record.kms_call.signed (SHA-256 of a fixed label in box-records' examples; not in this file, FORMATS 61.8). tampered_object (a widened stream list) and wrong_prefix_signing_bytes must both fail verification. paged_object: FORMATS 71.149, the same grant for an older page with `before` (signed; paged_signing_bytes); paged_tampered_object (a changed before value) must fail.",
+  "description": "LedgerReadGrant signed with ML-DSA-65 (FIPS 204, pure mode, empty context, hedged) by the box record key. signing_bytes = \"caphub-ledger-read-grant-v1\\n\" || JCS(grant with \"sig\": null). Test key: the same seed as record.kms_call.signed (SHA-256 of a fixed label in box-records' examples; not in this file). tampered_object (a widened stream list) and wrong_prefix_signing_bytes must both fail verification. paged_object: the same grant for an older page with `before` (signed; paged_signing_bytes); paged_tampered_object (a changed before value) must fail.",
   "object": {
     "expires_at": 1796600600000,
     "identity": "7e1d9a3c5b2f4e6a8c0d1f3e5a7b9c2d4e6f8a0b1c3d5e7f9a2b4c6d8e0f1a3b",

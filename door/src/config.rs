@@ -1,5 +1,5 @@
 //! What the door relays, derived from the box's own image config (box-main `BoxConfig`), so the door's inbound map
-//! and vsock-proxy allow-list can never drift from what the box listens on and dials (SPEC "The door").
+//! and vsock-proxy allow-list can never drift from what the box listens on and dials.
 //!
 //! Only the two fields the door needs are read; every other box-config field is ignored here and checked by the box.
 
@@ -10,7 +10,7 @@ use serde::Deserialize;
 /// The parent instance's CID as seen from the enclave; the enclave dials vsock-proxy here (box-transport DOOR_CID).
 pub const PARENT_CID: u32 = 3;
 
-/// The door's IMDS, the only IP destination the box may have (box-main config, FORMATS §63).
+/// The door's IMDS, the only IP destination the box may have (box-main config).
 pub const IMDS_HOST: &str = "169.254.169.254";
 pub const IMDS_PORT: u16 = 80;
 
@@ -112,7 +112,7 @@ pub fn box_routes(box_config_json: &[u8]) -> Result<BoxRoutes, ConfigError> {
         if r.port == 0 {
             return Err(ConfigError::Invalid(format!("{what}: port 0")));
         }
-        // The one IP route: the door's IMDS at its fixed address and port, which box-main requires (FORMATS §63);
+        // The one IP route: the door's IMDS at its fixed address and port, which box-main requires;
         // the box fetches its bootstrap credentials through it. Every other host must be a DNS name.
         let imds = r.host == IMDS_HOST && r.port == IMDS_PORT;
         if !imds && !is_dns_name(&r.host) {
@@ -363,7 +363,7 @@ mod tests {
     }
 }
 
-/// FORMATS §71.24 trust root: the hash from user-data (`expected`) must be 64 lowercase hex and equal the one baked
+/// The trust root check: the hash from user-data (`expected`) must be 64 lowercase hex and equal the one baked
 /// into the build. A door built without a baked root never runs.
 pub fn check_trust_root(
     baked: Option<&str>,
@@ -419,7 +419,7 @@ mod released_config_tests {
     }
 }
 
-/// PB's pinned host addresses (FORMATS: the :443 per-IP meter exempts exactly these, and they are the same list
+/// PB's pinned host addresses (the :443 per-IP meter exempts exactly these, and they are the same list
 /// the :8443 security group is rendered from). Given to the door as `DOOR_PB_HOST_CIDRS` (comma-separated), written by
 /// infra from the same `pbHostCidrs` config. IPv4 only, at most /24 wide, at least one, like infra's check.
 #[derive(Clone, Debug, PartialEq, Eq)]

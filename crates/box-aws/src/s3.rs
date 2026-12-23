@@ -25,7 +25,7 @@ use base64::Engine;
 /// ListObjectVersions pages are at most 1000 entries (~400 KB of XML).
 pub const MAX_LIST_RESPONSE: usize = 1024 * 1024;
 pub const MAX_KEY_LEN: usize = 1024;
-/// Versions per ListObjectVersions page (FORMATS §67, H1). The exact key's own versions sort first,
+/// Versions per ListObjectVersions page. The exact key's own versions sort first,
 /// and box-main's fold stops at the first longer key, so a small page is enough and junk can't grow it.
 pub const MAX_KEYS_PER_PAGE: u32 = 50;
 
@@ -165,7 +165,7 @@ pub struct S3<'a, H, S> {
     /// `None` for virtual-hosted.
     pub path_style_bucket: Option<&'a str>,
     /// The account that must own the bucket (the signing account, from the image; 12 digits). Sent
-    /// as `x-amz-expected-bucket-owner` on every request (FORMATS §71.16), so a bucket name freed and
+    /// as `x-amz-expected-bucket-owner` on every request, so a bucket name freed and
     /// re-created by another account answers 403 instead of serving or accepting objects.
     pub expected_bucket_owner: &'a str,
 }
@@ -220,7 +220,7 @@ fn base(path_style_bucket: Option<&str>) -> Result<String, CallError> {
     }
 }
 
-/// The GET request: checksum mode on, so S3 returns the stored object checksum (FORMATS §24.5, §34.1).
+/// The GET request: checksum mode on, so S3 returns the stored object checksum.
 fn get_request(
     base: &str,
     key: &str,
@@ -259,7 +259,7 @@ fn checked_header(
 }
 
 /// A header that may appear at most once. Repeated → malformed (a reply anomaly, so the caller pauses;
-/// it must never read as "absent", which FORMATS §34.1 turns into a permanent no-op).
+/// it must never read as "absent", because an object with no checksum is a permanent no-op).
 fn single_header<'r>(
     resp: &'r crate::http::AwsResponse,
     meta: &ReplyMeta,
@@ -318,7 +318,7 @@ fn versions_request(base: String, prefix: &str, from: Option<&PageMarker>) -> Re
     let mut query = vec![
         ("versions".to_string(), String::new()),
         ("prefix".to_string(), prefix.to_string()),
-        // FORMATS §67 (H1): a small page, and keys URL-encoded by S3, so junk keys planted under a
+        // A small page, and keys URL-encoded by S3, so junk keys planted under a
         // prefix can neither push a page past the size limit nor carry characters XML refuses.
         ("max-keys".to_string(), MAX_KEYS_PER_PAGE.to_string()),
         ("encoding-type".to_string(), "url".to_string()),
@@ -340,7 +340,7 @@ fn versions_request(base: String, prefix: &str, from: Option<&PageMarker>) -> Re
 }
 
 impl<H: AwsHttp, S: Session> S3<'_, H, S> {
-    /// GetObjectRetention for one object version (FORMATS §51, §67.4): its mode and retain-until.
+    /// GetObjectRetention for one object version: its mode and retain-until.
     pub async fn get_retention(&self, key: &str, version_id: &str) -> Result<Retention, CallError> {
         check_key(key)?;
         if version_id.is_empty() {
@@ -365,8 +365,8 @@ impl<H: AwsHttp, S: Session> S3<'_, H, S> {
         parse_retention(&resp.body, meta)
     }
 
-    /// PutObjectRetention in COMPLIANCE mode until `until_ms` for one object version (FORMATS §51,
-    /// §67.4). Never sends a governance bypass; S3 refuses to shorten a COMPLIANCE date, so this can
+    /// PutObjectRetention in COMPLIANCE mode until `until_ms` for one object
+    /// version. Never sends a governance bypass; S3 refuses to shorten a COMPLIANCE date, so this can
     /// only lengthen it. The body carries a SHA-256 checksum (S3 requires an integrity header).
     pub async fn put_retention_compliance(
         &self,
@@ -497,7 +497,7 @@ impl<H: AwsHttp, S: Session> S3<'_, H, S> {
     }
 
     /// One ListObjectVersions page for ONE exact key (prefix = `key`, e.g. a release-log entry
-    /// `entries/000000000001.json` or a rule-book key, FORMATS §45.4). Same paging, order and per-page
+    /// `entries/000000000001.json` or a rule-book key). Same paging, order and per-page
     /// `Date` as [`Self::list_versions_page`]. Entries for longer keys that start with `key` come back
     /// as they are; the caller's fold decides what they mean.
     pub async fn list_key_versions_page(
@@ -513,8 +513,8 @@ impl<H: AwsHttp, S: Session> S3<'_, H, S> {
     }
 }
 
-/// Anonymous reads of a **public-read** bucket (the release log in the operations account, FORMATS
-/// §24): no Authorization and no session token, so the box role needs no cross-account grant.
+/// Anonymous reads of a **public-read** bucket (the release log in the operations
+/// account): no Authorization and no session token, so the box role needs no cross-account grant.
 /// Read-only by construction: there is no `put` here.
 pub struct PublicS3<'a, H> {
     pub http: &'a H,
@@ -690,7 +690,7 @@ fn parse_versions(body: &[u8], prefix: &str, meta: ReplyMeta) -> Result<Versions
     })
 }
 
-// ---- Bucket settings (box-awsrules BucketReadPort; FORMATS §71.10, §71.12) ----
+// ---- Bucket settings (box-awsrules BucketReadPort) ----
 
 use box_awsrules::bucket::{
     BucketReadPort, BucketSettings, LifecycleRule, LockDefault, ObjectLock,
@@ -1439,7 +1439,7 @@ mod tests {
         );
     }
 
-    // FORMATS §67.4: retention read and COMPLIANCE extension for one version; no bypass header;
+    // Retention read and COMPLIANCE extension for one version; no bypass header;
     // the body carries a SHA-256 checksum.
     #[test]
     fn retention_get_and_put() {
@@ -1900,7 +1900,7 @@ mod tests {
             6,
             "dotted bucket name addressed by its host"
         );
-        // FORMATS §71.16: every request names the expected owner; a malformed owner is refused unsent.
+        // Every request names the expected owner; a malformed owner is refused unsent.
         assert!(h
             .seen
             .lock()
@@ -2039,7 +2039,7 @@ mod audit {
         assert!(q.seen().is_empty());
     }
 
-    // FORMATS §71.16: the Object Lock configuration, strictly.
+    // The Object Lock configuration, strictly.
     #[test]
     fn object_lock_parser() {
         let m = meta();
@@ -2076,7 +2076,7 @@ mod audit {
         }
     }
 
-    // FORMATS §71.10 / §71.12: the bucket-settings parsers read exactly what the judgement needs.
+    // The bucket-settings parsers read exactly what the judgement needs.
     #[test]
     fn bucket_settings_parsers() {
         let m = meta();
@@ -2157,7 +2157,7 @@ mod audit {
         }
     }
 
-    // FORMATS §67 H1: keys arrive URL-encoded, so junk with control characters or `&` is just a
+    // Keys arrive URL-encoded, so junk with control characters or `&` is just a
     // key (the caller's fold ignores it), never a reason to refuse the page.
     #[test]
     fn encoded_junk_keys_decode() {

@@ -1,4 +1,4 @@
-//! Box start (FORMATS 16, 19.5, 30, 32.1): chain this boot to the previous one as the ledger
+//! Box start: chain this boot to the previous one as the ledger
 //! reports it, then record the KMS calls made while unsealing the box's keys, before the box serves
 //! anything. Boot chaining is evidence for watchers, never a gate: nothing the ledger returns can
 //! stop a start. The box verifies what it can and records the result in `prev_verified`.
@@ -24,7 +24,7 @@ use pb_formats::{B64u, Hash32, FORMAT_VERSION};
 ///
 /// The implementation must, in this order, and return `None` (never panic) on any failure:
 /// 1. verify the COSE_Sign1 signature and chain to the attestation root the box's measured config
-///    pins (`attestation.root_pem`, FORMATS §71.192) at the document's own time (expired certificates
+///    pins (`attestation.root_pem`) at the document's own time (expired certificates
 ///    are fine for old boots);
 /// 2. only then read the signed payload: require `user_data` present and exactly 64 bytes;
 /// 3. take `pcr0` from the document's signed PCR map, and require it to be named by an activation
@@ -47,7 +47,7 @@ pub trait PinVerifier: Send + Sync {
 }
 
 /// One KMS call made while unsealing the box's keys, before the recorder existed. box-main passes
-/// every call attest-seal reports that reached, or may have reached, AWS (FORMATS 61.1): with
+/// every call attest-seal reports that reached, or may have reached, AWS: with
 /// AWS's request id when the answer arrived, an empty one when it was lost (`MaybeReached`). A call
 /// that certainly never reached AWS gets no record.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +65,7 @@ pub struct StartInput<'a> {
     /// The release-log activation this box runs under.
     pub activation_seq: u64,
     /// The ledger's `GET /v1/box-boots/latest` answer; `None` only on a 404. Watchers alarm on a
-    /// 404 after a deployment's first boot (FORMATS 30.3).
+    /// 404 after a deployment's first boot.
     pub latest: Option<&'a BoxBootLatest>,
     pub unseal_kms_calls: &'a [UnsealCall],
 }
@@ -75,13 +75,13 @@ pub struct StartInput<'a> {
 pub struct StartReport {
     pub boot_id: B64u,
     pub startup_record_hash: Hash32,
-    /// The previous boot and its last seq as written into the Startup record (after FORMATS 32.1
+    /// The previous boot and its last seq as written into the Startup record (after
     /// normalisation), and whether the box could verify them.
     pub prev_boot: Option<(B64u, u64)>,
     /// True means the reported previous boot is AUTHENTIC (its record verifies under a key pinned
     /// from a valid attestation, and the ledger's unsigned claims agree with it). It does NOT mean
     /// it was the LATEST boot: a ledger can report an older genuine boot. Only watchers reading the
-    /// full stream can tell (FORMATS 30.1, 30.3).
+    /// full stream can tell.
     pub prev_verified: bool,
 }
 
@@ -120,7 +120,7 @@ pub struct ThisBox<'a> {
 }
 
 /// What the Startup record says about the previous boot: the ledger's report and whether the box
-/// verified it. Never an error (FORMATS 30.2, 32.1).
+/// verified it. Never an error.
 pub fn prev_boot_from_latest(
     latest: Option<&BoxBootLatest>,
     pins: &impl PinVerifier,
@@ -161,16 +161,16 @@ fn latest_verifies(latest: &BoxBootLatest, pins: &impl PinVerifier, this: ThisBo
         return false;
     }
     // A previous boot of the same box version must have used our record key: the seed is sealed
-    // once per version in this deployment's account (FORMATS 26.1).
+    // once per version in this deployment's account.
     if latest.record.box_pcr0 == this.pcr0 && latest.record.record_key_id != *this.record_key_id {
         return false;
     }
-    // The record is that boot's Startup record (FORMATS 39.1); anything else is not the answer
+    // The record is that boot's Startup record; anything else is not the answer
     // the ledger owes.
     if !matches!(latest.record.body, RecordBody::Startup { .. }) || latest.record.seq != 1 {
         return false;
     }
-    // The unsigned claims must not contradict the signed record (FORMATS 32.1): same boot, and
+    // The unsigned claims must not contradict the signed record: same boot, and
     // the contiguous seq is not below the record's (seq 1), so a boot that went on to write seq
     // 4711 is consistent with it. The latest boot cannot be this one.
     latest.record.boot_id == latest.boot_id
@@ -214,7 +214,7 @@ impl<W: LedgerWriter, C: Clock> Recorder<W, C> {
             record_key_id: self.record_key_id(),
         };
         let (prev_boot, prev_verified) = prev_boot_from_latest(input.latest, pins, this);
-        // What the Startup record will actually hold (FORMATS 32.1).
+        // What the Startup record will actually hold.
         let (prev_boot, prev_verified) = validate::normalize_prev_boot(prev_boot, prev_verified);
         let (prev_boot_id, prev_last_seq) = match prev_boot.clone() {
             Some((id, seq)) => (Some(id), Some(seq)),

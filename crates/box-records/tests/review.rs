@@ -1,5 +1,5 @@
 //! Negatives added after the test and security reviews (7 Dec). Each test names the
-//! FORMATS / SPEC rule it covers.
+//! rule it covers.
 
 use box_records::testing::{block_on, FixedClock, MemoryLedger};
 use box_records::*;
@@ -9,7 +9,7 @@ use pb_formats::record::{BoxRecord, Decision, KmsOp, RecordBody};
 use pb_formats::{Decimal, Exchange, Hash32, FORMAT_VERSION};
 use std::sync::Arc;
 
-/// A rule-book KMS key ARN (FORMATS 71.14).
+/// A rule-book KMS key ARN.
 const RB_ARN: &str =
     "arn:aws:kms:eu-central-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
 
@@ -95,7 +95,7 @@ fn invalid(rec: &BoxRecord) -> bool {
 // ---------- readers: streams and shape ----------
 
 #[test]
-fn formats_8_reader_refuses_invalid_stream_hashes() {
+fn reader_refuses_invalid_stream_hashes() {
     let mut rec = good_order_record();
     rec.tenant = Some(Hash32("NOT-A-HASH".into()));
     assert!(invalid(&resign(rec)));
@@ -195,7 +195,7 @@ fn spec_watchers_reader_refuses_signed_kms_call_without_usable_request_id() {
     .unwrap();
     let good = ledger.records()[0].0.clone();
     for bad in [
-        // "" is a lost answer, valid since v0.27 (FORMATS 61.1; see tests/v027.rs).
+        // "" is a lost answer, valid since v0.27 (see tests/v027.rs).
         "11111111-2222-3333-4444-55555555555A",
         "11111111222233334444555555555555",
     ] {
@@ -208,7 +208,7 @@ fn spec_watchers_reader_refuses_signed_kms_call_without_usable_request_id() {
 }
 
 #[test]
-fn formats_1_unknown_version_zero_is_refused() {
+fn unknown_version_zero_is_refused() {
     let mut rec = good_order_record();
     rec.v = 0;
     assert_eq!(
@@ -218,7 +218,7 @@ fn formats_1_unknown_version_zero_is_refused() {
 }
 
 #[test]
-fn formats_8_bit_flipped_signature_is_refused() {
+fn bit_flipped_signature_is_refused() {
     let rec = good_order_record();
     let mut sig = rec.sig.decode().unwrap();
     sig[100] ^= 1;
@@ -248,7 +248,7 @@ fn spec_proof_ledger_replayed_record_keeps_its_hash_so_the_ledger_deduplicates()
     // Replay of a whole record is harmless: identical hash (ledger de-duplicates) and identical seq
     // (check_sequences ignores identical copies). Replay of a *statement* is refused by the
     // statement verifier (box-rulebook / keys-passkeys) from these StatementAccepted records
-    // (FORMATS 13.2); that check is not this crate's.
+    // keyed by `statement_hash`; that check is not this crate's.
     let rec = good_order_record();
     let replay: BoxRecord =
         serde_json::from_slice(&pb_formats::canonical::canonical_bytes(&rec).unwrap()).unwrap();
@@ -388,7 +388,7 @@ fn text_fields_length_boundary() {
 }
 
 #[test]
-fn formats_12_refusal_free_text_is_short_and_printable() {
+fn refusal_free_text_is_short_and_printable() {
     let (r, ledger) = recorder();
     let refuse =
         |refusal| block_on(r.order_decision(&order(), None, 1, Decision::Refused { refusal }));

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Negative tests for scripts/check-binary-no-standin.sh (FORMATS §71.192). Each case writes a
+# Negative tests for scripts/check-binary-no-standin.sh. Each case writes a
 # small binary-shaped file (NUL bytes around the payload, as in an ELF's rodata), runs the check, and compares the
 # exit status. Plain bash + coreutils; no cargo, no network.  Usage: scripts/test-check-binary-no-standin.sh
 set -euo pipefail
@@ -70,7 +70,7 @@ acase capdev-door-trust-root-allowed pass capdev-trust-root
 acase capdev-door-root-prefix-still  fail capdev-root-prefix
 acase capdev-door-standin-still      fail standin-env-prefix
 acase capdev-door-shim-still         fail ld-preload
-# FORMATS §71.197: the `dev-log` build marker (box-main / pb-box-client DEV_LOG_BUILD_MARKER) fails unless
+# The `dev-log` build marker (box-main / pb-box-client DEV_LOG_BUILD_MARKER) fails unless
 # ALLOW_DEV_LOG=1, which lifts only that marker: the capdev root still needs its own waiver.
 case_ dev-log-box-main-marker        fail "caphub-box: dev-log build (FORMATS 71.197): a config on the dev log supplies"
 case_ dev-log-sidecar-marker         fail "pb-box-client: dev-log build (FORMATS 71.197): PBBC_ATTESTATION_ROOT_PEM"
@@ -90,7 +90,7 @@ envcase allow-capdev-root-dev-log-still     fail "$WORK/dev-log-capdev.bin" ALLO
 envcase both-waivers-capdev-build           pass "$WORK/dev-log-capdev.bin" ALLOW_DEV_LOG=1 ALLOW_CAPDEV_TRUST_ROOT=1
 envcase allow-dev-log-standin-still         fail "$WORK/dev-log-standin.bin" ALLOW_DEV_LOG=1 ALLOW_CAPDEV_TRUST_ROOT=1
 envcase allow-dev-log-shim-still            fail "$WORK/ld-preload.bin" ALLOW_DEV_LOG=1 ALLOW_CAPDEV_TRUST_ROOT=1
-# FORMATS §71.197: the capdev sidecar bakes the capdev attestation root's DER SHA-256 in. Its binary, as
+# The capdev sidecar bakes the capdev attestation root's DER SHA-256 in. Its binary, as
 # built: dev-log marker + capdev trust root + that hash. ALLOW_CAPDEV_ATTESTATION_ROOT=1 lifts the hash and nothing
 # else: the root's PEM text and DER stay refused, and the other two waivers do not lift it.
 { printf '\177ELF\0\0'; printf 'pb-box-client: dev-log build (FORMATS 71.197)\0%s\0%s\0' \

@@ -1,4 +1,4 @@
-//! FORMATS §71.146: the box signs a my-events read grant with its record key, under
+//! The box signs a my-events read grant with its record key, under
 //! [`READ_GRANT_SIGNING_PREFIX`](pb_formats::record::READ_GRANT_SIGNING_PREFIX).
 use crate::key::{verify_ml_dsa_65, KeyError, RecordKey};
 use pb_formats::record::LedgerReadGrant;
@@ -30,7 +30,7 @@ pub fn verify_read_grant(public_key: &[u8], grant: &LedgerReadGrant) -> bool {
 }
 
 impl<W: crate::ledger::LedgerWriter, C: crate::ledger::Clock> crate::recorder::Recorder<W, C> {
-    /// FORMATS §71.146: sign a read grant with this boot's record key (the key the ledger pins for the live box).
+    /// Signs a read grant with this boot's record key (the key the ledger pins for the live box).
     pub fn sign_read_grant(&self, grant: &mut LedgerReadGrant) -> Result<(), KeyError> {
         self.record_key().sign_read_grant(grant)
     }

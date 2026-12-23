@@ -1,4 +1,4 @@
-# Shared objects of the EIF's runtime base for linux/arm64 (FORMATS §71.192): path sha256 | path link:<target>.
+# Shared objects of the EIF's runtime base for linux/arm64: path sha256 | path link:<target>.
 # arch: arm64
 # index: debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 # platform image: debian:bookworm-slim@sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f

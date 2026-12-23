@@ -1,5 +1,5 @@
 //! level: stack
-//! The local S3 stand-in's guards on this session's locked bucket (S:Testing; F§3, F§18.5, F§24),
+//! The local S3 stand-in's guards on this session's locked bucket (S:Testing),
 //! exercised over the real S3 API through aws-gate. Stack level: `spec-test.sh --stack`.
 
 use pb_spec_tests::fixtures::unique;

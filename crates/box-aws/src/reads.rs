@@ -6,7 +6,7 @@
 //! the end (at most [`MAX_PAGES`]), IAM policy documents are strictly percent-decoded, and trust
 //! anchor bundles must be nothing but PEM `CERTIFICATE` blocks.
 //!
-//! KMS reads also carry a fresh client nonce in their User-Agent (FORMATS §61.1), so each one can
+//! KMS reads also carry a fresh client nonce in their User-Agent, so each one can
 //! be told apart in CloudTrail; the port returns no receipt for them.
 
 use crate::client::{call, Endpoint, ErrorFormat, ReplyMeta, Session};

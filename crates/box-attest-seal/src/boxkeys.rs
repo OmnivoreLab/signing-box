@@ -1,17 +1,17 @@
-//! The box version's own keys, sealed with KMS Recipient (FORMATS §26).
+//! The box version's own keys, sealed with KMS Recipient.
 //!
 //! First boot of a box version: [`create_and_seal`] makes the login authority (P-256), the
 //! keys-page / box TLS key (P-256) and the record-key seed (ML-DSA-65 ξ), and seals them as
-//! `envelope::SealedBoxKeys` for `sealed/<pcr0>/box-keys-<n:04>.json` (numbered, §53.8). Later boots:
+//! `envelope::SealedBoxKeys` for `sealed/<pcr0>/box-keys-<n:04>.json` (numbered). Later boots:
 //! [`unseal_first`] over the numbered files.
 //!
-//! §26.3: KMS is always called with the sealing-key ARN the caller passes from the box image
+//! KMS is always called with the sealing-key ARN the caller passes from the box image
 //! (configuration covered by PCR0), never with `kms_key_arn` from the stored file.
-//! §26.2: the file's `context.pcr0` must equal this box's own measured PCR0, and that context is
+//! The file's `context.pcr0` must equal this box's own measured PCR0, and that context is
 //! both the KMS EncryptionContext and the AES-GCM AAD.
 //!
 //! Every KMS call is returned (on success and on failure) so box-main can write `KmsCall`
-//! records once the record key is up (FORMATS §8).
+//! records once the record key is up.
 
 use crate::attest::{startup_check, Attester};
 use crate::cms::open_ciphertext_for_recipient;
@@ -30,7 +30,7 @@ use zeroize::Zeroizing;
 
 pub const SEAL_KIND: &str = "box-seal";
 pub const SEAL_ALG: &str = "AES-256-GCM";
-/// Private plaintext layout (FORMATS §26.1: private to this crate).
+/// Private plaintext layout (private to this crate).
 const PLAINTEXT_MAGIC: &[u8] = b"caphub-box-keys-v1\n";
 
 /// The unsealed keys. Never logged (Debug is redacted), never leave the box.
@@ -41,7 +41,7 @@ pub struct BoxKeys {
     pub tls_key_pkcs8: Zeroizing<Vec<u8>>,
     /// ML-DSA-65 seed ξ for box-records' `RecordKey::from_seed`.
     pub record_seed: Zeroizing<[u8; 32]>,
-    /// The login authority's CA certificate (FORMATS §37.2), made once and kept as exact bytes:
+    /// The login authority's CA certificate, made once and kept as exact bytes:
     /// what the managers register as the Roles Anywhere trust anchor. Public.
     pub login_ca_cert_der: Vec<u8>,
 }
@@ -227,7 +227,7 @@ fn kms_ok(
     });
 }
 
-/// KMS `Decrypt` + Recipient for `blob` with the image's ARN (§26.3), a fresh one-time key and a
+/// KMS `Decrypt` + Recipient for `blob` with the image's ARN, a fresh one-time key and a
 /// fresh attestation document; returns the 32-byte data key. Every call is appended to `calls`.
 async fn kms_decrypt_data_key(
     port: &impl KmsRecipientPort,
@@ -269,7 +269,7 @@ async fn kms_decrypt_data_key(
 }
 
 /// First boot of a box version: make the keys and seal them. The caller writes the returned
-/// object to [`sealed_object_key`] with [`next_sealed_number`] and `If-None-Match: *` (§53.8).
+/// object to [`sealed_object_key`] with [`next_sealed_number`] and `If-None-Match: *`.
 ///
 /// Before sealing, the data key from `GenerateDataKey` is confirmed by a KMS `Decrypt` of its
 /// `CiphertextBlob`: CMS replies are not authenticated, so this proves the key really belongs to
@@ -277,7 +277,7 @@ async fn kms_decrypt_data_key(
 ///
 /// **Not cancel-safe:** the `KmsCallMade` records come back only with the result. Dropping this
 /// future mid-call (e.g. on a timeout) loses the records of calls that may have reached KMS
-/// (FORMATS §61.1); box-main must drive it to completion.
+/// (their `KmsCall` records); box-main must drive it to completion.
 pub async fn create_and_seal(
     port: &impl KmsRecipientPort,
     attester: &(dyn Attester + Sync),
@@ -315,7 +315,7 @@ pub async fn create_and_seal(
                 request_id: reply.request_id,
             });
         }
-        // FORMATS §64.5: the login-authority CA is dated from trusted now, from an AWS response
+        // The login-authority CA is dated from trusted now, from an AWS response
         // received in this step (this reply's Date), never from the host clock.
         let now_ms = reply.server_time_ms.ok_or(SealError::Crypto(
             "GenerateDataKey reply has no Date to date the login CA (FORMATS §64.5)",
@@ -355,7 +355,7 @@ pub async fn create_and_seal(
     }
 }
 
-/// Upper bounds for a stored sealed file, checked before KMS is asked (§53.8). A KMS
+/// Upper bounds for a stored sealed file, checked before KMS is asked. A KMS
 /// CiphertextBlob for a 256-bit data key is a few hundred bytes; the sealed plaintext is a few KiB.
 pub const MAX_SEALED_BLOB_LEN: usize = 6144;
 pub const MAX_SEALED_CIPHERTEXT_LEN: usize = 8192;
@@ -376,7 +376,7 @@ fn precheck(attester: &dyn Attester, file: &SealedBoxKeys) -> Result<Checked, Pr
     if file.v != FORMAT_VERSION || file.alg != SEAL_ALG {
         return Err(bad("sealed file: unknown version or algorithm"));
     }
-    // §26.2: the file must be for this box version.
+    // The file must be for this box version.
     if file.context != ctx {
         return Err(bad("sealed file context is not this box's PCR0"));
     }
@@ -417,7 +417,7 @@ fn open_with_key(
 ///
 /// **Not cancel-safe:** the `KmsCallMade` records come back only with the result. Dropping this
 /// future mid-call (e.g. on a timeout) loses the records of calls that may have reached KMS
-/// (FORMATS §61.1); box-main must drive it to completion.
+/// (their `KmsCall` records); box-main must drive it to completion.
 pub async fn unseal(
     port: &impl KmsRecipientPort,
     attester: &(dyn Attester + Sync),
@@ -428,7 +428,7 @@ pub async fn unseal(
         Precheck::Box(e) | Precheck::File(e) => fail(e, vec![]),
     })?;
     let mut calls = vec![];
-    // §26.3: KeyId from the image, never `file.kms_key_arn`.
+    // KeyId from the image, never `file.kms_key_arn`.
     let result: Result<BoxKeys, SealError> = async {
         let dk =
             kms_decrypt_data_key(port, attester, sealing_key_arn, &blob, &ctx, &mut calls).await?;
@@ -441,7 +441,7 @@ pub async fn unseal(
     }
 }
 
-// ---- Numbered sealed files (FORMATS §53.8, amends §26.1) ----
+// ---- Numbered sealed files ----
 
 /// Sealed-file numbers. 32 bits, so the space cannot be exhausted by planting a few files.
 pub type SealedNumber = u32;
@@ -477,7 +477,7 @@ pub fn next_sealed_number(existing: &[SealedNumber]) -> Option<SealedNumber> {
     (1..=SealedNumber::MAX).find(|n| !used.contains(n))
 }
 
-/// What fetching one stored sealed file gave (FORMATS §67.7, amends §64.1). The caller classifies the
+/// What fetching one stored sealed file gave. The caller classifies the
 /// download; [`unseal_first`] skips only faults of the object itself and **stops** on anything
 /// transient, because skipping a genuine file could lead to a second sealing.
 #[derive(Debug, Clone)]
@@ -491,7 +491,7 @@ pub enum CandidateFile {
     /// Anything else: a 403, another 4xx, a 5xx, throttling, a timeout, a possibly-sent request.
     /// Stops the step, which is retried later; never a reason to seal anew.
     Transient(String),
-    // No variant for several versions: per FORMATS §64.1 (final) the caller fetches the key's
+    // No variant for several versions: the caller fetches the key's
     // OLDEST version (first written wins; writes are create-only) and raises an alarm. Stopping
     // would give anyone able to add a version a permanent kill switch.
 }
@@ -503,7 +503,7 @@ pub struct SealedCandidate {
     pub file: CandidateFile,
 }
 
-/// A sealed file that was skipped because it does not unseal for this box (alarm, §53.8).
+/// A sealed file that was skipped because it does not unseal for this box (alarm).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skipped {
     pub n: SealedNumber,
@@ -554,23 +554,23 @@ fn safe_reason(s: &str) -> String {
 }
 
 /// Try the candidates in **number order** and use the first that unseals under the image's
-/// sealing key with this box's own PCR0 context (§53.8).
+/// sealing key with this box's own PCR0 context.
 ///
 /// Skipped (alarm): unparseable, another version's context, a bad field or size, KMS refusing the
 /// blob as not belonging to the key ([`FILE_REFUSAL_CODES`]), or a file whose AES-GCM layer or
 /// plaintext fails after KMS accepted its blob. Stopped: anything about the box, KMS or the
 /// transport; a genuine data key decrypted but no file opened. There is deliberately no cap on
-/// how many candidates reach KMS (FORMATS §53.8): a flood of planted files only slows a boot (each
+/// how many candidates reach KMS: a flood of planted files only slows a boot (each
 /// is alarmed), and a cap would turn that into a way to stop the box.
 ///
 /// Caller duties: list `sealed/<pcr0>/` and parse names with [`parse_sealed_object_key`] (alarm on
-/// anything else); refuse a key with more than one S3 version (§13.1); write a new file only after
+/// anything else); refuse a key with more than one S3 version; write a new file only after
 /// [`UnsealFirstError::NoUsableFile`], with `If-None-Match: *`; on a 412, list again and call this
 /// again — never move on to another number.
 ///
 /// **Not cancel-safe:** the `KmsCallMade` records come back only with the result. Dropping this
 /// future mid-call (e.g. on a timeout) loses the records of calls that may have reached KMS
-/// (FORMATS §61.1); box-main must drive it to completion.
+/// (their `KmsCall` records); box-main must drive it to completion.
 pub async fn unseal_first(
     port: &impl KmsRecipientPort,
     attester: &(dyn Attester + Sync),
@@ -600,7 +600,7 @@ pub async fn unseal_first(
                 });
                 continue;
             }
-            // §67.7: a transient download failure stops the step (retried later); it is never
+            // A transient download failure stops the step (retried later); it is never
             // skipped, or a genuine file could be resealed.
             CandidateFile::Transient(e) => {
                 return Err(stop(
@@ -621,7 +621,7 @@ pub async fn unseal_first(
                 continue;
             }
         };
-        // §26.3: KeyId from the image, never `file.kms_key_arn`.
+        // KeyId from the image, never `file.kms_key_arn`.
         let dk = match kms_decrypt_data_key(
             port,
             attester,
@@ -895,7 +895,7 @@ mod tests {
         ])
     }
 
-    // FORMATS §26.1: seal on first boot (data key confirmed by a KMS Decrypt), unseal on the next.
+    // Seal on first boot (data key confirmed by a KMS Decrypt), unseal on the next.
     #[test]
     fn seal_then_unseal_round_trip() {
         let kms = Kms::default();
@@ -915,7 +915,7 @@ mod tests {
         assert_eq!(*back.login_authority_pkcs8, *keys.login_authority_pkcs8);
         assert_eq!(*back.tls_key_pkcs8, *keys.tls_key_pkcs8);
         assert_eq!(*back.record_seed, *keys.record_seed);
-        // FORMATS §37.2: the CA certificate survives byte for byte (it is the registered trust anchor).
+        // The CA certificate survives byte for byte (it is the registered trust anchor).
         assert_eq!(back.login_ca_cert_der, keys.login_ca_cert_der);
         let (_, ca) = x509_parser::parse_x509_certificate(&back.login_ca_cert_der).unwrap();
         assert!(ca
@@ -927,7 +927,7 @@ mod tests {
         assert_eq!(format!("{back:?}"), "BoxKeys { <redacted> }");
     }
 
-    // §26.2: the exact KMS EncryptionContext on every call.
+    // The exact KMS EncryptionContext on every call.
     #[test]
     fn kms_context_is_exact() {
         let kms = Kms::default();
@@ -944,7 +944,7 @@ mod tests {
         }
     }
 
-    // §26.3: a planted file naming the attacker's key is decrypted only with the image's ARN.
+    // A planted file naming the attacker's key is decrypted only with the image's ARN.
     #[test]
     fn decrypt_uses_image_arn_never_file_arn() {
         let kms = Kms::default();
@@ -977,7 +977,7 @@ mod tests {
         );
     }
 
-    // §26.2: a file for another box version (PCR0) is refused before KMS is asked.
+    // A file for another box version (PCR0) is refused before KMS is asked.
     #[test]
     fn other_version_file_refused_without_kms() {
         let kms = Kms::default();
@@ -1003,7 +1003,7 @@ mod tests {
         ));
     }
 
-    // §26.2: the context is also the AES-GCM AAD; it holds even if KMS ignored the context.
+    // The context is also the AES-GCM AAD; it holds even if KMS ignored the context.
     #[test]
     fn aad_binds_context_on_its_own() {
         let kms = Kms::default();
@@ -1152,7 +1152,7 @@ mod tests {
         );
     }
 
-    // SPEC sealed box check 1: a debug-mode box never asks KMS.
+    // Sealed-box check: a debug-mode box never asks KMS.
     #[test]
     fn zero_pcr_box_never_calls_kms() {
         let kms = Kms::default();
@@ -1201,7 +1201,7 @@ mod tests {
         );
     }
 
-    // ---- FORMATS §53.8: numbered sealed files ----
+    // ---- Numbered sealed files ----
 
     fn cand(n: SealedNumber, f: SealedBoxKeys) -> SealedCandidate {
         SealedCandidate {
@@ -1330,7 +1330,7 @@ mod tests {
         assert!(!u.kms_calls[0].ok && u.kms_calls[1].ok);
     }
 
-    // FORMATS §64.5: the login CA's validity comes from the GenerateDataKey reply's Date (trusted
+    // The login CA's validity comes from the GenerateDataKey reply's Date (trusted
     // now from an AWS response in this step), never a host clock; no Date means no keys.
     #[test]
     fn login_ca_dated_from_kms_reply() {
@@ -1346,7 +1346,7 @@ mod tests {
         assert!(e.to_string().contains("no Date"), "{e}");
     }
 
-    // FORMATS §67.7: a transient download failure STOPS the
+    // A transient download failure STOPS the
     // step (retried later) and is never skipped, so a genuine file can't be passed over and resealed.
     // A fault of the object itself is skipped. Files are tried in number order.
     #[test]
@@ -1599,7 +1599,7 @@ mod tests {
         assert!(skipped.is_empty());
     }
 
-    // §53.8: no cap. Many planted files before the genuine one only cost KMS calls and alarms.
+    // No cap. Many planted files before the genuine one only cost KMS calls and alarms.
     #[test]
     fn many_planted_files_only_slow_the_boot() {
         let kms = Kms::default();
@@ -1624,7 +1624,7 @@ mod tests {
         assert!(calls.is_empty());
     }
 
-    // kms_failed's reach normalisation (§61.1) for every (reach, request_id) pair, and the
+    // The reach normalisation of kms_failed for every (reach, request_id) pair, and the
     // nonce recorded is the one handed to the port.
     struct NoncePort {
         seen: Mutex<Vec<String>>,

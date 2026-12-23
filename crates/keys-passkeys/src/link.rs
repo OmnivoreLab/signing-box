@@ -1,4 +1,4 @@
-//! FORMATS 71.45: linking an already-registered passkey to a PB user. PB gets a link challenge on its mTLS listener
+//! Linking an already-registered passkey to a PB user. PB gets a link challenge on its mTLS listener
 //! ([`ChallengeStore::issue_link`]); the keys page has the browser's existing passkey sign it, and `POST /v1/link`
 //! (`api::LinkAssertion { identity, challenge, assertion }`) brings the assertion to the box, which checks it here.
 //! Nothing is written to S3 or the ledger: the box only records which identity consumed the challenge, for PB's
@@ -14,11 +14,11 @@ use crate::{decode_limited, TrustedNow};
 use pb_formats::statement::WebAuthnAssertion;
 use pb_formats::{B64u, IdentityId, FORMAT_VERSION};
 
-/// FORMATS 71.45: `assertion` by one of `identity`'s registered credentials (the newest version of its verified
+/// `assertion` by one of `identity`'s registered credentials (the newest version of its verified
 /// `chain`) over the link `challenge` (the challenge bytes themselves, in place of a statement), from exactly
-/// `https://<keys host>` (§5.3-5.5, §20). `keys_host` is the host the request came to; it must be served and be the
+/// `https://<keys host>`. `keys_host` is the host the request came to; it must be served and be the
 /// identity's own. The challenge must be a live link challenge issued for
-/// that host. On success the challenge's status names `identity`, and the completion code for `api::LinkAccepted` (71.48) is returned.
+/// that host. On success the challenge's status names `identity`, and the completion code for `api::LinkAccepted` is returned.
 #[allow(clippy::too_many_arguments)] // one per LinkAssertion field plus the box's context
 pub fn verify_link(
     cfg: &PasskeyConfig,
@@ -34,7 +34,7 @@ pub fn verify_link(
     if v != FORMAT_VERSION {
         return Err(Refusal::UnsupportedVersion);
     }
-    // FORMATS §71.127: a canary identity from the box-config is never a PB account.
+    // A canary identity from the box-config is never a PB account.
     if chain.is_config_only() {
         return Err(Refusal::NotAllowed(
             "a canary identity is never linked to a PB account".into(),

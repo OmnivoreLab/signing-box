@@ -1,8 +1,8 @@
 //! caphub-door: `run` (installer + relays) or `nftables` (print the per-IP limit rules).
 //!
 //! Settings come from the environment (set by infra's instance setup); the release-log trust root is
-//! baked in at build time (`CAPHUB_DOOR_TRUST_ROOT`) and must equal `DOOR_EXPECT_TRUST_ROOT` from user-data
-//! (FORMATS §71.24). Every door runs the same code: there is no stand-in mode. The door has no shell path and takes
+//! baked in at build time (`CAPHUB_DOOR_TRUST_ROOT`) and must equal `DOOR_EXPECT_TRUST_ROOT` from
+//! user-data. Every door runs the same code: there is no stand-in mode. The door has no shell path and takes
 //! no commands: everything it does follows the release log.
 
 #![forbid(unsafe_code)]
@@ -51,7 +51,7 @@ fn refuse_retired_env() -> Result<(), String> {
     }
 }
 
-/// FORMATS §71.24: the trust root baked into this build must equal `DOOR_EXPECT_TRUST_ROOT` from user-data.
+/// The trust root baked into this build must equal `DOOR_EXPECT_TRUST_ROOT` from user-data.
 fn trust_root() -> Result<Hash32, String> {
     caphub_door::config::check_trust_root(
         option_env!("CAPHUB_DOOR_TRUST_ROOT"),
@@ -107,7 +107,7 @@ async fn run() -> Result<(), String> {
         path_style.clone(),
         owner.clone(),
     );
-    // §71.30: eif/ is readable only by the door role; its IMDS credentials sign those reads.
+    // The eif/ prefix is readable only by the door role; its IMDS credentials sign those reads.
     let imds = Imds {
         http: ImdsClient::new("169.254.169.254:80".to_string()),
         host: "169.254.169.254".into(),
@@ -176,7 +176,7 @@ async fn run() -> Result<(), String> {
         orders,
     );
     let follower = ReleaseLogFollower::new(trust_root);
-    // §71.24: break-glass entries naming this door are alarms, never honoured.
+    // Break-glass entries naming this door are alarms, never honoured.
     let server_id = env("DOOR_SERVER_ID")?.trim().to_string();
     if server_id.trim().is_empty() {
         return Err("DOOR_SERVER_ID is empty".into());

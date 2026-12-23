@@ -1,4 +1,4 @@
-//! FORMATS §71.197: the built sidecar binary's attestation-root step, end to end. Each case starts the
+//! The built sidecar binary's attestation-root step, end to end. Each case starts the
 //! binary with an empty environment except the variables named, and reads its exit status and stderr. The root step
 //! runs first in `main`, before any socket, file or network use; a case that passes it stops at the next missing
 //! setting (`PBBC_SOCKET`). No network.
@@ -79,7 +79,7 @@ fn assert_refused(case: &str, (ok, err): (bool, String), want: &str) {
 // The baked pin is the committed release input, and the committed capdev root hashes to it.
 #[cfg(feature = "dev-log")]
 #[test]
-fn formats_71_197_dev_log_pin_is_the_committed_capdev_root() {
+fn dev_log_pin_is_the_committed_capdev_root() {
     let file =
         std::fs::read_to_string(repo().join("release/standin-attestation-root.capdev.sha256"))
             .unwrap();
@@ -91,7 +91,7 @@ fn formats_71_197_dev_log_pin_is_the_committed_capdev_root() {
 // Positive: the pinned root passes the root step and prints its DER sha256; the run then stops at PBBC_SOCKET.
 #[cfg(feature = "dev-log")]
 #[test]
-fn formats_71_197_dev_log_boot_with_the_pinned_root() {
+fn dev_log_boot_with_the_pinned_root() {
     let p = pem_file("right", &capdev_root_pem());
     let (ok, err) = boot(&[(ENV_ROOT_PEM, &p)]);
     assert!(!ok, "{err}");
@@ -103,7 +103,7 @@ fn formats_71_197_dev_log_boot_with_the_pinned_root() {
 // certificate, and no PEM at all.
 #[cfg(feature = "dev-log")]
 #[test]
-fn formats_71_197_dev_log_boot_refuses_any_other_root() {
+fn dev_log_boot_refuses_any_other_root() {
     for (name, sha) in [("wrong-root-a", "73d2d062"), ("wrong-root-b", "999d278e")] {
         let p = pem_file(name, &fixture(&format!("{name}.pem")));
         let r = boot(&[(ENV_ROOT_PEM, &p)]);
@@ -137,7 +137,7 @@ fn formats_71_197_dev_log_boot_refuses_any_other_root() {
 // Default (staging/prod) build: the env set (even to the capdev root) refuses to start; unset, the AWS Nitro root.
 #[cfg(not(feature = "dev-log"))]
 #[test]
-fn formats_71_197_release_build_boot_refuses_the_env() {
+fn release_build_boot_refuses_the_env() {
     let p = pem_file("release-env", &fixture("wrong-root-a.pem"));
     if option_env!("CAPHUB_PBBC_TRUST_ROOT").is_none() {
         // `cargo test --workspace` bakes no release-log trust root: the binary refuses before the root step.

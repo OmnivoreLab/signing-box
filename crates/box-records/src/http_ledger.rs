@@ -71,7 +71,7 @@ fn check_receipt(body: &[u8], expected: &Hash32) -> Result<(), LedgerError> {
         return Err(LedgerError::BadReceipt);
     }
     // Contract JSON from outside: refused at parse time if it holds a duplicate key, a float or an
-    // integer beyond 2^53 - 1 (FORMATS 1).
+    // integer beyond 2^53 - 1.
     let r: Receipt = from_slice_checked(body).map_err(|_| LedgerError::BadReceipt)?;
     if r.v != FORMAT_VERSION || &r.record_hash != expected {
         return Err(LedgerError::BadReceipt);

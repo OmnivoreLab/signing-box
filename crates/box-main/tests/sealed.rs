@@ -1,4 +1,4 @@
-//! The box's keys at boot (box-main `sealed.rs`): FORMATS §26, §53.8 as amended by §64.1, §64.5 and §67.7, and
+//! The box's keys at boot (box-main `sealed.rs`): the sealed-file rules and
 //! box-attest-seal's caller duties, against an in-memory bucket and a scripted seal engine (box-attest-seal's own tests
 //! cover the KMS and crypto layers).
 
@@ -208,7 +208,7 @@ impl SealEngine for Engine {
                     });
                     continue;
                 }
-                // box-main stops on a transient fault before calling unseal_first (§67.7).
+                // box-main stops on a transient fault before calling unseal_first.
                 CandidateFile::Transient(e) => panic!("unseal_first got a transient fault: {e}"),
             };
             kms_calls.push(call(KmsOp::Decrypt));
@@ -280,8 +280,8 @@ fn skipped(alarms: &[SealedAlarm]) -> Vec<u32> {
         .collect()
 }
 
-// §53.8: a version's first boot: nothing to unseal, so it seals number 1 with a create-only write and keeps the KMS
-// call. (§64.5, the CA dated from the GenerateDataKey reply, is box-attest-seal's: login_ca_dated_from_kms_reply.)
+// A version's first boot: nothing to unseal, so it seals number 1 with a create-only write and keeps the KMS
+// call. (The CA dated from the GenerateDataKey reply is box-attest-seal's: login_ca_dated_from_kms_reply.)
 #[tokio::test]
 async fn first_boot_writes_0001_create_only() {
     let (b, e) = (Bucket::default(), Engine::default());
@@ -298,7 +298,7 @@ async fn first_boot_writes_0001_create_only() {
     assert!(o.alarms.is_empty());
 }
 
-// §26 + §53.8: a later boot unseals the existing file and writes nothing.
+// A later boot unseals the existing file and writes nothing.
 #[tokio::test]
 async fn later_boot_unseals_the_existing_file() {
     let (b, e) = (Bucket::with(&[(key(1), file(true))]), Engine::default());
@@ -309,7 +309,7 @@ async fn later_boot_unseals_the_existing_file() {
     assert!(b.puts().is_empty());
 }
 
-// §53.8: planted files are skipped (alarm) and cost a number: the new file takes max + 1.
+// Planted files are skipped (alarm) and cost a number: the new file takes max + 1.
 #[tokio::test]
 async fn planted_files_are_skipped_and_cost_a_number() {
     let b = Bucket::with(&[(key(1), file(false)), (key(2), b"{not json".to_vec())]);
@@ -348,7 +348,7 @@ async fn planted_names_are_counted_not_kept() {
     );
 }
 
-// §53.8 + §64.1: the listing uses the box-keys- prefix; names are parsed strictly (others alarmed, never tried); files
+// The listing uses the box-keys- prefix; names are parsed strictly (others alarmed, never tried); files
 // are tried one at a time in NUMBER order (box-keys-10000 after box-keys-9999, though it sorts first as text).
 #[tokio::test]
 async fn sealed_listing_tries_only_strict_names() {
@@ -386,7 +386,7 @@ async fn sealed_listing_tries_only_strict_names() {
         .all(|(k, _)| k == &key(9999) || k == &key(10000)));
 }
 
-// §64.1 (supersedes "two versions stop the boot"): a key with several versions uses its OLDEST version (first written
+// This replaces the old "two versions stop the boot" rule: a key with several versions uses its OLDEST version (first written
 // wins); delete markers are ignored; both are alarmed; no extra KMS call, nothing written.
 #[tokio::test]
 async fn sealed_key_with_two_versions_uses_the_oldest() {
@@ -425,7 +425,7 @@ async fn sealed_key_with_two_versions_uses_the_oldest() {
     assert!(o.alarms.contains(&SealedAlarm::NoVersion(1)));
 }
 
-// §64.1: candidates are read lazily in number order; the step stops at the first that opens, so junk numbered above
+// Candidates are read lazily in number order; the step stops at the first that opens, so junk numbered above
 // the genuine file is never read.
 #[tokio::test]
 async fn candidates_are_read_lazily() {
@@ -437,7 +437,7 @@ async fn candidates_are_read_lazily() {
     assert_eq!(b.gets(), [(key(1), "v1".to_string())]);
 }
 
-// §67.7: an object fault (S3 400 InvalidRequest, 404 NoSuchVersion, declared size over the cap) is skipped with an
+// An object fault (S3 400 InvalidRequest, 404 NoSuchVersion, declared size over the cap) is skipped with an
 // alarm; a transient fault (403, 5xx, timeout, maybe-sent) stops the step before unseal_first and never seals anew.
 #[tokio::test]
 async fn read_faults_follow_67_7() {
@@ -490,7 +490,7 @@ async fn oversized_planted_file_is_skipped() {
     assert_eq!((o.n, o.created), (2, true));
 }
 
-// §53.8: a 412 means another first boot won: list again and unseal its file, never take another number. Both
+// A 412 means another first boot won: list again and unseal its file, never take another number. Both
 // rounds' KMS calls are kept for the recorder.
 #[tokio::test]
 async fn put_412_relists_and_unseals_never_writes_next_number() {
@@ -519,7 +519,7 @@ async fn stopped_unseal_never_seals() {
     assert_eq!(e.seals.load(Ordering::SeqCst), 0);
 }
 
-// §53.8: a new file takes max + 1, or the lowest unused number when max + 1 would overflow 32 bits.
+// A new file takes max + 1, or the lowest unused number when max + 1 would overflow 32 bits.
 #[tokio::test]
 async fn planted_numbers_choose_lowest_unused_on_overflow() {
     let b = Bucket::with(&[(key(1), file(false)), (key(u32::MAX), file(false))]);
@@ -584,7 +584,7 @@ async fn endless_races_stop_and_keep_every_kms_call() {
     assert_eq!((seals, decrypts), (MAX_RACES + 1, 36));
 }
 
-// §61 rule 13 + §63: the step's KMS calls become the recorder's unseal list in order: answered calls with AWS's
+// The step's KMS calls become the recorder's unseal list in order: answered calls with AWS's
 // request id, lost answers with an empty one (nonce kept), calls that never left the box omitted.
 #[test]
 fn unseal_calls_keep_every_call_that_may_have_reached_kms() {
@@ -853,7 +853,7 @@ fn versions_page(keys: &[String], next: Option<&str>) -> String {
     xml + "</ListVersionsResult>"
 }
 
-// §68.3: a continuation marker the listing already followed (a loop), or a truncated page that
+// A continuation marker the listing already followed (a loop), or a truncated page that
 // adds nothing, fails the listing: the step stops, nothing is read past it and nothing is sealed.
 #[tokio::test]
 async fn listing_without_progress_stops() {
@@ -892,7 +892,7 @@ fn endpoint() -> Endpoint {
     }
 }
 
-/// The signing account that must own the sealed bucket (§71.16).
+/// The signing account that must own the sealed bucket.
 const OWNER: &str = "111122223333";
 
 fn store<'a>(http: &'a FakeS3, ep: &'a Endpoint) -> S3SealedStore<'a, FakeS3, Creds> {
@@ -907,7 +907,7 @@ fn store<'a>(http: &'a FakeS3, ep: &'a Endpoint) -> S3SealedStore<'a, FakeS3, Cr
     }
 }
 
-// §53.8 + §64.1 over the real adapter: a first boot seals number 1 through a signed PUT with If-None-Match: *; a
+// Over the real adapter: a first boot seals number 1 through a signed PUT with If-None-Match: *; a
 // later boot pages the box-keys- listing and unseals number 1 past a planted file; a second write is 412 → Exists;
 // the listing reports its Date.
 #[tokio::test]
@@ -930,7 +930,7 @@ async fn s3_store_over_box_aws() {
     assert_eq!((o.n, o.created), (1, false));
     assert_eq!(http.lists.load(Ordering::SeqCst), 2, "two pages of one");
     assert_eq!(s.put_if_absent(&key(1), b"{}").await, Err(PutError::Exists));
-    // §71.16: every sealed-bucket request names the signing account as the bucket's owner.
+    // Every sealed-bucket request names the signing account as the bucket's owner.
     assert!(
         http.put_headers.lock().unwrap().iter().all(|h| h
             .iter()
@@ -943,7 +943,7 @@ async fn s3_store_over_box_aws() {
     );
 }
 
-// §67.7 through the real adapter: S3 answers about the object (400 InvalidRequest for SSE-C, 404 NoSuchKey or
+// Through the real adapter: S3 answers about the object (400 InvalidRequest for SSE-C, 404 NoSuchKey or
 // NoSuchVersion) and a declared size over the cap are skips; 403, 5xx, and a 400 or 404 about the credentials, the
 // request or the bucket stop (the door sets the IMDS Expiration, so it can hand over nearly
 // expired credentials and make a genuine file answer ExpiredToken).
@@ -1011,7 +1011,7 @@ fn object_gets(http: &FakeS3, n: u32) -> usize {
         .count()
 }
 
-// §67.7 + §53.8 through the real adapter and box-aws's classifier (29cdaac): a body that does not match its stored
+// Through the real adapter and box-aws's classifier (29cdaac): a body that does not match its stored
 // FULL_OBJECT SHA-256, a lost answer, and an overrun with no declared size are TRANSIENT. The step stops at that
 // candidate: no KMS call, the genuine file numbered after it is never read, nothing is sealed anew. Without this, a
 // local mapping that drops the checksum check (the pre-29cdaac shape) passes every box-main test.
@@ -1079,7 +1079,7 @@ async fn s3_store_transient_reads_stop_the_step() {
     assert_eq!((o.n, o.created), (1, false));
 }
 
-// §71.16: EVERY sealed-bucket request names the signing account as the expected bucket owner: the listing and the
+// EVERY sealed-bucket request names the signing account as the expected bucket owner: the listing and the
 // object GET as well as the PUT (s3_store_over_box_aws asserts only PUTs, though its comment says every request).
 #[tokio::test]
 async fn sealed_bucket_requests_name_the_owner() {

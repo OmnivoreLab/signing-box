@@ -73,10 +73,10 @@ impl FixedClock {
 }
 
 impl Clock for FixedClock {
-    // §71.13: test-util helper, listed in scripts/gated-constructors.list (owner: box-records).
+    // Test-util helper, listed in scripts/gated-constructors.list (owner: box-records).
     #[allow(clippy::disallowed_methods)]
     fn now(&self) -> pb_formats::time::TrustedNow {
-        // Test double only (FORMATS 67.15 allows tests to construct trusted time).
+        // Test double only (tests may construct trusted time).
         let ms = u64::try_from(self.0.load(Ordering::SeqCst)).unwrap_or(0);
         pb_formats::time::TrustedNow::from_trusted_clock(ms)
     }
@@ -97,7 +97,7 @@ pub fn block_on<F: std::future::Future>(fut: F) -> F::Output {
 }
 
 /// A pin as a verifier would hold it after checking an attestation (tests only: real pins come
-/// from a verified attestation document, FORMATS 10 and 16).
+/// from a verified attestation document).
 pub fn test_pin(key: &RecordKey, pcr0: &str) -> pb_formats::record::PinnedRecordKey {
     pb_formats::record::PinnedRecordKey {
         pcr0: pcr0.to_owned(),
@@ -183,7 +183,7 @@ impl Versions {
 
 impl Versions {
     /// Its snapshot at release-log seq 1 (tests that do not move the log).
-    // §71.13: test-util helper, listed in scripts/gated-constructors.list (owner: box-records).
+    // Test-util helper, listed in scripts/gated-constructors.list (owner: box-records).
     #[allow(clippy::disallowed_methods)]
     pub fn snap(&self) -> crate::VersionSnapshot {
         crate::VersionSnapshot::new(1, self.off.clone())

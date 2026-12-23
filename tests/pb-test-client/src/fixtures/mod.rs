@@ -56,7 +56,7 @@ pub fn unique(label: &str) -> String {
 }
 
 /// A lowercase canonical UUIDv7 for `unix_ms`, random part derived from a label (order
-/// `request_id`s are UUIDv7 whose time must lie between 00:00 UTC yesterday and now + 5 min, F§40.2).
+/// `request_id`s are UUIDv7 whose time must lie between 00:00 UTC yesterday and now + 5 min).
 pub fn uuid_v7(unix_ms: UnixMillis, label: &str) -> String {
     let mut b: [u8; 16] = seed32(label)[..16].try_into().expect("16 bytes");
     b[..6].copy_from_slice(&(unix_ms as u64).to_be_bytes()[2..]);

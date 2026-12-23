@@ -1,9 +1,9 @@
-//! Opening box-records' statement replay set at start (FORMATS §5.6, §13.2, §20.3, §21.4).
+//! Opening box-records' statement replay set at start.
 //!
 //! The set starts closed (every claim → `ReplayUnavailable`). box-records opens it either after seeding this box's own
 //! `StatementAccepted` records, or on a deployment's first boot. Neither input is available safely here: no ledger
 //! query returns this box's `StatementAccepted` records across identity streams, and `box-boots/latest` can't vouch
-//! for a first boot (§71: any answer means "no previous boot, unverified").
+//! for a first boot (any answer means "no previous boot, unverified").
 //!
 //! So the box seeds with **no** records and a window starting at **this boot's trusted now**. A claim then needs
 //! `not_before >= boot`, i.e. `issued_at >= boot + 5 min`. Every statement an earlier boot accepted was issued before
@@ -45,11 +45,11 @@ mod tests {
         .unwrap()
     }
 
-    // §21.4 + §13.2: before the set is opened every claim fails closed; once opened at boot, a statement issued
+    // Before the set is opened every claim fails closed; once opened at boot, a statement issued
     // before this boot (not_before < boot) can't be claimed (it may have been accepted by the previous boot), a fresh
     // one is claimed exactly once.
     #[test]
-    fn formats_21_4_no_statement_from_before_this_boot_is_claimable() {
+    fn no_statement_from_before_this_boot_is_claimable() {
         let r = recorder();
         let id = Hash32::of(b"identity");
         let (old, fresh) = (Hash32::of(b"old"), Hash32::of(b"fresh"));

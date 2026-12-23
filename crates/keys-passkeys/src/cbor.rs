@@ -132,7 +132,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn formats_20_2_cbor_shortest_form_round_trips() {
+    fn cbor_shortest_form_round_trips() {
         // {1: 2, 3: -7}
         let ok = [0xa2, 0x01, 0x02, 0x03, 0x26];
         assert_eq!(
@@ -142,13 +142,13 @@ mod tests {
     }
 
     #[test]
-    fn formats_20_2_cbor_refuses_non_shortest_integer() {
+    fn cbor_refuses_non_shortest_integer() {
         // {1: 2} with 2 encoded as 0x18 0x02
         assert!(decode_exact(&[0xa1, 0x01, 0x18, 0x02]).is_err());
     }
 
     #[test]
-    fn formats_20_2_cbor_refuses_indefinite_length() {
+    fn cbor_refuses_indefinite_length() {
         // indefinite map {1: 2}
         assert!(decode_exact(&[0xbf, 0x01, 0x02, 0xff]).is_err());
         // indefinite byte string
@@ -156,14 +156,14 @@ mod tests {
     }
 
     #[test]
-    fn formats_20_2_cbor_refuses_tags_floats_undefined() {
+    fn cbor_refuses_tags_floats_undefined() {
         assert!(decode_exact(&[0xc1, 0x01]).is_err()); // tag 1
         assert!(decode_exact(&[0xf9, 0x3c, 0x00]).is_err()); // half float 1.0
         assert!(decode_exact(&[0xf7]).is_err()); // undefined
     }
 
     #[test]
-    fn formats_4_2_cbor_refuses_duplicate_keys_and_trailing_bytes() {
+    fn cbor_refuses_duplicate_keys_and_trailing_bytes() {
         assert!(decode_exact(&[0xa2, 0x01, 0x02, 0x01, 0x03]).is_err());
         assert!(decode_exact(&[0xa1, 0x01, 0x02, 0x00]).is_err());
         let (_, used) = decode_prefix(&[0xa1, 0x01, 0x02, 0x00]).unwrap();
@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_4_2_cbor_refuses_truncated_and_huge_lengths() {
+    fn cbor_refuses_truncated_and_huge_lengths() {
         assert!(decode_exact(&[0x58, 0x20, 0x00]).is_err());
         // byte string claiming 2^32 bytes
         assert!(decode_exact(&[0x5a, 0xff, 0xff, 0xff, 0xff]).is_err());
@@ -180,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_20_2_cbor_canonical_key_order() {
+    fn cbor_canonical_key_order() {
         let m = |keys: &[i64]| {
             keys.iter()
                 .map(|k| (Value::from(*k), Value::from(0)))
@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_4_2_cbor_refuses_deep_nesting() {
+    fn cbor_refuses_deep_nesting() {
         let mut deep = vec![0x81; 40];
         deep.push(0x00);
         assert!(decode_exact(&deep).is_err());

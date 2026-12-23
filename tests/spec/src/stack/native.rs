@@ -320,7 +320,7 @@ impl Native {
         }
     }
 
-    /// Looks an order up by client order id on the exchange's own status endpoint (F§23.4).
+    /// Looks an order up by client order id on the exchange's own status endpoint.
     pub fn status_by_client_id(&self, client_id: &str) -> Reply {
         let sym = symbol(self.exchange);
         match self.exchange {

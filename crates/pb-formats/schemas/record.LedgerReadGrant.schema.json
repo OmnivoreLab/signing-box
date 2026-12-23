@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
-  "description": "FORMATS §71.146: the box's grant for one my-events read, verified by the ledger before any data read.",
+  "description": "The box's grant for one my-events read, verified by the ledger before any data read.",
   "properties": {
     "before": {
       "additionalProperties": {
@@ -9,7 +9,7 @@
         "minimum": 0.0,
         "type": "integer"
       },
-      "description": "FORMATS §71.149: copied byte-for-byte from the statement; present only when the statement has it. Each key a stream in `streams`, each value ≥ 1.",
+      "description": "Copied byte-for-byte from the statement; present only when the statement has it. Each key a stream in `streams`, each value ≥ 1.",
       "type": [
         "object",
         "null"

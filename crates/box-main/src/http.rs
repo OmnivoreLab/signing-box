@@ -6,10 +6,10 @@
 //!   first so a version mismatch is `UnsupportedVersion`, not `Malformed`. Error details never echo request content
 //!   (a pasted exchange secret could otherwise come back in a parse error).
 //! - State-changing routes run in their own task: a client that disconnects cannot cancel an order or a statement
-//!   half-way (FORMATS §14). Those tasks are capped per surface and the cap is taken before any work starts, so
+//!   half-way. Those tasks are capped per surface and the cap is taken before any work starts, so
 //!   connect-POST-close loops cannot pile them up.
 //! - On the order route, a task that panicked or is still running at the deadline answers `OutcomeUnknown`: PB must
-//!   retry with the same request_id (FORMATS §23.4).
+//!   retry with the same request_id.
 //! - Deadlines: handshake, headers, body + handler (`request_timeout`), connection lifetime. Caps: connections per
 //!   listener, detached tasks per surface, concurrent attestations (each asks the NSM), and the registration
 //!   challenge rate (global bucket + per connection, agreed with keys-passkeys; per-IP limits live on the door).
@@ -57,7 +57,7 @@ pub struct App<A> {
     well_known: Bytes,
     /// `/.well-known/keys-page`: `{"v":1,"link_callbacks":[...],"door_ips":[...]}` from the image config (empty until wired).
     keys_page: std::sync::OnceLock<Bytes>,
-    /// `GET /v1/keys-hosts` (PB listener, FORMATS §5 item 5): `KeysHostsResponse` of `BoxConfig.keys_hosts` in config
+    /// `GET /v1/keys-hosts` (PB listener): `KeysHostsResponse` of `BoxConfig.keys_hosts` in config
     /// order, built once at start.
     keys_hosts: Bytes,
     limits: Limits,
@@ -139,9 +139,9 @@ impl<A: BoxApi> App<A> {
     }
 
     /// Wire `/.well-known/keys-page` from the image config (once): `link_callbacks`, and `door_ips` = the door's
-    /// egress addresses (`door_egress_ips`, §52.7), which the page shows so the user locks the exchange key to
+    /// egress addresses (`door_egress_ips`), which the page shows so the user locks the exchange key to
     /// exactly them.
-    /// FORMATS 71.146: and `ledger_root_key_pin` (config `ledger.root_key_pin`, only when configured), the key the
+    /// It also gives `ledger_root_key_pin` (config `ledger.root_key_pin`, only when configured), the key the
     /// page checks epoch-root signatures with; without it the page offers no "My events".
     pub fn wire_keys_page(
         &self,
@@ -159,7 +159,7 @@ impl<A: BoxApi> App<A> {
         if let Some(p) = root_key_pin {
             body["ledger_root_key_pin"] = serde_json::to_value(p).expect("serialise the pin");
         }
-        // 71.146 (f8a7362): `link_bases` = [ledger.explorer_base, ledger.anchor_tx_base], each only when configured.
+        // `link_bases` = [ledger.explorer_base, ledger.anchor_tx_base], each only when configured.
         let [explorer, tx] = link_bases;
         if let Some(e) = explorer {
             body["ledger_explorer_base"] = e.into();
@@ -191,15 +191,15 @@ fn status_of(code: ApiErrorCode) -> StatusCode {
         | ApiErrorCode::S3Unavailable
         | ApiErrorCode::LedgerUnavailable
         | ApiErrorCode::KmsUnavailable
-        // FORMATS §23.4: the order may be live; PB retries with the same request_id.
+        // The order may be live; PB retries with the same request_id.
         | ApiErrorCode::OutcomeUnknown
-        // FORMATS §55: an exchange unreachable during a key check or a pasted-secret check.
+        // An exchange unreachable during a key check or a pasted-secret check.
         | ApiErrorCode::ExchangeUnavailable
-        // FORMATS §70.3: still loading state the request needs (e.g. §54); retry.
+        // Still loading state the request needs (e.g. the owner-key index); retry.
         | ApiErrorCode::Busy => StatusCode::SERVICE_UNAVAILABLE,
-        // FORMATS §40.1: a reused (tenant, key_ref, request_id) with a different order; nothing was done.
+        // A reused (tenant, key_ref, request_id) with a different order; nothing was done.
         ApiErrorCode::RequestIdConflict => StatusCode::CONFLICT,
-        // FORMATS §71.52: one recovery in flight per identity.
+        // One recovery in flight per identity.
         ApiErrorCode::RecoveryInFlight => StatusCode::CONFLICT,
         ApiErrorCode::RegistrationInFlight => StatusCode::CONFLICT,
     }
@@ -208,7 +208,7 @@ fn status_of(code: ApiErrorCode) -> StatusCode {
 const COMMON_HEADERS: &[(&str, &str)] = &[
     ("cache-control", "no-store"),
     ("x-content-type-options", "nosniff"),
-    // §71.44: no Referer ever leaves the keys page (a link's fragment carries the challenge).
+    // No Referer ever leaves the keys page (a link's fragment carries the challenge).
     ("referrer-policy", keys_ui::REFERRER_POLICY),
 ];
 
@@ -640,7 +640,7 @@ fn parse_body<T: DeserializeOwned>(body: &[u8], at: VAt) -> ApiResult<T> {
         }
         None => return Err(malformed("missing v")),
     }
-    // §1 / §62.1 (v0.27): integers within ±(2^53 − 1), no floats, no duplicate keys at any depth, checked before anything
+    // Integers within ±(2^53 − 1), no floats, no duplicate keys at any depth, checked before anything
     // is recorded; unknown fields still refused by the contract types.
     pb_formats::canonical::from_slice_checked(body).map_err(|e| match e {
         CanonicalError::Json(e) => json_err(&e),
@@ -827,7 +827,7 @@ async fn handle<A: BoxApi>(
                 None => error(surface, &api_error(ApiErrorCode::NotFound, "no such file")),
             });
         }
-        // §63.6: served while the first boot waits for the trust anchor, so before the ready gate. Same nonce rule and
+        // Served while the first boot waits for the trust anchor, so before the ready gate. Same nonce rule and
         // NSM cap as /.well-known/attestation.
         Route::LoginAuthority => {
             let deadline = app.limits.request_timeout();
@@ -861,11 +861,11 @@ async fn handle<A: BoxApi>(
                 body,
             ));
         }
-        // FORMATS §5 item 5: "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
+        // `GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers
         // `api::KeysHostsResponse { keys_hosts: [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no
         // other field (unknown fields are refused, as everywhere). The same path on the keys-host surface answers
         // 404, any other method 405, and a non-PB client certificate is refused by the listener. There is no write
-        // route." The body is fixed at start from the measured config, so it is served before the box is ready.
+        // route. The body is fixed at start from the measured config, so it is served before the box is ready.
         Route::KeysHosts => {
             return Ok(respond(
                 surface,
@@ -883,7 +883,7 @@ async fn handle<A: BoxApi>(
         ));
     }
     let deadline = app.limits.request_timeout();
-    // Challenge issuing (registration and link, both PB-only, §71.43–§71.45) shares the challenge store's buckets.
+    // Challenge issuing (registration and link, both PB-only) shares the challenge store's buckets.
     if matches!(
         r,
         Route::RegistrationChallenge
@@ -916,7 +916,7 @@ async fn handle<A: BoxApi>(
             },
             Err(e) => error(surface, &e),
         },
-        // §43.6: same nonce rule, and the same NSM cap (the read-out carries an attestation document).
+        // Same nonce rule, and the same NSM cap (the read-out carries an attestation document).
         Route::AwsSettings => match attestation_nonce(query.as_deref()) {
             Ok(n) => match app.attestations.clone().try_acquire_owned() {
                 Ok(_permit) => outcome(surface, bounded(deadline, app.api.aws_settings(n)).await),
@@ -945,7 +945,7 @@ async fn handle<A: BoxApi>(
             }
             None => error(surface, &api_error(ApiErrorCode::Starting, "not wired")),
         },
-        // §71.43–§71.45: PB-only routes, each with the verified PB caller as the challenge's origin.
+        // PB-only routes, each with the verified PB caller as the challenge's origin.
         Route::RegistrationChallenge => match (peer.clone(), parse(&body, VAt::Top)) {
             (Some(c), Ok(x)) => outcome(
                 surface,
@@ -1026,7 +1026,7 @@ async fn handle<A: BoxApi>(
                     refusal: StatementRefusal::NotAllowedForIdentity,
                 }),
             ),
-            // FORMATS §35.4: rule-book statements go only to /v1/rulebooks; refused here before any signature or
+            // Rule-book statements go only to /v1/rulebooks; refused here before any signature or
             // origin check, because routing is structural.
             Ok(x)
                 if matches!(
@@ -1039,7 +1039,7 @@ async fn handle<A: BoxApi>(
                     &malformed("rule-book statements go to /v1/rulebooks"),
                 )
             }
-            // FORMATS §71.146: a read statement is never a state change; only the read route takes it.
+            // A read statement is never a state change; only the read route takes it.
             Ok(x)
                 if matches!(
                     x.signed.statement.body,
@@ -1163,7 +1163,7 @@ async fn handle<A: BoxApi>(
 /// Accept on `listener` forever: handshake (with deadline), then HTTP/1.1. At most `max_connections` at once;
 /// further connections are closed immediately.
 /// One listener's loop. A connection still in its TLS handshake (unauthenticated) holds only a handshake permit, from
-/// its own smaller pool; a connection slot is taken only once the handshake has succeeded (§64.10). So stalled
+/// its own smaller pool; a connection slot is taken only once the handshake has succeeded. So stalled
 /// handshakes can never use up the slots of established connections (enrolled PB on the orders surface).
 pub async fn serve<A: BoxApi>(
     app: Arc<App<A>>,
@@ -1203,7 +1203,7 @@ pub async fn serve<A: BoxApi>(
             let Ok(accepted) = accepted else {
                 return;
             };
-            // SPEC-TLS-11 / FORMATS 71.84: an ACME tls-alpn-01 validation got its challenge certificate in the
+            // An ACME tls-alpn-01 validation got its challenge certificate in the
             // handshake; it gets nothing else (closed here, no HTTP).
             if accepted.acme_challenge {
                 return;
@@ -1245,9 +1245,9 @@ pub async fn serve<A: BoxApi>(
 mod tests {
     use super::*;
 
-    // FORMATS §5 item 5: the body is exactly `BoxConfig.keys_hosts` in config order, and nothing else.
+    // The body is exactly `BoxConfig.keys_hosts` in config order, and nothing else.
     #[test]
-    fn formats_5_5_keys_hosts_body_is_the_config_list_in_order() {
+    fn keys_hosts_body_is_the_config_list_in_order() {
         let hosts = [
             "keys.tenant-c.example".to_string(),
             "keys.example.org".to_string(),
@@ -1268,9 +1268,9 @@ mod tests {
         assert_eq!(back.keys_hosts, hosts);
     }
 
-    // FORMATS §5 item 5: "with no other field (unknown fields are refused, as everywhere)".
+    // The response has no other field (unknown fields are refused, as everywhere).
     #[test]
-    fn formats_5_5_keys_hosts_response_refuses_unknown_fields() {
+    fn keys_hosts_response_refuses_unknown_fields() {
         for body in [
             r#"{"keys_hosts":["keys.example.org"],"v":1}"#,
             r#"{"keys_hosts":["keys.example.org"],"extra":null}"#,
@@ -1285,8 +1285,8 @@ mod tests {
         assert!(serde_json::from_str::<KeysHostsResponse>(r#"{"keys_hosts":[]}"#).is_ok());
     }
 
-    // FORMATS §12 (api.rs): 400 malformed, 404 not found, 503 starting / dependency unreachable / outcome unknown /
-    // busy (§70.3: still loading state the request needs; retry).
+    // Status codes as api.rs defines them: 400 malformed, 404 not found, 503 starting / dependency unreachable / outcome unknown /
+    // busy (still loading state the request needs; retry).
     #[test]
     fn every_error_code_has_its_status() {
         use ApiErrorCode::*;

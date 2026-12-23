@@ -1,4 +1,4 @@
-# FORMATS §67.15 / §71.13: the gated constructors. Clippy's disallowed-methods lint is the PRIMARY gate (it sees
+# The gated constructors (trusted time, switched-off status). Clippy's disallowed-methods lint is the PRIMARY gate (it sees
 # macros, `Self::new`, re-exports and included code); scripts/check-gated-constructors.sh is the secondary one and
 # polices where `#[allow(clippy::disallowed_methods)]` may appear (item-level, only in the files listed in
 # scripts/gated-constructors.list, or in test code). Rust cannot restrict a constructor across crates: lint plus
@@ -7,7 +7,7 @@
 #   #[cfg(test)] #[allow(clippy::disallowed_methods)] mod tests { ... }   (cfg(test) first)
 # or `#![allow(clippy::disallowed_methods)]` at the root of an integration-test crate under tests/.
 disallowed-methods = [
-  { path = "box_records::signers::VersionSnapshot::new", reason = "the only gate for switched-off status (FORMATS §67.15, §71.13): allowed only item-level in a listed file or in test code" },
-  { path = "pb_formats::time::TrustedNow::from_trusted_clock", reason = "the only gate for trusted time (FORMATS §67.15, §71.13): only box-main's trusted-clock module (and listed test helpers) may construct a TrustedNow" },
-  { path = "keys_passkeys::statement::verify_related_origin_assertion", reason = "FORMATS §71.42: the docs gate's related-origin sign-in check; the box must never accept a related origin (allowed only in keys-passkeys' own tests)" },
+  { path = "box_records::signers::VersionSnapshot::new", reason = "the only gate for switched-off status: allowed only item-level in a listed file or in test code" },
+  { path = "pb_formats::time::TrustedNow::from_trusted_clock", reason = "the only gate for trusted time: only box-main's trusted-clock module (and listed test helpers) may construct a TrustedNow" },
+  { path = "keys_passkeys::statement::verify_related_origin_assertion", reason = "the docs gate's related-origin sign-in check; the box must never accept a related origin (allowed only in keys-passkeys' own tests)" },
 ]

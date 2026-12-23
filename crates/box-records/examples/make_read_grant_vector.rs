@@ -1,10 +1,10 @@
-//! Regenerate `pb-formats/vectors/record.read_grant.signed.json` (FORMATS §71.146). Test-only seed; never a real key.
+//! Regenerate `pb-formats/vectors/record.read_grant.signed.json`. Test-only seed; never a real key.
 //! Run: scripts/cargo.sh run -q -p box-records --example make_read_grant_vector > crates/pb-formats/vectors/record.read_grant.signed.json
 use box_records::RecordKey;
 use pb_formats::record::{LedgerReadGrant, READ_GRANT_MAX_TTL_MS, READ_GRANT_SCOPE};
 use pb_formats::{B64u, Hash32};
 
-/// The same test seed label as `make_signed_vector` (SHA-256 of it; not stored in the vector, FORMATS 61.8).
+/// The same test seed label as `make_signed_vector` (SHA-256 of it; not stored in the vector).
 const VECTOR_SEED_LABEL: &str = "caphub box-records test vector record key";
 
 fn main() {
@@ -34,7 +34,7 @@ fn main() {
     };
     key.sign_read_grant(&mut grant).unwrap();
     let signing_bytes = grant.signing_bytes().unwrap();
-    // FORMATS 71.149: an older page (the same grant with `before`, signed again).
+    // An older page (the same grant with `before`, signed again).
     let mut paged = grant.clone();
     paged.before = Some(std::collections::BTreeMap::from([
         (paged.streams[0].clone(), 2001),
@@ -59,7 +59,7 @@ fn main() {
         *b"caphub-box-file-v1\n",
     );
     let out = serde_json::json!({
-        "description": "FORMATS 71.146 LedgerReadGrant signed with ML-DSA-65 (FIPS 204, pure mode, empty context, hedged) by the box record key. signing_bytes = \"caphub-ledger-read-grant-v1\\n\" || JCS(grant with \"sig\": null). Test key: the same seed as record.kms_call.signed (SHA-256 of a fixed label in box-records' examples; not in this file, FORMATS 61.8). tampered_object (a widened stream list) and wrong_prefix_signing_bytes must both fail verification. paged_object: FORMATS 71.149, the same grant for an older page with `before` (signed; paged_signing_bytes); paged_tampered_object (a changed before value) must fail.",
+        "description": "LedgerReadGrant signed with ML-DSA-65 (FIPS 204, pure mode, empty context, hedged) by the box record key. signing_bytes = \"caphub-ledger-read-grant-v1\\n\" || JCS(grant with \"sig\": null). Test key: the same seed as record.kms_call.signed (SHA-256 of a fixed label in box-records' examples; not in this file). tampered_object (a widened stream list) and wrong_prefix_signing_bytes must both fail verification. paged_object: the same grant for an older page with `before` (signed; paged_signing_bytes); paged_tampered_object (a changed before value) must fail.",
         "public_key_b64u": B64u::encode(key.public_key()).0,
         "record_key_id": key.record_key_id().0,
         "object": grant,

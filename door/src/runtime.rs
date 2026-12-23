@@ -21,7 +21,7 @@ use crate::store::OpsBucket;
 /// Largest EIF the door downloads.
 pub const MAX_EIF_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
-/// `eif/` reads (FORMATS §71.30): signed with the door role's IMDS credentials, never anonymous.
+/// `eif/` reads: signed with the door role's IMDS credentials, never anonymous.
 pub struct S3Artifacts<S> {
     pub bucket: OpsBucket<DoorHttp>,
     pub creds: DoorCredentials<S>,
@@ -30,7 +30,7 @@ pub struct S3Artifacts<S> {
 }
 
 /// The signed GET for one `eif/` key: virtual-hosted or path-style like box-aws's S3 client, with
-/// `x-amz-expected-bucket-owner` signed in (§71.16).
+/// `x-amz-expected-bucket-owner` signed in.
 pub fn eif_get_request(
     bucket: &OpsBucket<DoorHttp>,
     key: &str,
@@ -192,7 +192,7 @@ pub struct AttestationProbe;
 
 impl Health for AttestationProbe {
     async fn attestation_answers(&self, cid: u32, port: u32, first_boot: bool) -> bool {
-        // §63.6: on a first boot the box serves login-authority while it waits for its anchor; attestation after.
+        // On a first boot the box serves login-authority while it waits for its anchor; attestation after.
         let path = if first_boot {
             LOGIN_AUTHORITY_PROBE
         } else {

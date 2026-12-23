@@ -1,4 +1,4 @@
-//! FORMATS §31.5: `Pcr0AllowList` v2 = §31.2's fields plus a REQUIRED `attestation_root_sha256`.
+//! `Pcr0AllowList` v2 = the v1 fields plus a REQUIRED `attestation_root_sha256`.
 //! `parse_pcr0_allow_list_v2` is the one rule set (pb-ledger's Go port mirrors it). Every negative
 //! asserts a refusal.
 use pb_formats::releaselog::{

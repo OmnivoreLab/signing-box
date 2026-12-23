@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The door server (SPEC \"The door\"): inbound TCP to vsock relay, vsock-proxy allow-list, and the installer that runs only activated box versions, swapping at 00:00 UTC. Holds no keys."
+description = "The door server: inbound TCP to vsock relay, vsock-proxy allow-list, and the installer that runs only activated box versions, swapping at 00:00 UTC. Holds no keys."
 
 [[bin]]
 name = "caphub-door"
@@ -33,7 +33,7 @@ base64.workspace = true
 aws-lc-rs = "=1.19.0"
 
 [features]
-# FORMATS §71.197/§71.205: the CAPDEV door only (ci/door/build.sh LOG=capdev, with CAPHUB_BOX_DEV_LOG_ROOT =
+# Only for the CAPDEV door (ci/door/build.sh LOG=capdev, with CAPHUB_BOX_DEV_LOG_ROOT =
 # release/trust-root.capdev.sha256): pb-releaselog reads the capdev log. Never in a staging/prod door; the
 # release-set check (scripts/check-no-standin.sh) refuses it there.
 dev-log = ["pb-releaselog/dev-log"]

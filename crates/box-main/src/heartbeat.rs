@@ -1,4 +1,4 @@
-//! Keeps trusted time current (FORMATS §47, §64.2).
+//! Keeps trusted time current.
 //!
 //! Trusted time is the running maximum of AWS `Date` headers received over TLS, so it only moves when the box hears
 //! from AWS. While the box waits on the ledger at start, or serves with no AWS traffic, it would lag. A ledger or PB

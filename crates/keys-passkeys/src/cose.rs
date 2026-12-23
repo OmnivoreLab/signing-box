@@ -1,7 +1,7 @@
-//! COSE public keys (FORMATS 4.3). Only these are accepted:
+//! COSE public keys. Only these are accepted:
 //! - ES256: kty EC2 (2), alg -7, crv P-256 (1), x and y of 32 bytes each, a valid curve point;
 //! - EdDSA: kty OKP (1), alg -8, crv Ed25519 (6), x of 32 bytes;
-//! - RS256: kty RSA (3), alg -257, n of 2048 to 4096 bits, e = 65537 (FORMATS 20.5).
+//! - RS256: kty RSA (3), alg -257, n of 2048 to 4096 bits, e = 65537.
 //!
 //! The key map must hold exactly those labels, in CTAP2 canonical order. Extra parameters and
 //! other orders are refused, so one key has one byte encoding and therefore one identity (the
@@ -54,7 +54,7 @@ impl CosePublicKey {
     pub fn parse(bytes: &[u8]) -> Result<Self, Refusal> {
         let value = cbor::decode_exact(bytes).map_err(|_| Refusal::UnsupportedKey)?;
         let map = cbor::as_map(&value).map_err(|_| Refusal::UnsupportedKey)?;
-        // One key, one encoding, one identity (FORMATS 4.3): labels in CTAP2 canonical order.
+        // One key, one encoding, one identity: labels in CTAP2 canonical order.
         if !cbor::keys_canonically_ordered(map) {
             return Err(Refusal::UnsupportedKey);
         }
@@ -142,7 +142,7 @@ impl CosePublicKey {
     }
 }
 
-/// FORMATS 20.5: big-endian modulus without a leading zero byte, 2048 to 4096 bits.
+/// The RSA modulus: big-endian without a leading zero byte, 2048 to 4096 bits.
 fn rsa_modulus_ok(n: &[u8]) -> bool {
     let Some(&first) = n.first() else {
         return false;
@@ -154,12 +154,12 @@ fn rsa_modulus_ok(n: &[u8]) -> bool {
     (2048..=4096).contains(&bits)
 }
 
-/// FORMATS 20.5: e = 65537, encoded as the three bytes 01 00 01.
+/// The RSA exponent: e = 65537, encoded as the three bytes 01 00 01.
 fn rsa_exponent_ok(e: &[u8]) -> bool {
     e == [0x01, 0x00, 0x01]
 }
 
-/// Ed25519 public key encodings that are refused (as in FORMATS 18.2 for release-log keys):
+/// Ed25519 public key encodings that are refused (as for release-log keys):
 /// - non-canonical: the y coordinate (sign bit cleared) is not below p = 2^255 - 19;
 /// - small order: y is that of a point of order 1, 2, 4 or 8. No private key stands behind such
 ///   a point, and signatures "by" it can be forged.
@@ -231,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_20_5_rsa_modulus_bounds_are_inclusive() {
+    fn rsa_modulus_bounds_are_inclusive() {
         for bits in [2047, 2048, 2049, 3072, 4095, 4096, 4097] {
             let n = modulus(bits);
             assert_eq!(
@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_20_5_small_order_table_is_consistent() {
+    fn small_order_table_is_consistent() {
         let mut p = [0xffu8; 32];
         p[0] = 0xed;
         p[31] = 0x7f;

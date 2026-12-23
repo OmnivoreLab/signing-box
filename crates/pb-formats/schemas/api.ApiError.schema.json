@@ -17,42 +17,42 @@
           "type": "string"
         },
         {
-          "description": "The order may be live at the exchange; retry with the SAME request_id, never a new one (FORMATS §23.4).",
+          "description": "The order may be live at the exchange; retry with the SAME request_id, never a new one, since the exchange client order id is derived from it.",
           "enum": [
             "outcome_unknown"
           ],
           "type": "string"
         },
         {
-          "description": "HTTP 409: (tenant, key_ref, request_id) was already used with a different order body; nothing was done (contracts-v0.22, FORMATS §40.1).",
+          "description": "HTTP 409: (tenant, key_ref, request_id) was already used with a different order body; nothing was done (contracts-v0.22).",
           "enum": [
             "request_id_conflict"
           ],
           "type": "string"
         },
         {
-          "description": "HTTP 503: the exchange could not be reached during a key check or a pasted-secret check (FORMATS §55.2).",
+          "description": "HTTP 503: the exchange could not be reached during a key check or a pasted-secret check.",
           "enum": [
             "exchange_unavailable"
           ],
           "type": "string"
         },
         {
-          "description": "HTTP 409: a recovery is already in flight for this identity (FORMATS §71.52).",
+          "description": "HTTP 409: a recovery is already in flight for this identity.",
           "enum": [
             "recovery_in_flight"
           ],
           "type": "string"
         },
         {
-          "description": "HTTP 409: a registration or link challenge is already in flight for this PB user (FORMATS §71.72).",
+          "description": "HTTP 409: a registration or link challenge is already in flight for this PB user.",
           "enum": [
             "registration_in_flight"
           ],
           "type": "string"
         },
         {
-          "description": "HTTP 503: the box is still loading what this request needs (e.g. an identity's key state, §54); retry.",
+          "description": "HTTP 503: the box is still loading what this request needs (e.g. an identity's key state after a restart); retry.",
           "enum": [
             "busy"
           ],

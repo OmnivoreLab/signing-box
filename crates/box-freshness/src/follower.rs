@@ -1,7 +1,7 @@
-//! The box's view of the release log: pb-releaselog's `LogVerifier` fed from S3 (FORMATS 24, 34–36,
-//! 45.4). One follower per box. Every query answers "stopped" (None / false) unless the newest
+//! The box's view of the release log: pb-releaselog's `LogVerifier` fed from S3.
+//! One follower per box. Every query answers "stopped" (None / false) unless the newest
 //! refresh reached the end of the log: entry 1 not found, a pause, a failed or cancelled refresh
-//! all count as not fresh (FORMATS 24.8).
+//! all count as not fresh.
 
 use crate::store::{Bucket, Fetched, ObjectStore};
 use pb_formats::releaselog::{Pcr0AllowList, SwitchScope};
@@ -20,7 +20,7 @@ pub const MAX_PENDING_ALARMS: usize = 256;
 /// Unlike ordinary alarms, the FIRST ones are kept (the first equivocation is the evidence); later
 /// ones are still counted in `high_total`.
 pub const MAX_PENDING_HIGH_ALARMS: usize = 64;
-/// Most distinct signing keys whose single-signer forks are grouped (FORMATS 69.6). Forks are
+/// Most distinct signing keys whose single-signer forks are grouped. Forks are
 /// validly signed by a key-set member, so the real number is the size of the key sets; beyond
 /// this, further keys' forks are counted in `total` only.
 pub const MAX_FORK_SIGNERS: usize = 1024;
@@ -45,7 +45,7 @@ pub enum FollowerAlarm {
     JunkUnderPrefix {
         key: String,
     },
-    /// A release-log object over 1 MiB (FORMATS 35.2): a no-op, not downloaded. pb-releaselog's
+    /// A release-log object over 1 MiB: a no-op, not downloaded. pb-releaselog's
     /// own alarm for it carries the hash of a stand-in, so this one names the key and real size.
     Oversized {
         key: String,
@@ -59,7 +59,7 @@ pub enum FollowerAlarm {
 }
 
 impl FollowerAlarm {
-    /// Equivocation: people investigate (FORMATS 24.2).
+    /// Equivocation: people investigate.
     pub fn high_severity(&self) -> bool {
         matches!(self, FollowerAlarm::Log(a) if a.high_severity())
     }
@@ -75,7 +75,7 @@ pub struct DrainedAlarms {
     pub total: u64,
     /// High-severity alarms raised since the last drain, including any not kept.
     pub high_total: u64,
-    /// The first single-signer fork (FORMATS 69.6) of each signing key the follower ever saw, in
+    /// The first single-signer fork of each signing key the follower ever saw, in
     /// their own keep-FIRST queue (at most [`MAX_PENDING_FORK_ALARMS`] per drain): one key holds at
     /// most one slot, and no flood of other ordinary alarms can push a fork out.
     pub forks: Vec<FollowerAlarm>,
@@ -97,14 +97,14 @@ struct Alarms {
 /// The release-log follower.
 pub struct ReleaseLogFollower {
     verifier: Mutex<LogVerifier>,
-    /// Serialises refreshes: one walk of the log at a time, across awaits (FORMATS 45.3).
+    /// Serialises refreshes: one walk of the log at a time, across awaits.
     refreshing: tokio::sync::Mutex<()>,
     alarms: Mutex<Alarms>,
     /// The newest refresh reached the end of the log. Cleared when a refresh starts failing or is
     /// dropped before it finishes, so the previous "fresh" never outlives a newer attempt.
     last_ok: AtomicBool,
     /// The newest S3 server time (`Date` header) the follower's own listings carried: AWS time
-    /// read after the order arrived (FORMATS 47). `i64::MIN` = none yet.
+    /// read after the order arrived. `i64::MIN` = none yet.
     newest_server_time: AtomicI64,
 }
 
@@ -134,7 +134,7 @@ impl Drop for WalkGuard<'_> {
 
 impl ReleaseLogFollower {
     /// `trust_root` = SHA-256 of entry 1's stored bytes, from the box image
-    /// (release/trust-root.sha256, FORMATS 16).
+    /// (release/trust-root.sha256).
     pub fn new(trust_root: Hash32) -> Self {
         ReleaseLogFollower {
             verifier: Mutex::new(LogVerifier::new(trust_root)),
@@ -167,7 +167,7 @@ impl ReleaseLogFollower {
                 d.high.push(a);
             }
         } else {
-            // Single-signer forks are grouped per signing key (FORMATS 69.6): the first one of each
+            // Single-signer forks are grouped per signing key: the first one of each
             // key is kept in its own keep-first queue, the rest only counted, so one key cannot
             // push out other alarms and no other alarms can push out a fork.
             if let FollowerAlarm::Log(Alarm {
@@ -209,7 +209,7 @@ impl ReleaseLogFollower {
         }
     }
 
-    /// The newest S3 server time seen by this follower's listings, if any (FORMATS 47).
+    /// The newest S3 server time seen by this follower's listings, if any.
     pub fn newest_server_time(&self) -> Option<UnixMillis> {
         match self.newest_server_time.load(Ordering::SeqCst) {
             i64::MIN => None,
@@ -223,7 +223,7 @@ impl ReleaseLogFollower {
     }
 
     /// Read the log from the next unread key to its end (or to a pause). The walk starts after
-    /// this call (FORMATS 45.3), so a `Fresh` answer is fresh for the caller.
+    /// this call, so a `Fresh` answer is fresh for the caller.
     pub async fn refresh(&self, store: &impl ObjectStore) -> RefreshState {
         let _walk = self.refreshing.lock().await;
         let mut guard = WalkGuard {
@@ -288,7 +288,7 @@ impl ReleaseLogFollower {
         }
     }
 
-    /// List one release-log key and fetch its oldest version (the object, FORMATS 24.4). An `Err`
+    /// List one release-log key and fetch its oldest version (the object). An `Err`
     /// is a transient pause. A listing that contradicts itself is never guessed at.
     async fn read_key(&self, store: &impl ObjectStore, key: &str) -> Result<StoredEntry, String> {
         let listing = store
@@ -309,7 +309,7 @@ impl ReleaseLogFollower {
             }
         }
         if listing.truncated {
-            // box-main pages to the oldest at release-log keys (FORMATS 45.4); a truncated answer
+            // box-main pages to the oldest at release-log keys; a truncated answer
             // here is a client bug: never guess the object.
             return Err("release-log listing truncated".into());
         }
@@ -320,7 +320,7 @@ impl ReleaseLogFollower {
                 // Versions exist but the oldest is missing: never read that as the end of the log.
                 return Err("listing counts versions but names no oldest".into());
             }
-            // No object version: the end of the log (a marker-only key too, FORMATS 35.1).
+            // No object version: the end of the log (a marker-only key too).
             return Ok(StoredEntry {
                 key: key.to_owned(),
                 stored_at: 0,
@@ -346,7 +346,7 @@ impl ReleaseLogFollower {
                 bytes,
                 full_object_checksum,
             }) => (Ok(bytes), full_object_checksum),
-            // Over the limit: a no-op by pb-releaselog's own size rule (FORMATS 35.2). Hand it an
+            // Over the limit: a no-op by pb-releaselog's own size rule. Hand it an
             // object one byte over the limit instead of downloading the real one. A "too large"
             // answer for a size within the limit (1 MiB itself is allowed) is a client bug: pause.
             Ok(Fetched::TooLarge { size }) if size > MAX_OBJECT_BYTES as u64 => {
@@ -371,13 +371,13 @@ impl ReleaseLogFollower {
         })
     }
 
-    /// The reader is caught up and not paused (FORMATS 24.8).
+    /// The reader is caught up and not paused.
     pub fn is_fresh(&self) -> bool {
         self.fresh(&self.v())
     }
 
     /// seq of the last valid entry, while fresh: the `log_seq` a stop record carries when read
-    /// after the stop decision (FORMATS 27.2).
+    /// after the stop decision.
     pub fn head_seq(&self) -> Option<u64> {
         let v = self.v();
         if !self.fresh(&v) {
@@ -386,7 +386,7 @@ impl ReleaseLogFollower {
         v.head().map(|(seq, _)| seq)
     }
 
-    /// FORMATS 27.2: an applied `on_switch` with exactly this scope and seq > `after_seq`. False
+    /// Whether an applied `on_switch` exists with exactly this scope and seq > `after_seq`. False
     /// while not fresh. Answers from the last refresh: box-main's adapter for box-rulebook's
     /// `SwitchReader` calls [`Self::refresh_now`] first (None → not fresh → keep the stop).
     pub fn on_switch_after(&self, scope: &SwitchScope, after_seq: u64) -> bool {
@@ -405,7 +405,7 @@ impl ReleaseLogFollower {
 
     /// pb-releaselog's whole report at the head (every activation with its `stored_at`, off and on
     /// switches, …), e.g. for the door installer picking the version in force at a given time
-    /// (FORMATS 71.24). None while not fresh, like every other answer.
+    /// in the past. None while not fresh, like every other answer.
     pub fn report(&self) -> Option<pb_releaselog::LogReport> {
         let v = self.v();
         if !self.fresh(&v) {
@@ -414,9 +414,9 @@ impl ReleaseLogFollower {
         v.report()
     }
 
-    /// FORMATS 29.1 / 34.3 / 36: does a box-file signature by box version `pcr0` still count for a
+    /// Does a box-file signature by box version `pcr0` still count for a
     /// file stored at `file_stored_at` (S3 LastModified)? None while not fresh. The answer is
-    /// pb-releaselog's own rule, unchanged (parity-tested). FORMATS 69.8 (counts only while
+    /// pb-releaselog's own rule, unchanged (parity-tested). The stricter rule (counts only while
     /// activated and outside every off period, even after a later on_switch) is not applied here:
     /// whether `pcr0` was ever activated is the
     /// caller's pin check.
@@ -428,7 +428,7 @@ impl ReleaseLogFollower {
         v.report().map(|r| r.box_file_counts(pcr0, file_stored_at))
     }
 
-    /// FORMATS 31: the box versions the log currently allows. None while not fresh.
+    /// The box versions the log currently allows. None while not fresh.
     pub fn pcr0_allow_list(&self) -> Option<Pcr0AllowList> {
         let v = self.v();
         if !self.fresh(&v) {
@@ -437,7 +437,7 @@ impl ReleaseLogFollower {
         v.report().map(|r| r.pcr0_allow_list())
     }
 
-    /// The latest valid activation of `pcr0` (FORMATS 45.2 needs its fast-lane flag and visible
+    /// The latest valid activation of `pcr0` (the caller needs its fast-lane flag and visible
     /// time). None while not fresh or never activated.
     pub fn activation_of(&self, pcr0: &str) -> Option<Activation> {
         let v = self.v();
@@ -519,7 +519,7 @@ fn pause_text(p: &Pause) -> String {
 }
 
 /// The latest (highest seq) valid activation of `pcr0`: off/on switches add no activations, so this
-/// is the one the box runs under (FORMATS 45.2).
+/// is the one the box runs under.
 pub fn latest_activation(activations: &[Activation], pcr0: &str) -> Option<Activation> {
     activations
         .iter()
@@ -557,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_69_6_one_key_signing_300_forks_holds_one_slot_and_another_keys_fork_survives() {
+    fn one_key_signing_300_forks_holds_one_slot_and_another_keys_fork_survives() {
         let f = ReleaseLogFollower::new(Hash32::of(b"root"));
         f.alarm(fork(1, "engineer-b"));
         for k in 0..300 {
@@ -590,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_69_6_a_flood_of_other_ordinary_alarms_never_pushes_out_a_fork() {
+    fn a_flood_of_other_ordinary_alarms_never_pushes_out_a_fork() {
         let f = ReleaseLogFollower::new(Hash32::of(b"root"));
         f.alarm(fork(1, "engineer-a"));
         for k in 0..(MAX_PENDING_ALARMS * 2) {
@@ -603,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_69_6_forks_beyond_one_drains_queue_are_counted_and_the_keys_next_fork_kept() {
+    fn forks_beyond_one_drains_queue_are_counted_and_the_keys_next_fork_kept() {
         let f = ReleaseLogFollower::new(Hash32::of(b"root"));
         let n = MAX_PENDING_FORK_ALARMS + 6;
         for i in 0..n {
@@ -620,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_69_6_the_per_drain_count_map_is_bounded_even_when_the_fork_queue_is_full() {
+    fn the_per_drain_count_map_is_bounded_even_when_the_fork_queue_is_full() {
         // Few keys reported so far, many new keys in one drain: the fork queue fills at 64, and
         // the per-key counts stop at MAX_FORK_SIGNERS keys; the rest count in `total` only.
         let f = ReleaseLogFollower::new(Hash32::of(b"root"));
@@ -638,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_69_6_fork_grouping_holds_at_most_max_fork_signers_keys() {
+    fn fork_grouping_holds_at_most_max_fork_signers_keys() {
         let f = ReleaseLogFollower::new(Hash32::of(b"root"));
         let mut next = 0;
         while next < MAX_FORK_SIGNERS {

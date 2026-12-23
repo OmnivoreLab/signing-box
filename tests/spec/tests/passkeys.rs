@@ -1,5 +1,5 @@
 //! level: stack
-//! Passkeys and identity (S:Passkeys and identity; F§4, F§5, F§12, F§13, F§20, F§21) against the box's
+//! Passkeys and identity (S:Passkeys and identity) against the box's
 //! HTTP API. Stack level: PENDING(box-main) until the box runs in the shared local stack.
 
 use pb_formats::api::*;
@@ -153,7 +153,7 @@ fn other_kinds(pk: &SoftPasskey) -> Vec<StatementBody> {
     ]
 }
 
-// ---------- registration (F§4, F§20) ----------
+// ---------- registration ----------
 
 // covers: SPEC-PK-1, SPEC-PK-4, SPEC-PK-11, SPEC-PK-34, SPEC-PK-37
 #[test]
@@ -242,7 +242,7 @@ fn registration_with_unissued_challenge_refused() {
         recovery_code_hash("x"),
         &RegOpts::new(&b.keys_host),
     );
-    // Unissued, spent and expired challenges are indistinguishable: challenge_expired (F§71.58).
+    // Unissued, spent and expired challenges are indistinguishable: challenge_expired.
     assert_refused!(b.register(&reg), R::ChallengeExpired);
     let o = RegOpts::new(&b.keys_host)
         .ceremony(Ceremony::create(&b.keys_host).challenge(&seed32(&unique("other"))));
@@ -273,7 +273,7 @@ fn registration_challenge_is_single_use() {
         recovery_code_hash("b"),
         &opts,
     );
-    // A spent challenge is indistinguishable from an unissued one: challenge_expired (F§71.58).
+    // A spent challenge is indistinguishable from an unissued one: challenge_expired.
     assert_refused!(b.register(&second), R::ChallengeExpired);
 }
 
@@ -283,7 +283,7 @@ fn registration_challenge_is_single_use() {
 fn registration_challenge_expires_after_5_minutes() {
     let b = BoxClient::connect();
     let ch = b.challenge();
-    // Expiry is judged in trusted time, which can lag wall time by ~11 s (F§47; box-transport): wait
+    // Expiry is judged in trusted time, which can lag wall time by ~11 s (box-transport): wait
     // 15 s past expires_at.
     std::thread::sleep(std::time::Duration::from_millis(
         (ch.expires_at - now_ms()).max(0) as u64 + 15_000,
@@ -389,7 +389,7 @@ fn registration_refuses_disallowed_keys() {
         "P-256 point off the curve"
     );
     // The small-order key "signs" its own possession proof with R = identity, S = 0, which a lenient
-    // Ed25519 verifier accepts for any message: only the key check (F§20.5) can refuse it.
+    // Ed25519 verifier accepts for any message: only the key check can refuse it.
     let forged = SoftPasskey::small_order_ed25519(&unique("small"));
     assert_refused!(
         register_with(&b, &forged, RegOpts::new(&b.keys_host)),
@@ -497,7 +497,7 @@ fn registration_needs_proof_of_possession_by_the_new_key() {
 fn a_victims_public_passkey_cannot_be_listed_in_an_attackers_identity() {
     // An attacker knows the victim's credential id and public key (identity records are public) but
     // cannot sign with it. The victim key is not registered anywhere, so the only thing that can
-    // stop the attacker is the proof of possession (F§20.1).
+    // stop the attacker is the proof of possession.
     let (b, attacker_pk, attacker) = setup();
     let victim_pk = SoftPasskey::es256(&unique("victim"));
     // (a) Recover the attacker's own identity onto the victim's key.
@@ -592,7 +592,7 @@ fn registration_with_unknown_version_or_field_is_400() {
     );
 }
 
-// ---------- statements (F§5, F§20, F§21) ----------
+// ---------- statements ----------
 
 // covers: SPEC-PK-28, SPEC-PK-4, SPEC-PK-17
 #[test]
@@ -650,7 +650,7 @@ fn add_passkey_needs_the_new_keys_co_signature_and_only_add_passkey_takes_one() 
     let undomained = a.new.co_sign_without_domain(&a.st, &b.keys_host);
     assert!(
         b.submit_co(&signed, Some(undomained)).refusal().is_some(),
-        "a main-signature assertion by the new key is not a co-signature (F§28.2)"
+        "a main-signature assertion by the new key is not a co-signature"
     );
     assert_eq!(b.identity(&r.identity).seq, 1, "nothing added");
     // A co-signature on any other statement kind is refused: RemovePasskey of a second credential is
@@ -987,7 +987,7 @@ fn resubmitted_statement_is_never_applied_twice() {
     let first = submit_add(&b, &pk, &a, &get(&b));
     assert_accepted!(first);
     let seq = b.identity(&r.identity).seq;
-    // F§21.4: a statement already in the chain returns the original outcome, and changes nothing.
+    // A statement already in the chain returns the original outcome, and changes nothing.
     assert_eq!(
         submit_add(&b, &pk, &a, &get(&b)),
         first,
@@ -1133,7 +1133,7 @@ fn add_passkey_with_invalid_key_or_reused_id_refused() {
         assert!(out.refusal().is_some(), "{what} must be refused: {out:?}");
     }
     // Small-order Ed25519, co-signed with R = identity, S = 0 (valid under lenient Ed25519 checks):
-    // only the key check (F§20.5) can refuse it.
+    // only the key check can refuse it.
     let forged = add_key(
         &b,
         &r.identity,
@@ -1152,7 +1152,7 @@ fn add_passkey_with_invalid_key_or_reused_id_refused() {
     );
 }
 
-// ---------- recovery (F§5, F§13.3, F§13.4, F§20.4) ----------
+// ---------- recovery ----------
 
 fn recovery_request(
     b: &BoxClient,
@@ -1464,7 +1464,7 @@ fn rule_book_statements_are_routed_only_to_rulebooks() {
 #[ignore = "spec gate"]
 fn a_co_signature_passes_every_ceremony_check() {
     // A breached docs gate or PB could get the victim's passkey to sign at another origin with the
-    // co-signature challenge; the co-signature must pass §5.3–5.5 like any assertion.
+    // co-signature challenge; the co-signature must pass the same checks as any assertion.
     let (b, pk, r) = setup();
     let h = b.keys_host.clone();
     let bent = [

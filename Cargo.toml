@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/pb-formats", "crates/box-records", "crates/pb-releaselog", "crates/keys-passkeys", "crates/box-transport", "crates/box-main", "crates/box-rulebook", "tests/spec", "tests/pb-test-client", "crates/box-attest-seal", "crates/box-awsrules", "crates/keys-intake", "crates/box-freshness", "crates/box-limits", "crates/box-aws", "crates/box-ex-core", "crates/box-ex-bybit", "crates/box-ex-binance", "crates/box-ex-okx", "crates/box-ex-deribit", "crates/box-ex-coinbase", "crates/keys-ui", "crates/pb-box-client", "crates/pb-enroll", "door"]
 
 [workspace.lints.rust]
-# No unsafe code anywhere (§71.13 gate): an unsafe transmute or ptr::read could build a
+# No unsafe code anywhere (it guards the gated constructors): an unsafe transmute or ptr::read could build a
 # TrustedNow or VersionSnapshot without the gated constructor. Every member opts in with `[lints] workspace = true`
 # (scripts/check-gated-constructors.sh checks it). deny, not forbid: a test that truly needs unsafe can allow it,
 # visibly, under tests/.

@@ -1,4 +1,4 @@
-//! Self-proving chained records in S3 (FORMATS §3, §17.1): `identities/<identity>/<seq:012>.json`
+//! Self-proving chained records in S3: `identities/<identity>/<seq:012>.json`
 //! holds an `IdentityRecordFile`, `keys/<key_ref>/<seq:012>.json` a `KeyRecordFile`. Each is the
 //! record plus the proof that authorised it. A reader accepts seq N+1 only if its proof verifies
 //! against seq N and the record is exactly what that proof allows; otherwise that chain is broken
@@ -8,7 +8,7 @@
 //! (and verifies identity chains, behind [`StatementVerifier`]), keys-intake builds key records.
 //! They hand the next file and its `StatementAccepted { head }` to [`Env::append_identity`] /
 //! [`Env::append_key`], which refuse anything the reader would not accept, write S3 first and then
-//! the ledger record (§21.1). Key-chain transitions are checked here.
+//! the ledger record. Key-chain transitions are checked here.
 
 use crate::env::{Env, Subject};
 use crate::error::{RuleBookError, Stop};
@@ -32,7 +32,7 @@ pub struct Stored<R> {
     pub last_modified: UnixMillis,
 }
 
-/// The identity record that was newest at S3 time `t` (FORMATS §17.2).
+/// The identity record that was newest at S3 time `t`.
 pub fn record_at(chain: &[Stored<IdentityRecord>], t: UnixMillis) -> Option<&IdentityRecord> {
     chain
         .iter()
@@ -79,7 +79,7 @@ pub fn key_shape(r: &KeyRecord) -> Result<(), String> {
     if r.key_ref != Hash32::of(r.kms_key_arn.as_bytes()) {
         return Err(bad("key_ref must be SHA-256 of kms_key_arn"));
     }
-    // §71.125: only a bring-your-own key awaiting its id has none; a public key belongs to bring-your-own.
+    // Only a bring-your-own key awaiting its id has none; a public key belongs to bring-your-own.
     match (&r.exchange_key_id, &r.status) {
         (Some(_), KeyStatus::AwaitingKeyId) => {
             return Err(bad("a key awaiting its id has no exchange_key_id"));
@@ -98,7 +98,7 @@ pub fn key_shape(r: &KeyRecord) -> Result<(), String> {
 }
 
 /// `prev` with the per-version fields of `r`: anything else differing is an unauthorised change.
-/// This includes `passphrase` (§42.1): only ConnectKey and ReplaceKey may set it, RemoveKey clears
+/// This includes `passphrase`: only ConnectKey and ReplaceKey may set it, RemoveKey clears
 /// it, every other transition carries it unchanged.
 fn carried(prev: &KeyRecord, r: &KeyRecord) -> KeyRecord {
     let mut e = prev.clone();
@@ -109,9 +109,9 @@ fn carried(prev: &KeyRecord, r: &KeyRecord) -> KeyRecord {
     e
 }
 
-/// Is `file` a valid successor of `prev` (None = first record)? §17.1. `owner` is the owner's
+/// Is `file` a valid successor of `prev` (None = first record)? `owner` is the owner's
 /// identity record that was newest at this key object's S3 time.
-/// `door_ips` = the door's egress IPs from the image configuration (FORMATS §52.7).
+/// `door_ips` = the door's egress IPs from the image configuration.
 pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
     prev: Option<&KeyRecord>,
     file: &KeyRecordFile,
@@ -181,7 +181,7 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                     {
                         return Err(bad("record differs from the connect statement"));
                     }
-                    // §65.6: the sealed passphrase of a new key is
+                    // The sealed passphrase of a new key is
                     // bound to THIS key, as for ReplaceKey.
                     if r.passphrase
                         .as_ref()
@@ -189,7 +189,7 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                     {
                         return Err(bad("the sealed passphrase is bound to another key"));
                     }
-                    // §71.121: a first-key statement connects the key already attached to the tenant
+                    // A first-key statement connects the key already attached to the tenant
                     // its v1 creates (T = rulebook_hash); a plain connect starts unattached.
                     let tenant = match &st.body {
                         StatementBody::ConnectKeyNewTenant { rulebook_hash, .. } => {
@@ -197,7 +197,7 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                         }
                         _ => None,
                     };
-                    // §71.125: without an id the key awaits it (bring-your-own); with one it is pending its check.
+                    // Without an id the key awaits it (bring-your-own); with one it is pending its check.
                     let fresh = if r.exchange_key_id.is_none() {
                         KeyStatus::AwaitingKeyId
                     } else {
@@ -227,14 +227,14 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                     e.key_spec = *key_spec;
                     e.exchange_key_id = exchange_key_id.clone();
                     e.verification = None;
-                    // §71.125: a bring-your-own replace keeps its KMS key and public key and awaits a new id.
+                    // A bring-your-own replace keeps its KMS key and public key and awaits a new id.
                     e.status = if exchange_key_id.is_none() {
                         KeyStatus::AwaitingKeyId
                     } else {
                         KeyStatus::PendingVerification
                     };
-                    // §42.1: a replacement may set or change the sealed passphrase, but only one
-                    // sealed for THIS key (§65.6): an envelope bound to another key_ref is refused.
+                    // A replacement may set or change the sealed passphrase, but only one
+                    // sealed for THIS key: an envelope bound to another key_ref is refused.
                     if r.passphrase
                         .as_ref()
                         .is_some_and(|sp| sp.context.key_ref != p.key_ref)
@@ -246,7 +246,7 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                         return Err(bad("record differs from the replace statement"));
                     }
                 }
-                // §71.125 step 2: only a bring-your-own key awaiting its id takes one.
+                // Bring-your-own step 2 (setting the exchange key id): only a key awaiting its id takes one.
                 (
                     StatementBody::SetExchangeKeyId {
                         key_ref,
@@ -268,7 +268,7 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                 (StatementBody::RemoveKey { key_ref }, Some(p)) => {
                     let mut e = carried(p, r);
                     e.status = KeyStatus::Removed;
-                    // §42.1: a removed key keeps no passphrase.
+                    // A removed key keeps no passphrase.
                     e.passphrase = None;
                     if *key_ref != p.key_ref || *r != e {
                         return Err(bad("record differs from the remove statement"));
@@ -297,7 +297,7 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                 .verify_record(record)
                 .map_err(|e| format!("box record refused: {e}"))?;
             let verification = match &record.body {
-                // §39.4: the check names the key version it verified (seq N and its exchange key id).
+                // The check names the key version it verified (seq N and its exchange key id).
                 RecordBody::KeyCheck {
                     key_ref,
                     exchange_key_id,
@@ -318,13 +318,13 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
             if r.cause != canon(record)? {
                 return Err(bad("cause must be the box record hash"));
             }
-            // Defence in depth next to §39.4: a check made before the version it moves forward
+            // Defence in depth next to the key-version check above: a check made before the version it moves forward
             // cannot apply to it.
             if r.at <= p.at || verification.checked_at < p.at || record.at < p.at {
                 return Err(bad("box check predates the key version it applies to"));
             }
             let ok = verification.trade_only && verification.withdrawals_disabled && {
-                // §52.7, the one shared implementation (contracts-v0.26, §55.3).
+                // The IP-lock rule, from the one shared implementation (contracts-v0.26).
                 let door: Vec<String> = door_ips.iter().cloned().collect();
                 pb_formats::keys::ip_lock_acceptable(verification, &door)
             };
@@ -352,18 +352,18 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
 pub trait ChainFile: Serialize + DeserializeOwned + Clone + Send + Sync {
     /// Top-level S3 prefix.
     const DIR: &'static str;
-    /// `statement_kind` for head records this crate writes itself (§21.3 backfill).
+    /// `statement_kind` for head records this crate writes itself (the backfill after a crash between the S3 write and the ledger write).
     const KIND: &'static str;
     fn subject(&self) -> &Hash32;
     fn seq(&self) -> u64;
     fn cause(&self) -> &Hash32;
     /// Identity whose ledger stream the head record goes to.
     fn owner(&self) -> &IdentityId;
-    /// The box's signature on this file (§29).
+    /// The box's signature on this file.
     fn box_signature(&self) -> Option<&BoxFileSignature>;
     fn with_box_signature(&self, sig: Option<BoxFileSignature>) -> Self;
     /// The stop subject this file belongs to (keys carry their owner: the ledger finds key heads
-    /// and stops in the owner's stream, §19.7).
+    /// and stops in the owner's stream).
     fn subject_of(&self) -> Subject;
 }
 impl ChainFile for IdentityRecordFile {
@@ -421,7 +421,7 @@ impl ChainFile for KeyRecordFile {
     }
 }
 
-/// The bytes the box signs for a chain file (§29.1).
+/// The bytes the box signs for a chain file.
 pub fn payload_of<F: ChainFile>(f: &F) -> Result<Vec<u8>, RuleBookError> {
     box_file_payload(&f.with_box_signature(None)).map_err(RuleBookError::Internal)
 }
@@ -448,7 +448,7 @@ fn s3(e: StoreError) -> RuleBookError {
     RuleBookError::S3Unavailable(e.0)
 }
 
-/// §65.3: the box-signature verdicts of files that [`Env::files_of`] has just verified, one by one,
+/// The box-signature verdicts of files that [`Env::files_of`] has just verified, one by one,
 /// with `BoxKeys::verify_file` at their S3 times (it refuses any file that does not verify, so
 /// every file it returns has a valid signature over exactly its own payload).
 fn verdicts_of<F: ChainFile>(verified: &[F]) -> Result<BoxVerdicts, RuleBookError> {
@@ -462,7 +462,7 @@ fn verdicts_of<F: ChainFile>(verified: &[F]) -> Result<BoxVerdicts, RuleBookErro
 }
 
 /// Whether a failed write may give its replay claim back: only when nothing can have reached S3
-/// (FORMATS §21). Written (`Ok`, a pending head record) or unknown (S3 unreachable, possibly
+/// in any way. Written (`Ok`, a pending head record) or unknown (S3 unreachable, possibly
 /// mid-write) keeps it: the statement stays used, and the user signs a new one.
 fn certainly_unwritten(r: &Result<(), RuleBookError>) -> bool {
     !matches!(
@@ -502,7 +502,7 @@ where
     }
 
     /// Raw files of a chain, oldest first, with S3 times: structure, canonical form and the
-    /// rollback check (§17.3, §21.2). Empty if the subject does not exist.
+    /// rollback check. Empty if the subject does not exist.
     async fn files_of<F: ChainFile>(
         &self,
         subject: &Subject,
@@ -553,7 +553,7 @@ where
                     "holds another subject or number",
                 ));
             }
-            // §29: only files the box itself accepted and signed exist.
+            // Only files the box itself accepted and signed exist.
             let sig = f.box_signature().cloned().ok_or_else(|| {
                 detected(subject, StopReason::InvalidProof, s.n, "no box signature")
             })?;
@@ -572,7 +572,7 @@ where
             }
             out.push((f, s.last_modified));
         }
-        // §51 / §67.4, only once every record verified (never extend
+        // Retention is extended only once every record verified (never extend
         // junk): the head in force, and the record it replaced (N−1), checked at every pass and
         // extended only while short.
         if let Some(last) = slots.last() {
@@ -584,7 +584,7 @@ where
         Ok(out)
     }
 
-    /// §17.3 / §21.2: S3's head must not be behind the newest head this box's ledger records
+    /// S3's head must not be behind the newest head this box's ledger records
     /// name, nor behind what this process has already seen.
     async fn check_head(&self, subject: &Subject, s3_len: u64) -> Result<(), RuleBookError> {
         let (chain, id) = subject.chain();
@@ -618,7 +618,7 @@ where
         Ok(())
     }
 
-    /// §21.3: S3 ahead of the ledger (a crash between the two writes) — the chain has just been
+    /// S3 ahead of the ledger (a crash between the two writes) — the chain has just been
     /// verified, so write the missing head record. Best effort: retried at the next read.
     async fn backfill_head<F: ChainFile>(&self, newest: Option<&F>) {
         let Some(f) = newest else { return };
@@ -674,7 +674,7 @@ where
         &self,
         identity: &IdentityId,
     ) -> Result<(Vec<Stored<IdentityRecord>>, Option<V::Chain>), RuleBookError> {
-        // FORMATS §71.127: a canary identity named in the measured box-config resolves from the config only; any
+        // A canary identity named in the measured box-config resolves from the config only; any
         // identities/<canary>/ object in S3 is never read.
         if let Some(c) = self.verifier.config_identity(identity) {
             let (chain, record) = c.map_err(RuleBookError::Statement)?;
@@ -698,7 +698,7 @@ where
         Ok((records, chain))
     }
 
-    /// Whole identity chain, every transition verified by keys-passkeys (§17.1). Empty = no such
+    /// Whole identity chain, every transition verified by keys-passkeys. Empty = no such
     /// identity. A broken chain is recorded as `ChainStopped` and refused until an `on_switch`.
     pub async fn identity_chain(
         &self,
@@ -809,7 +809,7 @@ where
 
     /// Whole key chain, every transition verified against the owner's identity at that S3 time.
     /// `owner` is the identity that owns the key (its ledger stream holds the key's heads and stops,
-    /// §19.7); every record must name it.
+    /// and is read for them); every record must name it.
     pub async fn key_chain(
         &self,
         key_ref: &KeyRef,
@@ -819,10 +819,10 @@ where
         self.finish(r).await
     }
 
-    /// Write identity seq 1 (FORMATS §4 step 3: one first registration per identity). `write` is
+    /// Write identity seq 1 (an identity is registered only once). `write` is
     /// keys-passkeys' accepted registration (live challenge checked there); its head record is
-    /// written after the S3 put (§21.1).
-    /// `now` = the box's trusted now (FORMATS §47), used for retention (§51).
+    /// written after the S3 put.
+    /// `now` = the box's trusted now, used for retention.
     pub async fn create_identity(
         &self,
         write: &V::IdentityWrite,
@@ -838,7 +838,7 @@ where
         r
     }
 
-    /// FORMATS §71.127: nothing is ever written for a canary identity from the box-config.
+    /// Nothing is ever written for a canary identity from the box-config.
     fn refuse_config_identity(&self, identity: &IdentityId) -> Result<(), RuleBookError> {
         if self.verifier.config_identity(identity).is_some() {
             return Err(RuleBookError::InvalidRecord(
@@ -850,7 +850,7 @@ where
 
     /// Append the next identity record. `write` is keys-passkeys' accepted transition (live
     /// statement with its replay claim, or a recovery); re-checked against the stored chain here.
-    /// `now` = the box's trusted now (FORMATS §47), used for retention (§51).
+    /// `now` = the box's trusted now, used for retention.
     pub async fn append_identity(
         &self,
         write: &V::IdentityWrite,
@@ -880,8 +880,8 @@ where
         r
     }
 
-    /// The live check of a key statement (§5 in full, with its replay claim) against the owner's
-    /// verified chain, before the box signs anything (§29.2). Box-check proofs need none.
+    /// The live check of a key statement (every statement check, with its replay claim) against the owner's
+    /// verified chain, before the box signs anything. Box-check proofs need none.
     pub(crate) async fn key_statement_live(
         &self,
         file: &KeyRecordFile,
@@ -899,7 +899,7 @@ where
         Ok(Some(signed.clone()))
     }
 
-    /// §67.16: the live check of an apply-path key statement whose replay claim keys-intake took
+    /// The live check of an apply-path key statement whose replay claim keys-intake took
     /// before any KMS work. A statement proof needs its claim, and a box-check proof takes none.
     async fn key_statement_claimed(
         &self,
@@ -941,14 +941,14 @@ where
 
     /// Write key seq 1: a `ConnectKey` statement by the owner, checked live here (`now`) and
     /// against the owner's newest record; then its head record.
-    /// `now` = the box's trusted now (FORMATS §47).
+    /// `now` = the box's trusted now.
     pub async fn create_key(
         &self,
         file: &KeyRecordFile,
         accepted: RecordBody,
         now: TrustedNow,
     ) -> Result<(), RuleBookError> {
-        // §71.121: a first-key statement is written only with its v1 (`Service::connect_new_tenant`).
+        // A first-key statement is written only with its v1 (`Service::connect_new_tenant`).
         if let KeyProof::Statement { signed } = &file.proof {
             if matches!(
                 signed.statement.body,
@@ -968,7 +968,7 @@ where
     }
 
     /// [`Self::create_key`] after the caller's live check of the statement, whose replay claim the
-    /// caller holds and gives back on a certainly-unwritten result (§71.121).
+    /// caller holds and gives back on a certainly-unwritten result.
     pub(crate) async fn create_key_claimed(
         &self,
         file: &KeyRecordFile,
@@ -995,10 +995,10 @@ where
 
     /// Append the next key record, with its proof (a statement, or a box check), to an intact
     /// chain; then its head record. A statement proof comes from keys-intake's apply path with
-    /// `claimed`, the replay claim it took before any KMS work (§67.16): checked live here without
+    /// `claimed`, the replay claim it took before any KMS work: checked live here without
     /// claiming again, consumed by the write, and given back only when the write certainly did not
-    /// reach S3 (§21). A box-check proof takes `None`.
-    /// `now` = the box's trusted now (FORMATS §47, §67.15).
+    /// reach S3. A box-check proof takes `None`.
+    /// `now` = the box's trusted now.
     pub async fn append_key(
         &self,
         file: &KeyRecordFile,
@@ -1062,7 +1062,7 @@ where
         f: &F,
         accepted: RecordBody,
     ) -> Result<(), RuleBookError> {
-        // One first record per subject, ever (§4.3): a stopped subject stays stopped, and a subject
+        // One first record per subject, ever: a stopped subject stays stopped, and a subject
         // the box's own ledger already names (its objects hard-deleted) is a rollback, not new.
         let subject = f.subject_of();
         self.guard(&subject).await?;
@@ -1081,7 +1081,7 @@ where
         self.put(f, accepted).await
     }
 
-    /// §21.1: conditional S3 write (an ambiguous reply is settled by re-reading the key), then the
+    /// Conditional S3 write (an ambiguous reply is settled by re-reading the key), then the
     /// head record. The head record must be `StatementAccepted { head }` naming exactly this write.
     async fn put<F: ChainFile>(&self, f: &F, accepted: RecordBody) -> Result<(), RuleBookError> {
         let head = head_of(f);
@@ -1100,7 +1100,7 @@ where
                 ))
             }
         }
-        // §29: the box signs every chain file it writes (callers pass box_signature = None).
+        // The box signs every chain file it writes (callers pass box_signature = None).
         let sig = self
             .box_keys
             .sign_file(&payload_of(f)?)
@@ -1111,7 +1111,7 @@ where
             canonical_bytes(&signed).map_err(|e| RuleBookError::InvalidRecord(e.to_string()))?;
         match self.put_settled(&key, &bytes).await? {
             Some(PutOutcome::Created { version_id }) => {
-                // §51: this write replaced seq N; extend it, and keep the new head alive.
+                // This write replaced seq N; extend it, and keep the new head alive.
                 if f.seq() > 1 {
                     let prev_key = key_of::<F>(f.subject(), f.seq() - 1);
                     if let Ok(vs) = self.store.list_versions(&prev_key).await {
@@ -1137,8 +1137,8 @@ where
                 .or_insert(0);
             *e = (*e).max(f.seq());
         }
-        // In S3 now; "accepted" only once the head record landed (§21.1). A queued record will land
-        // unchanged (never resent); a dropped or failed one is backfilled at the next read (§21.3).
+        // In S3 now; "accepted" only once the head record landed. A queued record will land
+        // unchanged (never resent); a dropped or failed one is backfilled at the next read.
         match self.writer.write(None, Some(f.owner()), accepted).await {
             Ok(()) => {
                 self.bump_view_head(&f.subject_of(), f.seq());
@@ -1154,7 +1154,7 @@ where
         }
     }
 
-    /// `put_if_absent`, with §21.1's rule for an ambiguous reply: re-read the key; identical bytes
+    /// `put_if_absent`, with the rule for an ambiguous reply: re-read the key; identical bytes
     /// = written, different bytes = not ours, nothing = not written (refuse as S3 unavailable).
     pub(crate) async fn put_settled(
         &self,
@@ -1216,7 +1216,7 @@ fn named_server_of(body: &StatementBody) -> (Option<&TenantId>, Option<&String>)
     }
 }
 
-/// FORMATS 71.140: the canary role a connect statement names (None for any other statement or a first-key statement).
+/// The canary role a connect statement names (None for any other statement or a first-key statement).
 fn connect_role(body: &StatementBody) -> Option<pb_formats::keys::CanaryRole> {
     match body {
         StatementBody::ConnectKey { canary_role, .. } => *canary_role,

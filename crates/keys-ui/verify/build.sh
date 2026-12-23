@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds crates/keys-ui/assets/verify.js (FORMATS 71.146) reproducibly: pinned Node image, npm ci from the lockfile,
+# Builds crates/keys-ui/assets/verify.js reproducibly: pinned Node image, npm ci from the lockfile,
 # pinned esbuild, no minify. `build.sh --check` rebuilds into a temp file and fails when it differs from the
 # committed bundle. Same host-path rule as tests/run-js.sh (Docker talks to the host daemon).
 set -euo pipefail

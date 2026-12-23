@@ -4,7 +4,7 @@
   "definitions": {
     "PinnedRecordKey": {
       "additionalProperties": false,
-      "description": "A record key that a verifier may trust (FORMATS §16): a candidate key becomes a pin only if its SHA-256 equals user_data[32..64] of an attestation document verified per §25 whose PCR0 is activated.",
+      "description": "A record key that a verifier may trust: a candidate key becomes a pin only if its SHA-256 equals user_data[32..64] of an attestation document that verifies to the AWS Nitro root and whose PCR0 is activated.",
       "properties": {
         "attestation_sha256": {
           "description": "SHA-256 of the attestation document the key was taken from.",

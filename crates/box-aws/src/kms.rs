@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 pub const MAX_KMS_RESPONSE: usize = 16 * 1024;
 /// KMS's own limit for `MessageType: RAW`.
 pub const MAX_RAW_MESSAGE: usize = 4096;
-/// User-Agent prefix; every KMS call appends ` nonce/<client nonce>` (FORMATS §61: the watcher
+/// User-Agent prefix; every KMS call appends ` nonce/<client nonce>` (the watcher
 /// matches a CloudTrail event without a request id by this nonce).
 pub const USER_AGENT: &str = "caphub-box-aws/0.1";
 
@@ -270,8 +270,8 @@ impl<H: AwsHttp, S: Session> Kms<'_, H, S> {
         Ok((resp.body, meta))
     }
 
-    /// KMS `Sign` (`MessageType: RAW`). `client_nonce` must be fresh for every ATTEMPT (FORMATS
-    /// §61.1/§61.10): a retry or clock-skew re-sign draws a new one, or the watcher halts on the
+    /// KMS `Sign` (`MessageType: RAW`). `client_nonce` must be fresh for every
+    /// ATTEMPT: a retry or clock-skew re-sign draws a new one, or the watcher halts on the
     /// duplicate.
     pub async fn sign(
         &self,
@@ -307,7 +307,7 @@ impl<H: AwsHttp, S: Session> Kms<'_, H, S> {
         Ok(Signed { signature, meta })
     }
 
-    /// KMS `GenerateMac`. `client_nonce` must be fresh for every ATTEMPT (FORMATS §61.1/§61.10):
+    /// KMS `GenerateMac`. `client_nonce` must be fresh for every ATTEMPT:
     /// a retry or clock-skew re-sign draws a new one, or the watcher halts on the duplicate.
     pub async fn generate_mac(
         &self,
@@ -435,14 +435,14 @@ impl<H: AwsHttp, S: Session> Kms<'_, H, S> {
         })
     }
 
-    // ---- Key management for keys-intake (FORMATS §52, §55, §61.12, §70.10) ----
+    // ---- Key management for keys-intake ----
     // Same rules as the calls above: a fresh client nonce per ATTEMPT, sent at most once, never
     // retried; keys named only by full key ARN (refused unsent otherwise). An AWS error keeps its
     // bare code (e.g. KMSInvalidStateException, NotFoundException) and request id.
 
-    /// KMS `CreateKey` with `BypassPolicyLockoutSafetyCheck` (§50.9). `origin_external`: an
+    /// KMS `CreateKey` with `BypassPolicyLockoutSafetyCheck`. `origin_external`: an
     /// `EXTERNAL` key awaiting imported material. Returns the new key's ARN exactly as KMS reports
-    /// it; a reply without one is Malformed with its request id kept (the key may exist: §61.12).
+    /// it; a reply without one is Malformed with its request id kept (the key may exist).
     pub async fn create_key(
         &self,
         key_spec: &str,
@@ -572,7 +572,7 @@ impl<H: AwsHttp, S: Session> Kms<'_, H, S> {
         Ok(meta)
     }
 
-    /// KMS `ScheduleKeyDeletion` with the 30-day window (§61.12, §67.8). A key already pending
+    /// KMS `ScheduleKeyDeletion` with the 30-day window. A key already pending
     /// deletion answers `KMSInvalidStateException`, kept as `CallError::Aws` for the caller.
     pub async fn schedule_key_deletion(
         &self,
@@ -594,7 +594,7 @@ impl<H: AwsHttp, S: Session> Kms<'_, H, S> {
         Ok(meta)
     }
 
-    /// Read-only `DescribeKey` for the key's `KeyState` (§70.10 re-drive). `NotFoundException`
+    /// Read-only `DescribeKey` for the key's `KeyState` (removed and abandoned keys are re-driven at every start). `NotFoundException`
     /// stays `CallError::Aws`.
     pub async fn describe_key_state(
         &self,
@@ -936,7 +936,7 @@ mod tests {
             b["Tags"],
             json!([{"TagKey": "pb:key_ref", "TagValue": "ab"}])
         );
-        // No ARN in the reply: Malformed, request id kept (the key may exist, §61.12).
+        // No ARN in the reply: Malformed, request id kept (the key may exist).
         let h = fake(ok(json!({"KeyMetadata": {"KeyId": "x"}})));
         match run(kms(&h).create_key("HMAC_512", "GENERATE_VERIFY_MAC", false, "{}", &[], N)) {
             Err(CallError::Malformed { request_id, .. }) => {

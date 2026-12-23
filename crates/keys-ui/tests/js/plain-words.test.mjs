@@ -59,7 +59,7 @@ test("unknown reasons, codes and bodies fall back to a plain sentence, never the
   }
 });
 
-test("an expired registration challenge reads exactly as ruled", () => {
+test("an expired registration challenge reads with exactly the agreed wording", () => {
   assert.equal(core.plainRefusal({ reason: "challenge_expired" }), "This took too long. Start again: nothing was registered.");
   assert.equal(core.TOOK_TOO_LONG, "This took too long. Start again: nothing was registered.");
   assert.equal(core.UNUSED_PASSKEY, "Your device may list an unused Caphub trading key; you can delete it.");

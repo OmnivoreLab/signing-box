@@ -54,7 +54,7 @@ fn canonical_has_no_whitespace_and_refuses_floats() {
             "{f}"
         );
     }
-    // F§1 (v0.27): integers within ±(2^53 - 1) only, so TypeScript and Go JCS (IEEE doubles) give the
+    // Integers within ±(2^53 - 1) only, so TypeScript and Go JCS (IEEE doubles) give the
     // same bytes; anything beyond is refused.
     assert_eq!(
         canon(&json!({"max": 9007199254740991i64, "min": -9007199254740991i64})),
@@ -128,7 +128,7 @@ fn rust_reproduces_every_pb_formats_vector() {
             continue; // signed vectors: see signed_box_record_vector_verifies_with_an_independent_ml_dsa
         }
         if name.starts_with("releaselog.pcr0_allow_list_v2.") {
-            check::<releaselog::Pcr0AllowListV2>(name); // FORMATS §31.5
+            check::<releaselog::Pcr0AllowListV2>(name); // PCR0 allow-list, version 2
             checked += 1;
             continue;
         }
@@ -488,8 +488,8 @@ fn no_contract_type_has_a_personal_data_field() {
             "{file}: field `{p}` would hold personal data"
         );
     }
-    // The only `*name` fields: the tenant's own signed display name (encrypted with the rule book,
-    // F§12) and the image name of a release.
+    // The only `*name` fields: the tenant's own signed display name (encrypted with the rule
+    // book) and the image name of a release.
     let names: Vec<&str> = props
         .iter()
         .map(|(_, p)| p.as_str())
@@ -540,7 +540,7 @@ fn pasted_secret_lives_only_in_submit_statement_and_is_redacted() {
     // - `pasted` (and the `secret` / `passphrase` inside it) only in api.SubmitStatement's PastedSecret,
     //   whose Debug is redacted (checked above);
     // - elsewhere `passphrase` only as a sealed envelope: its schema is exactly a `$ref` to
-    //   SealedPassphrase (or `Option` of it), i.e. ciphertext only the box can open (F§42.1);
+    //   SealedPassphrase (or `Option` of it), i.e. ciphertext only the box can open;
     // - `password`, `api_secret`, `private_key`, and `secret` outside PastedSecret: never.
     let violations = clear_secret_fields();
     assert!(
@@ -893,16 +893,13 @@ fn signed_box_record_vector_verifies_with_an_independent_ml_dsa() {
         String::from_utf8(rec.signing_bytes().unwrap()).unwrap(),
         v["signing_bytes"].as_str().unwrap()
     );
-    // F§61.8: the vector holds public values only; its test seed is SHA-256 of a fixed label in
+    // The vector holds public values only; its test seed is SHA-256 of a fixed label in
     // box-records' make_signed_vector example, derived here independently.
     let seed: [u8; 32] = {
         use sha2::{Digest, Sha256};
         Sha256::digest(b"caphub box-records test vector record key").into()
     };
-    assert!(
-        v.get("seed_hex").is_none(),
-        "no seed in a committed vector (F§61.8)"
-    );
+    assert!(v.get("seed_hex").is_none(), "no seed in a committed vector");
     let pk = mldsa::public_key_from_seed(&seed);
     assert_eq!(
         rec.record_key_id,
@@ -1037,7 +1034,7 @@ fn shared_attestation_vectors_cover_accepts_and_every_refusal_class() {
     for c in cases {
         assert_eq!(
             c["check_time"], "document_timestamp",
-            "{}: judged at the document's own time (F§25.2)",
+            "{}: judged at the document's own time",
             c["name"]
         );
         assert!(B64u(c["document_b64u"].as_str().unwrap().into())
@@ -1118,14 +1115,14 @@ fn ledger_domains_and_probe_depth_are_the_specs() {
     use pb_formats::ledger::*;
     assert_eq!(
         TAGKEY_DOMAIN, b"pb-ledger-tagkey-v1",
-        "F§49.3 tag-key commitment domain"
+        "tag-key commitment domain"
     );
-    assert_eq!(LEAF_DOMAIN, b"pb-ledger-leaf-v1", "F§49.3 leaf domain");
+    assert_eq!(LEAF_DOMAIN, b"pb-ledger-leaf-v1", "leaf domain");
     assert_eq!(
         ROOT_SIGNING_PREFIX, b"pb-ledger-root-v1\n",
-        "F§49.6 epoch-root signing prefix"
+        "epoch-root signing prefix"
     );
-    assert_eq!(WITHHOLDING_LOOKAHEAD, 16, "F§49.4 withholding probe");
+    assert_eq!(WITHHOLDING_LOOKAHEAD, 16, "withholding probe");
 }
 
 // covers: SPEC-BOX-36
@@ -1134,7 +1131,7 @@ fn aws_settings_readout_is_bound_under_its_own_domain() {
     assert_eq!(
         pb_formats::attestation::AWS_SETTINGS_PREFIX,
         b"caphub-aws-settings-v1\n",
-        "F§43.6: user_data = SHA-256(prefix ‖ canonical body)"
+        "user_data = SHA-256(prefix ‖ canonical body)"
     );
     assert_ne!(
         pb_formats::attestation::AWS_SETTINGS_PREFIX,
@@ -1161,7 +1158,7 @@ fn order_decisions_carry_the_instrument() {
     let mut v = serde_json::to_value(&body).unwrap();
     assert_eq!(
         v["symbol"], "linear:BTCUSDT",
-        "F§52.6: the instrument travels with the decision"
+        "the instrument travels with the decision"
     );
     v.as_object_mut().unwrap().remove("symbol");
     assert!(
@@ -1185,7 +1182,7 @@ fn ip_lock_acceptable_is_the_one_activation_rule() {
     let door = |ips: &[&str]| ips.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let one = door(&["198.51.100.7"]);
     let two = door(&["198.51.100.7", "198.51.100.8"]);
-    // (case, verification, door IPs, allowed) per F§52.7 and §55.3.
+    // Cases for the one IP-lock rule: (case, verification, door IPs, allowed).
     let cases = [
         (
             "exact list",
@@ -1326,7 +1323,7 @@ fn an_unreachable_exchange_is_its_own_api_error() {
     assert_eq!(
         serde_json::to_value(ApiErrorCode::ExchangeUnavailable).unwrap(),
         "exchange_unavailable",
-        "F§55.2: a key check that can't reach the exchange is never reported as KMS"
+        "a key check that can't reach the exchange is never reported as KMS"
     );
     assert_eq!(
         serde_json::from_value::<ApiErrorCode>(json!("exchange_unavailable")).unwrap(),
@@ -1338,7 +1335,7 @@ fn an_unreachable_exchange_is_its_own_api_error() {
 // covers: SPEC-LED-26
 #[test]
 fn the_ledger_vectors_landed_in_pb_formats() {
-    // F§59: pb-ledger's authoritative vectors, copied as-is (Rust passes vectors + tagcommit today; the
+    // pb-ledger's authoritative vectors, copied as-is (Rust passes vectors + tagcommit today; the
     // bundle, JSON-values and anchor files are consumed by `caphub verify stream` later, caphub-verify).
     for name in [
         "ledger.vectors.json",
@@ -1361,7 +1358,7 @@ fn the_ledger_vectors_landed_in_pb_formats() {
 // covers: SPEC-FMT-1
 #[test]
 fn contract_json_from_outside_is_parsed_checked() {
-    // F§1 (v0.27): JSON from outside is parsed with canonical::from_slice_checked, which refuses an
+    // JSON from outside is parsed with canonical::from_slice_checked, which refuses an
     // integer outside ±(2^53 - 1), any float and any duplicate key before deserialising.
     use pb_formats::canonical::from_slice_checked;
     let mut v =

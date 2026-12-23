@@ -1,4 +1,4 @@
-//! contracts-v0.7: stop records (FORMATS 19.1).
+//! contracts-v0.7: stop records.
 
 use box_records::testing::{block_on, test_pin, FixedClock, MemoryLedger};
 use box_records::*;
@@ -32,7 +32,7 @@ fn pin() -> pb_formats::record::PinnedRecordKey {
 }
 
 #[test]
-fn formats_19_1_tenant_stop_is_recorded_in_the_tenant_stream() {
+fn tenant_stop_is_recorded_in_the_tenant_stream() {
     let (r, ledger) = recorder();
     let c = block_on(r.tenant_stopped(h("tenant"), StopReason::Rollback, 7, LogSeq(11))).unwrap();
     assert_eq!(c.record.tenant, Some(h("tenant")));
@@ -50,7 +50,7 @@ fn formats_19_1_tenant_stop_is_recorded_in_the_tenant_stream() {
 }
 
 #[test]
-fn formats_19_1_chain_stop_is_for_identity_and_key_chains_only() {
+fn chain_stop_is_for_identity_and_key_chains_only() {
     let (r, ledger) = recorder();
     for chain in ["identity", "key"] {
         let head = RecordHead {
@@ -90,7 +90,7 @@ fn formats_19_1_chain_stop_is_for_identity_and_key_chains_only() {
 }
 
 #[test]
-fn formats_19_1_stop_records_are_kept_through_an_outage_and_backlog() {
+fn stop_records_are_kept_through_an_outage_and_backlog() {
     let (r, ledger) = recorder();
     ledger.set_failing(true);
     for _ in 0..MAX_PENDING_OPTIONAL {
@@ -135,7 +135,7 @@ fn formats_19_1_stop_records_are_kept_through_an_outage_and_backlog() {
 }
 
 #[test]
-fn formats_19_1_tenant_stop_filed_in_another_stream_is_refused() {
+fn tenant_stop_filed_in_another_stream_is_refused() {
     let (r, ledger) = recorder();
     let body = RecordBody::TenantStopped {
         tenant: h("tenant"),

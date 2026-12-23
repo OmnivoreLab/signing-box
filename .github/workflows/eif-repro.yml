@@ -1,8 +1,8 @@
 # Reproducible box EIF (SPEC-REL-3): build the enclave image twice from the checked-out commit, natively on
 # arm64, and fail unless both builds give the same caphub-box binary, container image id and PCR0-2. Prints the
 # caphub-box sha256 and PCR0-2, which anyone can compare with a released build record.
-# The `dev` release log uses the AWS-published Nitro blobs pinned in ci/images/box-eif/inputs.list (FORMATS
-# §71.69, §71.92); build.sh checks every blob against its pin. The .eif itself is not uploaded (its metadata holds
+# The `dev` release log uses the AWS-published Nitro blobs pinned in ci/images/box-eif/inputs.list;
+# build.sh checks every blob against its pin. The .eif itself is not uploaded (its metadata holds
 # a build time, so the file hash is not reproducible; PCR0-2 are what is compared). No secrets are used.
 name: eif-repro
 on:
@@ -67,7 +67,7 @@ jobs:
           boxmain "$RUNNER_TEMP/caphub-box.2"
           a="$(sha256sum < "$RUNNER_TEMP/caphub-box.1" | cut -d' ' -f1)"; b="$(sha256sum < "$RUNNER_TEMP/caphub-box.2" | cut -d' ' -f1)"
           [ "$a" = "$b" ] || { echo "FAIL: caphub-box differs between two clean builds: $a vs $b" >&2; exit 1; }
-          # FORMATS §46.5, §71.18: the fields a rebuild must match (tools is informational).
+          # The fields a rebuild must match (tools is informational).
           for k in .image .log .commit .trust_root_sha256 .box_config_sha256 .rulebook_mode_a_kms_arns .input_fingerprint .docker_image_id .pcrs.pcr0 .pcrs.pcr1 .pcrs.pcr2; do
             x="$(jq -cer "$k" "$RUNNER_TEMP/out/build-$LOG.json")"; y="$(jq -cer "$k" "$RUNNER_TEMP/rebuild/build-$LOG.json")"
             [ "$x" = "$y" ] || { echo "FAIL: $k differs between two clean builds: $x vs $y" >&2; exit 1; }

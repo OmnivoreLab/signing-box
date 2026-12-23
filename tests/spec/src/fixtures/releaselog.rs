@@ -1,6 +1,6 @@
 //! Release-log fixtures: key rings (ML-DSA-65; Ed25519 for interim members), signed entries, and a
 //! builder that lays out S3 objects exactly as readers see them (bytes per S3 version, delete
-//! markers, S3 stored time, fetchability), chained by SHA-256 of the stored bytes (F§13.11).
+//! markers, S3 stored time, fetchability), chained by SHA-256 of the stored bytes.
 
 use super::mldsa::MlDsaKey;
 use super::{seed32, DAY, T0};
@@ -119,7 +119,7 @@ impl KeyRing {
         KeyRing { signers: s }
     }
 
-    /// Limited production (F§7, F§13.10): founder A's one key holds engineer-1 and manager-1;
+    /// Limited production: founder A's one key holds engineer-1 and manager-1;
     /// founder B's holds engineer-2 and manager-2.
     pub fn founders(label: &str) -> Self {
         let a = format!("{label} founder-a");
@@ -184,7 +184,7 @@ impl KeyRing {
     }
 }
 
-/// The object's stored checksum (F§24.5, F§34.1).
+/// The object's stored checksum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Checksum {
     /// Present and matching the fetched bytes.
@@ -196,20 +196,20 @@ pub enum Checksum {
     Mismatch,
 }
 
-/// One S3 key of the release log, as a reader sees it (F§24).
+/// One S3 key of the release log, as a reader sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredObject {
     /// The number in the key name `entries/<key:012>.json` (dense from 1; not the entry's `seq`).
     pub key: u64,
-    /// Bytes of each S3 object version, oldest first. The oldest is the object (F§24.4).
+    /// Bytes of each S3 object version, oldest first. The oldest is the object.
     pub versions: Vec<Vec<u8>>,
-    /// A delete marker sits on the key: ignored, alarm (F§24.4).
+    /// A delete marker sits on the key: ignored, alarm.
     pub delete_marker: bool,
     /// S3's stored time of the oldest version: authoritative for the 14 days.
     pub stored_at: UnixMillis,
-    /// False = the read fails: transient, the reader pauses here (F§24.5).
+    /// False = the read fails: transient, the reader pauses here.
     pub fetchable: bool,
-    /// The stored full-object `x-amz-checksum-sha256` (F§34.1).
+    /// The stored full-object `x-amz-checksum-sha256`.
     pub checksum: Checksum,
 }
 
@@ -222,7 +222,7 @@ impl StoredObject {
     }
 }
 
-/// Builds a release log the way the `caphub` tool writes it (F§24.6): each entry chains onto the last
+/// Builds a release log the way the `caphub` tool writes it: each entry chains onto the last
 /// VALID entry (`seq` = its seq + 1, `prev_hash` = SHA-256 of its stored bytes) and lands at the next
 /// free key. Tests say which pushes are valid (`push`) and which are not (`push_noop`); readers decide.
 pub struct LogBuilder {
@@ -237,7 +237,7 @@ pub struct LogBuilder {
 }
 
 impl LogBuilder {
-    /// A log whose entry 1 is the ring's `key_set`, signed by manager-1 and manager-2 (F§13.9), stored at T0.
+    /// A log whose entry 1 is the ring's `key_set`, signed by manager-1 and manager-2, stored at T0.
     pub fn new(ring: KeyRing) -> Self {
         let log_id = Hash32::of(&ring.get("manager-1").public_key());
         Self::with_log_id(ring, log_id)
@@ -265,7 +265,7 @@ impl LogBuilder {
         b
     }
 
-    /// Pinned trust root = SHA-256 of entry 1's stored bytes (F§16).
+    /// Pinned trust root = SHA-256 of entry 1's stored bytes.
     pub fn trust_root(&self) -> Hash32 {
         Hash32::of(&self.genesis)
     }
@@ -343,7 +343,7 @@ impl LogBuilder {
             .unwrap_or_else(|| panic!("no object {key}"))
     }
 
-    /// Removes the object at `key` (the listing then ends before it, F§24.1).
+    /// Removes the object at `key` (the listing then ends before it).
     pub fn drop_object(&mut self, key: u64) {
         self.objects.retain(|o| o.key != key);
     }
@@ -391,7 +391,7 @@ pub fn release(label: &str) -> EntryBody {
         }],
         pcrs: Some(pcrs(label)),
         build_record: None,
-        // FORMATS §71.205: a box release past its log's ceiling (0 for a test log) signs its box
+        // A box release past its log's ceiling (0 for a test log) signs its box
         // config hash and box-main.
         box_config_sha256: Some(Hash32(hex_label(&format!("{label} box config"), 64))),
         box_main: Some(BoxMain {

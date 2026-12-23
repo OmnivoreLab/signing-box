@@ -7,7 +7,7 @@
 //!   now)`; `TrustedNow` at every call site (create/append identity and key, `RuleBookService::refresh` and `submit`).
 //! - TenantKms/TenantCipher get `mode_a_arns()` from `config.rulebook_mode_a_kms_arns`. KMS key ARNs only.
 //!   AccessDenied/KeyState → Settings; IncorrectKey/InvalidCiphertext → Rejected.
-//! - §71.14: a head without `rulebook_kms_key_arn` is never a match. Mode C then gets RuleBookUnavailable plus an
+//! - No-head rule: a head without `rulebook_kms_key_arn` is never a match. Mode C then gets RuleBookUnavailable plus an
 //!   alarm, with no KMS call.
 //!
 //! This file: the signing bucket ([`SigningStore`]), the box's own ledger records ([`LedgerHeads`], [`Writer`]),
@@ -67,7 +67,7 @@ fn is_status(e: &CallError, status: u16) -> bool {
 // The signing bucket.
 
 tokio::task_local! {
-    /// The newest S3 `Date` seen by [`SigningStore`] calls made inside [`with_s3_date`] (§47).
+    /// The newest S3 `Date` seen by [`SigningStore`] calls made inside [`with_s3_date`].
     static S3_DATE: std::cell::Cell<Option<i64>>;
 }
 
@@ -90,22 +90,22 @@ fn note_s3_date(ms: Option<i64>) {
 }
 
 /// box-rulebook's [`ObjectStore`]: the signing account's Object Lock bucket over box-aws S3, signed with the box's own
-/// session, `expected_bucket_owner` = the box's account (§71.16). Every read starts from a version listing.
+/// session, `expected_bucket_owner` = the box's account. Every read starts from a version listing.
 pub struct SigningStore<H, S> {
     pub http: Arc<H>,
     pub session: Arc<S>,
     pub endpoint: Endpoint,
     pub path_style_bucket: Option<String>,
     pub expected_bucket_owner: String,
-    /// The bucket's default lock mode is COMPLIANCE (otherwise GOVERNANCE, §71.27).
+    /// The bucket's default lock mode is COMPLIANCE (otherwise GOVERNANCE).
     pub compliance: bool,
-    /// §51(c): every retention failure is alarmed.
+    /// Where every retention failure is alarmed.
     pub alarms: Arc<dyn super::AlarmSink>,
 }
 
 impl SigningStore<crate::aws_http::BoxAwsHttp, crate::session::BoxSession> {
-    /// The signing bucket from the image config, signed with the box's session (§37), owned by the box's account
-    /// (§71.16).
+    /// The signing bucket from the image config, signed with the box's session, owned by the box's account
+    /// (expected bucket owner on every request).
     pub fn from_deps(deps: &super::BoxDeps) -> Self {
         let b = deps.config.aws.signing_bucket();
         SigningStore {
@@ -150,7 +150,7 @@ impl<H: AwsHttp, S: Session> SigningStore<H, S> {
                 }
             }
             Err(e) if is_status(&e, 412) => Ok(PutOutcome::AlreadyExists),
-            // Includes an ambiguous reply: box-rulebook settles it by re-reading the key (§21.1).
+            // Includes an ambiguous reply: box-rulebook settles it by re-reading the key.
             Err(e) => Err(s3_error(&e)),
         }
     }
@@ -308,7 +308,7 @@ impl<H: AwsHttp, S: Session> ObjectStore for SigningStore<H, S> {
         let r = self.retain_until_raw(key, version_id).await;
         self.noted("get retention", key, r)
     }
-    /// Alarmed inside (§51(c)).
+    /// A retention failure is alarmed inside.
     async fn extend_retention(
         &self,
         key: &str,
@@ -320,20 +320,20 @@ impl<H: AwsHttp, S: Session> ObjectStore for SigningStore<H, S> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Record-key pins (§16, §19.5, §71.36).
+// Record-key pins.
 
 /// Is `pcr0` among the release report's activations (switched-off ones included)? `None` while the log isn't fresh.
 pub type ActivatedFn = Box<dyn Fn(&str) -> Option<bool> + Send + Sync>;
 
 /// Pins of record keys, verified by the box itself and kept for the boot. A pin enters only after
-/// [`PinVerifier`] derived the same pin from its attestation document (§25: chain to the AWS root, PCR0–2 activated),
-/// exactly as box-records admits a page's signers. Unknown keys are asked of pb-ledger's `box-pins` query (§71.36); a
+/// [`PinVerifier`] derived the same pin from its attestation document (chain to the AWS root, PCR0–2 activated),
+/// exactly as box-records admits a page's signers. Unknown keys are asked of pb-ledger's `box-pins` query; a
 /// key it does not know is refused, never trusted.
 pub struct PinStore<L, P> {
     ledger: Arc<L>,
     verifier: P,
     pins: Mutex<HashMap<Hash32, PinnedRecordKey>>,
-    /// FORMATS §71.158: tells a stranded signer (its PCR0 absent from this boot's report) from a transient failure.
+    /// Tells a stranded signer (its PCR0 absent from this boot's report) from a transient failure.
     activated: Option<ActivatedFn>,
 }
 
@@ -353,7 +353,7 @@ impl<L: LedgerClient, P: PinVerifier> PinStore<L, P> {
         self
     }
 
-    /// FORMATS §71.158: a refused signer whose claimed PCR0 is definitely absent from this boot's fresh report: the
+    /// For a refused signer whose claimed PCR0 is definitely absent from this boot's fresh report: the
     /// error carrying [`box_rulebook::STRANDED_SIGNER`]. `None` when it may be transient (or the log isn't fresh).
     pub fn stranded(&self, claimed: &PinnedRecordKey) -> Option<String> {
         let activated = self.activated.as_ref()?;
@@ -403,7 +403,7 @@ impl<L: LedgerClient, P: PinVerifier> PinStore<L, P> {
         Some(pinned.clone())
     }
 
-    /// The pin for `id`: cached, else from `box-pins` (§71.36) and verified. `Ok(None)` = no valid pin is known.
+    /// The pin for `id`: cached, else from `box-pins` and verified. `Ok(None)` = no valid pin is known.
     pub async fn pin(&self, id: &Hash32) -> Result<Option<PinnedRecordKey>, String> {
         if let Some(p) = self.cached(id) {
             return Ok(Some(p));
@@ -425,7 +425,7 @@ impl<L: LedgerClient, P: PinVerifier> PinStore<L, P> {
         };
         match self.admit(&s.pinned, &s.attestation_document) {
             Some(pin) => Ok(Some(pin)),
-            // §71.158: a signer this boot can never verify is reported stranded, not retried as unknown.
+            // A signer this boot can never verify is reported stranded, not retried as unknown.
             None => self.stranded(&s.pinned).map_or(Ok(None), Err),
         }
     }
@@ -434,7 +434,7 @@ impl<L: LedgerClient, P: PinVerifier> PinStore<L, P> {
 // ---------------------------------------------------------------------------------------------------------------------
 // Box keys: proof records and chain-file signatures.
 
-/// What [`FileKeys`] asks of the release log (§29.1, §34.3, §69.8).
+/// What [`FileKeys`] asks of the release log.
 pub trait FileCounts: Send + Sync {
     /// Does a box-file signature by `pcr0` count for a file stored at `stored_at`? `None` while the log is not fresh.
     fn box_file_counts(&self, pcr0: &str, stored_at: UnixMillis) -> Option<bool>;
@@ -509,7 +509,7 @@ impl<R: FileSigner, L: LedgerClient, P: PinVerifier, F: FileCounts> BoxKeys
 /// box-rulebook's [`RecordWriter`] over the recorder.
 pub struct Writer(pub Arc<super::BoxRecorder>);
 
-/// How a recorder outcome maps to box-rulebook's (§21.1): queued must-keep records land later and are not resent.
+/// How a recorder outcome maps to box-rulebook's: queued must-keep records land later and are not resent.
 fn write_outcome(r: Result<(), RecordError>) -> Result<(), WriteError> {
     match r {
         Ok(()) => Ok(()),
@@ -539,12 +539,12 @@ impl RecordWriter for Writer {
 
 /// box-rulebook's [`LedgerReader`] over pb-ledger's `box-heads` query. Every returned record is re-verified under a
 /// pin the box verified itself, and must belong to the queried stream and chain; anything else fails the read. The
-/// enforced version and its key come only from the newest keyed `EnforcingVersion` the ledger returns (§71.38), so
+/// enforced version and its key come only from the newest keyed `EnforcingVersion` the ledger returns, so
 /// nothing depends on what this boot has seen.
 pub struct LedgerHeads<L, P> {
     pub ledger: Arc<L>,
     pub pins: Arc<PinStore<L, P>>,
-    /// This box's own record key (FORMATS §71.153): an enforcing record signed by any other key is re-attested at
+    /// This box's own record key: an enforcing record signed by any other key is re-attested at
     /// adoption. `None`: unknown (never re-attests).
     pub own_record_key: Option<Hash32>,
 }
@@ -558,7 +558,7 @@ impl<L: LedgerClient, P: PinVerifier> LedgerHeads<L, P> {
         }
     }
 
-    /// §71.153: this box's record key, so `view` can tell an enforcing record another box signed.
+    /// Sets this box's record key, so `view` can tell an enforcing record another box signed.
     pub fn with_own_record_key(mut self, key: Hash32) -> Self {
         self.own_record_key = Some(key);
         self
@@ -566,7 +566,7 @@ impl<L: LedgerClient, P: PinVerifier> LedgerHeads<L, P> {
 
     fn checked<'a>(&self, e: &'a SignedEntry, owner: &HeadOwner) -> Result<&'a BoxRecord, String> {
         let Some(pin) = self.pins.admit(&e.pinned, &e.attestation_document) else {
-            // §71.158: signed by a box version absent from this boot's report: stranded, not transient.
+            // Signed by a box version absent from this boot's report: stranded, not transient.
             return Err(self
                 .pins
                 .stranded(&e.pinned)
@@ -586,7 +586,7 @@ impl<L: LedgerClient, P: PinVerifier> LedgerHeads<L, P> {
 }
 
 impl<L: LedgerClient, P: PinVerifier> LedgerHeads<L, P> {
-    /// The tenant's newest keyed `EnforcingVersion` record as the ledger returns it (§71.38), re-verified under a pin
+    /// The tenant's newest keyed `EnforcingVersion` record as the ledger returns it, re-verified under a pin
     /// the box verified itself and checked to be this tenant's (GET /v1/tenants/{tenant}/enforced). `Ok(None)`: none.
     pub async fn enforcing_record(&self, tenant: &Hash32) -> Result<Option<BoxRecord>, String> {
         let owner = HeadOwner::Tenant(tenant.clone());
@@ -675,7 +675,7 @@ impl<L: LedgerClient, P: PinVerifier> LedgerReader for LedgerHeads<L, P> {
             }
             view.head = Some(seq);
         }
-        // §71.38: the newest EnforcingVersion that carries its key; none = §71.14's no-head rule (box-rulebook).
+        // The newest EnforcingVersion that carries its key; none = the no-head rule (box-rulebook).
         if let Some(e) = &r.enforcing {
             let rec = self.checked(e, owner)?;
             match &rec.body {
@@ -759,12 +759,12 @@ impl<F: FreshLog> SwitchReader for Switches<F> {
     }
 }
 
-/// The mode A list from the image (§71.15, §71.17): every rule-book key ARN, oldest first, the last the encrypt key.
+/// The mode A list from the image: every rule-book key ARN, oldest first, the last the encrypt key.
 pub fn mode_a_arns(config: &crate::config::BoxConfig) -> Vec<String> {
     config.rulebook_mode_a_kms_arns.clone()
 }
 
-/// box-rulebook's `mode_c_rulebook_keys` (§27.1, §71.37): keys host → that tenant's rule-book key ARN, from the image.
+/// box-rulebook's `mode_c_rulebook_keys`: keys host → that tenant's rule-book key ARN, from the image.
 /// Empty in this version, so every mode C envelope fails closed (configured nowhere: an object fault, no KMS call).
 pub fn mode_c_keys(config: &crate::config::BoxConfig) -> BTreeMap<String, String> {
     config
@@ -775,7 +775,7 @@ pub fn mode_c_keys(config: &crate::config::BoxConfig) -> BTreeMap<String, String
 }
 
 /// The release log as box-main reads it: the follower plus the public release-log bucket (operations account,
-/// unsigned reads, §24, §71.16).
+/// unsigned reads).
 pub struct LiveLog<H> {
     pub follower: Arc<box_freshness::follower::ReleaseLogFollower>,
     pub http: Arc<H>,
@@ -785,7 +785,7 @@ pub struct LiveLog<H> {
 }
 
 impl LiveLog<crate::aws_http::BoxAwsHttp> {
-    /// The release-log bucket from the image config, owned by the operations account (§71.16).
+    /// The release-log bucket from the image config, owned by the operations account.
     pub fn from_deps(deps: &super::BoxDeps) -> Self {
         let b = deps.config.aws.release_log_bucket();
         LiveLog {
@@ -823,7 +823,7 @@ impl<H: AwsHttp> FreshLog for LiveLog<H> {
 // ---------------------------------------------------------------------------------------------------------------------
 // Passkeys: box-rulebook's StatementVerifier over keys-passkeys.
 
-/// keys-passkeys' §65.3 check, answered from box-rulebook's verdicts (exact payload and signature only).
+/// keys-passkeys' box-signature check on chain files, answered from box-rulebook's verdicts (exact payload and signature only).
 struct Verdicts<'a>(&'a box_rulebook::ports::BoxVerdicts);
 
 impl keys_passkeys::BoxSignatureCheck for Verdicts<'_> {
@@ -843,7 +843,7 @@ fn refusal(r: &keys_passkeys::Refusal) -> StatementRefusal {
 pub struct Statements<S, C> {
     pub passkeys: Arc<super::passkeys::Passkeys<S>>,
     pub claims: Arc<C>,
-    /// FORMATS §71.127: the measured box-config's canary identities (no PB registration) and the served keys host.
+    /// The measured box-config's canary identities (no PB registration) and the served keys host.
     pub canaries: Vec<keys_passkeys::identity::ConfigIdentity>,
     pub served_keys_host: String,
     /// Where a live check that can't be judged now (the replay state not ready, the ledger unreachable) is alarmed.
@@ -871,7 +871,7 @@ impl<S, C> Statements<S, C> {
     }
 }
 
-/// §67.16: a pre-taken claim backs exactly one statement, of exactly its identity.
+/// A pre-taken claim backs exactly one statement, of exactly its identity.
 fn claim_names(
     claimed: &super::intake::StatementClaim,
     signed: &SignedStatement,
@@ -1001,7 +1001,7 @@ where
         chain.extend(cfg, write).map_err(|e| refusal(&e.refusal))
     }
 
-    /// §5 in full with the replay claim taken last (rule-book approvals and ConnectKey).
+    /// Verifies a signed statement in full, with the replay claim taken last (rule-book approvals and ConnectKey).
     fn verify_live(
         &self,
         signed: &SignedStatement,
@@ -1024,7 +1024,7 @@ where
         .map_err(|r| self.live(&r))
     }
 
-    /// §5 without claiming: `claimed` (keys-intake's, taken before any KMS work, §67.16) must name exactly this
+    /// Verifies a signed statement without claiming: `claimed` (keys-intake's, taken before any KMS work) must name exactly this
     /// statement and its identity.
     fn verify_live_claimed(
         &self,
@@ -1068,7 +1068,7 @@ where
 // ---------------------------------------------------------------------------------------------------------------------
 // box-rulebook's verified store, as keys-passkeys and keys-intake read it.
 
-/// A stopped chain (recorded stop, §19) is definite; anything else could not be read or verified now.
+/// A stopped chain (recorded stop) is definite; anything else could not be read or verified now.
 fn store_error(e: box_rulebook::RuleBookError) -> super::intake::StoreError {
     match e {
         box_rulebook::RuleBookError::RecordChainBroken { .. }
@@ -1154,8 +1154,8 @@ where
 // ---------------------------------------------------------------------------------------------------------------------
 // Rule-book keys: box-rulebook's TenantKms (its EnvelopeCipher is the TenantCipher).
 
-/// The key check before every use (§15.1, §43, §71.15): template policy and tags, no grants. `Err` is a settings
-/// fault: refused, retried and alarmed, never a stop (§67.6).
+/// The key check before every use: template policy and tags, no grants. `Err` is a settings
+/// fault: refused, retried and alarmed, never a stop.
 pub trait KeyCheck: Send + Sync {
     fn check(&self, key_arn: &str) -> impl std::future::Future<Output = Result<(), String>> + Send;
 }
@@ -1187,8 +1187,8 @@ where
     }
 }
 
-/// A KMS failure as box-rulebook's cipher error (§67.6), with its receipt when AWS may have been reached (§52.5,
-/// §61.1: an empty request id records a lost answer).
+/// A KMS failure as box-rulebook's cipher error, with its receipt when AWS may have been reached
+/// (an empty request id records a lost answer).
 fn kms_failure(op: KmsOp, nonce: &str, f: box_attest_seal::seal::KmsFailure) -> CipherError {
     use box_attest_seal::seal::KmsReach;
     let receipts = match f.reach {
@@ -1234,7 +1234,7 @@ pub struct RuleBookKms<K, C> {
     /// NSM under nitro, the stand-in in `local-standin` builds ([`super::BoxDeps::attester`]).
     pub attester: Arc<dyn box_attest_seal::Attester + Send + Sync>,
     pub checker: Arc<C>,
-    /// §71.15/§71.17: every mode A key, oldest first; the last encrypts. From the image config.
+    /// Every mode A key, oldest first; the last encrypts. From the image config.
     pub mode_a: Vec<String>,
 }
 
@@ -1508,11 +1508,11 @@ mod tests {
         box_rulebook::ports::box_file_payload(&f).unwrap()
     }
 
-    // covers: FORMATS-71.158
+    // An unpinnable signer absent from the report is stranded.
     // A signer that can't be pinned is stranded only when its claimed PCR0 is definitely absent from this boot's
     // fresh report; an activated one, or a stale log, stays an ordinary (retried) refusal.
     #[tokio::test]
-    async fn formats_71_158_an_unpinnable_signer_absent_from_the_report_is_stranded() {
+    async fn an_unpinnable_signer_absent_from_the_report_is_stranded() {
         let k2 = key(2);
         let gone = "e2".repeat(48);
         let ledger = Script::with(vec![
@@ -1683,7 +1683,7 @@ mod tests {
 
     #[tokio::test]
     async fn heads_are_reverified_and_the_key_comes_from_the_enforcing_entry() {
-        // §71.38: head from `head`; enforced version and key only from `enforcing`, the newest keyed EnforcingVersion.
+        // Head from `head`; enforced version and key only from `enforcing`, the newest keyed EnforcingVersion.
         let k = key(4);
         let (mem, rec) = recorder(key(4));
         let t = Hash32::of(b"tenant");
@@ -1818,7 +1818,7 @@ mod tests {
             Arc::new(PinStore::new(ledger, AttestedPins::default())),
         );
         assert!(other.view("rulebook", &t, &owner).await.is_err());
-        // FORMATS §71.153: the enforcing record is flagged as another box's exactly when its record key is not this
+        // The enforcing record is flagged as another box's exactly when its record key is not this
         // box's own (then box-rulebook re-attests it at adoption); unknown own key: never flagged.
         let enforcing_only = || {
             Script::with(vec![heads_reply(result(
@@ -1931,12 +1931,12 @@ mod tests {
         }
     }
 
-    // Audit rank 6 (§29.1, §34.3, §69.8): box-file verification over the REAL release-log follower. A pinned signer
+    // Audit rank 6: box-file verification over the REAL release-log follower. A pinned signer
     // of an activated version counts from its activation on, not before; a pinned signer whose PCR0 the log never
     // activated never counts; a paused log is an error (never "counts"); a signature without the
     // `caphub-box-file-v1\n` domain prefix never counts.
     #[tokio::test]
-    async fn formats_34_3_box_files_need_a_pinned_activated_signer_over_the_real_log() {
+    async fn box_files_need_a_pinned_activated_signer_over_the_real_log() {
         let (store, root) = ScenarioLog::load("normal_release_to_activation.json");
         let log = Arc::new(box_freshness::follower::ReleaseLogFollower::new(root));
         log.refresh(&store).await;
@@ -1992,7 +1992,7 @@ mod tests {
             Ok(false),
             "no caphub-box-file-v1 domain prefix"
         );
-        // §34.3 + §69.8: the off-time boundary on a log that switches that version off: stored exactly at the
+        // The off-time boundary on a log that switches that version off: stored exactly at the
         // visible off time → not counted; 1 ms before → counted.
         let (off_store, root) = ScenarioLog::load("box_version_switched_off.json");
         let off_log = Arc::new(box_freshness::follower::ReleaseLogFollower::new(root));
@@ -2027,14 +2027,13 @@ mod tests {
         );
     }
 
-    // FORMATS §71.153 release-gate regression: over the REAL release-log follower, a record key attested by
+    // Release-gate regression: over the REAL release-log follower, a record key attested by
     // release N still pins after N+1 is activated and N is switched off (so a tenant made at N refreshes, and is
     // carried over, under N+1 after N's off switch); a record key attested by a PCR0 the log never activated never
     // pins (that tenant fails, and the carry-over gate blocks). The file side (a file stored in N's live period still
-    // counts after N's off switch) is formats_34_3_box_files_need_a_pinned_activated_signer_over_the_real_log.
+    // counts after N's off switch) is box_files_need_a_pinned_activated_signer_over_the_real_log.
     #[tokio::test]
-    async fn formats_71_153_release_n_still_pins_after_its_off_switch_and_an_absent_pcr0_never_does(
-    ) {
+    async fn release_n_still_pins_after_its_off_switch_and_an_absent_pcr0_never_does() {
         use crate::test_docs::DocSigner;
         use box_attest_seal::attest::{attestation_user_data, AttestRequest};
         use box_attest_seal::Attester;
@@ -2092,11 +2091,11 @@ mod tests {
         );
     }
 
-    // Audit rank 2 (§17.3, §19.4–19.5, §29.4, §39.2–39.3): a record whose signature doesn't verify fails the read
+    // Audit rank 2: a record whose signature doesn't verify fails the read
     // (never an empty view, so a stop can't vanish); a stop without a head is returned; an entry for another chain
     // or another id is refused.
     #[tokio::test]
-    async fn formats_19_4_ledger_heads_fail_closed_and_keep_a_headless_stop() {
+    async fn ledger_heads_fail_closed_and_keep_a_headless_stop() {
         let k = key(4);
         let (mem, rec) = recorder(key(4));
         let t = Hash32::of(b"tenant");
@@ -2355,7 +2354,7 @@ mod tests {
         assert_ne!(n[0], n[1]);
     }
 
-    // ---- StatementVerifier: claims (§67.16)
+    // ---- StatementVerifier: claims
 
     #[derive(Default)]
     struct Replay(Mutex<Vec<Hash32>>, Mutex<Vec<Hash32>>);
@@ -2449,7 +2448,7 @@ mod tests {
         assert_eq!(not_a_passkey_body(&a), Ok(()));
     }
 
-    // ---- SigningStore: §51(c)
+    // ---- SigningStore: retention failures are alarmed
 
     /// No AWS session at all: every signed call fails before anything is sent.
     struct NoSession;
@@ -2707,10 +2706,10 @@ mod list_versions_tests {
         }
     }
 
-    // §21.1 + §45.4: box-rulebook lists both directories ("keys/<ref>/") and exact keys (a key's stored owner, the
+    // The box-rulebook crate lists both directories ("keys/<ref>/") and exact keys (a key's stored owner, the
     // previous key); both reach S3 (no 503 s3_unavailable from box-aws' prefix check) and return their versions.
     #[tokio::test]
-    async fn formats_45_4_exact_keys_and_directories_are_both_listed() {
+    async fn exact_keys_and_directories_are_both_listed() {
         for prefix in ["keys/abc/", "keys/abc/000000000001.json"] {
             let http = Arc::new(Http(Mutex::new(Vec::new())));
             let got = store(http.clone()).list_versions(prefix).await;

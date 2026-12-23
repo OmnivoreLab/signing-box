@@ -1,8 +1,8 @@
-//! The PCR0 allow-list (FORMATS §31): the box versions the release log has activated and not switched off.
+//! The PCR0 allow-list: the box versions the release log has activated and not switched off.
 //!
 //! The file is written by `caphub verify release --pcr0-allow-out` on PB's host (atomic rename), exactly as for
 //! pb-ledger. This module re-reads it whenever its modification time changes, so an off switch takes effect on the
-//! next connection (§33.2) without a restart. A file that fails to parse is refused and the previous list stays.
+//! next connection without a restart. A file that fails to parse is refused and the previous list stays.
 
 use pb_formats::releaselog::{
     parse_pcr0_allow_list_v2, Pcr0AllowListError, Pcr0AllowListV2, PCR0_ALLOW_LIST_V2,
@@ -146,7 +146,7 @@ impl AllowFile {
     }
 
     /// [`Self::refresh`], with an alarm on stderr when it fails (once per distinct error). The previous list stays
-    /// in force: a stale list is alarmed, never silently used (FORMATS §31.3).
+    /// in force: a stale list is alarmed, never silently used.
     pub fn refresh_or_alarm(&self) {
         let r = self.refresh();
         let mut last = self.last_error.lock().unwrap_or_else(|p| p.into_inner());
@@ -217,7 +217,7 @@ mod tests {
         canonical_bytes(&l).unwrap()
     }
 
-    // FORMATS §31.2: canonical, sorted, 96 lowercase hex, never the all-zero (debug) PCR0.
+    // Canonical, sorted, 96 lowercase hex, never the all-zero (debug) PCR0.
     #[test]
     fn allow_list_rules() {
         let a = "a".repeat(96);

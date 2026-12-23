@@ -22,7 +22,7 @@
       "type": "object"
     }
   },
-  "description": "FORMATS §31.5: the PCR0 allow-list bound to an attestation root. §31.2's fields plus a REQUIRED `attestation_root_sha256`. `caphub verify release --pcr0-allow-out` writes it; pb-ledger enforces a list only when `v == 2` and its root equals the ledger's own configured root. v1 ([`Pcr0AllowList`]) keeps its bytes. Parse external bytes with [`parse_pcr0_allow_list_v2`], never with serde alone.",
+  "description": "The PCR0 allow-list bound to an attestation root. The v1 list's fields plus a REQUIRED `attestation_root_sha256`. `caphub verify release --pcr0-allow-out` writes it; pb-ledger enforces a list only when `v == 2` and its root equals the ledger's own configured root. v1 ([`Pcr0AllowList`]) keeps its bytes. Parse external bytes with [`parse_pcr0_allow_list_v2`], never with serde alone.",
   "properties": {
     "attestation_root_sha256": {
       "description": "SHA-256 of the DER of the attestation root that the activated release's signed box config pins, or of the AWS Nitro root when it pins none. Required: a list without it is refused.",

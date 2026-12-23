@@ -1,4 +1,4 @@
-//! A key's newest record, read from the attested box (FORMATS §27.3; identity-link's link check, §71.51).
+//! A key's newest record, read from the attested box (identity-link's link check).
 //!
 //! Sidecar route `GET /v1/keys/{key_ref}` → the same path on the box's PB (mutual-TLS) listener (newest `KeyRecord`).
 //! The box serves the record unsigned, so its authenticity comes from the link: TLS pinned to the attested box key
@@ -24,7 +24,7 @@ pub struct KeyView {
     pub owner: Hash32,
     pub tenant: Option<Hash32>,
     pub exchange: pb_formats::Exchange,
-    /// None (serialized null) while a bring-your-own key awaits its id (FORMATS §71.125).
+    /// None (serialized null) while a bring-your-own key awaits its id.
     pub exchange_key_id: Option<String>,
     /// awaiting_key_id | pending_verification | active | refused | removed
     pub status: &'static str,
@@ -141,9 +141,9 @@ pub async fn handle(client: &BoxClient, key_ref: &str) -> KeyAnswer {
 mod awaiting_key_id_tests {
     use super::*;
 
-    /// FORMATS §71.125 (PB-sidecar JSON contract): a bring-your-own key awaiting its id is shown with a null id.
+    /// The PB-sidecar JSON contract: a bring-your-own key awaiting its id is shown with a null id.
     #[test]
-    fn formats_71_125_awaiting_key_id_serializes_a_null_id() {
+    fn awaiting_key_id_serializes_a_null_id() {
         let h = "11".repeat(32);
         let r: KeyRecord = serde_json::from_value(serde_json::json!({
             "v": 1, "key_ref": Hash32::of(b"arn:aws:kms:eu-central-1:1:key/k").0, "kms_key_arn": "arn:aws:kms:eu-central-1:1:key/k",

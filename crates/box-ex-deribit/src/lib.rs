@@ -1,11 +1,11 @@
-//! box-ex-deribit — Deribit futures and options for the box gate (FORMATS §23, §52, §56, §57, §61). Ported from the
+//! box-ex-deribit — Deribit futures and options for the box gate. Ported from the
 //! Go reference `caphub-exchange-signer/internal/exchange/deribit` (instrument names, order params,
 //! scope parsing) and its definite-refusal list (`exchange.go` `deribitDefinite`), with Deribit's docs
 //! (docs.deribit.com: authentication, private/buy, get_order_state_by_label, errors) where the box
 //! differs: the key lives in KMS, so requests are signed (`deri-hmac-sha256`), never authenticated by
 //! sending the secret (`client_credentials`, which the Go reference uses).
 //!
-//! **Categories (FORMATS §57.4, §61.7):** `future:` + Deribit's instrument name: perpetuals and dated
+//! **Categories:** `future:` + Deribit's instrument name: perpetuals and dated
 //! futures (`future:BTC-PERPETUAL`, `future:BTC-27DEC26`, linear `future:BTC_USDC-PERPETUAL`);
 //! `option:` + its name (`option:BTC-27DEC26-60000-C`): amounts in coins, prices in the coin (inverse) or the USD
 //! stablecoin (linear). An option order is valued by [`value_option`], with the underlying's index price.
@@ -20,7 +20,7 @@
 //! time_in_force, post_only, reject_post_only, label: <32-hex client order id>, valid_until, reduce_only}`
 //! (docs.deribit.com/api-reference/trading/private-buy). What the order doesn't say is not sent, so Deribit's
 //! default applies. Post-only always goes with `reject_post_only`: without it Deribit changes the price.
-//! Inverse futures take `amount` in USD (the notional is that amount, FORMATS §52.8); linear ones in the base
+//! Inverse futures take `amount` in USD (the notional is that amount); linear ones in the base
 //! coin. `valid_until` = signing time + 5 s: the matching engine only starts on the order before then, which
 //! bounds the settle window.
 //!
@@ -47,9 +47,9 @@
 //! **Numbers:** Deribit sends prices and sizes as JSON numbers; their exact text is read (serde_json
 //! [`field_text`]) and must be plain decimals.
 //!
-//! **Reference (§56.6):** `public/ticker` `mark_price`. **Rules (§57.5):** `public/get_instrument`
+//! **Reference:** `public/ticker` `mark_price`. **Rules:** `public/get_instrument`
 //! `tick_size`, `contract_size` (lot), `min_trade_amount`, `kind` (the category), `instrument_type` reversed /
-//! linear, cached per boot. **Status (§23.4, §52.6):** `private/get_order_state_by_label` (orders closed
+//! linear, cached per boot. **Status:** `private/get_order_state_by_label` (orders closed
 //! within the last 30 minutes), then `private/get_order_history_by_instrument` with `historical`; only
 //! both lacking the label is `NotFound`.
 
@@ -76,7 +76,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::time::Duration;
 
-/// Categories this adapter trades (FORMATS §61.7).
+/// Categories this adapter trades.
 pub const CATEGORIES: &[&str] = &["future", "option"];
 
 /// Every API method this adapter calls. A request to any other is never built.
@@ -103,8 +103,8 @@ pub const CURRENCIES: &[&str] = &["BTC", "ETH", "USDC", "USDT", "EURR"];
 /// (private/buy docs). A request held longer is answered `timed_out` (treated as unknown).
 pub const VALID_FOR_MS: i64 = 5_000;
 
-/// Settle window (FORMATS §23.4, §57.6). Source: `valid_until` (above) bounds when an order can still
-/// start: signing time (at most trusted now + 2 s, FORMATS §47) + 5 s, plus an 8 s margin for the
+/// Settle window. Source: `valid_until` (above) bounds when an order can still
+/// start: signing time (at most trusted now + 2 s) + 5 s, plus an 8 s margin for the
 /// order-state query.
 pub const SETTLE_WINDOW: Duration = Duration::from_secs(15);
 
@@ -408,7 +408,7 @@ struct Info {
     /// `currency` for the order-state lookups.
     currency: String,
     /// Whether new orders may go to it. An expired dated future stays readable, so its orders can still
-    /// be resolved (FORMATS §23.5).
+    /// be resolved.
     active: bool,
 }
 
@@ -416,7 +416,7 @@ pub struct Deribit<K, H> {
     kms: K,
     http: H,
     base_url: String,
-    /// Request time comes from here (FORMATS §47: bounded by the trusted now).
+    /// Request time comes from here (bounded by the trusted now).
     clock: std::sync::Arc<dyn box_ex_core::Clock>,
     /// What the exchange's signed integration makes stricter here.
     tighten: Tighten,
@@ -436,7 +436,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Deribit<K, H> {
         }
     }
 
-    /// The box's clock (box-main: its `TrustedClock`, FORMATS §47). Without one, nothing is sent.
+    /// The box's clock (box-main: its `TrustedClock`). Without one, nothing is sent.
     pub fn with_trusted_clock(mut self, clock: std::sync::Arc<dyn box_ex_core::Clock>) -> Self {
         self.clock = clock;
         self
@@ -747,7 +747,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Deribit<K, H> {
         f(field_text(text, "result").ok_or_else(|| protocol("answer without result"))?)
     }
 
-    /// The instrument's rules and currency from `public/get_instrument`, cached per boot (§57.5).
+    /// The instrument's rules and currency from `public/get_instrument`, cached per boot.
     async fn info(&self, i: &Instrument) -> Result<Info, AdapterError> {
         self.info
             .get_or_read(&i.qualified(), self.read_info(i))
@@ -811,7 +811,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Deribit<K, H> {
                 _ if option.is_some() => ContractKind::Linear {
                     quote: "USD".into(),
                 },
-                // Inverse: `amount` is USD, the notional is the amount (FORMATS §52.8).
+                // Inverse: `amount` is USD, the notional is the amount.
                 Some("reversed") if quote == "USD" => ContractKind::Inverse {
                     contract_usd: D::ONE,
                 },
@@ -902,7 +902,7 @@ impl<K: KmsSigner, H: ExchangeHttp> Deribit<K, H> {
     }
 }
 
-/// How an order answer maps (FORMATS §23.4, §57.3).
+/// How an order answer maps.
 pub fn sent_of(resp: Result<HttpResponse, HttpError>) -> Sent {
     answer_of(resp, "/order/order_id", DEFINITE_REFUSALS)
 }
@@ -997,13 +997,13 @@ fn find_label(list: &[Value], label: &str) -> Result<Option<OrderStatus>, Adapte
     }))
 }
 
-/// What `public/auth` says about a key's scope (FORMATS §52.7; Go reference `ParseScope` /
+/// What `public/auth` says about a key's scope (Go reference `ParseScope` /
 /// `permissionsFrom`, policy.go): trade-only = `trade:read_write` and every
 /// other functional scope `:read` or `:none`, except that `block_trade`, `block_rfq` and `custody` must be
 /// `:none`; `account:read_write` (manages sub-accounts), `wallet:read_write` and any unknown entry fail
 /// closed. `mainaccount` is informational (Go DESIGN "Decisions (24 Nov 2026)"). Withdrawals need
 /// `wallet:read_write`. Deribit's IP allowlist is not readable with a
-/// trade-only scope, so no IP data is reported (allowed, §52.7).
+/// trade-only scope, so no IP data is reported (allowed: a key whose exchange reports no IP list is accepted).
 pub fn key_verification(
     scope: &str,
     checked_at: UnixMillis,
@@ -1162,7 +1162,7 @@ impl<K: KmsSigner, H: ExchangeHttp> ExchangeAdapter for Deribit<K, H> {
             "private/sell"
         };
         let reduce = if plan.reduce_only { REDUCE_ONLY } else { "" };
-        // FORMATS §71.151: no band → Deribit's own market order (no price).
+        // No band → Deribit's own market order (no price).
         let priced = match plan.limit_price {
             Some(p) => format!("\"type\":\"limit\",\"price\":{}", plain(p)),
             None => "\"type\":\"market\"".to_string(),

@@ -1,4 +1,4 @@
-//! FORMATS §10: `tls_spki_sha256` = SHA-256 over the leaf's whole SubjectPublicKeyInfo DER (SEQUENCE TLV,
+//! `tls_spki_sha256` = SHA-256 over the leaf's whole SubjectPublicKeyInfo DER (SEQUENCE TLV,
 //! AlgorithmIdentifier included). The fixture is pb-formats/vectors/attestation.tls_spki_sha256.json (shared with
 //! box-attest-seal and caphub-verify).
 

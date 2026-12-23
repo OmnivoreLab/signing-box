@@ -1,5 +1,5 @@
 //! KMS `CiphertextForRecipient`: CMS EnvelopedData (RFC 5652) encrypted to the box's one-time
-//! RSA-2048 key (FORMATS §26.5).
+//! RSA-2048 key.
 //!
 //! Accepted shape, nothing else:
 //!
@@ -495,7 +495,7 @@ mod tests {
         RecipientKey::generate().unwrap()
     }
 
-    // FORMATS §26.5: KMS's CMS reply opens to the 32-byte data key.
+    // KMS's CMS reply opens to the 32-byte data key.
     /// Re-encode DER the way streaming CMS encoders (and KMS) emit BER: every constructed value with indefinite
     /// length + end-of-contents, and a primitive [0] (the encrypted content) as a constructed [0] of 16-byte
     /// OCTET STRING chunks.

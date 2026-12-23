@@ -46,11 +46,11 @@ pub struct IdentityRegistration {
     pub client_data_json: B64u,
     /// SHA-256 of a 128-bit random recovery code generated and shown in the user's browser.
     pub recovery_code_hash: Hash32,
-    /// Which identity this registration recovers (contracts-v0.12, FORMATS §28.1). None for a first
+    /// Which identity this registration recovers (contracts-v0.12). None for a first
     /// registration (stored seq 1); Some(identity) inside a RecoveryRequest for that same identity.
     /// Covered by `possession`, so a stored registration cannot be replayed into another identity.
     pub recovers: Option<IdentityId>,
-    /// Proof of possession (contracts-v0.8, FORMATS §20.1): a webauthn.get() by the NEW credential over
+    /// Proof of possession (contracts-v0.8): a webauthn.get() by the NEW credential over
     /// challenge = SHA-256(canonical registration with `possession` = null). Required; `null` only while
     /// the challenge is being computed.
     pub possession: Option<crate::statement::WebAuthnAssertion>,
@@ -63,7 +63,7 @@ pub struct RecoveryRequest {
     pub v: u16,
     pub identity: IdentityId,
     /// Sent once over TLS to the box and compared by hash. Never logged; stored only after it is spent,
-    /// as the proof of the recovery transition (FORMATS §20.4).
+    /// as the proof of the recovery transition.
     pub recovery_code: RecoveryCode,
     pub new_registration: IdentityRegistration,
 }
@@ -75,7 +75,7 @@ pub struct RecoveryRequest {
 pub struct IdentityRecordFile {
     pub record: IdentityRecord,
     pub proof: IdentityProof,
-    /// The box's signature over this file (contracts-v0.13, FORMATS §29). `None` only while computing it.
+    /// The box's signature over this file (contracts-v0.13). `None` only while computing it.
     pub box_signature: Option<crate::record::BoxFileSignature>,
 }
 
@@ -87,7 +87,7 @@ pub enum IdentityProof {
     /// AddPasskey / RemovePasskey, signed by a credential of the PREVIOUS record.
     Statement {
         signed: crate::statement::SignedStatement,
-        /// AddPasskey only: the NEW credential's assertion over the same statement challenge (§20.1).
+        /// AddPasskey only: the NEW credential's assertion over the same statement challenge, proving the new passkey is held.
         co_signature: Option<crate::statement::WebAuthnAssertion>,
     },
     /// Recovery. The code is spent by this transition (the new record carries a new hash), so storing

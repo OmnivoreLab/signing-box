@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPEC "Release flow", FORMATS §71.192: no stand-in code in ANY component. Every environment runs the
+# Release flow: no stand-in code in ANY component. Every environment runs the
 # same component binaries (box-main with `nitro` everywhere, caphub-door, pb-box-client); stand-ins are separate
 # services and tools outside the component crates that a component reaches only through generic config. Layers:
 #   1. (static) no Cargo.toml anywhere declares or enables a feature whose name contains `standin` (any case): a
@@ -21,12 +21,12 @@
 # unset EIF_PACKAGE is an error.
 # Test-only features: the EIF set must also carry none of the features that exist only
 # for tests: box-limits harness, box-rulebook testing, box-records test-util, pb-formats vectors, box-aws live,
-# box-transport loopback-tests (TCP on loopback: a shipped box-main is vsock only, FORMATS §71.192),
-# pb-box-client `dev-log` (the capdev sidecar only, FORMATS §71.197),
+# box-transport loopback-tests (TCP on loopback: a shipped box-main is vsock only),
+# pb-box-client `dev-log` (the capdev sidecar only),
 # nor any workspace crate's feature named harness / testing / test-util / test-* / vectors. Resolver 2 unifies
 # features per selected package set, so a test crate enabling one cannot leak into `-p box-main`; this proves it.
 # (The --workspace set is not checked for these: the spec crates enable them there on purpose.)
-# Features for capdev builds only (FORMATS §71.197): `dev-log` (box-main's, pb-box-client's, any crate's feature of that name,
+# Features for capdev builds only: `dev-log` (box-main's, pb-box-client's, any crate's feature of that name,
 # whether or not it is also on the test-only list) is a `dev-log` build's config-supplied-roots path and must never be in a
 # staging/prod release set (e.g. `-p box-main --features nitro`), refused exactly like the test-only features. Only
 # capdev builds (ci/images/box-eif/Dockerfile with LOG=capdev, `ci/images/box-dev/Dockerfile`, the capdev pb-box-client
@@ -48,7 +48,7 @@ check() {
   local rc=0
   grep -iE "$PATTERN" <<<"$out" || rc=$?
   if [ "$rc" = 0 ]; then
-    echo "FAIL: a stand-in crate or feature is in release feature set [$*] (FORMATS §71.192)" >&2
+    echo "FAIL: a stand-in crate or feature is in release feature set [$*]" >&2
     exit 1
   elif [ "$rc" != 1 ]; then
     echo "FAIL: grep error $rc while checking [$*]; refusing (fail-closed)" >&2
@@ -72,8 +72,8 @@ check() {
       n = split($NF, f, ",")
       for (i = 1; i <= n; i++) {
         seen++
-        # `dev-log` (box-main, pb-box-client, any crate): refused unless ALLOW_DEV_LOG=1, listed or not (FORMATS 71.197).
-        if (f[i] == "dev-log") { if (devok != "1") print $1 ": " f[i] " (dev builds only, FORMATS 71.197)"; continue }
+        # `dev-log` (box-main, pb-box-client, any crate): refused unless ALLOW_DEV_LOG=1, listed or not.
+        if (f[i] == "dev-log") { if (devok != "1") print $1 ": " f[i] " (dev builds only)"; continue }
         if (index(listed, " " $1 ":" f[i] " ") || f[i] ~ /^(harness|testing|test-util|vectors|test-.*)$/) print $1 ": " f[i]
       }
     }
@@ -113,7 +113,7 @@ no_standin_feature() {
   done < <(find . \( -path ./target -o -path ./.git -o -name node_modules -o -name target \) -prune -o -name Cargo.toml -print0)
   if [ -n "$bad" ]; then
     printf '%s' "$bad"
-    echo "FAIL: a Cargo.toml declares or enables a stand-in feature; stand-ins are separate services outside the component crates, never a build switch (FORMATS §71.192)" >&2
+    echo "FAIL: a Cargo.toml declares or enables a stand-in feature; stand-ins are separate services outside the component crates, never a build switch" >&2
     exit 1
   fi
   echo "OK: no Cargo.toml declares or enables a stand-in feature"
@@ -134,7 +134,7 @@ no_standin_module() {
       -name '*.rs' -type f -print0)
   if [ -n "$bad" ]; then
     printf '%s' "$bad"
-    echo "FAIL: stand-in code in a component crate; it belongs in a separate stand-in service outside the component crates (FORMATS §71.192)" >&2
+    echo "FAIL: stand-in code in a component crate; it belongs in a separate stand-in service outside the component crates" >&2
     exit 1
   fi
   echo "OK: no stand-in module in any component crate"

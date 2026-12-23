@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
-  "description": "FORMATS §5 item 5: \"`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers `api::KeysHostsResponse { keys_hosts: [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no other field (unknown fields are refused, as everywhere). The same path on the keys-host surface answers 404, any other method 405, and a non-PB client certificate is refused by the listener. There is no write route.\"",
+  "description": "`GET /v1/keys-hosts` is served on the PB mTLS listener only. It answers `api::KeysHostsResponse { keys_hosts: [string] }`, exactly `BoxConfig.keys_hosts` in config order, with no other field (unknown fields are refused, as everywhere). The same path on the keys-host surface answers 404, any other method 405, and a non-PB client certificate is refused by the listener. There is no write route.",
   "properties": {
     "keys_hosts": {
       "items": {

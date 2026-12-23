@@ -14,7 +14,7 @@ use rust_decimal::Decimal as D;
 use std::future::Future;
 use std::time::Duration;
 
-/// Everything the signed request is built from (FORMATS §35.5, §52.8, §56, §57.5, §61): `prepare`
+/// Everything the signed request is built from: `prepare`
 /// sees only the plan, never the raw order, so the band and tick decisions made here are what goes out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OrderPlan {
@@ -26,9 +26,9 @@ pub struct OrderPlan {
     /// The limit order's own price (which must already be on the tick). `None`: a market order, sent as the
     /// exchange's own market order. The box never chooses a price.
     pub limit_price: Option<D>,
-    /// Sent with the exchange's native reduce-only flag (FORMATS §56.4).
+    /// Sent with the exchange's native reduce-only flag.
     pub reduce_only: bool,
-    /// The leverage set on the instrument before the order (FORMATS §61.2): the order's, or 1 when it
+    /// The leverage set on the instrument before the order: the order's, or 1 when it
     /// has none. `None` where the exchange has no per-instrument setting (spot, cross-margin accounts)
     /// and when the order names none.
     pub set_leverage: Option<D>,
@@ -116,7 +116,7 @@ pub fn plan_cancel(
     })
 }
 
-/// The exact requests, signed, ready to send in order: preconditions first (set-leverage, FORMATS §61),
+/// The exact requests, signed, ready to send in order: preconditions first (set-leverage),
 /// the order last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prepared {
@@ -124,7 +124,7 @@ pub struct Prepared {
     pub requests: Vec<HttpRequest>,
 }
 
-/// How a send ended (FORMATS §23.4, §57.3, §61). Adapters map answers by one rule:
+/// How a send ended. Adapters map answers by one rule:
 /// - `Rejected` only for an answer the adapter parsed and whose code is on its documented list of
 ///   definite refusals (or a precondition that failed, so the order itself was never sent);
 /// - `NotSent` when nothing of the order request left the box (`HttpError::NotSent`);
@@ -139,7 +139,7 @@ pub enum Sent {
     Rejected {
         code: String,
     },
-    /// Nothing left the box: the exchange is unreachable (`ExchangeUnavailable`, FORMATS §55.2, §57.3).
+    /// Nothing left the box: the exchange is unreachable (`ExchangeUnavailable`).
     NotSent {
         reason: String,
     },
@@ -171,7 +171,7 @@ pub enum OrderStatus {
     NotFound,
 }
 
-/// Contract kind of an instrument, for the notional (FORMATS §52.8).
+/// Contract kind of an instrument, for the notional.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContractKind {
     /// Quantity in the base asset (spot, linear perpetuals and futures): qty × price, in the quote
@@ -186,7 +186,7 @@ pub enum ContractKind {
 /// Currencies an option's price counts as USD in. Any other is the underlying coin, or not understood.
 pub const USD_QUOTES: &[&str] = &["USD", "USDT", "USDC"];
 
-/// Whether the exchange holds a leverage setting the order would trade at (FORMATS §61).
+/// Whether the exchange holds a leverage setting the order would trade at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeverageMode {
     /// Spot: no leverage; an order asking for more than 1× is `Malformed`.
@@ -495,7 +495,7 @@ pub fn try_plan(
         // A closing order must always get out: setting leverage first could be refused, or change the margin of the very
         // position being closed. The leverage it names is still held to the rule book's limit.
         LeverageMode::PerInstrument if order.reduce_only => None,
-        // FORMATS §71.152: only the order's own leverage is set; none in the order → no set-leverage (the
+        // Only the order's own leverage is set; none in the order → no set-leverage (the
         // exchange's current setting stands).
         LeverageMode::PerInstrument => leverage,
         LeverageMode::Account => None,
@@ -524,25 +524,25 @@ pub fn try_plan(
 }
 
 /// One exchange. Generic over its ports (held by the implementation). `receipts` collects every KMS
-/// call that reached (or may have reached) AWS, for the caller to record (FORMATS §57.1, §61); callers
+/// call that reached (or may have reached) AWS, for the caller to record; callers
 /// must drive these futures to completion, since a dropped future loses the receipts gathered so far.
 pub trait ExchangeAdapter: Send + Sync {
     fn exchange(&self) -> Exchange;
 
-    /// The categories this adapter trades (FORMATS §57.4); any other symbol is `Malformed`.
+    /// The categories this adapter trades; any other symbol is `Malformed`.
     fn categories(&self) -> &'static [&'static str];
 
-    /// How long "not found" must repeat before an unknown send counts as refused (FORMATS §23.4, §57.6).
+    /// How long "not found" must repeat before an unknown send counts as refused.
     fn settle_window(&self) -> Duration;
 
-    /// The client order id sent for `request_id` (FORMATS §23.4).
+    /// The client order id sent for `request_id`.
     fn client_order_id(&self, request_id: &str) -> Result<String, AdapterError>;
 
-    /// The band reference: the mark price where the instrument has one, else the last trade (FORMATS §56.6).
+    /// The band reference: the mark price where the instrument has one, else the last trade.
     fn reference_price(&self, symbol: &str)
         -> impl Future<Output = Result<D, AdapterError>> + Send;
 
-    /// Limit price, time in force, leverage and notional for `order` (FORMATS §35.5, §52.8, §57.5, §61).
+    /// Limit price, time in force, leverage and notional for `order`.
     fn plan(
         &self,
         order: &OrderRequest,
@@ -562,7 +562,7 @@ pub trait ExchangeAdapter: Send + Sync {
     /// a retry is a new decision for box-main).
     fn send(&self, prepared: &Prepared) -> impl Future<Output = Sent> + Send;
 
-    /// Looks the order up by instrument and client order id (FORMATS §23.4, §52.6). Err = could not ask.
+    /// Looks the order up by instrument and client order id. Err = could not ask.
     fn order_status(
         &self,
         account: &Account,
@@ -618,8 +618,8 @@ pub trait ExchangeAdapter: Send + Sync {
         self.fills_since(account, since, receipts)
     }
 
-    /// What the exchange reports about the key (FORMATS §52.7, §55.3): trade-only, withdrawals off, and
-    /// the IP lock exactly as reported. With `SigningKey::Plaintext`, no KMS call is made (§52.2).
+    /// What the exchange reports about the key: trade-only, withdrawals off, and
+    /// the IP lock exactly as reported. With `SigningKey::Plaintext`, no KMS call is made.
     fn check_key(
         &self,
         account: &Account,
@@ -673,10 +673,10 @@ mod tests {
         }
     }
 
-    /// FORMATS §71.151: with no band a market order carries no price (the exchange's own market order) and is counted
+    /// With no band a market order carries no price (the exchange's own market order) and is counted
     /// at the reference; a limit order keeps its own price.
     #[test]
-    fn formats_71_151_no_band_market_has_no_price_and_counts_at_the_reference() {
+    fn no_band_market_has_no_price_and_counts_at_the_reference() {
         let lin = rules(ContractKind::Linear {
             quote: "USDT".into(),
         });
@@ -720,7 +720,7 @@ mod tests {
         }
     }
 
-    /// FORMATS §35.5 + §52.8: a market order goes out with no price, its notional qty × the reference; a limit order
+    /// A market order goes out with no price, its notional qty × the reference; a limit order
     /// goes out at its own price and is worth qty × that price, whatever the band.
     #[test]
     fn market_and_limit_plans() {
@@ -757,7 +757,7 @@ mod tests {
         }
     }
 
-    /// FORMATS §52.8: inverse contracts count their USD amount, not qty × price.
+    /// Inverse contracts count their USD amount, not qty × price.
     #[test]
     fn inverse_notional_is_the_usd_amount() {
         let o = order(Side::Buy, OrderType::Market, "10", None);
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!(p.notional_usd, D::from(10));
     }
 
-    /// FORMATS §57.5: limit prices are never rounded; quantities never changed; malformed shapes refused.
+    /// Limit prices are never rounded; quantities never changed; malformed shapes refused.
     #[test]
     fn refusals_are_malformed() {
         let r = D::from(64_000);
@@ -842,7 +842,7 @@ mod tests {
     }
 
     /// A buy limit keeps its own price as given (never rounded) and counts at it;
-    /// reduce_only and the instrument pass through untouched, and reduce-only sets no leverage (§61.2), for limit and for market orders (FORMATS §56.4).
+    /// reduce_only and the instrument pass through untouched, and reduce-only sets no leverage, for limit and for market orders.
     #[test]
     fn limit_buys_and_flags_pass_through() {
         let eth = Instrument {
@@ -882,7 +882,7 @@ mod tests {
         );
     }
 
-    /// FORMATS §52.8: inverse notional is qty × the contract's USD size for every side and order type,
+    /// Inverse notional is qty × the contract's USD size for every side and order type,
     /// independent of the price; the price sent is the limit order's own, or none (market).
     #[test]
     fn inverse_notional_scales_with_the_contract_size_not_the_price() {
@@ -1112,7 +1112,7 @@ mod tests {
         assert_eq!(value(Some("65000"), Some("70000")), dd("65"));
     }
 
-    /// FORMATS §61, §71.152: per-instrument leverage is set to the order's (none in the order: no set-leverage); spot refuses leverage > 1 and
+    /// Per-instrument leverage is set to the order's (none in the order: no set-leverage); spot refuses leverage > 1 and
     /// reduce-only; cross-margin exchanges set nothing.
     #[test]
     fn leverage_modes() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression tests for scripts/image-inputs.sh, scripts/changed-images.sh and ci/images/box-eif/build.sh.
-# Rule covered: SPEC "Release flow": each image lists its pinned inputs; only images whose inputs changed
-# are rebuilt; builds use committed content only; FORMATS §16 trust-root file format.
+# Rule covered (release flow): each image lists its pinned inputs; only images whose inputs changed
+# are rebuilt; builds use committed content only; the trust-root file format.
 # Pure git + bash in a throwaway repo; build.sh runs against fake uname/docker/nitro-cli (no arm64, no
 # Docker). The build.sh happy path also needs jq; without jq the suite FAILS (never skips).
 # Usage: scripts/test-image-inputs.sh
@@ -135,11 +135,11 @@ expect "acceptance for other pins refused" nonzero bs prod "$W/o10"
 sed -i '/^pin blobs-accepted /d' ci/images/box-eif/inputs.list
 printf 'pin blobs-accepted https://example.invalid/run/1 %s\n' "$man" >> ci/images/box-eif/inputs.list; commit acc-ok
 if command -v jq >/dev/null; then
-  # FORMATS §71.18 / §71.17: release/box-config.<log>.json at HEAD; its rulebook_mode_a_kms_arns non-empty, distinct
+  # Checks release/box-config.<log>.json at HEAD: its rulebook_mode_a_kms_arns non-empty, distinct
   # KMS key ARNs (never an alias). Each bad config is committed (the build uses HEAD only) and must be refused.
   A1=arn:aws:kms:eu-central-1:111122223333:key/0b6a1f6e-1111-4222-8333-444455556666
   A2=arn:aws:kms:eu-central-1:111122223333:key/mrk-1234abcd12ab34cd56ef1234567890ab
-  # FORMATS §71.192: build.sh also runs scripts/check-release-configs.sh on the config at HEAD, so every config below
+  # build.sh also runs scripts/check-release-configs.sh on the config at HEAD, so every config below
   # is AWS-only (AWS Nitro root, Amazon Root CA 1-4, vsock) unless the case is about that; the ARN cases stay ARN cases.
   mkdir -p crates/box-attest-seal/roots tests/fixtures
   cp "$SRC/scripts/check-release-configs.sh" scripts/
@@ -182,7 +182,7 @@ if command -v jq >/dev/null; then
   same "manifest names the image as the release reader does" "$reader" "$(jq -r .image "$W/ok/build-prod.json")"
   same "build json records the log" prod "$(jq -r .log "$W/ok/build-prod.json")"
   same "build json records the trust-root hash" "$(sha256sum < release/trust-root.sha256 | cut -d' ' -f1)" "$(jq -r .trust_root_sha256 "$W/ok/build-prod.json")"
-  # releaselog::BuildManifest shape (FORMATS §46)
+  # releaselog::BuildManifest shape
   same "manifest keys are BuildManifest's" "box_config_sha256,commit,docker_image_id,image,input_fingerprint,log,pcrs,rulebook_mode_a_kms_arns,tools,trust_root_sha256,v" \
     "$(jq -r 'keys | join(",")' "$W/ok/build-prod.json")"
   same "pcrs nested with pcr0-2" "pcr0,pcr1,pcr2" "$(jq -r '.pcrs | keys | join(",")' "$W/ok/build-prod.json")"
@@ -192,7 +192,7 @@ if command -v jq >/dev/null; then
   same "blobs tool carries the accepted manifest hash" "$man" "$(jq -r '.tools[] | select(.name=="nitro-blobs-aarch64") | .sha256' "$W/ok/build-prod.json")"
   same "input_fingerprint equals inputs manifest" "$(tail -1 "$W/ok/inputs-prod.txt" | cut -d' ' -f2)" "$(jq -r .input_fingerprint "$W/ok/build-prod.json")"
   # The committed fixture ci/testdata/box-eif-build-prod.json (parsed as releaselog::BuildManifest through
-  # pb_formats::canonical::from_slice_checked by spec-tests' tests/spec/tests/ci.rs; FORMATS §46.3) must keep the
+  # pb_formats::canonical::from_slice_checked by spec-tests' tests/spec/tests/ci.rs) must keep the
   # shape build.sh writes: every field path, fixed strings verbatim, hashes and digests by their form (the commit
   # and hashes of this throwaway repo differ per run). Regenerate: UPDATE_FIXTURE=1 scripts/test-image-inputs.sh
   fixture="$SRC/ci/testdata/box-eif-build-prod.json"

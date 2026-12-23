@@ -3,7 +3,7 @@
 //!
 //! - `ok` vectors: `render(template, vars)` normalizes to the same document as `expected` (the raw TS render).
 //! - refusal vectors (`error`): `render` must refuse. The message text is TS's and isn't compared. Both renderers
-//!   refuse the same inputs, an unused value included (FORMATS §43 item 2), so no vector is limited to one side: a
+//!   refuse the same inputs, an unused value included, so no vector is limited to one side: a
 //!   vector marked `ts_only` fails this test.
 //!
 //! The file is append-only on infra's side (a changed template gets a new `<file>#<n>` vector). The exact

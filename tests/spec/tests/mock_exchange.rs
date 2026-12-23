@@ -1,6 +1,6 @@
 //! level: stack
 //! The mock exchange itself, driven by minimal native clients with no box-ex adapter: what the adapter
-//! tests in exchanges.rs assume of it (F§23.4 order status, F§35.5 IOC limits, unknown send outcomes).
+//! tests in exchanges.rs assume of it (order status, IOC limits, unknown send outcomes).
 //! Passing here means a later adapter failure is the adapter's own. Needs local-stack mock slice 3.
 
 use pb_formats::Exchange;

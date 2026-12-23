@@ -1,11 +1,11 @@
-//! FORMATS 7/8: our ML-DSA-65 (aws-lc-rs) must match FIPS 204 as other implementations read it
+//! Our ML-DSA-65 (aws-lc-rs) must match FIPS 204 as other implementations read it
 //! (pb-ledger uses Go circl; caphub-verify may use another crate). Cross-checked with RustCrypto ml-dsa.
 use box_records::RecordKey;
 use ml_dsa::signature::{Keypair, Verifier};
 use ml_dsa::{EncodedSignature, MlDsa65, Signature, SigningKey, B32};
 
 #[test]
-fn formats_8_seed_to_public_key_and_signature_match_independent_implementation() {
+fn seed_to_public_key_and_signature_match_independent_implementation() {
     for seed in [[0u8; 32], [7u8; 32], core::array::from_fn(|i| i as u8)] {
         let ours = RecordKey::from_seed(&seed).unwrap();
         let xi: B32 = seed.into();
@@ -30,7 +30,7 @@ fn formats_8_seed_to_public_key_and_signature_match_independent_implementation()
 }
 
 #[test]
-fn formats_7_independent_signature_verifies_with_our_verifier() {
+fn independent_signature_verifies_with_our_verifier() {
     let seed = [3u8; 32];
     let ours = RecordKey::from_seed(&seed).unwrap();
     let xi: B32 = seed.into();
@@ -41,7 +41,7 @@ fn formats_7_independent_signature_verifies_with_our_verifier() {
 }
 
 #[test]
-fn formats_7_signature_with_a_context_string_is_refused() {
+fn signature_with_a_context_string_is_refused() {
     // Pure mode with an EMPTY context only: a signature made with any other context must fail.
     let seed = [3u8; 32];
     let ours = RecordKey::from_seed(&seed).unwrap();
