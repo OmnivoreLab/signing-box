@@ -72,11 +72,11 @@ acase capdev-door-standin-still      fail standin-env-prefix
 acase capdev-door-shim-still         fail ld-preload
 # The `dev-log` build marker (box-main / pb-box-client DEV_LOG_BUILD_MARKER) fails unless
 # ALLOW_DEV_LOG=1, which lifts only that marker: the capdev root still needs its own waiver.
-case_ dev-log-box-main-marker        fail "caphub-box: dev-log build (FORMATS 71.197): a config on the dev log supplies"
-case_ dev-log-sidecar-marker         fail "pb-box-client: dev-log build (FORMATS 71.197): PBBC_ATTESTATION_ROOT_PEM"
-{ printf '\177ELF\0\0'; printf 'pb-box-client: dev-log build (FORMATS 71.197)\0%s\0' \
+case_ dev-log-box-main-marker        fail "caphub-box: dev-log build: a config on the dev log supplies"
+case_ dev-log-sidecar-marker         fail "pb-box-client: dev-log build: PBBC_ATTESTATION_ROOT_PEM"
+{ printf '\177ELF\0\0'; printf 'pb-box-client: dev-log build:\0%s\0' \
     37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4; } > "$WORK/dev-log-capdev.bin"
-{ printf '\177ELF\0\0'; printf 'pb-box-client: dev-log build (FORMATS 71.197)\0PB_STANDIN_ROOT\0'; } \
+{ printf '\177ELF\0\0'; printf 'pb-box-client: dev-log build:\0PB_STANDIN_ROOT\0'; } \
   > "$WORK/dev-log-standin.bin"
 # envcase <name> <want: pass|fail> <binary> <env assignment...>
 envcase() { local n="$1" want="$2" bin="$3" rc=0; shift 3; env "$@" "$CHECK" "$bin" >/dev/null 2>&1 || rc=$?
@@ -93,7 +93,7 @@ envcase allow-dev-log-shim-still            fail "$WORK/ld-preload.bin" ALLOW_DE
 # The capdev sidecar bakes the capdev attestation root's DER SHA-256 in. Its binary, as
 # built: dev-log marker + capdev trust root + that hash. ALLOW_CAPDEV_ATTESTATION_ROOT=1 lifts the hash and nothing
 # else: the root's PEM text and DER stay refused, and the other two waivers do not lift it.
-{ printf '\177ELF\0\0'; printf 'pb-box-client: dev-log build (FORMATS 71.197)\0%s\0%s\0' \
+{ printf '\177ELF\0\0'; printf 'pb-box-client: dev-log build:\0%s\0%s\0' \
     37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4 \
     7606e40948475b72b289c17532d0037f180be95b6f3691e492354ec771edbd48; } > "$WORK/capdev-sidecar.bin"
 SIDECAR_WAIVERS="ALLOW_DEV_LOG=1 ALLOW_CAPDEV_TRUST_ROOT=1"
@@ -104,7 +104,7 @@ envcase capdev-sidecar-without-att-waiver    fail "$WORK/capdev-sidecar.bin" $SI
 envcase capdev-sidecar-att-waiver-other-val  fail "$WORK/capdev-sidecar.bin" $SIDECAR_WAIVERS ALLOW_CAPDEV_ATTESTATION_ROOT=yes
 # The waiver is honoured only for a binary that is itself a capdev sidecar build (its own compiled marker):
 # sb <name> <payload>: a capdev-sidecar-shaped binary (sidecar dev-log marker + the attestation-root hash) plus <payload>.
-sb() { { printf '\177ELF\0\0pb-box-client: dev-log build (FORMATS 71.197)\0%s\0' \
+sb() { { printf '\177ELF\0\0pb-box-client: dev-log build:\0%s\0' \
     7606e40948475b72b289c17532d0037f180be95b6f3691e492354ec771edbd48; printf '%b' "$2"; printf '\0'; } > "$WORK/$1.bin"; }
 sb sc-plain ""
 sb sc-pem-line "VDOtpKYaAr+26inaf63IA3ogyqN9U1JHK/h0vgIwbdfGwLkSiFUhJtQF2DtIW7NT"
@@ -112,7 +112,7 @@ sb sc-der '\x30\x82\x0d\x07\xf8\x1e\xb9\x27\x9b\x41\x51\xd1\xec\x8e\x26\xf1\xcc\
 sb sc-standin "PB_STANDIN_ROOT"
 { printf '\177ELF\0\0pb-box-client release build\0%s\0' \
     7606e40948475b72b289c17532d0037f180be95b6f3691e492354ec771edbd48; } > "$WORK/staging-sidecar-hash.bin"
-{ printf '\177ELF\0\0caphub-box: dev-log build (FORMATS 71.197): a config\0%s\0%s\0' \
+{ printf '\177ELF\0\0caphub-box: dev-log build: a config\0%s\0%s\0' \
     37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4 \
     7606e40948475b72b289c17532d0037f180be95b6f3691e492354ec771edbd48; } > "$WORK/box-main-capdev-hash.bin"
 { printf '\177ELF\0\0caphub-door capdev\0%s\0%s\0' \

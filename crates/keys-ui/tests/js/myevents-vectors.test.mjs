@@ -29,7 +29,7 @@ async function open(c, sk = v.reader_private_key) {
 const answerOf = (pt) => ({ nonce: v.nonce, streams: JSON.parse(new TextDecoder().decode(pt)).streams.map((s) => s.stream) });
 
 test("my_events_vectors_file_is_the_pinned_one", () => {
-  assert.equal(createHash("sha256").update(raw).digest("hex"), "ca505b09d862e46bc594bd2c1cad716a28dc38f5ba9637e26e1343a07c0e8896");
+  assert.equal(createHash("sha256").update(raw).digest("hex"), "890fd1c90c591670d41573d4403a1cd942948358bf8b8b09b93833ac1e169716");
   assert.equal(v.hpke.info, core.MY_EVENTS_HPKE_INFO);
   assert.equal(v.cases.length, 7);
 });

@@ -161,11 +161,11 @@ pub enum Invalid {
     OlderIntegration { integration_seq: u64, newest: u64 },
     #[error("void_entry refused: {reason}")]
     BadVoidEntry { reason: &'static str },
-    #[error("malformed release: box_config_sha256 / box_main must be well-formed, come together, and only on a box release (§71.186/187)")]
+    #[error("malformed release: box_config_sha256 / box_main must be well-formed, come together, and only on a box release")]
     BadReleaseBoxFields,
-    #[error("box release at seq {seq} lacks box_config_sha256 and box_main past this log's ceiling seq {ceiling} (§71.205)")]
+    #[error("box release at seq {seq} lacks box_config_sha256 and box_main past this log's ceiling seq {ceiling}")]
     BoxFieldsMissing { seq: u64, ceiling: u64 },
-    #[error("box_main lists the capdev-only feature dev-log on a log that is not the capdev log (§71.197)")]
+    #[error("box_main lists the capdev-only feature dev-log on a log that is not the capdev log")]
     DevLogOffCapdev,
 }
 
@@ -822,9 +822,11 @@ pub enum DevGateRefusal {
     ImageMismatch,
     #[error("off switch at seq {off_seq} after dev_passed at seq {dev_seq}")]
     OffSwitchAfter { dev_seq: u64, off_seq: u64 },
-    #[error("box release without box_config_sha256 and box_main, or a non-box release carrying them (§71.186/187)")]
+    #[error(
+        "box release without box_config_sha256 and box_main, or a non-box release carrying them"
+    )]
     BoxFields,
-    #[error("dev_passed for this source tested another box-main build (§71.186)")]
+    #[error("dev_passed for this source tested another box-main build")]
     BoxMainMismatch,
     #[error("box-main names a stand-in cargo feature: no stand-in code ships in any build (user rule 2026-12-12)")]
     StandinFeature,
@@ -2565,7 +2567,7 @@ impl LogVerifier {
             // A build without `dev-log` reads no capdev log at all (fail closed).
             if is_capdev_root(&self.trust_root.0) && !is_dev_log(&self.trust_root) {
                 return Err(ignored(Invalid::BadGenesis {
-                    reason: "a capdev log; only a dev-log build reads it (FORMATS §71.197)".into(),
+                    reason: "a capdev log; only a dev-log build reads it".into(),
                 }));
             }
             let mut st = genesis(bytes).map_err(ignored)?;

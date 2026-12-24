@@ -84,7 +84,9 @@ const BAKED_LOG_CLASS: Option<&str> = option_env!("CAPHUB_PBBC_LOG_CLASS");
 fn attestation_root() -> Result<AttestationRoot, String> {
     // The earlier run-time choice read the root from a box config. Refused rather than ignored.
     if std::env::var_os("PBBC_BOX_CONFIG").is_some() {
-        return Err("PBBC_BOX_CONFIG is no longer read (FORMATS §71.197)".into());
+        return Err(
+            "PBBC_BOX_CONFIG is no longer read: the attestation root is fixed at build time".into(),
+        );
     }
     // A `dev-log` build says so first (its binary carries the marker the release scan refuses).
     #[cfg(feature = "dev-log")]

@@ -1,4 +1,4 @@
-# Pinned inputs of the box enclave image (EIF, aarch64). SPEC "Release flow": each image lists its pinned
+# Pinned inputs of the box enclave image (EIF, aarch64). Release flow: each image lists its pinned
 # inputs (source, lockfiles, base-image digests, tool versions); only images whose inputs changed are
 # rebuilt. Fingerprint: scripts/image-inputs.sh (committed bytes of every path + every pin).
 # Kinds: path (must exist) | optional (may be absent until it lands) | pin <name> <value>.
@@ -15,9 +15,9 @@ optional .dockerignore
 optional .cargo
 # Static keys page assets built into the image (caphub-keys-ui)
 optional crates/keys-ui
-# Door software ships only inside box releases (SPEC Release flow "Other rules")
+# Door software ships only inside box releases
 optional door
-# Release-log trust roots (FORMATS §16), laid out beside the config; written only by the release CLI
+# Release-log trust roots, laid out beside the config; written only by the release CLI
 optional release/trust-root.sha256
 optional release/trust-root.dev.sha256
 optional release/box-config.prod.json
@@ -32,10 +32,10 @@ path scripts/check-binary-no-standin.sh
 path scripts/check-rootfs-libs.sh
 path scripts/check-eif-so-manifest.sh
 path scripts/list-so.sh
-# The per-arch base shared-object manifests the EIF build compares its rootfs against (FORMATS §71.192)
+# The per-arch base shared-object manifests the EIF build compares its rootfs against
 path ci/images/box-eif/base-so.amd64.manifest
 path ci/images/box-eif/base-so.arm64.manifest
-# The references build.sh checks the staging/prod configs against (FORMATS §71.192)
+# The references build.sh checks the staging/prod configs against (AWS roots only)
 path crates/box-attest-seal/roots/aws-nitro-enclaves-root-g1.der
 path tests/fixtures/amazon-root-ca-1-4.pem
 path scripts/image-inputs.sh
@@ -60,7 +60,7 @@ pin blob-aarch64-cmdline b2863fac918fe57e9083ef434e8ac09a01ab97673f3d14c0afc1c01
 pin blob-aarch64-init 95a121381b409fd5d55bbc9b63dcb69006a4d1a59e4ea804146c44bcb112433f
 pin blob-aarch64-linuxkit 55788f344d5405e0b8db1e15bf3100141acb8434e25a5584fd2b86986d5d12aa
 pin blob-aarch64-nsm.ko b1acda2b1e1ac1f90eb73b9152d0eed018fc3ecc70f438e4e0964ff2dfb8351d
-# `dev` log only (§71.69): until the from-source blobs are accepted, the
+# `dev` log only: until the from-source blobs are accepted, the
 # `dev` box image may use AWS's PUBLISHED aarch64 blobs, pinned here by SHA-256 (aws-nitro-enclaves-cli v1.5.4).
 # build.sh uses them for the `dev` log only, prints that they are not source-accepted, and never for `prod` (`prod`
 # still needs blobs-accepted above). The activation of such an image states that its blobs are not source-accepted.

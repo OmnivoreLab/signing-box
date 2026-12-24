@@ -384,7 +384,7 @@ impl BootPorts for RealBoot {
                     tries += 1;
                     if tries == 1 || tries.is_multiple_of(10) {
                         eprintln!(
-                            "caphub-box: waiting for the trust anchor (§63.6), Roles Anywhere try {tries}: {:?}",
+                            "caphub-box: waiting for the trust anchor to be registered, Roles Anywhere try {tries}: {:?}",
                             format!("{e:?}")
                         );
                     }
@@ -394,7 +394,7 @@ impl BootPorts for RealBoot {
                         || (tries > ANCHOR_WAIT_ALARM_AFTER && tries.is_multiple_of(60))
                     {
                         self.alarms.alarm(
-                            "boot §63.6",
+                            "boot trust anchor",
                             &format!("trust anchor still not accepted after {tries} tries: {e:?}"),
                         );
                     }
@@ -538,7 +538,7 @@ impl BootPorts for RealBoot {
             Some(now) if crate::replay_open::open_after_boot(&recorder, now.ms() as i64) => {}
             // The same line format as adapters::LogAlarms.
             _ => eprintln!(
-                "caphub-box ALARM replay §21.4: {:?}",
+                "caphub-box ALARM replay: {:?}",
                 "statement replay set not opened: statements will answer 503"
             ),
         }

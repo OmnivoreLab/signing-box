@@ -1,10 +1,10 @@
-// keys-ui core: the protocol, with no DOM (FORMATS 1, 4, 5, 13.3, 20.1, 28, 52.7, 65.1).
+// keys-ui core: the protocol, with no DOM.
 // Everything the passkey signs is built and hashed here, so it is tested against the vectors.
 
 export const FORMAT_VERSION = 1;
 const utf8 = new TextEncoder();
 
-/** FORMATS 1: canonical JSON. Keys sorted by UTF-16 code units (JS's default sort), no
+/** Canonical JSON. Keys sorted by UTF-16 code units (JS's default sort), no
  * whitespace, JSON string escaping (as serde_json), integers within ±(2^53 − 1) only. */
 export function canonical(value) {
   if (value === null || typeof value === "boolean" || typeof value === "string") {
@@ -25,7 +25,7 @@ export function canonical(value) {
   throw new Error("not JSON");
 }
 
-/** base64url without padding (FORMATS 1). */
+/** base64url without padding, as the box encodes bytes. */
 export function b64u(bytes) {
   let s = "";
   for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
@@ -42,15 +42,15 @@ export async function sha256(bytes) {
 }
 export const sha256Text = (text) => sha256(utf8.encode(text));
 
-/** FORMATS 5: the WebAuthn challenge = SHA-256 of the statement's canonical bytes. */
+/** The WebAuthn challenge = SHA-256 of the statement's canonical bytes. */
 export const statementChallenge = (statement) => sha256Text(canonical(statement));
 
-/** FORMATS 20.1: the new credential's possession challenge = SHA-256(canonical registration with
+/** The new credential's possession challenge = SHA-256(canonical registration with
  * `possession` = null). */
 export const possessionChallenge = (registration) =>
   sha256Text(canonical({ ...registration, possession: null }));
 
-// ---------------------------------------------------------------- recovery code (13.3)
+// ---------------------------------------------------------------- recovery code
 
 const CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz";
 
@@ -71,7 +71,7 @@ export const normalizeRecoveryCode = (code) =>
   code.replace(/[ -]/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase());
 export const recoveryCodeHash = async (code) => hex(await sha256Text(normalizeRecoveryCode(code)));
 
-// ---------------------------------------------------------------- statements (5, 17, 65.1)
+// ---------------------------------------------------------------- statements
 
 export const EXCHANGES = ["bybit", "okx", "binance", "deribit", "coinbase"];
 export const KEY_SPECS = ["ed25519", "ecdsa_p256", "rsa2048", "rsa4096", "hmac_sha256", "hmac_sha512"];
@@ -132,7 +132,7 @@ export function hostParts(host) {
 /** True when a label is an encoded international name, which a browser may draw like another name. */
 export const isEncodedHost = (host) => host.split(".").some((l) => l.startsWith("xn--"));
 
-/** FORMATS 65.1: keys carry no label. `tenant` and `exchangeHost`: the fund, and the only host this key is used at. */
+/** Keys carry no label. `tenant` and `exchangeHost`: the fund, and the only host this key is used at. */
 export function connectKeyBody({ exchange, intake, keySpec, exchangeKeyId, tenant, exchangeHost }) {
   if (typeof tenant !== "string" || !HEX64.test(tenant)) throw new Error("bad tenant");
   return { ...keyFields({ exchange, intake, keySpec, exchangeKeyId, exchangeHost }), kind: "connect_key", tenant };
@@ -199,9 +199,9 @@ export function reviewLines(value, prefix = "") {
   return [[prefix, canonical(value)]];
 }
 
-// ---------------------------------------------------------------- WebAuthn (4, 5, 13.6, 20.1, 28)
+// ---------------------------------------------------------------- WebAuthn
 
-/** An assertion as FORMATS 5 carries it. */
+/** An assertion in the form a signed statement carries it. */
 export function assertionOf(cred) {
   const r = cred.response;
   return {
@@ -213,10 +213,10 @@ export function assertionOf(cred) {
   };
 }
 
-/** COSE algorithms FORMATS 4.3 allows: ES256, EdDSA (Ed25519), RS256. */
+/** COSE algorithms the box allows: ES256, EdDSA (Ed25519), RS256. */
 export const PUB_KEY_CRED_PARAMS = [-7, -8, -257].map((alg) => ({ type: "public-key", alg }));
 
-/** FORMATS 52.7: what the key check's IP lock report means, in the user's words. */
+/** What the key check's IP lock report means, in plain words. */
 export function ipLockText(v) {
   if (v.ip_restricted === false) return "not IP-restricted: refused; allow only the door IP";
   if (v.ip_locked_to && v.ip_locked_to.length) return "locked to " + v.ip_locked_to.join(", ");
@@ -227,7 +227,7 @@ export function ipLockText(v) {
 // ---------------------------------------------------------------- PB account link handoff (agreed with identity-link)
 
 /**
- * FORMATS 71.41: PB's callback URLs come only from the box's measured, founder-signed config
+ * PB's callback URLs come only from the box's measured, founder-signed config
  * (BoxConfig.link_callbacks, served at /.well-known/keys-page); the page has no list of its own. A config list this
  * page wouldn't return to in full (not an array, more than 16, or any entry not an exact https callback URL) counts
  * as empty, and an empty list refuses every link (fail closed).
@@ -255,7 +255,7 @@ const LINK_PARAMS = new Set(["op", "state", "return_to", "tenant", "key_ref", "c
 const HEX64 = /^[0-9a-f]{64}$/;
 
 /**
- * A callback URL in the only form the page returns to (FORMATS 71.41): https, no userinfo, query or fragment, a host
+ * A callback URL in the only form the page returns to: https, no userinfo, query or fragment, a host
  * without a trailing dot, and already in normal form (lower-case host, no default port), so exact string equality
  * is the only comparison ever needed.
  */
@@ -274,7 +274,7 @@ export function isCallbackUrl(s) {
 
 /**
  * `#link?state=…&return_to=…&tenant=…[&key_ref=…]` (link), `#link?state=…&return_to=…&tenant=<hash of v1>&rulebook=…`
- * (the tenant's first key, 71.121: base64url of v1's canonical JSON),`#link?op=unlink&state=…&return_to=…&tenant=…&key_ref=…`, or
+ * (the tenant's first key: base64url of v1's canonical JSON),`#link?op=unlink&state=…&return_to=…&tenant=…&key_ref=…`, or
  * `#link?op=identity&state=…&return_to=…` (the passkey owner's identity, at registration).
  * `state`: 43 base64url characters (32 random bytes; PB binds it, the page only echoes it). `return_to`: exactly one of
  * `callbacks`. `tenant`, `key_ref`: 64 lowercase hex. Each parameter at most once, nothing else. `null` when the
@@ -294,7 +294,7 @@ export function parseLink(hash, callbacks) {
   if (seen.has("identity") && op !== "recover") throw new Error("only a recovery link names an identity");
   if (seen.has("rulebook") && op !== "link") throw new Error("only a first-key link carries a rule book");
   if (op !== "link" && (seen.has("exchange") || seen.has("exchange_host"))) throw new Error("only a link that connects a key names an exchange address");
-  // FORMATS 71.148(a): the signed-in person's own passkeys, from PB (untrusted: what to ask the device for, and in a
+  // The signed-in person's own passkeys, from PB (untrusted: what to ask the device for, and in a
   // recovery what it must not duplicate). PB says which accounts are new; an empty list says nothing and is refused.
   const list = seen.has("passkeys") ? parsePasskeyCandidates(seen.get("passkeys")) : null;
   const pk = list ? { passkeys: list } : {};
@@ -306,7 +306,7 @@ export function parseLink(hash, callbacks) {
   const returnTo = seen.get("return_to") || "";
   if (!isCallbackUrl(returnTo) || !callbacks.includes(returnTo)) throw new Error("this page doesn't return to that address");
   if (op === "recover") {
-    // FORMATS 71.52: PB's recovery challenge for the user's linked identity (PB login + recovery code).
+    // PB's recovery challenge for the user's linked identity (PB login + recovery code).
     if (seen.has("tenant") || seen.has("key_ref") || seen.has("link_challenge")) {
       throw new Error("a recovery link names only the identity and its challenge");
     }
@@ -318,15 +318,15 @@ export function parseLink(hash, callbacks) {
   }
   if (op === "identity") {
     if (seen.has("tenant") || seen.has("key_ref")) throw new Error("an identity link names no tenant or key");
-    // FORMATS 71.43, 71.44: the PB-issued registration challenge (32 bytes), for a browser with no passkey yet.
-    // 71.45: or a PB-issued link challenge, for an account that already has one. Never both.
+    // The PB-issued registration challenge (32 bytes), for a browser with no passkey yet.
+    // Or a PB-issued link challenge, for an account that already has one. Never both.
     const challenge = seen.has("challenge") ? seen.get("challenge") : null;
     const linkChallenge = seen.has("link_challenge") ? seen.get("link_challenge") : null;
     for (const c of [challenge, linkChallenge]) {
       if (c !== null && !/^[A-Za-z0-9_-]{43}$/.test(c)) throw new Error("bad challenge");
     }
-    // A new person: an identity link without PB's passkey list. FORMATS 71.44: "A new person gets no link challenge";
-    // the page only creates (never the device's picker) and refuses a link challenge. FORMATS 71.43: PB's first link
+    // A new person: an identity link without PB's passkey list. A new person gets no link challenge;
+    // the page only creates (never the device's picker) and refuses a link challenge. PB's first link
     // carries no registration challenge (PB asks the box nothing at start); the challenge comes on PB's second link,
     // after the recovery-code step.
     const newUser = !list;
@@ -348,7 +348,7 @@ export function parseLink(hash, callbacks) {
   if (keyRef !== null && !HEX64.test(keyRef)) throw new Error("bad key ref");
   if (op === "unlink" && keyRef === null) throw new Error("unlink names a key");
   if (seen.has("rulebook")) {
-    // FORMATS 71.121: the tenant's first key; `tenant` is the hash of this v1 (checked by parseGenesis).
+    // The tenant's first key; `tenant` is the hash of this v1 (checked by parseGenesis).
     if (op !== "link" || keyRef !== null) throw new Error("only a first-key link carries a rule book");
     const rulebook = seen.get("rulebook");
     if (!/^[A-Za-z0-9_-]{1,8192}$/.test(rulebook)) throw new Error("bad rule book");
@@ -381,18 +381,18 @@ export function linkReturn(link, { done = null, error = null } = {}) {
   const q = new URLSearchParams({ state: link.state });
   if (done && (link.op === "identity" || link.op === "recover")) {
     if (!HEX64.test(done.identity)) throw new Error("bad identity");
-    // FORMATS 71.48: the box's completion code goes to PB only through this redirect, from the completing browser.
+    // The box's completion code goes to PB only through this redirect, from the completing browser.
     if (typeof done.completion !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(done.completion)) {
       throw new Error("the box gave no completion code");
     }
-    // 71.52: a recovery goes back only for the identity PB asked to recover.
+    // A recovery goes back only for the identity PB asked to recover.
     if (link.op === "recover" && done.identity !== link.identity) throw new Error("not the identity PB asked to recover");
     q.set("op", link.op);
     q.set("identity", done.identity);
     q.set("completion", done.completion);
   } else if (done) {
     // Only the body this link asked for: its tenant, its operation, and for unlink its key.
-    // 71.121: a first-key link's change is the connect that created tenant = hash(v1), already attached.
+    // A first-key link's change is the connect that created tenant = hash(v1), already attached.
     const kind = link.op === "unlink" ? "detach_from_tenant" : link.rulebook != null ? "connect_key_new_tenant" : "attach_to_tenant";
     if (done.kind !== kind || done.tenant !== link.tenant || !HEX64.test(done.key_ref)) throw new Error("not this link's change");
     if (link.keyRef !== null && done.key_ref !== link.keyRef) throw new Error("not this link's key");
@@ -406,7 +406,7 @@ export function linkReturn(link, { done = null, error = null } = {}) {
   return link.returnTo + "?" + q.toString();
 }
 
-// ---------------------------------------------------------------- rule-book signing (FORMATS 6, 35.4; PB handoff)
+// ---------------------------------------------------------------- rule-book signing (PB handoff)
 
 const RULEBOOK_FIELDS =
   "accept_fast_lane,accounts,approvers,defaults,issued_at,keys_host,prev_hash,rulebook_kms_key_arn,tenant,tenant_name,v,version";
@@ -424,7 +424,7 @@ function checkAccount(a, where) {
   if (a.markets !== null && !(Array.isArray(a.markets) && a.markets.every(plainText) && new Set(a.markets).size === a.markets.length)) {
     throw new Error(where + ".markets must be null (every market) or a list of market names");
   }
-  // FORMATS 71.121: every cap is optional; null = no box cap.
+  // Every cap is optional; null = no box cap.
   for (const f of ["daily_turnover_usd", "max_leverage", "max_order_notional_usd"]) {
     if (a[f] !== null && (typeof a[f] !== "string" || a[f].length > MAX_DECIMAL_LEN || !DECIMAL.test(a[f]))) {
       throw new Error(where + "." + f + " is null (no limit) or a decimal of at most " + MAX_DECIMAL_LEN + " characters");
@@ -438,7 +438,7 @@ function checkAccount(a, where) {
 const CAP_FIELDS = ["daily_turnover_usd", "max_leverage", "max_order_notional_usd", "price_band_bps"];
 const noCaps = (a) => a.markets === null && CAP_FIELDS.every((f) => a[f] === null);
 
-/** FORMATS 71.121: a rule book that limits nothing: every market, no caps, no per-account rules, fast lane on. */
+/** A rule book that limits nothing: every market, no caps, no per-account rules, fast lane on. */
 export const isNoLimits = (rb) => noCaps(rb.defaults) && Object.keys(rb.accounts).length === 0 && rb.accept_fast_lane === true;
 
 /**
@@ -499,7 +499,7 @@ export async function ruleBookBody(parsed) {
 }
 
 /** Every field of the rule book as shown before signing; `markets: null` reads "every market", `[]` "no market", a
- * null cap "No limit" (71.121). */
+ * null cap "No limit". */
 export function ruleBookLines(rb) {
   return reviewLines(rb).map(([field, value]) => {
     if (field.endsWith(".markets")) {
@@ -510,7 +510,7 @@ export function ruleBookLines(rb) {
   });
 }
 
-// ---------------------------------------------------------------- the tenant's first key (FORMATS 71.121)
+// ---------------------------------------------------------------- the tenant's first key
 
 /** The genesis rule book a first-key link hands over (`rulebook=` with `tenant=` its hash): version 1, this identity
  * the only approver (parseRuleBook), no limits at all (the page says "No limits", so that must be literally true), and
@@ -520,14 +520,14 @@ export async function parseGenesis(link, keysHost, identity) {
   const parsed = parseRuleBook(link.rulebook, keysHost, identity);
   if (parsed.rulebook.version !== 1) throw new Error("the first key's rule book is version 1");
   if (!isNoLimits(parsed.rulebook)) throw new Error("the first key's rule book must set no limits");
-  // 71.121: the silent v1 names no KMS key (a permanent choice the user never sees).
+  // The silent v1 names no KMS key (a permanent choice the user never sees).
   if (parsed.rulebook.rulebook_kms_key_arn !== null) throw new Error("the first key's rule book names no KMS key");
   const hash = hex(await sha256(parsed.bytes));
   if (hash !== link.tenant) throw new Error("the rule book doesn't match the tenant PB named");
   return { ...parsed, hash };
 }
 
-/** FORMATS 71.121: connect the tenant's first key and create its v1 (canonical hash `rulebookHash`) in one approval. */
+/** Connect the tenant's first key and create its v1 (canonical hash `rulebookHash`) in one approval. */
 export function connectKeyNewTenantBody({ exchange, intake, keySpec, exchangeKeyId, exchangeHost, rulebookHash, label = null }) {
   if (!HEX64.test(rulebookHash)) throw new Error("bad rule-book hash");
   if (label !== null && !plainText(label)) throw new Error("bad label");
@@ -595,7 +595,7 @@ export function discoverableGet(challenge, rpId) {
   return { publicKey: { challenge, rpId, userVerification: "required", timeout: 120000 } };
 }
 
-/** A prompt for exactly the account's keys PB named (FORMATS 71.148): the device offers no other, so none is mixed up. */
+/** A prompt for exactly the account's keys PB named: the device offers no other, so none is mixed up. */
 export function accountGet(challenge, rpId, keys) {
   return {
     publicKey: {
@@ -608,7 +608,7 @@ export function accountGet(challenge, rpId, keys) {
   };
 }
 
-/** A prompt for exactly the passkey proved in this visit (statements, rule books: FORMATS 28.2, never a discoverable pick). */
+/** A prompt for exactly the passkey proved in this visit (statements, rule books: never a discoverable pick). */
 export function provenGet(challenge, rpId, proven) {
   return {
     publicKey: {
@@ -622,9 +622,9 @@ export function provenGet(challenge, rpId, proven) {
 }
 
 /**
- * WebAuthn user.id for a new passkey. When the identity is already known at creation (a recovery, FORMATS 71.52) it
+ * WebAuthn user.id for a new passkey. When the identity is already known at creation (a recovery) it
  * is the identity's 32 bytes, so a synced copy of that passkey resolves to it from userHandle. A first registration's
- * identity (SHA-256 of the new COSE key, FORMATS 4.3) can't exist before the key does: 16 random bytes, never 32, so
+ * identity (SHA-256 of the new COSE key) can't exist before the key does: 16 random bytes, never 32, so
  * it is never read as an identity.
  */
 export function newUserId(identity, randomBytes) {
@@ -710,7 +710,7 @@ export function excludedInRecovery(map, identity, keys) {
 
 /**
  * The credential ids an accepted recovery of `identity` replaced, as far as this page can tell by itself: this
- * browser's hints for it, and keys in PB's list whose hash IS the identity (its first key, FORMATS 4.3). Any other id
+ * browser's hints for it, and keys in PB's list whose hash IS the identity (its first key). Any other id
  * PB names is left alone. Never `current`, the key just made.
  */
 export async function replacedKeys(map, identity, keys, current) {
@@ -732,7 +732,7 @@ export function knownCredentialsOf(map, identity) {
     .map((c) => ({ type: "public-key", id: fromB64u(c) }));
 }
 
-// ---------------------------------------------------------------- §71.148(a): PB as an untrusted key directory
+// ---------------------------------------------------------------- PB as an untrusted key directory
 
 /**
  * PB's `passkeys` link parameter: base64url of the UTF-8 JSON array [{credential_id, cose_public_key}] (1–4, distinct
@@ -775,7 +775,7 @@ export function parseHandoff(hash, kind) {
   return { value, passkeys: rest.length ? parsePasskeyCandidates(rest[0].slice("passkeys=".length)) : null };
 }
 
-/** One CBOR head, shortest form only, definite lengths only (as the box: FORMATS 20.2). */
+/** One CBOR head, shortest form only, definite lengths only (as the box). */
 function cborHead(b, i) {
   if (i >= b.length) throw new Error("short");
   const major = b[i] >> 5;
@@ -790,7 +790,7 @@ function cborHead(b, i) {
 }
 
 /**
- * A COSE public key exactly as the box accepts it (keys-passkeys cose.rs, FORMATS 4.3): ES256 {1:2,3:-7,-1:1,-2:x,-3:y},
+ * A COSE public key exactly as the box accepts it (keys-passkeys cose.rs): ES256 {1:2,3:-7,-1:1,-2:x,-3:y},
  * EdDSA {1:1,3:-8,-1:6,-2:x}, RS256 {1:3,3:-257,-1:n,-2:e}, those labels only, in CTAP2 canonical order, canonical
  * CBOR, the whole input consumed. Point and modulus checks as the box's. Anything else throws.
  */
@@ -880,7 +880,7 @@ export function ecdsaDerToRaw(der) {
 }
 
 /**
- * §71.148(a): the identity of a first-registration passkey on a device without hints, from PB's candidates. Only the
+ * The identity of a first-registration passkey on a device without hints, from PB's candidates. Only the
  * candidate whose credential id equals the assertion's rawId; the page checks the whole assertion itself (clientData
  * type, its own challenge, the exact origin; rpIdHash, UP and UV; the signature against the candidate key) and then
  * identity = SHA-256 of PB's exact COSE bytes. Any failure, or a browser without the key's algorithm, is
@@ -928,7 +928,7 @@ export async function identityFromCandidate(candidates, a, challenge, keysHost, 
 }
 
 /**
- * The door's egress addresses from the box's measured config (/.well-known/keys-page `door_ips`, FORMATS 52.7; never
+ * The door's egress addresses from the box's measured config (/.well-known/keys-page `door_ips`; never
  * from PB): the connect form asks the user to lock the exchange key to exactly these. Canonical IPv4 (no leading
  * zeros) or lowercase IPv6 text, 1–8, distinct; anything else and the line is hidden (an empty list).
  */
@@ -950,14 +950,14 @@ export function doorIpLine(ips) {
   return (ips.length === 1 ? "Lock this key to exactly this IP: " : "Lock this key to exactly these IPs: ") + ips.join(", ");
 }
 
-// ---------------------------------------------------------------- my events (FORMATS 71.146)
+// ---------------------------------------------------------------- my events
 
-/** The page's words for a browser without WebCrypto X25519 (71.146: never a JS-crypto fallback). */
+/** The page's words for a browser without WebCrypto X25519 (the page never falls back to crypto written in JS). */
 export const BROWSER_TOO_OLD =
   "This browser is too old to read your events safely. Use Chrome 133, Safari 17, Firefox 130 or newer.";
 
 /**
- * A fresh reader key for one read (71.146): X25519 from WebCrypto, the private half non-extractable and kept in
+ * A fresh reader key for one read: X25519 from WebCrypto, the private half non-extractable and kept in
  * memory only; the public half (32 raw bytes, base64url) goes into the statement. Throws BROWSER_TOO_OLD where the
  * browser has no WebCrypto X25519.
  */
@@ -975,15 +975,15 @@ export async function newReaderKey(subtle = globalThis.crypto && globalThis.cryp
 }
 
 /**
- * The ReadMyEvents body (71.146): its own statement kind, never accepted by /v1/statements. The identity and
- * issued_at are the statement's own (§5); the body carries the box's one-time challenge and the reader key.
+ * The ReadMyEvents body: its own statement kind, never accepted by /v1/statements. The identity and
+ * issued_at are the statement's own; the body carries the box's one-time challenge and the reader key.
  * (Body field names are frozen by the box side.)
  */
 export function readMyEventsBody(challenge, readerPub, before) {
   if (typeof challenge !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) throw new Error("bad read challenge");
   if (typeof readerPub !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(readerPub)) throw new Error("bad reader key");
   if (before === undefined) return { kind: "read_my_events", challenge, reader_pub: readerPub };
-  // 71.149: an older page. Signed, so the passkey approves exactly this page: ≥ 1 stream (bounded by the grant), each seq ≥ 1.
+  // A page of older records. Signed, so the passkey approves exactly this page: ≥ 1 stream (bounded by the grant), each seq ≥ 1.
   const keys = before !== null && typeof before === "object" && !Array.isArray(before) ? Object.keys(before) : [];
   const stream = (s) => /^identity:[0-9a-f]{64}$/.test(s) || /^tenant:[0-9a-f]{64}$/.test(s);
   if (keys.length < 1 || !keys.every((k) => stream(k) && Number.isSafeInteger(before[k]) && before[k] >= 1)) {
@@ -993,7 +993,7 @@ export function readMyEventsBody(challenge, readerPub, before) {
 }
 
 /**
- * The lines shown for one record (71.146): plain strings only, for textContent. A record whose check failed is shown
+ * The lines shown for one record: plain strings only, for textContent. A record whose check failed is shown
  * as FAILED with the reason, never hidden.
  */
 export function eventLines(item) {
@@ -1024,7 +1024,7 @@ export function eventLines(item) {
 }
 
 /**
- * The my-events answer (71.146): {v, nonce, streams, sealed: {v: 1, enc, ct}}. Anything else is refused before
+ * The my-events answer: {v, nonce, streams, sealed: {v: 1, enc, ct}}. Anything else is refused before
  * opening. streams: 1–16 names, "identity:<64 hex>" or "tenant:<id>"; enc: the 32-byte X25519 HPKE encapsulation.
  */
 export function myEventsResponse(r, identity) {
@@ -1053,18 +1053,18 @@ export function isMyEventsRoute(hash) {
   return hash === MY_EVENTS_ROUTE;
 }
 
-/** The HPKE info string of the sealed My events bundle (71.146, pinned). */
+/** The HPKE info string of the sealed My events bundle (fixed: the ledger seals with exactly this string). */
 export const MY_EVENTS_HPKE_INFO = "caphub-ledger-my-events-v1";
 
 /**
- * The page-level line for a read (71.146): FAILED whenever any record's checks did not all pass (only ok === true
+ * The page-level line for a read: FAILED whenever any record's checks did not all pass (only ok === true
  * counts as checked), or the result isn't a list of records; truncation is always said. Records keep their order.
  */
-/** The cap per read (71.146). */
+/** The most records one read returns, across all streams. */
 export const MY_EVENTS_CAP = 2000;
 
 /**
- * 71.149: the pages read so far (newest page first, each verify.js's result) as one list, newest records first.
+ * The pages read so far (newest page first, each verify.js's result) as one list, newest records first.
  * A truncated page must hold exactly the cap (fewer: older records were dropped silently → FAILED).
  */
 export function mergePages(pages, cap = MY_EVENTS_CAP) {
@@ -1096,16 +1096,16 @@ export function eventsSummary(result, cap = MY_EVENTS_CAP) {
       : pending
         ? items.length - pending + " records checked." + pendingText
         : items.length + " records, all checked.") +
-    // 71.149: a cut read offers "Show older" (a new signed read); the line says how many are shown.
+    // A cut read offers "Show older" (a new signed read); the line says how many are shown.
     (result.truncated === true ? " Showing your newest " + (result.shown ?? items.length) + " records." : "");
   return { failed: failed > 0, text };
 }
 
-// ---------------------------------------------------------------- HPKE open (FORMATS 71.146, RFC 9180)
+// ---------------------------------------------------------------- HPKE open (RFC 9180)
 
 /**
  * RFC 9180 base mode, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / AES-256-GCM, single shot (seq 0), built only on
- * WebCrypto's own X25519, HMAC-SHA256 and AES-GCM (not a JS implementation of any primitive; 71.146).
+ * WebCrypto's own X25519, HMAC-SHA256 and AES-GCM (not a JS implementation of any primitive).
  * `privateKey`: the non-extractable reader key; `readerPub`: its raw public half (32 bytes); `enc`: the sender's
  * 32-byte ephemeral key. Throws on any failure (a wrong key, a tampered ciphertext or aad).
  */
@@ -1156,7 +1156,7 @@ export async function hpkeOpen({ privateKey, readerPub, enc, ct, info, aad }, su
 }
 
 /**
- * A link prefix from the box config (71.146, f8a7362: ledger.explorer_base / ledger.anchor_tx_base): exactly
+ * A link prefix from the box config (f8a7362: ledger.explorer_base / ledger.anchor_tx_base): exactly
  * an https URL of a lowercase host and a path ending in "/", no userinfo, port, query or fragment, at most 200 characters, already
  * normalized. Anything else: null (the page shows text only).
  */
@@ -1172,7 +1172,7 @@ export function linkBase(s) {
 }
 
 /**
- * The links of one CHECKED record (71.146): its epoch on the explorer (`<base><n>.html`) and its anchor tx
+ * The links of one CHECKED record: its epoch on the explorer (`<base><n>.html`) and its anchor tx
  * (`<base><0x…64 hex>`). Only for ok records, only with a valid base; [] otherwise (text only).
  */
 export function eventLinks(item, bases) {
@@ -1190,7 +1190,7 @@ export function eventLinks(item, bases) {
 
 // ---------------------------------------------------------------- plain words for every refusal and box error
 
-/** The box's registration challenge ran out (FORMATS 71.43: single use, 5 minutes): start again from PB. */
+/** The box's registration challenge ran out (single use, 5 minutes): start again from PB. */
 export const TOOK_TOO_LONG = "This took too long. Start again: nothing was registered.";
 
 const REFUSAL_TEXT = {
@@ -1346,7 +1346,7 @@ export function maskedField(el, native, onRefuse = () => {}) {
     : { get value() { return secret; }, clear() { secret = ""; el.value = ""; }, native: false };
 }
 
-// ---------------------------------------------------------------- the registration-challenge hop (FORMATS 71.43)
+// ---------------------------------------------------------------- the registration-challenge hop
 
 /**
  * PB's challenge page for a new person's link (PB's first link carries no challenge): `<origin of return_to>/

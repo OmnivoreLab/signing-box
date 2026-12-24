@@ -36,11 +36,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pb-tests-cargo-regist
     grep -qxE '[0-9a-f]{64}' "$f" && [ "$(wc -c < "$f")" = 65 ] && root="$(cat "$f")" && \
     capdev="$(cat release/trust-root.capdev.sha256)" && \
     if [ "$LOG" != capdev ] && [ "$root" = "$capdev" ]; then \
-      echo "FAIL: $f (LOG=$LOG) is the capdev log's trust root; a staging/prod sidecar never carries it (§71.197)" >&2; \
+      echo "FAIL: $f (LOG=$LOG) is the capdev log's trust root; a staging/prod sidecar never carries it" >&2; \
       exit 1; fi && \
     att=; if [ "$LOG" = capdev ]; then a=release/standin-attestation-root.capdev.sha256; \
       grep -qxE '[0-9a-f]{64}' "$a" && [ "$(wc -c < "$a")" = 65 ] && att="$(cat "$a")" \
-        || { echo "FAIL: $a must be exactly 64 lowercase hex + newline (FORMATS §71.197)" >&2; exit 1; }; fi && \
+        || { echo "FAIL: $a must be exactly 64 lowercase hex + newline" >&2; exit 1; }; fi && \
     env $allow scripts/check-no-standin.sh -p pb-box-client $features && \
     touch crates/pb-box-client/src/main.rs && \
     env CAPHUB_PBBC_LOG_CLASS="$class" CAPHUB_PBBC_TRUST_ROOT="$root" ${att:+CAPHUB_PBBC_CAPDEV_ATTESTATION_ROOT="$att"} cargo build --release --locked -p pb-box-client $features && \

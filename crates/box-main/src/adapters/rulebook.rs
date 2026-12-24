@@ -173,7 +173,7 @@ impl<H: AwsHttp, S: Session> SigningStore<H, S> {
             note_s3_date(page.meta.server_time_ms);
             if page.next.is_some() && page.entries.is_empty() {
                 return Err(StoreError(
-                    "a truncated listing page with no entries (§68.3)".into(),
+                    "a truncated listing page with no entries (no progress)".into(),
                 ));
             }
             for e in page.entries {
@@ -192,7 +192,7 @@ impl<H: AwsHttp, S: Session> SigningStore<H, S> {
                 // No progress ends the listing as a failure, never a loop.
                 Some(m) if seen.contains(&m) => {
                     return Err(StoreError(
-                        "the listing repeated a page marker (§68.3)".into(),
+                        "the listing repeated a page marker (no progress)".into(),
                     ))
                 }
                 Some(m) => {
@@ -258,7 +258,7 @@ impl<H: AwsHttp, S: Session> SigningStore<H, S> {
         };
         if let Err(e) = &r {
             self.alarms.alarm(
-                "rulebook §51(c)",
+                "rulebook retention",
                 &format!("retention not extended: {key} {version_id}: {}", e.0),
             );
         }
@@ -2507,7 +2507,7 @@ mod tests {
             let a = alarms.0.lock().unwrap();
             assert_eq!(a.len(), 1, "compliance {compliance}");
             assert!(
-                a[0].starts_with("rulebook §51(c): retention not extended"),
+                a[0].starts_with("rulebook retention: retention not extended"),
                 "{a:?}"
             );
         }

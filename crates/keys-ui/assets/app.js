@@ -6,7 +6,7 @@ const KEYS_HOST = location.hostname;
 const OLD_STORE = "caphub-keys-identity"; // the old single "current identity": folded into KNOWN, then removed
 const KNOWN = "caphub-keys-known";
 const LINK_STORE = "caphub-keys-link";
-// FORMATS 71.43: across a new person's challenge hop to PB, only the link's state and the SHA-256 of the recovery code
+// Across a new person's challenge hop to PB, only the link's state and the SHA-256 of the recovery code
 // (never the code; neither goes to PB). Cleared on success, failure and restart.
 const HOP_STORE = "caphub-keys-hop";
 
@@ -64,7 +64,7 @@ const refusalText = (refusal) => core.plainRefusal(refusal);
 /** What to show for an error: a plain sentence as it is, else this page's own short reason after `prefix`. */
 const why = (prefix, e) => core.plainDeviceError(e) || (e.plain ? e.message : prefix + e.message);
 
-// ---------------------------------------------------------------- registration (4, 13.3, 20.1)
+// ---------------------------------------------------------------- registration
 
 let pendingCode = null;
 let hopHash = null; // the saved code's SHA-256, back from the hop (the code itself was shown before it)
@@ -130,8 +130,12 @@ const secrets = {
 };
 
 const STEPS = ["Save your recovery code", "Issue the trading key", "Confirm it once more"];
+/** A new person's first link carries no challenge yet: the press only fetches it from PB (and comes back), so it says so. */
+const hopsFirst = () => Boolean(link && link.op === "identity" && link.newUser && !link.challenge);
 /** Where in step 3 the person is: 3a, 3b or 3c under the one three-step bar (no second numbering). */
 function setStep(n) {
+  // The button names what the press does: "Continue" when it only goes to PB for the one-time code first.
+  $("register").textContent = hopsFirst() ? "Continue" : "Issue the trading key";
   // 3b and 3c state themselves above the button; the never-stored sentence stands only beside a shown recovery code (3a).
   if (n !== 2) $("code-kept").hidden = true;
   $("confirm-hint").hidden = n !== 3;
@@ -141,19 +145,19 @@ function setStep(n) {
 
 // Firefox (and others) only open a passkey prompt from a user gesture: each ceremony is started synchronously in its
 // own click handler, with every option prepared beforehand. So registration is two clicks: "Create passkey" (create),
-// then "Confirm with the same passkey" (the possession proof, FORMATS 20.1).
+// then "Confirm with the same passkey" (the possession proof).
 let pendingReg = null;
 
 function register() {
-  if (link && link.op === "identity" && link.newUser && !link.challenge) return toChallenge();
+  if (hopsFirst()) return toChallenge();
   say("register-msg", "Waiting for your trading key…");
   let options;
   let recovering;
   let oldCode;
   let ch;
   try {
-    // FORMATS 71.43, 71.44: only PB issues a first-registration challenge, handed over in the link's fragment.
-    // 71.52: or PB's recovery challenge, for the identity PB asked to recover.
+    // Only PB issues a first-registration challenge, handed over in the link's fragment.
+    // Or PB's recovery challenge, for the identity PB asked to recover.
     recovering = Boolean(link && link.op === "recover");
     ch = link && (link.op === "identity" || recovering) && link.challenge ? { challenge: link.challenge } : null;
     oldCode = secrets.oldCode.value;
@@ -201,7 +205,7 @@ function register() {
       recovers: recovering ? link.identity : null,
       possession: null,
     };
-    // 20.1: the new credential proves possession over the registration itself; its options are ready before the
+    // The new credential proves possession over the registration itself; its options are ready before the
     // next click.
     pendingReg = {
       reg,
@@ -262,7 +266,7 @@ function confirmRegistration() {
       e.refused = { reason: out.refusal.reason, credential: reg.credential_id };
       throw e;
     }
-    // 71.52: a recovery stores only the identity PB named.
+    // A recovery stores only the identity PB named.
     if (recovering && out.identity !== link.identity) throw new Error("the box recovered another identity");
     // The box accepted: from here on never "Not registered". A hint this browser can't keep (storage blocked or
     // full) only means the passkey isn't remembered here.
@@ -279,7 +283,7 @@ function confirmRegistration() {
     pendingCode = null;
     clearHop();
     pendingReg = null;
-    // 71.44: back to PB with the registered identity.
+    // Back to PB with the registered identity.
     if (link && (link.op === "identity" || recovering)) {
       try {
         return leave(core.linkReturn(link, { done: { identity: out.identity, completion: out.completion } }));
@@ -296,7 +300,7 @@ function confirmRegistration() {
   })().catch((e) => {
     clearHop();
     say("register-msg", why("Not registered: ", e) + (e.refused ? forgetUnused(e.refused.credential) : ""), true);
-    // FORMATS 71.43: the challenge is single use and expires after 5 minutes; only PB issues a new one.
+    // The challenge is single use and expires after 5 minutes; only PB issues a new one.
     if (e.refused && e.refused.reason === "challenge_expired") offerStartAgain();
   });
 }
@@ -371,7 +375,7 @@ function copyCode() {
   );
 }
 
-// ---------------------------------------------------------------- review, then sign (5, 28.2)
+// ---------------------------------------------------------------- review, then sign
 
 let pending = null; // { statement, pasted }
 
@@ -442,7 +446,7 @@ function review(statement, pasted, fromLink = false, step = null, remake = null)
   const host = statement.body.exchange_host;
   $("review-host-block").hidden = host === undefined;
   if (host !== undefined) showHost($("review-host"), host);
-  // 71.121: the first key also creates rule-book v1: "No limits" plus every v1 field, exactly as it is sent.
+  // The first key also creates rule-book v1: "No limits" plus every v1 field, exactly as it is sent.
   const first = statement.body.kind === "connect_key_new_tenant";
   $("review-genesis").hidden = !first;
   if (first) {
@@ -475,10 +479,10 @@ function sign() {
   try {
     // A key is only ever connected to the exchange and host PB's link named, the ones that were shown.
     if (statement.body.kind.startsWith("connect_key")) checkNamed(statement.body.exchange, statement.body.exchange_host);
-    // 71.121: the v1 goes with the statement that approves it, and only that v1.
+    // The v1 goes with the statement that approves it, and only that v1.
     first = statement.body.kind === "connect_key_new_tenant";
     if (first && (!genesis || statement.body.rulebook_hash !== genesis.hash)) throw new Error("the rule book changed; start again from PB");
-    // 28.2: only the passkey proved in this visit, never a discoverable pick. Called in the click: nothing is waited on before it.
+    // Only the passkey proved in this visit, never a discoverable pick. Called in the click: nothing is waited on before it.
     getting = promptGet(p.get);
   } catch (e) {
     return say("review-msg", why("Not accepted: ", e), true);
@@ -513,7 +517,7 @@ function accepted(statement, out) {
   try {
     const kind = statement.body.kind;
     if (kind === "attach_to_tenant" || kind === "detach_from_tenant") return leave(core.linkReturn(link, { done: statement.body }));
-    // 71.121: the key is already attached to tenant = hash(v1); nothing more to sign.
+    // The key is already attached to tenant = hash(v1); nothing more to sign.
     if (kind === "connect_key_new_tenant") {
       // Used up even if the way back can't be built: a reload never offers the first-key form again.
       genesis = null;
@@ -529,7 +533,7 @@ function accepted(statement, out) {
   }
 }
 
-// ---------------------------------------------------------------- connect a key (52, 65.1)
+// ---------------------------------------------------------------- connect a key
 
 /** Throws unless PB's link names exactly this exchange and host for the key being connected. */
 function checkNamed(exchange, host) {
@@ -562,7 +566,7 @@ function connect(ev) {
       exchangeKeyId: $("connect-key-id").value.trim(),
       exchangeHost: link ? link.exchangeHost : undefined,
     };
-    // 71.121: from a first-key link, this connect also creates the tenant's no-limits v1 (never without a checked one).
+    // From a first-key link, this connect also creates the tenant's no-limits v1 (never without a checked one).
     if (link && link.rulebook != null && !genesis) throw new Error("this first-key link was refused; start again from PB");
     checkNamed(fields.exchange, fields.exchangeHost);
     const body = genesis
@@ -584,7 +588,7 @@ function connect(ev) {
 // ---------------------------------------------------------------- PB account link (core.parseLink)
 
 let link = null; // { op, state, returnTo, tenant, keyRef[, rulebook] }, kept for this tab until the user goes back to PB
-let genesis = null; // 71.121: core.parseGenesis of a first-key link, checked before the connect form is offered
+let genesis = null; // core.parseGenesis of a first-key link, checked before the connect form is offered
 
 function leave(url) {
   sessionStorage.removeItem(LINK_STORE);
@@ -623,7 +627,7 @@ function showLink() {
   $("link-what").textContent = asks + ". You go back to " + new URL(link.returnTo).origin + " afterwards.";
 }
 
-// ---------------------------------------------------------------- rule-book approval (FORMATS 6, 35.4)
+// ---------------------------------------------------------------- rule-book approval
 
 let pendingRuleBook = null; // core.parseRuleBook result
 
@@ -678,7 +682,7 @@ function approveRuleBook() {
     const parsed = a.parsed;
     const statement = a.statement;
     const cred = await getting;
-    // §35.4: rule books go to /v1/rulebooks as a RuleBookFile, never /v1/statements.
+    // Rule books go to /v1/rulebooks as a RuleBookFile, never /v1/statements.
     const out = await post("/v1/rulebooks", {
       rulebook: parsed.rulebook,
       approvals: [{ statement, assertion: core.assertionOf(cred) }],
@@ -704,7 +708,7 @@ function handed() {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(core.fromB64u(h.value)));
 }
 
-// FORMATS 71.41: PB's callback URLs only from the box's measured config (/.well-known/keys-page). None (or a list the
+// PB's callback URLs only from the box's measured config (/.well-known/keys-page). None (or a list the
 // page wouldn't return to in full): every link is refused. start() runs only after this is loaded.
 let linkCallbacks = [];
 async function loadLinkCallbacks() {
@@ -713,7 +717,7 @@ async function loadLinkCallbacks() {
     if (r.status === 403) return location.reload(); // the visit just ended: the box sends this browser to PB
     const j = r.ok ? await r.json() : null;
     linkCallbacks = core.configCallbacks(j && j.link_callbacks);
-    // The door's egress addresses (52.7), from the same measured config, never from PB; no built-in fallback.
+    // The door's egress addresses (the only IPs an exchange key may be locked to), from the same measured config, never from PB; no built-in fallback.
     doorIps = core.configDoorIps(j && j.door_ips);
   } catch {
     // No config: no callbacks (every link refused) and no door line.
@@ -770,7 +774,7 @@ function start() {
   showPbHome();
   showNamed();
   refreshKeyChoices(true);
-  // 71.52: a recovery from PB: a new passkey for the identity PB names, whatever this browser holds.
+  // A recovery from PB: a new passkey for the identity PB names, whatever this browser holds.
   $("recover-fields").hidden = !(link && link.op === "recover");
   if (link && link.op === "recover") {
     $("recover-identity").textContent = link.identity;
@@ -783,7 +787,7 @@ function start() {
   $("progress").hidden = !(link && link.op === "identity" && link.newUser);
   if (link && link.op === "identity" && link.newUser) {
     if (!link.challenge) {
-      // PB's first link (FORMATS 71.43): save the code, then the hop to PB for the challenge.
+      // PB's first link: save the code, then the hop to PB for the challenge.
       newCode();
       show("register-step");
       return;
@@ -844,7 +848,7 @@ function continueAs(handedRb, handedSt, handedErr) {
     return;
   }
   if (link && link.rulebook != null) {
-    // 71.121: the v1 is checked (canonical, no limits, this identity the only approver, hash = the named tenant)
+    // The v1 is checked (canonical, no limits, this identity the only approver, hash = the named tenant)
     // before the connect form is offered; a tampered one is refused and nothing is signed.
     core.parseGenesis(link, KEYS_HOST, me.identity).then(
       (g) => {
@@ -880,7 +884,7 @@ function continueAs(handedRb, handedSt, handedErr) {
 
 // "Use your trading key": the device is asked for exactly the account's keys when PB named them, else it shows its own
 // picker. The identity comes from this browser's registrations, the key's user handle, or PB's list once the page has
-// verified the assertion; the box checks every signature against that identity itself (FORMATS 71.45, 71.148).
+// verified the assertion; the box checks every signature against that identity itself.
 function usePasskey() {
   const identityLink = Boolean(link && link.op === "identity");
   let challenge = null;
@@ -910,7 +914,7 @@ function usePasskey() {
     }
     let identity = pick.identity;
     if (!identity) {
-      // FORMATS 71.148(a): no hint and no 32-byte userHandle (a first registration's key on another browser). PB's
+      // No hint and no 32-byte userHandle (a first registration's key on another browser). PB's
       // list for the signed-in person, checked here against this assertion; PB never names the identity.
       identity = await core.identityFromCandidate(
         asked,
@@ -955,7 +959,7 @@ $("cancel").addEventListener("click", () => {
   pending = null;
   show("connect");
 });
-// FORMATS 71.45: an existing passkey (picked by the device) signs PB's link challenge; the box checks it, then PB
+// An existing passkey (picked by the device) signs PB's link challenge; the box checks it, then PB
 // confirms via its status route. Never an identity without a challenge, never a pre-selected one.
 $("copy-door-ip").addEventListener("click", copyDoorIps);
 $("pb-home").addEventListener("click", () => {

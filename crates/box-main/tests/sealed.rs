@@ -870,7 +870,7 @@ async fn listing_without_progress_stops() {
         let ep = endpoint();
         let r = obtain(&store(&http, &ep), &Engine::default()).await;
         assert!(
-            matches!(&r, Err(Stopped { why: SealedStop::Store(e), .. }) if e.contains("§68.3")),
+            matches!(&r, Err(Stopped { why: SealedStop::Store(e), .. }) if e.contains("made no progress")),
             "{case}: {:?}",
             r.as_ref().map(|o| o.n).map_err(|s| &s.why)
         );

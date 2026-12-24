@@ -55,7 +55,7 @@ pub const DEV_LOG_TRUST_ROOTS: [&str; 1] = [DEV_LOG_TRUST_ROOT];
 /// `dev-log` in a `prod`/`dev` binary, so this string marks a `dev-log` build in the artefact (no other box-main string holds it).
 #[cfg(feature = "dev-log")]
 pub const DEV_LOG_BUILD_MARKER: &str =
-    "caphub-box: dev-log build (FORMATS 71.197): a config on the dev log supplies its own AWS and attestation roots";
+    "caphub-box: dev-log build: a config on the dev log supplies its own AWS and attestation roots";
 
 #[cfg(feature = "dev-log")]
 const fn is_hex64(s: &str) -> bool {

@@ -7,6 +7,22 @@ fn text(path: &str) -> &'static str {
     std::str::from_utf8(asset(path).unwrap().body).unwrap()
 }
 
+/// The register button says "Continue" when its press only fetches PB's one-time code (a new person's first link), so the
+/// second, real "Issue the trading key" doesn't look like a repeat of a failed first press; the same condition decides both.
+#[test]
+fn the_register_button_says_continue_before_the_hop() {
+    let js = text("/app.js");
+    assert!(js.contains(
+        r#"$("register").textContent = hopsFirst() ? "Continue" : "Issue the trading key";"#
+    ));
+    assert!(js.contains("if (hopsFirst()) return toChallenge();"));
+    assert_eq!(
+        js.matches("link.op === \"identity\" && link.newUser && !link.challenge")
+            .count(),
+        1
+    );
+}
+
 #[test]
 fn spec_keys_page_serves_exactly_its_assets_with_their_types() {
     for p in PATHS {

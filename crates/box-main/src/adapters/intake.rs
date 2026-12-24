@@ -2749,7 +2749,7 @@ where
             // The failure the canary exists to catch, at connect (the key was not connected).
             self.deps.alarms.alarm(
                 "canary",
-                "HIGH: a canary key (expected refused: W/X/N) was reported ACCEPTABLE by its exchange at connect; switch this box version off through the release log (FORMATS 66.4)",
+                "HIGH: a canary key (expected refused: W/X/N) was reported ACCEPTABLE by its exchange at connect; switch this box version off through the release log",
             );
         }
         if alarm {
@@ -3319,7 +3319,7 @@ pub(crate) fn g_canary_alarm(
         }
     };
     Some(format!(
-        "HIGH: the G canary key (expected Active) is not Active: {what}; the box's key check may no longer say yes (FORMATS 71.140)"
+        "HIGH: the G canary key (expected Active) is not Active: {what}; the box's key check may no longer say yes"
     ))
 }
 
@@ -3458,7 +3458,7 @@ where
             // The failure the canary exists to catch. Never written; the key stays unusable.
             self.deps.alarms.alarm(
                 "canary",
-                "HIGH: a canary key (expected refused: W/X/N) was reported ACCEPTABLE by its exchange; switch this box version off through the release log (FORMATS 66.4)",
+                "HIGH: a canary key (expected refused: W/X/N) was reported ACCEPTABLE by its exchange; switch this box version off through the release log",
             );
         }
         let newest = if canary

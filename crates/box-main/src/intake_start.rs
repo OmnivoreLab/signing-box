@@ -13,7 +13,7 @@ use crate::adapters::AlarmSink;
 pub const FIRST_BACKOFF: Duration = Duration::from_secs(1);
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// The alarm source for re-drive problems.
-pub const REDRIVE_ALARM: &str = "keys-intake §70.10";
+pub const REDRIVE_ALARM: &str = "keys-intake re-drive";
 
 /// Load the seed (never giving up: backoff [`FIRST_BACKOFF`] doubling to [`MAX_BACKOFF`]), then re-drive once. Raises
 /// an alarm when the re-drive reports alarms or failures, or dies. `sleep` is `tokio::time::sleep` in production.

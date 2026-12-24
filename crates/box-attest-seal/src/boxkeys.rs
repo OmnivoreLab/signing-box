@@ -318,7 +318,7 @@ pub async fn create_and_seal(
         // The login-authority CA is dated from trusted now, from an AWS response
         // received in this step (this reply's Date), never from the host clock.
         let now_ms = reply.server_time_ms.ok_or(SealError::Crypto(
-            "GenerateDataKey reply has no Date to date the login CA (FORMATS §64.5)",
+            "GenerateDataKey reply has no Date to date the login CA (never the host clock)",
         ))?;
         let keys = BoxKeys::generate(&ctx.pcr0, now_ms)?;
         let dk = open_ciphertext_for_recipient(&rk, &reply.ciphertext_for_recipient)?;

@@ -3713,7 +3713,7 @@ fn spec_keys_box_check_proofs() {
     assert_eq!(
         key_put(&w, &other),
         Err(RuleBookError::InvalidRecord(
-            "box record is not a key check of this key version (§39.4)".into()
+            "box record is not a key check of this key version".into()
         ))
     );
     // Active needs all three properties.
@@ -3889,7 +3889,7 @@ fn spec_keys_replace_and_remove_transitions_and_removed_is_final() {
     assert_eq!(
         key_put(&w, &stale),
         Err(RuleBookError::InvalidRecord(
-            "box record is not a key check of this key version (§39.4)".into()
+            "box record is not a key check of this key version".into()
         ))
     );
     // RemoveKey changes only the status.
@@ -4719,7 +4719,9 @@ fn spec_keys_box_check_names_the_version_it_checked() {
         ),
         KeyStatus::Active,
     );
-    assert!(matches!(key_put(&w, &f), Err(RuleBookError::InvalidRecord(d)) if d.contains("§39.4")));
+    assert!(
+        matches!(key_put(&w, &f), Err(RuleBookError::InvalidRecord(d)) if d.contains("not a key check of this key version"))
+    );
     let mut other_key = k1.record.clone();
     other_key.exchange_key_id = Some("a-different-exchange-key".into());
     let f = checked_with(
@@ -4733,7 +4735,9 @@ fn spec_keys_box_check_names_the_version_it_checked() {
         ),
         KeyStatus::Active,
     );
-    assert!(matches!(key_put(&w, &f), Err(RuleBookError::InvalidRecord(d)) if d.contains("§39.4")));
+    assert!(
+        matches!(key_put(&w, &f), Err(RuleBookError::InvalidRecord(d)) if d.contains("not a key check of this key version"))
+    );
     let ok = checked_with(
         &k1.record,
         box_check_at(
@@ -6444,7 +6448,7 @@ fn spec_keys_append_statement_needs_its_claim() {
     let f = remove_of(&w, &c, &r, &k1);
     let e = block_on(w.boot().env().append_key(&f, acc_of(&f), None, tn(w.now()))).unwrap_err();
     assert!(
-        matches!(e, RuleBookError::InvalidRecord(ref d) if d.contains("§67.16")),
+        matches!(e, RuleBookError::InvalidRecord(ref d) if d.contains("replay claim keys-intake took")),
         "{e:?}"
     );
     assert!(w.store.read(&key_path(&k1.record.key_ref, 2)).is_none());

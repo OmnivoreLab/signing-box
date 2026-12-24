@@ -723,7 +723,7 @@ where
                 .await;
             if found.len() < left.len() {
                 // Each candidate is checked the moment the search names it, not after the search has looked at every
-                // key the box knows (190 keys took longer than the whole budget). The owner's and the
+                // key the box knows (190 keys took longer than the whole budget: e2e, 2026-12-20). The owner's and the
                 // approvers' keys come first. What was found before the time ran out is kept.
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
                 let search = self.other_keys(a, to.exchange(), &ka.owner, tx);
@@ -5027,7 +5027,7 @@ mod tests {
     }
 
     /// The fund's other key answers even when the box knows hundreds of keys whose records are slow to read: it is
-    /// checked the moment the owner's list names it, not after every known key was looked at (190
+    /// checked the moment the owner's list names it, not after every known key was looked at (e2e, 2026-12-20: 190
     /// known keys took longer than the whole budget, and the main account stopped).
     #[tokio::test(start_paused = true)]
     async fn the_funds_other_key_answers_among_many_slow_known_keys() {

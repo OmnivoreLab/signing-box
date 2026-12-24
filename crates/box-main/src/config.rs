@@ -850,7 +850,7 @@ impl BoxConfig {
             if a != TrustAnchor::aws_nitro() {
                 return err(
                     "attestation.root_pem is not the compiled AWS Nitro root: a staging/prod box trusts only the \
-                     compiled root (§71.197)",
+                     compiled root",
                 );
             }
         }
@@ -858,7 +858,7 @@ impl BoxConfig {
             if pem.as_bytes() != crate::roots::AMAZON_ROOTS_PEM {
                 return err(
                     "aws.roots_pem is not the compiled Amazon Root CA 1-4 bundle: a staging/prod box trusts only \
-                     the compiled roots (§71.197)",
+                     the compiled roots",
                 );
             }
         }
@@ -869,12 +869,12 @@ impl BoxConfig {
     #[cfg(feature = "dev-log")]
     fn check_dev_log_roots(&self) -> Result<(), ConfigError> {
         let Some(pem) = self.attestation.root_pem.as_deref() else {
-            return err("attestation.root_pem is required on the dev log (dev-log build, §71.197)");
+            return err("attestation.root_pem is required on the dev log (dev-log build)");
         };
         box_attest_seal::verify::TrustAnchor::from_pem(pem)
             .map_err(|e| ConfigError(format!("attestation.{e}")))?;
         if self.aws.roots_pem.is_none() {
-            return err("aws.roots_pem is required on the dev log (dev-log build, §71.197)");
+            return err("aws.roots_pem is required on the dev log (dev-log build)");
         }
         self.aws.roots()?;
         Ok(())
@@ -889,9 +889,7 @@ impl BoxConfig {
         #[cfg(feature = "dev-log")]
         if crate::roots::is_dev_log(self) {
             let Some(pem) = self.attestation.root_pem.as_deref() else {
-                return err(
-                    "attestation.root_pem is required on the dev log (dev-log build, §71.197)",
-                );
+                return err("attestation.root_pem is required on the dev log (dev-log build)");
             };
             return box_attest_seal::verify::TrustAnchor::from_pem(pem)
                 .map_err(|e| ConfigError(format!("attestation.{e}")));
@@ -940,7 +938,7 @@ impl BoxConfig {
                 && !host.ends_with(":443")
                 && !host.ends_with(':');
             if !ok {
-                return err(format!("link callback {u:?} must be https://host/path in normal form with no query, fragment or userinfo (§71.41)"));
+                return err(format!("link callback {u:?} must be https://host/path in normal form with no query, fragment or userinfo (not an allowed PB origin)"));
             }
             let name = host.split(':').next().unwrap_or("");
             let local = name == "localhost"
@@ -949,7 +947,7 @@ impl BoxConfig {
                 || host.starts_with('[');
             if !dev_side && (local || is_dev_domain(name)) {
                 return err(format!(
-                    "link callback {u:?}: a staging or production config refuses localhost, IP and dev origins (§71.41)"
+                    "link callback {u:?}: a staging or production config refuses localhost, IP and dev origins (not an allowed PB origin)"
                 ));
             }
         }
@@ -1083,12 +1081,7 @@ impl BoxConfig {
                 std::slice::from_ref(&m.kms_key_arn),
                 None,
             )
-            .map_err(|e| {
-                ConfigError(format!(
-                    "rulebook_mode_c_keys {}: {e:?} (§71.18)",
-                    m.keys_host
-                ))
-            })?;
+            .map_err(|e| ConfigError(format!("rulebook_mode_c_keys {}: {e:?}", m.keys_host)))?;
         }
         // The door's egress addresses, distinct IP literals, at least one.
         let mut ips = BTreeSet::new();
@@ -1099,7 +1092,7 @@ impl BoxConfig {
             }
         }
         if ips.is_empty() {
-            return err("door_egress_ips must name the door's egress addresses (§52.7)");
+            return err("door_egress_ips must name the door's egress addresses (at least one, for the keys' IP lock)");
         }
         // One entry per exchange with its own roots, and one door port for all of them, shared with nothing else.
         let proxy = self.exchange_proxy.to_bind()?;
@@ -1133,11 +1126,11 @@ impl BoxConfig {
         }
         // The shared check (pb-formats), so the box, the build and pb-cli-release agree on one rule.
         pb_formats::releaselog::check_mode_a_kms_arns(&self.rulebook_mode_a_kms_arns, None)
-            .map_err(|e| ConfigError(format!("rulebook_mode_a_kms_arns: {e:?} (§71.17)")))?;
+            .map_err(|e| ConfigError(format!("rulebook_mode_a_kms_arns: {e:?}")))?;
         // A production box refuses a signing bucket that isn't locked in COMPLIANCE mode (≥ 10 years, checked
         // above); GOVERNANCE can be bypassed by the account, which could delete the sealed file and force a reseal.
         if self.log == ReleaseLog::Prod && self.aws.signing_bucket_lock.mode != "COMPLIANCE" {
-            return err("log prod requires aws.signing_bucket_lock in COMPLIANCE mode (§71.27)");
+            return err("log prod requires aws.signing_bucket_lock in COMPLIANCE mode (GOVERNANCE can be bypassed)");
         }
         if self.aws.signing_bucket_lock.mode == "COMPLIANCE"
             && !self
@@ -1147,10 +1140,10 @@ impl BoxConfig {
         {
             return err(match self.log {
                 ReleaseLog::Prod => {
-                    "aws.signing_bucket_lock: COMPLIANCE must keep objects at least 10 years on the prod log (§51.1)"
+                    "aws.signing_bucket_lock: COMPLIANCE must keep objects at least 10 years on the prod log"
                 }
                 ReleaseLog::Dev => {
-                    "aws.signing_bucket_lock: COMPLIANCE must keep objects at least 365 days (§51.1)"
+                    "aws.signing_bucket_lock: COMPLIANCE must keep objects at least 365 days"
                 }
             });
         }
@@ -1425,7 +1418,8 @@ pub(crate) mod tests {
                             serde_json::json!(["https://pb.example.com/box-link/callback", bad]);
                     });
                     assert!(
-                        r.as_ref().is_err_and(|e| e.0.contains("§71.41")),
+                        r.as_ref()
+                            .is_err_and(|e| e.0.contains("not an allowed PB origin")),
                         "{root} {log} {bad}: {r:?}"
                     );
                 }
@@ -1622,7 +1616,7 @@ pub(crate) mod tests {
         assert_eq!(dev.aws.roots_pem.as_deref(), Some(AMAZON_ROOTS_PEM));
         assert!(
             !crate::roots::is_dev_log(&dev),
-            "staging is not on the dev side (§71.197)"
+            "staging is not on the dev side"
         );
     }
 
@@ -1641,7 +1635,7 @@ pub(crate) mod tests {
         );
         assert!(
             crate::roots::is_dev_log(&capdev),
-            "capdev is on the dev side (§71.197)"
+            "capdev is on the dev side"
         );
         assert_ne!(capdev.aws.roots_pem.as_deref(), Some(AMAZON_ROOTS_PEM));
         assert_eq!(capdev.aws.roots().unwrap().len(), 1);
@@ -2438,7 +2432,10 @@ pub(crate) mod tests {
                 v["release_log_trust_root_sha256"] = STAGING_LOG_ROOT.into();
                 v["aws"]["roots_pem"] = roots.clone().into();
             }));
-            assert!(m.contains("aws.roots_pem") && m.contains("§71.197"), "{m}");
+            assert!(
+                m.contains("aws.roots_pem") && m.contains("trusts only the compiled root"),
+                "{m}"
+            );
         }
     }
 
@@ -2450,7 +2447,7 @@ pub(crate) mod tests {
             v["attestation"]["root_pem"] = pki().0.into();
         }));
         assert!(
-            m.contains("attestation.root_pem") && m.contains("§71.197"),
+            m.contains("attestation.root_pem") && m.contains("trusts only the compiled root"),
             "{m}"
         );
     }
@@ -2463,13 +2460,16 @@ pub(crate) mod tests {
             v["release_log_trust_root_sha256"] = unknown.clone().into();
             v["aws"]["roots_pem"] = pki().0.into();
         }));
-        assert!(m.contains("aws.roots_pem") && m.contains("§71.197"), "{m}");
+        assert!(
+            m.contains("aws.roots_pem") && m.contains("trusts only the compiled root"),
+            "{m}"
+        );
         let m = refusal(with(|v| {
             v["release_log_trust_root_sha256"] = unknown.clone().into();
             v["attestation"]["root_pem"] = pki().0.into();
         }));
         assert!(
-            m.contains("attestation.root_pem") && m.contains("§71.197"),
+            m.contains("attestation.root_pem") && m.contains("trusts only the compiled root"),
             "{m}"
         );
         let m = refusal(with(|v| {
@@ -2477,7 +2477,7 @@ pub(crate) mod tests {
             v["attestation"]["root_pem"] = pki().0.into();
             v["aws"]["roots_pem"] = pki().0.into();
         }));
-        assert!(m.contains("§71.197"), "{m}");
+        assert!(m.contains("trusts only the compiled root"), "{m}");
     }
 
     // In every build (with or without `dev-log`): the capdev config's own roots and values, put under any log that is not
@@ -2497,14 +2497,14 @@ pub(crate) mod tests {
             let m = refusal(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()));
             // An upper-case copy of the capdev root is not even a trust root (lower-case hex only): refused earlier.
             assert!(
-                m.contains("§71.197") || m.contains("64 lowercase hex"),
+                m.contains("trusts only the compiled root") || m.contains("64 lowercase hex"),
                 "{root}: {m}"
             );
             for log in ["dev", "prod"] {
                 v["log"] = log.into();
                 let m = refusal(BoxConfig::from_json(&serde_json::to_vec(&v).unwrap()));
                 assert!(
-                    m.contains("§71.197") || m.contains("64 lowercase hex"),
+                    m.contains("trusts only the compiled root") || m.contains("64 lowercase hex"),
                     "{root} log={log}: {m}"
                 );
             }
@@ -2534,19 +2534,22 @@ pub(crate) mod tests {
             v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
             v["aws"]["roots_pem"] = pki().0.into();
         }));
-        assert!(m.contains("aws.roots_pem") && m.contains("§71.197"), "{m}");
+        assert!(
+            m.contains("aws.roots_pem") && m.contains("trusts only the compiled root"),
+            "{m}"
+        );
         let m = refusal(with(|v| {
             v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
             v["attestation"]["root_pem"] = pki().0.into();
         }));
         assert!(
-            m.contains("attestation.root_pem") && m.contains("§71.197"),
+            m.contains("attestation.root_pem") && m.contains("trusts only the compiled root"),
             "{m}"
         );
         let m = refusal(BoxConfig::from_json(include_bytes!(
             "../tests/fixtures/box-config.capdev.json"
         )));
-        assert!(m.contains("§71.197"), "{m}");
+        assert!(m.contains("trusts only the compiled root"), "{m}");
         // Its roots absent, a capdev-root config gets the compiled roots like any staging/prod one.
         let c = with(|v| {
             v["release_log_trust_root_sha256"] = CAPDEV_LOG_ROOT.into();
@@ -2588,7 +2591,7 @@ pub(crate) mod tests {
             v["aws"].as_object_mut().unwrap().remove("roots_pem");
         }));
         assert!(
-            m.contains("aws.roots_pem is required") && m.contains("§71.197"),
+            m.contains("aws.roots_pem is required") && m.contains("(dev-log build)"),
             "{m}"
         );
         let m = refusal(with(|v| {
@@ -2596,7 +2599,7 @@ pub(crate) mod tests {
             v["attestation"].as_object_mut().unwrap().remove("root_pem");
         }));
         assert!(
-            m.contains("attestation.root_pem is required") && m.contains("§71.197"),
+            m.contains("attestation.root_pem is required") && m.contains("(dev-log build)"),
             "{m}"
         );
     }

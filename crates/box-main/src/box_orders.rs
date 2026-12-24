@@ -61,12 +61,12 @@ pub async fn fetch_box_orders<L: LedgerClient>(
             // Empty pages may carry a cursor, but not without end.
             Some(_) if empty_run > MAX_EMPTY_PAGES => {
                 pages.push(Err(format!(
-                    "more than {MAX_EMPTY_PAGES} empty pages in a row (§71.56)"
+                    "more than {MAX_EMPTY_PAGES} empty pages in a row"
                 )));
                 return pages;
             }
             Some(c) if !seen.insert(c.clone()) => {
-                pages.push(Err("the ledger repeated a cursor (§68.3)".into()));
+                pages.push(Err("the ledger repeated a cursor".into()));
                 return pages;
             }
             Some(c) => cursor = Some(c),
@@ -234,7 +234,10 @@ mod tests {
             assert_eq!(pages.len(), n + 1, "{case}");
             assert!(pages[..n].iter().all(|p| p.is_ok()), "{case}");
             let e = pages[n].as_ref().unwrap_err();
-            assert!(e.contains("§68.3") || e.contains("§71.56"), "{case}");
+            assert!(
+                e.contains("repeated a cursor") || e.contains("empty pages in a row"),
+                "{case}"
+            );
             assert_eq!(s.queries.lock().unwrap().len(), n, "{case}");
         }
     }

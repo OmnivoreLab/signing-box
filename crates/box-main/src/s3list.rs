@@ -171,7 +171,7 @@ pub struct NoProgress;
 
 impl std::fmt::Display for NoProgress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the listing made no progress (§68.3)")
+        f.write_str("the listing made no progress")
     }
 }
 

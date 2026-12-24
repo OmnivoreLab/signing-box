@@ -309,11 +309,7 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                 {
                     verification
                 }
-                _ => {
-                    return Err(bad(
-                        "box record is not a key check of this key version (§39.4)",
-                    ))
-                }
+                _ => return Err(bad("box record is not a key check of this key version")),
             };
             if r.cause != canon(record)? {
                 return Err(bad("cause must be the box record hash"));
@@ -917,7 +913,7 @@ where
                     .map_err(RuleBookError::from)
             }
             (KeyProof::Statement { .. }, None) => Err(RuleBookError::InvalidRecord(
-                "a key statement is written only with the replay claim keys-intake took (§67.16)"
+                "a key statement is written only with the replay claim keys-intake took (claimed before sealing)"
                     .into(),
             )),
             (_, Some(_)) => Err(RuleBookError::InvalidRecord(

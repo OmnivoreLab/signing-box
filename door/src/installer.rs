@@ -235,7 +235,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
                             self.pending_alarm_at = None;
                         } else if now - at >= FIRST_BOOT_ALARM_MS {
                             self.alarms.alarm(&format!(
-                                "box {} first boot: still not answering after {} min (§63.6: login anchor registered?)",
+                                "box {} first boot: still not answering after {} min (is the login trust anchor registered?)",
                                 short(&p.activation.pcr0),
                                 FIRST_BOOT_ALARM_MS / 60_000
                             ));
@@ -256,7 +256,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
             Some(k) if want.seq > k => report
                 .dev_gate(want.release_seq)
                 .map(|_| ())
-                .map_err(|e| format!("dev_passed (§71.161): {e}")),
+                .map_err(|e| format!("dev_passed: {e}")),
             _ => Ok(()),
         };
         let prepared = match gated {
@@ -306,7 +306,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
             Started::Pending => {
                 // First boot: RUNNING but silent. Kept, relays closed; an alarm every 10 min, never a kill.
                 self.alarms.alarm(&format!(
-                    "box {} first boot: running but not answering yet; waiting (no kill, §63.6)",
+                    "box {} first boot: running but not answering yet; waiting (no kill on first boot)",
                     short(&want.pcr0)
                 ));
                 self.pending_alarm_at = Some(now);
@@ -367,8 +367,7 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
         a: &Activation,
         signed_box_config: Option<&Hash32>,
     ) -> Result<Prepared, String> {
-        let signed = signed_box_config
-            .ok_or("the activated release signs no box_config_sha256 (FORMATS §71.205)")?;
+        let signed = signed_box_config.ok_or("the activated release signs no box_config_sha256")?;
         let manifest = self
             .artifacts
             .small(&manifest_key(&a.pcr0), MAX_MANIFEST_BYTES)
@@ -384,16 +383,14 @@ impl<E: Enclaves, A: Artifacts, H: Health, P: Proxies, L: Alarms> Installer<E, A
             return Err("build manifest is for another release log".into());
         }
         if manifest.box_config_sha256 != *signed {
-            return Err(
-                "build manifest box_config_sha256 differs from the signed release (§71.205)".into(),
-            );
+            return Err("build manifest box_config_sha256 differs from the signed release".into());
         }
         let cfg = self
             .artifacts
             .small(&box_config_key(&a.pcr0), MAX_BOX_CONFIG_BYTES)
             .await?;
         if Hash32::of(&cfg) != *signed {
-            return Err("box config hash differs from the signed release (§71.205)".into());
+            return Err("box config hash differs from the signed release".into());
         }
         let routes = box_routes(&cfg).map_err(|e| e.to_string())?;
         let eif = self.eif_dir.join(format!("{}.eif", a.pcr0));
