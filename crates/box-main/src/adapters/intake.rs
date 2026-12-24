@@ -847,6 +847,17 @@ fn key_kind(spec: pb_formats::KeySpec) -> box_ex_core::ports::KeyKind {
 
 /// The box-ex `Account` for an order on `(tenant, key_ref)`: from the key chain's newest verified record, with its
 /// passphrase opened for this request only.
+/// Whether a key's attachment to a fund counts when it is used: its owner must be an approver in some verified
+/// version of that fund's rule book. `Ok(false)`: it doesn't (the rule alarms once per key); `Err`: refuse with it.
+pub trait AttachRule: Send + Sync {
+    fn counts(
+        &self,
+        tenant: &TenantId,
+        key_ref: &KeyRef,
+        owner: &IdentityId,
+    ) -> Result<bool, RefusalReason>;
+}
+
 pub struct BoxAccounts<K, KR, R> {
     kms: Arc<K>,
     records: KR,
@@ -854,6 +865,8 @@ pub struct BoxAccounts<K, KR, R> {
     passphrase_key_arn: String,
     /// Canary identities, whose keys are never usable for orders.
     canary: Vec<IdentityId>,
+    /// Production always sets it ([`Self::with_attach_rule`]).
+    attach: Option<Arc<dyn AttachRule>>,
 }
 
 impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
@@ -866,7 +879,14 @@ impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
             records,
             recorder,
             passphrase_key_arn,
+            attach: None,
         }
+    }
+
+    /// The rule an attachment must meet when the key is used ([`AttachRule`]).
+    pub fn with_attach_rule(mut self, rule: Arc<dyn AttachRule>) -> Self {
+        self.attach = Some(rule);
+        self
     }
 
     /// The canary identities (`BoxConfig::canary_identities`), whose keys are never usable for orders.
@@ -903,6 +923,12 @@ impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
         // The tenant first: another tenant learns nothing about this key's status.
         if record.tenant.as_ref() != Some(tenant) {
             return Err(RefusalReason::KeyNotAttached);
+        }
+        // The attachment counts only if its owner is an approver in some version of the fund's rule book.
+        if let Some(rule) = &self.attach {
+            if !rule.counts(tenant, key_ref, &record.owner)? {
+                return Err(RefusalReason::KeyNotAttached);
+            }
         }
         // A canary key is never usable for orders, whatever its status (one that ever turns Active is the
         // very failure the canary exists to catch).
@@ -2403,6 +2429,39 @@ pub(crate) const RELEASE_LOG_UNREADABLE: &str = "release log";
 /// tenant. A first key brings version 1, which its own statement signs by hash (`genesis`, checked against the
 /// statement); once that tenant exists, its newest version names the approvers instead. The server must also be listed
 /// in the exchange's integration in force for that tenant, by a release-log read made now.
+/// A statement that attaches a key to a fund, or changes the exchange account of a key attached to one, must be signed
+/// by an approver in that fund's newest rule book, as a connect is ([`connect_server`]). Other statements: `Ok`.
+pub(crate) async fn fund_approves<B: TenantBooks>(
+    books: &B,
+    current: &pb_formats::keys::KeyRecord,
+    st: &pb_formats::statement::Statement,
+    now: TrustedNow,
+) -> Result<(), box_rulebook::RuleBookError> {
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::StatementBody as B;
+    let tenant = match &st.body {
+        B::AttachToTenant { tenant, .. } => tenant,
+        B::ReplaceKey { .. } | B::SetExchangeKeyId { .. } => match &current.tenant {
+            Some(t) => t,
+            None => return Ok(()),
+        },
+        _ => return Ok(()),
+    };
+    let book = match books.newest_book(tenant, now).await {
+        Ok(book) => book,
+        Err(E::NoRuleBook(_)) => {
+            return Err(E::Statement(StatementRefusal::KeyCheckFailed {
+                detail: NO_RULE_BOOK.into(),
+            }))
+        }
+        Err(e) => return Err(e),
+    };
+    if !book.approvers.identities.contains(&st.identity) {
+        return Err(E::Statement(StatementRefusal::NotAllowedForIdentity));
+    }
+    Ok(())
+}
+
 pub(crate) async fn connect_server<B: TenantBooks, O: OffSwitches>(
     books: &B,
     log: &O,
@@ -2919,6 +2978,11 @@ where
                 let Some(current) = target else {
                     return Err(api(ApiErrorCode::Malformed, "no key target"));
                 };
+                if let Err(e) =
+                    fund_approves(&*self.rulebooks, &current, &signed.statement, now).await
+                {
+                    return Self::rulebook_error(&e);
+                }
                 let applied = match self
                     .intake
                     .apply(&current, signed, pasted.0.take(), now)

@@ -124,6 +124,28 @@ where
         Ok(m.get(tenant).map(|a| a.head.rulebook.clone()))
     }
 
+    /// Whether `identity` is an approver in some verified version of `tenant`'s loaded chain (v1 to the version in
+    /// force). `Ok(None)` when the tenant isn't loaded in this process; a stop or a poisoned lock is an error, as for
+    /// [`Self::enforced_checked`]. Memory only: no read.
+    pub fn ever_approver(
+        &self,
+        tenant: &TenantId,
+        identity: &IdentityId,
+    ) -> Result<Option<bool>, RuleBookError> {
+        if let Some(stop) = self.stopped(tenant) {
+            return Err(RuleBookError::TenantStopped {
+                tenant: tenant.clone(),
+                stop,
+            });
+        }
+        let m = self
+            .tenants
+            .lock()
+            .map_err(|_| RuleBookError::Internal("lock".into()))?;
+        Ok(m.get(tenant)
+            .map(|a| a.head.ever_approvers.contains(identity)))
+    }
+
     /// The stop in force for a tenant in this process, if any.
     pub fn stopped(&self, tenant: &TenantId) -> Option<Stop> {
         self.env.stop_of(&Subject::Tenant(tenant.clone()))
@@ -344,12 +366,15 @@ where
             );
             self.env
                 .note_head(&rulebook_prefix(tenant), &slot.key, &slot.version_id);
+            let mut ever_approvers = head.ever_approvers;
+            ever_approvers.extend(file.rulebook.approvers.identities.iter().cloned());
             head = Head {
                 rulebook: file.rulebook,
                 hash,
                 version_id: slot.version_id,
                 key_arn: head.key_arn,
                 published: head.published,
+                ever_approvers,
             };
         }
         let active = self.commit(tenant, head)?;
@@ -624,17 +649,21 @@ where
                     version_id: version_id.clone(),
                     key_arn: key_arn.clone(),
                     published: rb.version - 1,
+                    ever_approvers: rb.approvers.identities.iter().cloned().collect(),
                 },
                 published: rb.version - 1,
                 pending: Vec::new(),
             });
             if rb.version > e.head.rulebook.version {
+                let mut ever_approvers = std::mem::take(&mut e.head.ever_approvers);
+                ever_approvers.extend(rb.approvers.identities.iter().cloned());
                 e.head = Head {
                     rulebook: rb.clone(),
                     hash: rulebook_hash.clone(),
                     version_id,
                     key_arn,
                     published: e.published,
+                    ever_approvers,
                 };
             }
             e.pending.extend(pending);

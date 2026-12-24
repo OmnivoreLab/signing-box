@@ -3171,3 +3171,172 @@ async fn an_old_key_is_rechecked_at_the_pinned_server_only_under_every_condition
         assert!(matches!(r, Err(IntakeError::Unavailable(..))), "{r:?}");
     }
 }
+
+// A key's attachment to a fund follows the fund's approvers.
+
+fn key_statement(
+    identity: &IdentityId,
+    body: pb_formats::statement::StatementBody,
+) -> pb_formats::statement::Statement {
+    pb_formats::statement::Statement {
+        v: pb_formats::FORMAT_VERSION,
+        identity: identity.clone(),
+        keys_host: "keys.example".into(),
+        issued_at: 0,
+        nonce: pb_formats::B64u::encode(&[1; 16]),
+        body,
+    }
+}
+
+fn not_the_owner() -> IdentityId {
+    h("another approver")
+}
+
+fn books_naming(approver: &IdentityId) -> FakeBooks {
+    FakeBooks(HashMap::from([(tenant(), fund_book(approver))]), None)
+}
+
+#[test]
+fn an_attach_needs_an_approver_of_the_target_fund() {
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::StatementBody as B;
+    let mut unattached = key_record(false);
+    unattached.tenant = None;
+    let attach = key_statement(
+        &owner(),
+        B::AttachToTenant {
+            key_ref: unattached.key_ref.clone(),
+            tenant: tenant(),
+        },
+    );
+    // The key's owner is not an approver of the fund (e.g. it connected the key to a fund of its own and detached
+    // it): refused before keys-intake is asked, so the key stays unattached.
+    let r = block_on(fund_approves(
+        &books_naming(&not_the_owner()),
+        &unattached,
+        &attach,
+        now(),
+    ));
+    assert!(
+        matches!(
+            r,
+            Err(E::Statement(StatementRefusal::NotAllowedForIdentity))
+        ),
+        "{r:?}"
+    );
+    // An approver of the fund: accepted.
+    assert!(block_on(fund_approves(
+        &books_naming(&owner()),
+        &unattached,
+        &attach,
+        now()
+    ))
+    .is_ok());
+    // A fund without a rule book: refused as a connect is.
+    let none = FakeBooks(HashMap::new(), None);
+    let r = block_on(fund_approves(&none, &unattached, &attach, now()));
+    assert!(
+        matches!(&r, Err(E::Statement(StatementRefusal::KeyCheckFailed { detail })) if detail == NO_RULE_BOOK),
+        "{r:?}"
+    );
+    // The rule book can't be read: that refusal, never a silent yes.
+    let down = FakeBooks(HashMap::new(), Some(E::S3Unavailable("down".into())));
+    let r = block_on(fund_approves(&down, &unattached, &attach, now()));
+    assert!(matches!(r, Err(E::S3Unavailable(_))), "{r:?}");
+}
+
+#[test]
+fn a_former_approver_can_neither_attach_nor_repoint_an_attached_key() {
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::StatementBody as B;
+    // The fund's newest rule book no longer names the key's owner.
+    let books = books_naming(&not_the_owner());
+    let attached = key_record(false);
+    let k = attached.key_ref.clone();
+    let mut unattached = attached.clone();
+    unattached.tenant = None;
+    let refused = |r: Result<(), E>| {
+        matches!(
+            r,
+            Err(E::Statement(StatementRefusal::NotAllowedForIdentity))
+        )
+    };
+    let attach = key_statement(
+        &owner(),
+        B::AttachToTenant {
+            key_ref: k.clone(),
+            tenant: tenant(),
+        },
+    );
+    assert!(refused(block_on(fund_approves(
+        &books,
+        &unattached,
+        &attach,
+        now()
+    ))));
+    let replace = key_statement(
+        &owner(),
+        B::ReplaceKey {
+            key_ref: k.clone(),
+            intake: KeyIntake::Pasted,
+            key_spec: pb_formats::KeySpec::HmacSha256,
+            exchange_key_id: Some("okx-key-2".into()),
+        },
+    );
+    assert!(refused(block_on(fund_approves(
+        &books,
+        &attached,
+        &replace,
+        now()
+    ))));
+    let set_id = key_statement(
+        &owner(),
+        B::SetExchangeKeyId {
+            key_ref: k.clone(),
+            exchange_key_id: "okx-key-2".into(),
+        },
+    );
+    assert!(refused(block_on(fund_approves(
+        &books,
+        &attached,
+        &set_id,
+        now()
+    ))));
+    // An unattached key's account belongs to its owner alone.
+    assert!(block_on(fund_approves(&books, &unattached, &replace, now())).is_ok());
+    // Taking one's own key away stays the owner's right.
+    let remove = key_statement(&owner(), B::RemoveKey { key_ref: k.clone() });
+    assert!(block_on(fund_approves(&books, &attached, &remove, now())).is_ok());
+    let detach = key_statement(
+        &owner(),
+        B::DetachFromTenant {
+            key_ref: k,
+            tenant: tenant(),
+        },
+    );
+    assert!(block_on(fund_approves(&books, &attached, &detach, now())).is_ok());
+}
+
+struct Rule(Result<bool, RefusalReason>);
+impl AttachRule for Rule {
+    fn counts(&self, _: &TenantId, _: &KeyRef, _: &IdentityId) -> Result<bool, RefusalReason> {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn an_attachment_counts_at_use_only_by_the_attach_rule() {
+    let with = |rule: Result<bool, RefusalReason>| {
+        let (a, _) = accounts(0, Ok(Some(key_record(false))));
+        account(&a.with_attach_rule(Arc::new(Rule(rule))))
+    };
+    // An attachment whose owner was never an approver of the fund: the key isn't used for it.
+    assert_eq!(with(Ok(false)).err(), Some(RefusalReason::KeyNotAttached));
+    // An approver's (or former approver's) attached key: used as before.
+    assert!(with(Ok(true)).is_ok());
+    // The fund's rule books can't be told: refused with that reason.
+    assert_eq!(
+        with(Err(RefusalReason::RuleBookUnavailable)).err(),
+        Some(RefusalReason::RuleBookUnavailable)
+    );
+}

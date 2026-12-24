@@ -1018,6 +1018,38 @@ where
         r
     }
 
+    /// A statement that attaches the key to a fund, or changes the exchange account of a key attached to one, is
+    /// signed by an approver in that fund's newest rule book, as a connect is. Read and verified now, before the
+    /// replay claim, so a refusal leaves the statement unused. Other statements and box checks: `Ok`.
+    async fn fund_approves(
+        &self,
+        file: &KeyRecordFile,
+        owner: &IdentityId,
+    ) -> Result<(), RuleBookError> {
+        let KeyProof::Statement { signed } = &file.proof else {
+            return Ok(());
+        };
+        let fund = match &signed.statement.body {
+            StatementBody::AttachToTenant { tenant, .. } => Some(tenant.clone()),
+            StatementBody::ReplaceKey { .. } | StatementBody::SetExchangeKeyId { .. } => self
+                .key_chain(&file.record.key_ref, owner)
+                .await?
+                .last()
+                .and_then(|s| s.record.tenant.clone()),
+            _ => None,
+        };
+        let Some(fund) = fund else {
+            return Ok(());
+        };
+        let approvers = self.load_chain(&fund).await?.rulebook.approvers.identities;
+        if !approvers.contains(&signed.statement.identity) {
+            return Err(RuleBookError::Statement(
+                pb_formats::api::StatementRefusal::NotAllowedForIdentity,
+            ));
+        }
+        Ok(())
+    }
+
     async fn append_key_inner(
         &self,
         file: &KeyRecordFile,
@@ -1033,6 +1065,7 @@ where
         if file.record.owner != owner {
             return Err(RuleBookError::InvalidRecord("owner never changes".into()));
         }
+        self.fund_approves(file, &owner).await?;
         self.key_statement_claimed(file, &owner, now, claimed)
             .await?;
         let chain = self.key_chain(&file.record.key_ref, &owner).await?;

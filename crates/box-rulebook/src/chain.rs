@@ -16,7 +16,7 @@ use pb_formats::record::{RecordBody, StopReason};
 use pb_formats::rulebook::{RuleBook, RuleBookFile};
 use pb_formats::statement::SignedStatement;
 use pb_formats::{Hash32, IdentityId, TenantId, UnixMillis};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Identity chains read during one load or refresh (each read once).
 pub(crate) type ChainCache<C> =
@@ -67,6 +67,9 @@ pub(crate) struct Head {
     pub key_arn: String,
     /// Newest version the ledger already names in an `EnforcingVersion` (hash checked at load).
     pub published: u64,
+    /// Every identity that is an approver in some verified version of this chain, v1 to this head. Collected while
+    /// the chain is read (no extra read); a key attached to the tenant counts only if its owner is in it.
+    pub ever_approvers: BTreeSet<IdentityId>,
 }
 
 impl<S, C, V, B, L, W, X> Env<S, C, V, B, L, W, X>
@@ -372,6 +375,7 @@ where
         let mut key_arn: Option<String> = None;
         let mut cache = ChainCache::new();
         let mut head = None;
+        let mut ever: BTreeSet<IdentityId> = BTreeSet::new();
         for slot in &slots {
             // Version 1: the key bound through the ledger, else the no-head rule;
             // later versions: the tenant's keys.
@@ -430,7 +434,9 @@ where
                     "S3 holds another rule book than the one the box enforced",
                 ));
             }
+            ever.extend(file.rulebook.approvers.identities.iter().cloned());
             head = Some(Head {
+                ever_approvers: ever.clone(),
                 rulebook: file.rulebook.clone(),
                 hash,
                 version_id: slot.version_id.clone(),

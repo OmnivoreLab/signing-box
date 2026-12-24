@@ -1452,14 +1452,15 @@ fn connect_body() -> StatementBody {
 fn spec_keys_chain_connect_attach_detach_and_replay() {
     // Key chains: a replayed attach statement is refused
     let w = World::new();
-    let (c, r) = w.person(1);
+    // A real fund whose approver, person 1, owns the key: an attach needs one.
+    let (fund, _, c, r) = tenant_with(&w, 1);
     let f1 = key_file(
         None,
         new_key(&r, w.now()),
         key_stmt(&w, &r, &c, connect_body()),
     );
     key_put(&w, &f1).unwrap();
-    let t = Hash32::of(b"tenant");
+    let t = fund.clone();
     let attach = key_stmt(
         &w,
         &r,
@@ -2314,7 +2315,8 @@ fn spec_keys_records_chain_and_owner_fixed() {
     // Key records at keys/<key_ref>/<seq> are numbered, chained, plain canonical JSON; owner never changes;
     // removed is final
     let w = World::new();
-    let (c, r) = w.person(1);
+    // A real fund whose approver, person 1, owns the key: an attach needs one.
+    let (fund, _, c, r) = tenant_with(&w, 1);
     let k1 = key_file(
         None,
         new_key(&r, w.now()),
@@ -2352,11 +2354,11 @@ fn spec_keys_records_chain_and_owner_fixed() {
         &c,
         StatementBody::AttachToTenant {
             key_ref: k1.record.key_ref.clone(),
-            tenant: Hash32::of(b"tenant"),
+            tenant: fund.clone(),
         },
     );
     let mut base = k2.record.clone();
-    base.tenant = Some(Hash32::of(b"tenant"));
+    base.tenant = Some(fund.clone());
     assert_eq!(
         key_put(&w, &key_file(Some(&k2.record), base, attach)),
         Err(RuleBookError::InvalidRecord(
@@ -3270,7 +3272,8 @@ fn spec_records_time_never_goes_backwards() {
     // Chained records: `at` is monotonic per subject (key records; identity records are
     // checked by keys-passkeys behind the verifier)
     let w = World::new();
-    let (c, r) = w.person(1);
+    // A real fund whose approver, person 1, owns the key: an attach needs one.
+    let (fund, _, c, r) = tenant_with(&w, 1);
     let k1 = key_file(
         None,
         new_key(&r, w.now()),
@@ -3283,11 +3286,11 @@ fn spec_records_time_never_goes_backwards() {
         &c,
         StatementBody::AttachToTenant {
             key_ref: k1.record.key_ref.clone(),
-            tenant: Hash32::of(b"tenant"),
+            tenant: fund.clone(),
         },
     );
     let mut base = k1.record.clone();
-    base.tenant = Some(Hash32::of(b"tenant"));
+    base.tenant = Some(fund.clone());
     base.at = k1.record.at - 1;
     assert_eq!(
         key_put(&w, &key_file(Some(&k1.record), base, attach)),
@@ -3613,7 +3616,8 @@ fn spec_keys_rollback_hidden_newest_record_stops_key() {
     // Rollback for key chains: an S3 head behind the ledger's head → Rollback stop
     for restart in [true, false] {
         let w = World::new();
-        let (c, r) = w.person(1);
+        // A real fund whose approver, person 1, owns the key: an attach needs one.
+        let (fund, _, c, r) = tenant_with(&w, 1);
         let k1 = connected(&w, &c, &r);
         let key_ref = k1.record.key_ref.clone();
         let attach = key_stmt(
@@ -3622,11 +3626,11 @@ fn spec_keys_rollback_hidden_newest_record_stops_key() {
             &c,
             StatementBody::AttachToTenant {
                 key_ref: key_ref.clone(),
-                tenant: Hash32::of(b"tenant"),
+                tenant: fund.clone(),
             },
         );
         let mut base = k1.record.clone();
-        base.tenant = Some(Hash32::of(b"tenant"));
+        base.tenant = Some(fund.clone());
         key_put(&w, &key_file(Some(&k1.record), base, attach)).unwrap();
         let b = w.boot();
         assert_eq!(
@@ -4765,7 +4769,8 @@ fn spec_keys_passphrase_lifecycle() {
     // The passphrase is set at ConnectKey / ReplaceKey, carried unchanged by every other transition,
     // cleared by RemoveKey; anything else is an invalid transition
     let w = World::new();
-    let (c, r) = w.person(1);
+    // A real fund whose approver, person 1, owns the key: an attach needs one.
+    let (fund, _, c, r) = tenant_with(&w, 1);
     let mut k = new_key(&r, w.now());
     let key_ref = k.key_ref.clone();
     k.passphrase = Some(sealed_passphrase(&key_ref, b"p1"));
@@ -4773,7 +4778,7 @@ fn spec_keys_passphrase_lifecycle() {
     key_put(&w, &k1).unwrap();
 
     // Attach must carry it unchanged.
-    let t = Hash32::of(b"tenant");
+    let t = fund.clone();
     let attach = || {
         key_stmt(
             &w,
@@ -7532,4 +7537,154 @@ fn an_old_key_can_be_removed_and_its_exchange_key_connected_again_with_a_server(
     let f = key_file(None, again, key_stmt(&w, &r, &c, body));
     key_put(&w, &f).unwrap();
     assert!(w.stops().is_empty());
+}
+
+#[test]
+fn every_identity_that_was_ever_an_approver_is_known_without_a_read() {
+    // v1 names r1; v2 hands the fund to r2. Both count as approvers of some version, a stranger doesn't, and a fresh
+    // box that loads the whole chain knows the same.
+    let w = World::new();
+    let (t, v1, c1, r1) = tenant_with(&w, 1);
+    let (_c2, r2) = w.person(2);
+    let (_c3, r3) = w.person(3);
+    let s = w.boot();
+    let mut v2 = successor(&v1);
+    v2.approvers = Approvers {
+        threshold: 1,
+        identities: vec![r2.identity.clone()],
+    };
+    w.submit(&s, &file(v2.clone(), vec![approve(&w, &c1, &r1, &v2)]))
+        .unwrap();
+    for b in [s, w.boot()] {
+        w.refresh(&b, &t).unwrap();
+        assert_eq!(
+            b.ever_approver(&t, &r1.identity),
+            Ok(Some(true)),
+            "a former approver"
+        );
+        assert_eq!(
+            b.ever_approver(&t, &r2.identity),
+            Ok(Some(true)),
+            "the approver now"
+        );
+        assert_eq!(
+            b.ever_approver(&t, &r3.identity),
+            Ok(Some(false)),
+            "never an approver"
+        );
+    }
+    // A fund this box hasn't loaded: no answer, so the caller refuses.
+    let other = Hash32("9".repeat(64));
+    assert_eq!(w.boot().ever_approver(&other, &r1.identity), Ok(None));
+}
+
+#[test]
+fn a_key_reaches_a_fund_only_through_that_funds_approvers() {
+    // The full path in the key chains and S3: B connects a key in B's own fund, detaches it and signs an attach to
+    // fund T, whose approver is A. Refused, and the key stays unattached in S3. A's own key attaches to T. After A
+    // hands T to C, A can't attach another key to T nor repoint the one already attached.
+    let w = World::new();
+    let (cb, b) = w.person(2);
+    let (cc, c) = w.person(3);
+    let (t, _, ca, a) = tenant_with(&w, 1); // T: A (person 1) is its approver
+    let s = w.boot();
+    let key_for = |who: &IdentityRecord, n: u32| {
+        let mut k = new_key(who, w.now());
+        k.kms_key_arn = format!("arn:aws:kms:eu-central-1:000000000000:key/attach{n}");
+        k.key_ref = Hash32::of(k.kms_key_arn.as_bytes());
+        k
+    };
+    let own = genesis(&[&b], 1);
+    let tb = tenant_of(&own).unwrap(); // B's own fund
+    w.submit(&s, &file(own.clone(), vec![approve(&w, &cb, &b, &own)]))
+        .unwrap();
+    let attach = |key: &KeyRecordFile, who: &IdentityRecord, cred: &Credential, fund: &TenantId| {
+        let st = key_stmt(
+            &w,
+            who,
+            cred,
+            StatementBody::AttachToTenant {
+                key_ref: key.record.key_ref.clone(),
+                tenant: fund.clone(),
+            },
+        );
+        let mut next = key.record.clone();
+        next.tenant = Some(fund.clone());
+        key_file(Some(&key.record), next, st)
+    };
+    let refused = |r: Result<(), RuleBookError>| {
+        matches!(
+            r,
+            Err(RuleBookError::Statement(
+                StatementRefusal::NotAllowedForIdentity
+            ))
+        )
+    };
+    // B's key: connected, attached to B's own fund, detached.
+    let k1 = key_file(None, key_for(&b, 1), key_stmt(&w, &b, &cb, connect_body()));
+    key_put(&w, &k1).unwrap();
+    let k2 = attach(&k1, &b, &cb, &tb);
+    key_put(&w, &k2).unwrap();
+    let detach = key_stmt(
+        &w,
+        &b,
+        &cb,
+        StatementBody::DetachFromTenant {
+            key_ref: k1.record.key_ref.clone(),
+            tenant: tb.clone(),
+        },
+    );
+    let mut next = k2.record.clone();
+    next.tenant = None;
+    let k3 = key_file(Some(&k2.record), next, detach);
+    key_put(&w, &k3).unwrap();
+    // ...then an attach to T, signed by B (the key's owner, not an approver of T): refused.
+    assert!(refused(key_put(&w, &attach(&k3, &b, &cb, &t))));
+    let chain = block_on(w.boot().env().key_chain(&k1.record.key_ref, &b.identity)).unwrap();
+    assert_eq!(chain.len(), 3, "nothing written");
+    assert_eq!(
+        chain.last().unwrap().record.tenant,
+        None,
+        "the key stays unattached in S3"
+    );
+    // A's own key: attached to T by A, T's approver.
+    let a1 = key_file(None, key_for(&a, 2), key_stmt(&w, &a, &ca, connect_body()));
+    key_put(&w, &a1).unwrap();
+    let a2 = attach(&a1, &a, &ca, &t);
+    key_put(&w, &a2).unwrap();
+    // A hands T to C. A former approver can't attach another key to T...
+    let mut v2 = successor(&w.refresh(&s, &t).unwrap());
+    v2.approvers = Approvers {
+        threshold: 1,
+        identities: vec![c.identity.clone()],
+    };
+    w.submit(&s, &file(v2.clone(), vec![approve(&w, &ca, &a, &v2)]))
+        .unwrap();
+    let o1 = key_file(None, key_for(&a, 3), key_stmt(&w, &a, &ca, connect_body()));
+    key_put(&w, &o1).unwrap();
+    assert!(refused(key_put(&w, &attach(&o1, &a, &ca, &t))));
+    // ...nor repoint the key already attached to T at another exchange account.
+    let replace = key_stmt(
+        &w,
+        &a,
+        &ca,
+        StatementBody::ReplaceKey {
+            key_ref: a1.record.key_ref.clone(),
+            intake: KeyIntake::BringYourOwn,
+            key_spec: KeySpec::Rsa2048,
+            exchange_key_id: Some("pub-3".into()),
+        },
+    );
+    let mut next = a2.record.clone();
+    next.exchange_key_id = Some("pub-3".into());
+    next.status = KeyStatus::PendingVerification;
+    next.verification = None;
+    assert!(refused(key_put(
+        &w,
+        &key_file(Some(&a2.record), next, replace)
+    )));
+    // C, the approver now, attaches C's own key to T.
+    let c1 = key_file(None, key_for(&c, 4), key_stmt(&w, &c, &cc, connect_body()));
+    key_put(&w, &c1).unwrap();
+    key_put(&w, &attach(&c1, &c, &cc, &t)).unwrap();
 }

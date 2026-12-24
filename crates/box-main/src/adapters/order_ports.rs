@@ -24,7 +24,7 @@
 //!   at the same exchange, one since removed included (a replaced key). Never under another fund's.
 //! - `prior` answers from the account index (box-limits' answer rule) and the record hash of that decision.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -2100,6 +2100,73 @@ type Pins = super::rulebook::PinStore<MtlsLedger, LivePins>;
 
 /// box-rulebook's service as the box runs it (one per boot; its `Env` is shared by every rule-book, identity and key
 /// path).
+/// [`super::intake::AttachRule`] over the loaded rule books (memory only, no read per order): an attachment counts if
+/// its owner is an approver in some verified version of the fund's chain. A fund not loaded, or stopped, refuses.
+/// Who was ever an approver of a fund, from memory (box-rulebook's loaded chains).
+pub trait EverApprovals: Send + Sync {
+    fn ever_approver(
+        &self,
+        tenant: &TenantId,
+        identity: &IdentityId,
+    ) -> Result<Option<bool>, box_rulebook::RuleBookError>;
+}
+
+impl EverApprovals for RuleBookService {
+    fn ever_approver(
+        &self,
+        tenant: &TenantId,
+        identity: &IdentityId,
+    ) -> Result<Option<bool>, box_rulebook::RuleBookError> {
+        box_rulebook::RuleBooks::ever_approver(self, tenant, identity)
+    }
+}
+
+pub struct EverApprovers {
+    books: Arc<dyn EverApprovals>,
+    alarms: Arc<dyn super::AlarmSink>,
+    /// Keys already alarmed in this boot: one alarm per key, not per order.
+    alarmed: Mutex<HashSet<KeyRef>>,
+}
+
+impl EverApprovers {
+    pub fn new(books: Arc<dyn EverApprovals>, alarms: Arc<dyn super::AlarmSink>) -> Self {
+        EverApprovers {
+            books,
+            alarms,
+            alarmed: Mutex::new(HashSet::new()),
+        }
+    }
+}
+
+impl super::intake::AttachRule for EverApprovers {
+    fn counts(
+        &self,
+        tenant: &TenantId,
+        key_ref: &KeyRef,
+        owner: &IdentityId,
+    ) -> Result<bool, RefusalReason> {
+        match self.books.ever_approver(tenant, owner) {
+            Ok(Some(true)) => Ok(true),
+            Ok(Some(false)) => {
+                let first = self
+                    .alarmed
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(key_ref.clone());
+                if first {
+                    self.alarms.alarm(
+                        "keys",
+                        "a key attached to a fund whose rule book never named its owner an approver is not used",
+                    );
+                }
+                Ok(false)
+            }
+            Ok(None) => Err(RefusalReason::RuleBookUnavailable),
+            Err(e) => Err(e.refusal()),
+        }
+    }
+}
+
 pub type RuleBookService = box_rulebook::RuleBooks<
     super::rulebook::SigningStore<BoxAwsHttp, BoxSession>,
     box_rulebook::envelope::EnvelopeCipher<
@@ -2212,7 +2279,11 @@ pub fn production<G: AwsSettings>(
         d.recorder.clone(),
         d.config.aws.passphrase_key_arn.clone(),
     )
-    .with_canary(d.config.canary_ids());
+    .with_canary(d.config.canary_ids())
+    .with_attach_rule(Arc::new(EverApprovers::new(
+        rulebooks.clone() as Arc<dyn EverApprovals>,
+        d.alarms.clone(),
+    )));
     let endpoints = super::exchange::ExchangeEndpoint::from_config(&d.config)?;
     let http = Arc::new(super::exchange::BoxExchangeHttp::from_deps(
         d,
@@ -2270,6 +2341,60 @@ pub fn production<G: AwsSettings>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Ever(Result<Option<bool>, box_rulebook::RuleBookError>);
+    impl EverApprovals for Ever {
+        fn ever_approver(
+            &self,
+            _: &TenantId,
+            _: &IdentityId,
+        ) -> Result<Option<bool>, box_rulebook::RuleBookError> {
+            self.0.clone()
+        }
+    }
+    #[derive(Default)]
+    struct Count(Mutex<usize>);
+    impl crate::adapters::AlarmSink for Count {
+        fn alarm(&self, _: &'static str, _: &str) {
+            *self.0.lock().unwrap() += 1;
+        }
+    }
+
+    #[test]
+    fn an_attachment_by_someone_never_an_approver_is_dead_with_one_alarm_per_key() {
+        use crate::adapters::intake::AttachRule;
+        let alarms = Arc::new(Count::default());
+        let never = EverApprovers::new(Arc::new(Ever(Ok(Some(false)))), alarms.clone());
+        let (t, o) = (Hash32("1".repeat(64)), Hash32("2".repeat(64)));
+        let (k1, k2) = (Hash32("3".repeat(64)), Hash32("4".repeat(64)));
+        for _ in 0..5 {
+            assert_eq!(never.counts(&t, &k1, &o), Ok(false));
+        }
+        assert_eq!(
+            *alarms.0.lock().unwrap(),
+            1,
+            "one alarm per key, not one per order"
+        );
+        assert_eq!(never.counts(&t, &k2, &o), Ok(false));
+        assert_eq!(*alarms.0.lock().unwrap(), 2);
+        // An owner who is, or once was, an approver: counts, no alarm.
+        let ever = EverApprovers::new(Arc::new(Ever(Ok(Some(true)))), alarms.clone());
+        assert_eq!(ever.counts(&t, &k1, &o), Ok(true));
+        assert_eq!(*alarms.0.lock().unwrap(), 2);
+        // The fund isn't loaded, or its chain can't be read: refused (fail closed), never a silent yes.
+        let unloaded = EverApprovers::new(Arc::new(Ever(Ok(None))), alarms.clone());
+        assert_eq!(
+            unloaded.counts(&t, &k1, &o),
+            Err(RefusalReason::RuleBookUnavailable)
+        );
+        let down = EverApprovers::new(
+            Arc::new(Ever(Err(box_rulebook::RuleBookError::S3Unavailable(
+                "down".into(),
+            )))),
+            alarms,
+        );
+        assert!(down.counts(&t, &k1, &o).is_err());
+    }
     use crate::orders::{CallerCert, OrderConfig, Orders};
     use pb_formats::order::{OrderType, Side};
     use pb_formats::rulebook::{AccountRules, Approvers};
