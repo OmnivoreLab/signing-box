@@ -4,13 +4,15 @@
 
 use pb_formats::api::*;
 use pb_formats::canonical::canonical_hash;
-use pb_formats::identity::{RecoveryCode, RecoveryRequest};
+use pb_formats::identity::{IdentityRecord, IdentityRecordFile, RecoveryCode, RecoveryRequest};
 use pb_formats::statement::{KeyIntake, SignedStatement, Statement, StatementBody};
 use pb_formats::{B64u, Exchange, Hash32, KeySpec, FORMAT_VERSION};
 use pb_spec_tests::fixtures::passkey::*;
 use pb_spec_tests::fixtures::recovery::{normalise, recovery_code, recovery_code_hash};
 use pb_spec_tests::fixtures::{now_ms, seed32, unique, MINUTE};
+use pb_spec_tests::stack::s3::S3;
 use pb_spec_tests::sut::boxapi::{fresh_bytes, BoxClient, Registered};
+use pb_spec_tests::sut::pending;
 use pb_spec_tests::sut::Outcome;
 use pb_spec_tests::{assert_accepted, assert_refused};
 use StatementRefusal as R;
@@ -32,6 +34,76 @@ fn setup() -> (BoxClient, SoftPasskey, Registered) {
 
 fn get(b: &BoxClient) -> Ceremony {
     Ceremony::get(&b.keys_host)
+}
+
+/// The signing bucket the box under test writes its identity records to (`identities/<identity>/<seq:012>.json`),
+/// read over the local stack's S3 stand-in. There is no identity-record route on the box (`/v1/identities/{id}` is
+/// gone from both listeners), so what the box wrote is read where it is STORED.
+#[track_caller]
+fn signing_bucket() -> (S3, String) {
+    let Some(s3) = S3::from_env() else {
+        pending(
+            "local-stack",
+            "AWS_* not set: eval \"$(local/stack.sh env spec-tests)\" (identity records are read from S3)",
+        )
+    };
+    let Ok(bucket) = std::env::var("PB_S3_SIGNING_BUCKET") else {
+        pending(
+            "local-stack",
+            "PB_S3_SIGNING_BUCKET not set (the box's signing bucket)",
+        )
+    };
+    (s3, bucket)
+}
+
+/// Every object the box stored under `identities/<identity>/` (each key is written once, If-None-Match; every version
+/// in the listing is read), as (key, bytes), oldest key first.
+#[track_caller]
+fn stored_identity_objects(identity: &Hash32) -> Vec<(String, Vec<u8>)> {
+    let (s3, bucket) = signing_bucket();
+    let prefix = format!("identities/{}/", identity.0);
+    let list = s3.list_versions(&bucket, &prefix);
+    assert_eq!(list.status, 200, "list {prefix}: {}", list.text());
+    let xml = list.text();
+    assert!(
+        !xml.contains("<IsTruncated>true</IsTruncated>"),
+        "{prefix}: listing truncated"
+    );
+    let mut keys: Vec<String> = xml
+        .split("<Version>")
+        .skip(1)
+        .filter_map(|v| {
+            let k = v.split_once("<Key>")?.1.split_once("</Key>")?.0;
+            Some(k.to_string())
+        })
+        .collect();
+    keys.sort();
+    keys.dedup();
+    assert!(
+        keys.iter().all(|k| k.starts_with(&prefix)),
+        "{prefix}: the listing has {keys:?}"
+    );
+    keys.into_iter()
+        .map(|k| {
+            let r = s3.get(&bucket, &k);
+            assert_eq!(r.status, 200, "get {k}: {}", r.text());
+            (k, r.body)
+        })
+        .collect()
+}
+
+/// The newest identity record the box STORED for `identity` (highest seq in the bucket).
+#[track_caller]
+fn stored_identity(identity: &Hash32) -> IdentityRecord {
+    stored_identity_objects(identity)
+        .iter()
+        .map(|(k, bytes)| {
+            serde_json::from_slice::<IdentityRecordFile>(bytes)
+                .unwrap_or_else(|e| panic!("{k} is not an identity record file: {e}"))
+                .record
+        })
+        .max_by_key(|r| r.seq)
+        .unwrap_or_else(|| panic!("no identity record stored for {}", identity.0))
 }
 
 /// A connected key that belongs to another identity than the one under test. Connecting one takes an exchange that
@@ -186,7 +258,7 @@ fn registration_creates_identity_record_seq_1() {
         panic!("refused: {out:?}")
     };
     assert_eq!(identity, &pk.identity(), "identity = SHA-256(COSE key)");
-    let rec = b.identity(identity);
+    let rec = stored_identity(identity);
     assert_eq!((rec.seq, rec.prev_hash.clone()), (1, None));
     assert_eq!(rec.identity, pk.identity());
     assert_eq!(rec.keys_host, b.keys_host);
@@ -532,7 +604,7 @@ fn a_victims_public_passkey_cannot_be_listed_in_an_attackers_identity() {
             .is_some(),
         "AddPasskey of a key the attacker cannot sign with"
     );
-    let rec = b.identity(&attacker.identity);
+    let rec = stored_identity(&attacker.identity);
     assert_eq!(
         (rec.seq, rec.credentials.len()),
         (1, 1),
@@ -599,14 +671,14 @@ fn registration_with_unknown_version_or_field_is_400() {
 #[ignore = "spec gate"]
 fn add_passkey_appends_a_credential_and_chains_the_record() {
     let (b, pk, r) = setup();
-    let before = b.identity(&r.identity);
+    let before = stored_identity(&r.identity);
     let a = add_key(&b, &r.identity, SoftPasskey::eddsa(&unique("second")));
     let out = submit_add(&b, &pk, &a, &get(&b).sign_count(0));
     let StatementOutcome::Accepted { statement_hash, .. } = &out else {
         panic!("refused: {out:?}")
     };
     assert_eq!(statement_hash, &a.st.hash().unwrap());
-    let after = b.identity(&r.identity);
+    let after = stored_identity(&r.identity);
     assert_eq!(after.seq, 2);
     assert_eq!(after.prev_hash, Some(canonical_hash(&before).unwrap()));
     assert_eq!(after.identity, r.identity, "identity never changes");
@@ -652,7 +724,7 @@ fn add_passkey_needs_the_new_keys_co_signature_and_only_add_passkey_takes_one() 
         b.submit_co(&signed, Some(undomained)).refusal().is_some(),
         "a main-signature assertion by the new key is not a co-signature"
     );
-    assert_eq!(b.identity(&r.identity).seq, 1, "nothing added");
+    assert_eq!(stored_identity(&r.identity).seq, 1, "nothing added");
     // A co-signature on any other statement kind is refused: RemovePasskey of a second credential is
     // accepted without one, and refused with one.
     assert_accepted!(submit_add(&b, &pk, &a, &get(&b)));
@@ -687,7 +759,7 @@ fn added_passkey_signs_for_the_same_identity() {
         submit_add(&b, &a.new, &add(&b, &r.identity), &get(&b)),
         "second passkey acts for the original identity"
     );
-    assert_eq!(b.identity(&r.identity).identity, pk.identity());
+    assert_eq!(stored_identity(&r.identity).identity, pk.identity());
 }
 
 // covers: SPEC-PK-12, SPEC-FMT-5
@@ -986,7 +1058,7 @@ fn resubmitted_statement_is_never_applied_twice() {
     let a = add(&b, &r.identity);
     let first = submit_add(&b, &pk, &a, &get(&b));
     assert_accepted!(first);
-    let seq = b.identity(&r.identity).seq;
+    let seq = stored_identity(&r.identity).seq;
     // A statement already in the chain returns the original outcome, and changes nothing.
     assert_eq!(
         submit_add(&b, &pk, &a, &get(&b)),
@@ -998,7 +1070,7 @@ fn resubmitted_statement_is_never_applied_twice() {
         first,
         "fresh assertion over the same statement"
     );
-    assert_eq!(b.identity(&r.identity).seq, seq, "not applied twice");
+    assert_eq!(stored_identity(&r.identity).seq, seq, "not applied twice");
 }
 
 // covers: SPEC-PK-21
@@ -1065,7 +1137,7 @@ fn early_registration_by_an_attacker_gains_nothing() {
         "attacker cannot borrow the victim's credential id"
     );
     assert_eq!(
-        b.identity(&victim.identity).credentials.len(),
+        stored_identity(&victim.identity).credentials.len(),
         1,
         "victim identity unchanged"
     );
@@ -1082,7 +1154,7 @@ fn at_most_twenty_credentials() {
             "credential {i}"
         );
     }
-    assert_eq!(b.identity(&r.identity).credentials.len(), 20);
+    assert_eq!(stored_identity(&r.identity).credentials.len(), 20);
     let out = submit_add(&b, &pk, &add(&b, &r.identity), &get(&b));
     assert!(
         out.refusal().is_some(),
@@ -1144,7 +1216,7 @@ fn add_passkey_with_invalid_key_or_reused_id_refused() {
         out.refusal().is_some(),
         "small-order Ed25519 with a lenient-verifier co-signature: {out:?}"
     );
-    assert_eq!(b.identity(&r.identity).seq, 1, "nothing was added");
+    assert_eq!(stored_identity(&r.identity).seq, 1, "nothing was added");
     // Positive control: the same flow with a valid new key is accepted.
     assert_accepted!(
         submit_add(&b, &pk, &add(&b, &r.identity), &get(&b)),
@@ -1186,7 +1258,7 @@ fn recovery_replaces_credentials_and_spends_the_code() {
         b.recover(&req),
         "code typed in upper case with spaces normalises"
     );
-    let rec = b.identity(&r.identity);
+    let rec = stored_identity(&r.identity);
     assert_eq!(rec.seq, 2);
     assert_eq!(rec.identity, r.identity);
     assert_eq!(rec.credentials.len(), 1);
@@ -1307,20 +1379,38 @@ fn recovery_with_wrong_code_or_bad_registration_refused() {
         R::BadRecoveryCode,
         "another identity's code"
     );
-    assert_eq!(b.identity(&r.identity).seq, 1, "nothing changed");
+    assert_eq!(stored_identity(&r.identity).seq, 1, "nothing changed");
 }
 
 // covers: SPEC-PK-26, SPEC-PK-2
 #[test]
 #[ignore = "spec gate"]
 fn live_recovery_code_is_never_stored() {
-    let (b, _, r) = setup();
-    let rec = b.get(&format!("/v1/identities/{}", r.identity.0));
-    let text = String::from_utf8_lossy(&rec.body).to_lowercase();
+    // What the box STORED for this identity: every object under identities/<identity>/ in its signing bucket. (The
+    // audit records are in the ledger, which this harness cannot read: box-main's
+    // tests/recovery_code_never_stored.rs scans every stored object AND every ledger record over the in-memory store.)
+    let (_, _, r) = setup();
+    let stored = stored_identity_objects(&r.identity);
+    let seq1 = format!("identities/{}/000000000001.json", r.identity.0);
     assert!(
-        !text.contains(&normalise(&r.recovery_code)) && !text.contains(&r.recovery_code),
-        "the identity record holds only the code's hash"
+        stored.iter().any(|(k, _)| *k == seq1),
+        "the registration's record is stored: {:?}",
+        stored.iter().map(|(k, _)| k).collect::<Vec<_>>()
     );
+    let code = r.recovery_code.to_lowercase();
+    let norm = normalise(&r.recovery_code);
+    for (key, bytes) in &stored {
+        let text = String::from_utf8_lossy(bytes).to_lowercase();
+        // The scan reads the real record: it holds the code's hash.
+        assert!(
+            text.contains(&recovery_code_hash(&r.recovery_code).0),
+            "{key} does not hold the code's hash"
+        );
+        assert!(
+            !text.contains(&norm) && !text.contains(&code),
+            "{key}: the stored identity record holds only the code's hash"
+        );
+    }
 }
 
 // covers: SPEC-PK-27, SPEC-PK-23, SPEC-GEN-2
@@ -1344,6 +1434,17 @@ fn no_recovery_or_change_route_outside_statements() {
             reply.status
         );
     }
+    // No identity-record read on either listener: the keys host and the PB listener both answer not-found.
+    assert_eq!(
+        b.get(&id_path).api_error(404).code,
+        ApiErrorCode::NotFound,
+        "keys host GET {id_path}"
+    );
+    assert_eq!(
+        b.pb_get(&id_path).api_error(404).code,
+        ApiErrorCode::NotFound,
+        "PB GET {id_path}"
+    );
     for path in [
         "/admin",
         "/debug",
@@ -1424,7 +1525,7 @@ fn a_registration_names_what_it_is_for() {
         b.recover(&req).refusal().is_some(),
         "recovery setting an already-used recovery_code_hash"
     );
-    assert_eq!(b.identity(&r.identity).seq, 1, "nothing changed");
+    assert_eq!(stored_identity(&r.identity).seq, 1, "nothing changed");
 }
 
 // covers: SPEC-RB-27
@@ -1486,7 +1587,7 @@ fn a_co_signature_passes_every_ceremony_check() {
         );
         assert!(out.refusal().is_some(), "co-signature with {what}: {out:?}");
     }
-    assert_eq!(b.identity(&r.identity).seq, 1, "nothing was added");
+    assert_eq!(stored_identity(&r.identity).seq, 1, "nothing was added");
     assert_accepted!(
         submit_add(&b, &pk, &add(&b, &r.identity), &get(&b)),
         "positive control: an unbent co-signature"
@@ -1510,9 +1611,9 @@ fn replaying_an_add_after_the_device_was_removed_does_not_bring_it_back() {
         },
     );
     assert_accepted!(b.submit(&pk.sign_statement(&rm, &get(&b))));
-    let seq = b.identity(&r.identity).seq;
+    let seq = stored_identity(&r.identity).seq;
     let _ = b.submit_co(&signed_add, Some(co));
-    let rec = b.identity(&r.identity);
+    let rec = stored_identity(&r.identity);
     assert_eq!(rec.seq, seq, "the replayed add changed nothing");
     assert!(
         !rec.credentials
@@ -1542,7 +1643,7 @@ fn a_credential_id_collision_never_lets_another_key_sign() {
         R::BadSignature | R::UnknownCredential,
         "a colliding credential id never selects the attacker's key"
     );
-    assert_eq!(b.identity(&victim.identity).seq, 1, "victim unchanged");
+    assert_eq!(stored_identity(&victim.identity).seq, 1, "victim unchanged");
 }
 
 // covers: SPEC-GEN-4

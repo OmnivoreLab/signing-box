@@ -136,7 +136,7 @@ test("a_link_may_hand_only_key_statements_in_printable_ascii", () => {
     assert.throws(() => ok({ ...st, body: { kind } }), kind);
   }
   // Invisible, bidi or look-alike characters anywhere, values or keys: refused.
-  for (const s of ["XKEY‮1", "XKEY​1", "XKЕY", "tab\there", "nbsp "]) {
+  for (const s of ["XKEY\u202e1", "XKEY\u200b1", "XKЕY", "tab\there", "nbsp\u00a0"]) {
     assert.throws(() => ok({ ...st, body: { ...st.body, exchange_key_id: s } }), JSON.stringify(s));
   }
   assert.throws(() => ok({ ...st, body: { ...st.body, ["éxtra"]: 1 } }));
@@ -343,7 +343,7 @@ test("recovery_link_names_the_identity_and_its_challenge", () => {
     core.linkReturn(r, { done: { identity: T, completion: CODE } }),
     `${CB}?state=${STATE}&op=recover&identity=${T}&completion=${CODE}`,
   );
-  assert.throws(() => core.linkReturn(r, { done: { identity: K, completion: CODE } }), /not the identity PB asked/);
+  assert.throws(() => core.linkReturn(r, { done: { identity: K, completion: CODE } }), /not the identity Caphub asked/);
   assert.throws(() => core.linkReturn(r, { done: { identity: T } }));
   for (const bad of [
     { op: "recover", state: STATE, return_to: CB, challenge: CH },
@@ -397,9 +397,9 @@ test("a_handed_rule_book_is_shown_and_approved_exactly", async () => {
   // The hash is over the exact bytes PB sent (its canonical JSON).
   assert.equal(body.rulebook_hash, core.hex(await core.sha256(new TextEncoder().encode(core.canonical(ruleBook())))));
   const lines = new Map(core.ruleBookLines(p.rulebook));
-  assert.equal(lines.get("defaults.markets"), "every market");
+  assert.equal(lines.get("defaults.markets"), "All markets");
   const none = core.parseRuleBook(enc(ruleBook({ defaults: { ...ruleBook().defaults, markets: [] } })), KH, ME);
-  assert.equal(new Map(core.ruleBookLines(none.rulebook)).get("defaults.markets"), "no market");
+  assert.equal(new Map(core.ruleBookLines(none.rulebook)).get("defaults.markets"), "No market");
   assert.equal(lines.get(`accounts.${"cd".repeat(32)}.markets`), '["BTC-USDT"]');
   assert.equal(lines.get("tenant_name"), '"Acme Capital"');
   // A later version names its tenant and predecessor.
@@ -432,7 +432,7 @@ test("a_rule_book_the_page_cant_show_faithfully_is_refused", () => {
     [ruleBook({ extra: 1 }), /not a rule book/],
     [ruleBook({ defaults: { ...ruleBook().defaults, max_leverage: "3x" } }), /decimal/],
     [ruleBook({ accounts: { NOTHEX: ruleBook().defaults } }), /key ref/],
-    [ruleBook({ tenant_name: "Acme‮" }), /faithfully/],
+    [ruleBook({ tenant_name: "Acme\u202e" }), /faithfully/],
   ];
   for (const [rb, why] of bad) assert.throws(() => core.parseRuleBook(enc(rb), KH, ME), why, JSON.stringify(rb).slice(0, 80));
 });
@@ -499,7 +499,7 @@ test("the_review_says_no_limit_for_every_null_cap", async () => {
   for (const f of ["daily_turnover_usd", "max_leverage", "max_order_notional_usd", "price_band_bps"]) {
     assert.equal(lines.get("defaults." + f), "No limit", f);
   }
-  assert.equal(lines.get("defaults.markets"), "every market");
+  assert.equal(lines.get("defaults.markets"), "All markets");
   assert.equal(lines.get("tenant"), "null"); // only caps read "No limit"
   // A later rule book may mix caps and none.
   const mixed = ruleBook({ defaults: { ...ruleBook().defaults, max_leverage: null, price_band_bps: null } });
@@ -514,9 +514,9 @@ test("a_tampered_or_limiting_v1_is_refused_before_signing", async () => {
   const refuse = async (rbText, tenant, why) =>
     assert.rejects(core.parseGenesis(genesisLink(rbText, tenant), VKH, VME), why, rbText.slice(0, 80));
   // Hash mismatch: the v1 was changed after PB named its tenant.
-  await refuse(core.canonical({ ...v, tenant_name: "Evil Fund" }), v1Vector.sha256, /doesn't match the tenant/);
-  await refuse(core.canonical({ ...v, issued_at: v.issued_at + 1 }), v1Vector.sha256, /doesn't match the tenant/);
-  await refuse(v1Vector.canonical, "ab".repeat(32), /doesn't match the tenant/);
+  await refuse(core.canonical({ ...v, tenant_name: "Evil Fund" }), v1Vector.sha256, /doesn't match the fund/);
+  await refuse(core.canonical({ ...v, issued_at: v.issued_at + 1 }), v1Vector.sha256, /doesn't match the fund/);
+  await refuse(v1Vector.canonical, "ab".repeat(32), /doesn't match the fund/);
   // Not "no limits", so the page couldn't say so.
   await refuse(core.canonical({ ...v, defaults: { ...v.defaults, max_leverage: "3" } }), v1Vector.sha256, /no limits/);
   await refuse(core.canonical({ ...v, accept_fast_lane: false }), v1Vector.sha256, /no limits/);
@@ -667,7 +667,7 @@ test("passkey_names_tell_passkeys_apart_in_the_device_picker", () => {
 });
 
 test("the_not_made_here_words_are_exact", () => {
-  assert.equal(core.NOT_MADE_HERE, 'This page can\'t tell whose trading key this is. Nothing was changed. Not on this device? Go back to PB and choose "Recover it" in Settings. You need your recovery code.');
+  assert.equal(core.NOT_MADE_HERE, "This trading key can't be matched to your account. Try another, or recover it in Caphub's Settings.");
 });
 
 // The user's order: "← Back to PB", the root of the configured PB origin, nothing identity-bound in it.
@@ -856,7 +856,7 @@ test("connecting through a link that names no key is two statements, labelled as
   assert.equal(core.twoStepConnect(L, "connect_key_new_tenant"), false);
   assert.equal(core.twoStepConnect({ ...L, op: "unlink" }, "connect_key"), false);
   assert.equal(core.twoStepConnect(null, "connect_key"), false);
-  assert.equal(core.ATTACH_NEXT, "Key connected. Now attach it to your fund: approve once more.");
+  assert.equal(core.ATTACH_NEXT, "Key connected. Now link it to your fund: sign once more.");
   const app = readFileSync(new URL("../../assets/app.js", import.meta.url), "utf8");
   assert.ok(app.includes("core.twoStepConnect(link, body.kind) ? 1 : null"));
   assert.ok(app.includes("return linkStep(out.key_ref, true);"));
@@ -871,6 +871,10 @@ test("a statement this page made can be made again when stale; one PB handed ove
   assert.ok(app.includes("review(make(), pasted, Boolean(genesis), core.twoStepConnect(link, body.kind) ? 1 : null, make);"));
   assert.ok(app.includes("review(make(), null, true, afterConnect ? 2 : null, make);"));
   // PB's handed statement keeps its own issued_at: no remake, so a stale one is refused by the box, never re-signed here.
-  assert.ok(app.includes("return review(core.checkHandedStatement(handedSt, KEYS_HOST, me.identity), null, true);"));
+  // v14: through reviewHanded (the key named from the box's record first), which still calls review without a remake.
+  assert.ok(app.includes("if (handedSt) return reviewHanded(core.checkHandedStatement(handedSt, KEYS_HOST, me.identity), me);"));
+  const handed = app.slice(app.indexOf("function reviewHanded("), app.indexOf("\n}\n", app.indexOf("function reviewHanded(")));
+  assert.ok(handed.includes("    review(st, null, true);\n"), handed);
+  assert.ok(!/remake|make\(/.test(handed), "a handed statement is never made again here");
   assert.ok(/if \(p\.remake && Date\.now\(\) - p\.statement\.issued_at > FRESH_MS\) \{/.test(app));
 });

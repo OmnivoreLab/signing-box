@@ -34,6 +34,7 @@ pub mod s3list;
 pub mod sealed;
 pub mod session;
 pub mod session_refresh;
+pub mod settings_watch;
 pub mod shared_exchange;
 pub mod startup;
 #[cfg(test)]

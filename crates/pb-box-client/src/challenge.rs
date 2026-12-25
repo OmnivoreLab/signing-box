@@ -8,7 +8,8 @@
 //! | `POST /v1/registration/challenge/status`| same                                    | `RegistrationChallengeStatusQuery` → `RegistrationChallengeStatus` |
 //! | `POST /v1/page-entry`                   | same                                    | `PageEntryRequest` → `PageEntry`: only for PB's signed-in, registered user |
 //!
-//! PB user ids never reach the box: PB binds challenge → user in its own database. The sidecar checks PB's
+//! PB user ids never reach the box. The account's email does, for display on the keys page only: kept in memory for
+//! that visit, never logged, never recorded. PB binds challenge → user in its own database. The sidecar checks PB's
 //! bytes (canonical, `v`), forwards exactly those bytes, checks the box's answer against the pb-formats type, and
 //! caps concurrent challenge calls globally (PB rate-limits per user).
 

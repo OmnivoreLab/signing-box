@@ -69,6 +69,9 @@ pub struct RealBoot {
     pub session: Arc<BoxSession>,
     pub release_log: Arc<ReleaseLogFollower>,
     pub alarms: Arc<dyn AlarmSink>,
+    /// The release-log events already alarmed, shared by the boot's drain of `release_log` and the settings loop's
+    /// drain of its own follower.
+    pub log_alarms: Arc<LogAlarmRecord>,
     /// Set when the settings check passes (orders are refused until then).
     pub settings: Arc<crate::live::CheckedSettings>,
     installed: Mutex<Option<Installed>>,
@@ -126,6 +129,7 @@ impl RealBoot {
             mtls_cert,
             release_log,
             alarms,
+            log_alarms: Arc::new(LogAlarmRecord::default()),
             installed: Mutex::new(None),
             login_ca_der: Mutex::new(None),
             on_login_ca: None,
@@ -144,6 +148,31 @@ impl RealBoot {
 
     pub fn sealing_key_arn(&self) -> Option<String> {
         self.sealing_key_arn.lock().unwrap().clone()
+    }
+
+    /// The background settings check: the boot's own judge (same expectations, PCR0, sealed login CA, session and
+    /// trusted clock), sent over `http`, the loop's OWN AWS client, never the order path's (`BoxDeps::aws`); and the
+    /// loop's OWN release-log follower (`log`) read through `http` too, never the boot's and order path's
+    /// `release_log`. `None` before the boot found its sealing key and installed the keys.
+    pub fn settings_check<H: box_aws::http::AwsHttp>(
+        &self,
+        http: Arc<H>,
+        log: crate::settings_watch::LoopFollower,
+    ) -> Option<crate::settings_watch::BoxSettingsCheck<H>> {
+        use crate::settings_watch::{AwsJudge, LogBucket, LoopCheck, LoopLog};
+        Some(LoopCheck {
+            log: LoopLog::new(log, LogBucket::from_config(&self.cfg, http.clone()))
+                .with_alarms(self.alarms.clone(), self.log_alarms.clone()),
+            pcr0: self.pcr0.clone(),
+            judge: AwsJudge {
+                cfg: self.cfg.clone(),
+                sealing_key_arn: self.sealing_key_arn()?,
+                login_ca_der: self.login_ca_der.lock().unwrap().clone()?,
+                http,
+                session: self.session.clone(),
+                clock: self.clock.clone(),
+            },
+        })
     }
 
     /// What `/.well-known/attestation` needs, once the boot has started.
@@ -227,16 +256,106 @@ fn sealed_at_ms(login_ca_der: &[u8]) -> Result<i64, String> {
 }
 
 /// Every kind of release-log alarm reaches operators: high and ordinary ones, each single-signer fork, any
-/// non-zero per-key fork count, and the total beyond what was listed.
+/// non-zero per-key fork count, and the total beyond the items given. (One drain on its own, nothing deduplicated
+/// against other drains: [`release_log_alarms_once`] with a fresh record.)
 pub fn release_log_alarms(sink: &dyn AlarmSink, d: box_freshness::follower::DrainedAlarms) {
-    for a in &d.high {
-        sink.alarm("release log (high)", &format!("{a:?}"));
+    release_log_alarms_once(sink, &LogAlarmRecord::default(), d);
+}
+
+/// How many release-log events [`LogAlarmRecord`] remembers; past it, the oldest is forgotten.
+pub const LOG_ALARM_RECORD_CAP: usize = 4096;
+
+/// The release-log events already handed to the alarm sink, shared by every drain of a release-log follower (the
+/// boot's drain of the order path's follower, and the AWS settings loop's drain of its own), so the same event seen
+/// by both followers is alarmed once, by whichever drains it first. In memory only, at most
+/// [`LOG_ALARM_RECORD_CAP`] events; when full the oldest is evicted and the new one is STILL alarmed (once too often
+/// is harmless, once too few is not). An event is marked only after the sink has it, and its identity is its whole
+/// content (kind, S3 key and every field), so the same key with different content is a new alarm.
+#[derive(Default)]
+pub struct LogAlarmRecord(Mutex<LogAlarmSeen>);
+
+#[derive(Default)]
+struct LogAlarmSeen {
+    set: std::collections::HashSet<String>,
+    order: std::collections::VecDeque<String>,
+}
+
+impl LogAlarmRecord {
+    pub fn raised(&self, event: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .set
+            .contains(event)
     }
-    for a in d.ordinary.iter().chain(&d.forks) {
-        sink.alarm("release log", &format!("{a:?}"));
+
+    /// Call only after the event was handed to the sink.
+    pub fn mark(&self, event: String) {
+        let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if s.set.contains(&event) {
+            return;
+        }
+        while s.order.len() >= LOG_ALARM_RECORD_CAP {
+            match s.order.pop_front() {
+                Some(old) => {
+                    s.set.remove(&old);
+                }
+                None => break,
+            }
+        }
+        s.set.insert(event.clone());
+        s.order.push_back(event);
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).order.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// [`release_log_alarms`], deduplicated against every earlier drain through `record`: an event already alarmed is
+/// not alarmed again. A per-key fork count is held back only when this drain's own fork item for that key was such a
+/// repeat (a later fork by a key already reported shows only as a count, and is alarmed); the "more alarms" count
+/// only when every item this drain gave was a repeat.
+pub fn release_log_alarms_once(
+    sink: &dyn AlarmSink,
+    record: &LogAlarmRecord,
+    d: box_freshness::follower::DrainedAlarms,
+) {
+    use box_freshness::follower::FollowerAlarm;
+    let mut any_new = false;
+    let once = |source: &'static str, a: &FollowerAlarm| -> bool {
+        let event = format!("{source}: {a:?}");
+        if record.raised(&event) {
+            return false;
+        }
+        sink.alarm(source, &format!("{a:?}"));
+        record.mark(event);
+        true
+    };
+    for a in &d.high {
+        any_new |= once("release log (high)", a);
+    }
+    for a in &d.ordinary {
+        any_new |= once("release log", a);
+    }
+    let mut repeated_fork_keys = std::collections::BTreeSet::new();
+    for a in &d.forks {
+        if !once("release log", a) {
+            if let FollowerAlarm::Log(pb_releaselog::Alarm {
+                kind: pb_releaselog::AlarmKind::SingleSignerFork { key_id, .. },
+                ..
+            }) = a
+            {
+                repeated_fork_keys.insert(key_id.0.clone());
+            }
+        }
     }
     for (key, n) in &d.single_signer_forks {
-        if *n > 0 {
+        if *n > 0 && !repeated_fork_keys.contains(key) {
             sink.alarm(
                 "release log fork",
                 &format!("{n} single-signer fork(s) by key {key}"),
@@ -244,7 +363,7 @@ pub fn release_log_alarms(sink: &dyn AlarmSink, d: box_freshness::follower::Drai
         }
     }
     let listed = (d.high.len() + d.ordinary.len()) as u64;
-    if d.total > listed {
+    if d.total > listed && (any_new || listed == 0) {
         sink.alarm(
             "release log",
             &format!("{} more alarm(s), counted only", d.total - listed),
@@ -454,41 +573,47 @@ impl BootPorts for RealBoot {
             tokio::time::sleep,
         )
         .await;
-        release_log_alarms(&*self.alarms, self.release_log.drain_alarms());
+        release_log_alarms_once(
+            &*self.alarms,
+            &self.log_alarms,
+            self.release_log.drain_alarms(),
+        );
         match state {
             RefreshState::Fresh { .. } => Ok(()),
             RefreshState::Paused(e) => Err(e),
         }
     }
 
+    /// The boot's one check, which decides whether the box starts. The same function then runs in the background
+    /// (crate::settings_watch, over its own AWS client, see [`RealBoot::settings_check`]).
     async fn check_settings(&self, sealing_key_arn: &str) -> Result<(), String> {
-        let exp = crate::awsrules::expectations(&self.cfg, sealing_key_arn);
-        let view = crate::awsrules::release_view(&self.release_log, &self.pcr0)
-            .ok_or("release log not fresh")?;
-        let ca = self
-            .login_ca_der
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or("keys not installed")?;
-        let k = KmsS3::from_parts(&*self.aws, &*self.session, self.endpoints()?);
-        let r =
-            box_awsrules::check::check_box_settings(&k.reads(), &k.sealed_s3(), &exp, &view, &ca)
-                .await;
+        let ca = self.login_ca_der.lock().unwrap().clone();
         // read_at: the trusted time once the check has finished; no trusted time → treated as a failure.
-        let read_at = self.clock.trusted_now().map(|t| t.ms() as i64);
-        match (r, read_at) {
-            (Ok(report), Some(at)) => {
-                self.settings.record(Some((report, at)));
+        let r = crate::settings_watch::check_once(
+            &self.cfg,
+            sealing_key_arn,
+            &self.release_log,
+            &self.pcr0,
+            ca.as_deref(),
+            &*self.aws,
+            &*self.session,
+            &self.clock,
+        )
+        .await;
+        match r {
+            Ok(passed) => {
+                // The check's own alarms, as every round raises them (same record: each event once).
+                crate::settings_watch::report_alarms_once(
+                    &*self.alarms,
+                    &self.log_alarms,
+                    &passed.0,
+                );
+                self.settings.record(Some(passed));
                 Ok(())
             }
-            (Ok(_), None) => {
+            Err(e) => {
                 self.settings.record(None);
-                Err("no trusted time after the settings check".into())
-            }
-            (Err(e), _) => {
-                self.settings.record(None);
-                Err(format!("{e:?}"))
+                Err(e.to_string())
             }
         }
     }

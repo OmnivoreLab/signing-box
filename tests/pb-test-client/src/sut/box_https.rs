@@ -178,6 +178,9 @@ impl BoxHttps {
             v: FORMAT_VERSION,
             keys_host: self.name.clone(),
             browser,
+            account: None,
+            fragment_sha256: None,
+            identities: None,
         };
         let ask = serde_json::to_vec(&ask).map_err(|e| e.to_string())?;
         let given: PageEntry = pb.send("POST", "/v1/page-entry", Some(&ask)).decided();

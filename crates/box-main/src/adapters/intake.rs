@@ -2082,6 +2082,8 @@ pub struct IntakeApi<X> {
     checking: Mutex<HashSet<KeyRef>>,
     /// One write at a time per key: a key check and a statement on the same key never race for the chain head.
     key_writes: Mutex<HashMap<KeyRef, Arc<tokio::sync::Mutex<()>>>>,
+    /// The order gate's AWS settings switch: a NEW key is taken in only while it passes.
+    settings: Arc<dyn super::order_ports::AwsSettings>,
     deps: super::BoxDeps,
 }
 
@@ -2089,7 +2091,7 @@ pub struct IntakeApi<X> {
 /// anchor (for the box-keys page signers). `sealing_key_arn`: from `find_sealing_key` (box-awsrules
 /// expectations). The guard starts unseeded: ConnectKey answers Busy until [`IntakeApi::seed`] ran with the box's
 /// own intake records; every other statement works at once.
-pub fn production<G, X: keys_intake::ports::ExchangePort>(
+pub fn production<G: super::order_ports::AwsSettings, X: keys_intake::ports::ExchangePort>(
     deps: &super::BoxDeps,
     production: &super::order_ports::Production<G>,
     exchange: X,
@@ -2145,6 +2147,7 @@ pub fn production<G, X: keys_intake::ports::ExchangePort>(
         to_check: Mutex::new(HashMap::new()),
         checking: Mutex::new(HashSet::new()),
         key_writes: Mutex::new(HashMap::new()),
+        settings: production.ports.aws.clone(),
         deps: d.clone(),
     })
 }
@@ -2460,6 +2463,49 @@ pub(crate) async fn fund_approves<B: TenantBooks>(
         return Err(E::Statement(StatementRefusal::NotAllowedForIdentity));
     }
     Ok(())
+}
+
+/// The same gate for a statement on an EXISTING key: only ReplaceKey takes in a new key (a pasted secret or a
+/// new KMS key), so only it is refused `Internal` while the AWS settings are stopped. RemoveKey, AttachToTenant,
+/// DetachFromTenant and SetExchangeKeyId (no secret, nothing imported) stay open: taking power away never waits
+/// for the settings.
+pub(crate) fn replace_refused_if_stopped<G>(
+    settings: &G,
+    body: &pb_formats::statement::StatementBody,
+) -> Option<StatementRefusal>
+where
+    G: super::order_ports::AwsSettings + ?Sized,
+{
+    let takes_in = matches!(
+        body,
+        pb_formats::statement::StatementBody::ReplaceKey { .. }
+    );
+    (takes_in && settings.usable().is_err()).then_some(StatementRefusal::Internal)
+}
+
+/// A NEW exchange key is taken in (ConnectKey, ConnectKeyNewTenant) only while the
+/// box's AWS settings pass, the order gate's own switch (crate::settings_watch). Stopped: refused `Internal`
+/// before the tenant's rule book is read, any key is made or anything is dialled (the page: "The box can't
+/// finish this right now. Nothing changed. Try again in a few minutes."). Order status and fill reads stay open.
+pub(crate) async fn connect_server_if_usable<G, B, O>(
+    settings: &G,
+    books: &B,
+    log: &O,
+    st: &pb_formats::statement::Statement,
+    genesis: Option<&pb_formats::rulebook::RuleBook>,
+    now: TrustedNow,
+) -> Result<box_ex_core::host::KeyServer, box_rulebook::RuleBookError>
+where
+    G: super::order_ports::AwsSettings + ?Sized,
+    B: TenantBooks,
+    O: OffSwitches,
+{
+    if settings.usable().is_err() {
+        return Err(box_rulebook::RuleBookError::Statement(
+            StatementRefusal::Internal,
+        ));
+    }
+    connect_server(books, log, st, genesis, now).await
 }
 
 pub(crate) async fn connect_server<B: TenantBooks, O: OffSwitches>(
@@ -2913,7 +2959,8 @@ where
             Route::Connect => {
                 // The signer's right to the tenant and the server come first: no key is made, and nothing is dialled,
                 // without both.
-                let to = match connect_server(
+                let to = match connect_server_if_usable(
+                    &*self.settings,
                     &*self.rulebooks,
                     &*self.log,
                     &signed.statement,
@@ -2974,6 +3021,14 @@ where
                 }
             }
             Route::Apply(_) => {
+                // A ReplaceKey while the AWS settings are stopped: refused first, before the fund's approval
+                // and before keys-intake (no KMS call, nothing written); the pasted secret's guard wipes it as
+                // this returns, as in the connect case.
+                if let Some(refusal) =
+                    replace_refused_if_stopped(&*self.settings, &signed.statement.body)
+                {
+                    return statement_refused(refusal);
+                }
                 // Looked up by judged_key_target, after the assertion.
                 let Some(current) = target else {
                     return Err(api(ApiErrorCode::Malformed, "no key target"));

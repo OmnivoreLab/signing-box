@@ -1,8 +1,7 @@
 //! The API the box serves once it has booted (slice 3b-2): orders go to [`crate::orders::Orders`] when the boot has
 //! wired them; until then, and for every route not wired yet (registration and the other keys-host routes), the
-//! answer is `NotWired`'s 503 Starting. Also the box's [`AwsSettings`]: the boot's settings check result.
+//! answer is `NotWired`'s 503 Starting. Also the box's [`CheckedSettings`]: the AWS settings check's newest result.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use box_transport::peer::PeerIdentity;
@@ -13,50 +12,19 @@ use pb_formats::api::{
 use pb_formats::attestation::{AttestationResponse, AwsSettingsReadout, LoginAuthorityAttestation};
 use pb_formats::identity::{IdentityRecord, IdentityRegistration, RecoveryRequest};
 use pb_formats::keys::KeyRecord;
-use pb_formats::order::{OrderRequest, OrderResponse, RefusalReason};
+use pb_formats::order::{OrderRequest, OrderResponse};
 use pb_formats::record::BoxRecord;
 use pb_formats::rulebook::RuleBookFile;
 use pb_formats::Hash32;
 
-use crate::adapters::order_ports::AwsSettings;
 use crate::orders::{CallerCert, OrderPorts, Orders};
 use crate::ports::{ApiResult, BoxApi, NotWired, StaticAsset};
 
-/// The box's AWS settings as its last check found them (box-awsrules `check_box_settings`). The boot sets it
-/// after its check passes; until then, or after a failed re-check, orders are refused `AwsRulesMismatch` (an AWS fault,
-/// never a tenant stop).
-/// It also keeps the last passing report, which `/.well-known/aws-settings` signs.
-#[derive(Debug, Default)]
-pub struct CheckedSettings {
-    ok: AtomicBool,
-    last: std::sync::Mutex<Option<(box_awsrules::check::Report, i64)>>,
-}
-
-impl CheckedSettings {
-    /// A check's outcome: `Some((report, read_at))` when it passed, `None` when it failed (the read-out answers 503
-    /// until the next passing check).
-    pub fn record(&self, passed: Option<(box_awsrules::check::Report, i64)>) {
-        let ok = passed.is_some();
-        *self.last.lock().unwrap_or_else(|p| p.into_inner()) = passed;
-        self.ok.store(ok, Ordering::SeqCst);
-    }
-    fn last(&self) -> Option<(box_awsrules::check::Report, i64)> {
-        if !self.ok.load(Ordering::SeqCst) {
-            return None;
-        }
-        self.last.lock().unwrap_or_else(|p| p.into_inner()).clone()
-    }
-}
-
-impl AwsSettings for CheckedSettings {
-    fn usable(&self) -> Result<(), RefusalReason> {
-        if self.ok.load(Ordering::SeqCst) {
-            Ok(())
-        } else {
-            Err(RefusalReason::AwsRulesMismatch)
-        }
-    }
-}
+/// The box's AWS settings as the newest check found them (box-awsrules `check_box_settings`): set by the boot's check,
+/// then by the background rounds of [`crate::settings_watch`]. Until the boot's check passes, after a failed round, or
+/// once the last pass is older than `SETTINGS_MAX_AGE` (a dead or hung loop), orders are refused `AwsRulesMismatch`
+/// (an AWS fault, never a tenant stop). It also keeps the last passing report, which `/.well-known/aws-settings` signs.
+pub use crate::settings_watch::CheckedSettings;
 
 /// Orders once wired, `NotWired` for everything else.
 /// What `/.well-known/attestation` signs for each caller's nonce: a fresh document from the enclave's
@@ -223,7 +191,7 @@ where
         let (Some(a), Some(s)) = (self.attest.get(), self.settings.get()) else {
             return NotWired.aws_settings(n).await;
         };
-        let Some((report, read_at)) = s.last() else {
+        let Some((report, read_at)) = s.last_passing() else {
             return NotWired.aws_settings(n).await;
         };
         box_awsrules::readout::aws_settings_readout(
@@ -364,6 +332,12 @@ where
             )),
         }
     }
+    /// The approvers of the rule book this box enforces for `t` now, from its own loaded copy (no read, no refresh):
+    /// a stopped or unloaded fund has none.
+    async fn approvers(&self, t: Hash32) -> Option<Vec<Hash32>> {
+        let r = self.rulebooks.get()?;
+        r.service.enforced(&t).map(|rb| rb.approvers.identities)
+    }
     async fn enforced(&self, t: Hash32) -> ApiResult<BoxRecord> {
         match self.rulebooks.get() {
             Some(r) => r.enforced(t).await.map_err(generic_503),
@@ -372,7 +346,7 @@ where
     }
     async fn integrations(
         &self,
-        t: Option<Hash32>,
+        t: crate::ports::IntegrationsFor,
     ) -> ApiResult<pb_formats::api::IntegrationsResponse> {
         match self.rulebooks.get() {
             Some(r) => r.integrations(t).await.map_err(generic_503),
@@ -403,15 +377,17 @@ mod tests {
     // failed re-check.
     #[test]
     fn settings_gate_orders_until_checked() {
+        use crate::adapters::order_ports::AwsSettings as _;
+        use pb_formats::order::RefusalReason;
         let s = CheckedSettings::default();
         assert_eq!(s.usable(), Err(RefusalReason::AwsRulesMismatch));
-        assert!(s.last().is_none());
+        assert!(s.last_passing().is_none());
         s.record(Some((box_awsrules::check::Report::default(), 7)));
         assert_eq!(s.usable(), Ok(()));
-        assert_eq!(s.last().map(|l| l.1), Some(7));
+        assert_eq!(s.last_passing().map(|l| l.1), Some(7));
         // A failed re-check drops the read-out too (503), not only orders.
         s.record(None);
         assert_eq!(s.usable(), Err(RefusalReason::AwsRulesMismatch));
-        assert!(s.last().is_none());
+        assert!(s.last_passing().is_none());
     }
 }

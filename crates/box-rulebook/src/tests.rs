@@ -4608,7 +4608,7 @@ fn spec_keys_ambiguous_seq1_refused_without_guessing_the_owner() {
     assert_eq!(
         key_put(&w, &f),
         Err(RuleBookError::InvalidRecord(
-            "key chain seq 1 is ambiguous".into()
+            crate::records::KEY_SEQ1_AMBIGUOUS.into()
         ))
     );
     assert!(w.stops().is_empty());

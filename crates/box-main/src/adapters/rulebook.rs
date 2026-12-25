@@ -1081,7 +1081,58 @@ fn store_error(e: box_rulebook::RuleBookError) -> super::intake::StoreError {
 /// [`super::intake::StoredKeys`]: chains read from S3, every file's box signature checked and every transition
 /// verified (keys-passkeys `IdentityChain::verify`). A stopped, broken or unreadable chain is `Err` (both callers fail
 /// closed).
-pub struct VerifiedStore<E>(pub Arc<E>);
+pub struct VerifiedStore<E>(pub Arc<E>, pub Arc<KeyRecordAlarms>);
+
+/// box-rulebook's refusal of a key chain whose seq 1 has more than one S3 entry (a second version or a delete
+/// marker): which stream holds the owner's records is unknown, so the key stays unusable. Its one constant.
+pub use box_rulebook::records::KEY_SEQ1_AMBIGUOUS;
+/// The alarm's source.
+pub const KEY_RECORD_ALARM: &str = "key record (high)";
+
+/// Raises the otherwise silent case: a key whose seq 1 record is ambiguous is alarmed, naming the record,
+/// once per key per boot; the key stays unusable (the lookup still fails, `Unavailable`).
+#[derive(Default)]
+pub struct KeyRecordAlarms {
+    sink: Option<Arc<dyn super::AlarmSink>>,
+    seen: Mutex<std::collections::HashSet<String>>,
+}
+
+impl KeyRecordAlarms {
+    pub fn new(sink: Arc<dyn super::AlarmSink>) -> Self {
+        KeyRecordAlarms {
+            sink: Some(sink),
+            seen: Mutex::default(),
+        }
+    }
+
+    /// `stored_key_owner`'s answer for `key_ref`, mapped as before (`store_error`), with the alarm on the way.
+    pub fn owner(
+        &self,
+        key_ref: &pb_formats::KeyRef,
+        r: Result<Option<IdentityId>, box_rulebook::RuleBookError>,
+    ) -> Result<Option<IdentityId>, super::intake::StoreError> {
+        use box_rulebook::RuleBookError as E;
+        if matches!(&r, Err(E::InvalidRecord(m)) if m == KEY_SEQ1_AMBIGUOUS) {
+            let record =
+                box_rulebook::records::key_of::<pb_formats::keys::KeyRecordFile>(key_ref, 1);
+            let new = self
+                .seen
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(record.clone());
+            if let (true, Some(sink)) = (new, &self.sink) {
+                sink.alarm(
+                    KEY_RECORD_ALARM,
+                    &format!(
+                        "{record} has a second version or a delete marker: the key is unusable \
+                         (no order, no key check) until it is cleared"
+                    ),
+                );
+            }
+        }
+        r.map_err(store_error)
+    }
+}
 
 impl<S, C, V, B, L, W, X> super::passkeys::OwnerChains
     for VerifiedStore<box_rulebook::RuleBooks<S, C, V, B, L, W, X>>
@@ -1123,7 +1174,7 @@ where
         key_ref: &pb_formats::KeyRef,
     ) -> Result<Option<keys_intake::ports::StoredKey>, super::intake::StoreError> {
         let env = self.0.env();
-        let Some(owner) = env.stored_key_owner(key_ref).await.map_err(store_error)? else {
+        let Some(owner) = self.1.owner(key_ref, env.stored_key_owner(key_ref).await)? else {
             // No readable seq 1: `None` only if nothing at all is stored under the key.
             let prefix =
                 box_rulebook::records::prefix_of::<pb_formats::keys::KeyRecordFile>(key_ref);
@@ -1393,7 +1444,7 @@ where
         key_ref: &pb_formats::KeyRef,
     ) -> Result<Option<pb_formats::keys::KeyRecord>, super::intake::StoreError> {
         let env = self.0.env();
-        let Some(owner) = env.stored_key_owner(key_ref).await.map_err(store_error)? else {
+        let Some(owner) = self.1.owner(key_ref, env.stored_key_owner(key_ref).await)? else {
             return Ok(None);
         };
         let chain = env.key_chain(key_ref, &owner).await.map_err(store_error)?;
@@ -1405,7 +1456,7 @@ where
         key_ref: &pb_formats::KeyRef,
     ) -> Result<Option<UnixMillis>, super::intake::StoreError> {
         let env = self.0.env();
-        let Some(owner) = env.stored_key_owner(key_ref).await.map_err(store_error)? else {
+        let Some(owner) = self.1.owner(key_ref, env.stored_key_owner(key_ref).await)? else {
             return Ok(None);
         };
         let chain = env.key_chain(key_ref, &owner).await.map_err(store_error)?;
@@ -2475,6 +2526,45 @@ mod tests {
         fn alarm(&self, source: &'static str, detail: &str) {
             self.0.lock().unwrap().push(format!("{source}: {detail}"));
         }
+    }
+
+    /// The silent case: box-rulebook refuses a key whose seq 1 record has a second version or a delete
+    /// marker (`KEY_SEQ1_AMBIGUOUS`). The box now alarms it, naming the record, once per key; the key stays
+    /// unusable: the lookup is still `Unavailable`, which `account_for` turns into a refusal (S3Unavailable),
+    /// so no order goes out on it. Other errors and answers pass through unchanged and unalarmed.
+    #[test]
+    fn an_ambiguous_key_record_is_alarmed_by_name_and_stays_unusable() {
+        use box_rulebook::RuleBookError as E;
+        let sink = Arc::new(Alarms::default());
+        let a = KeyRecordAlarms::new(sink.clone());
+        let (k1, k2) = (Hash32::of(b"key one"), Hash32::of(b"key two"));
+        let ambiguous = || Err(E::InvalidRecord(KEY_SEQ1_AMBIGUOUS.into()));
+        for _ in 0..3 {
+            let r = a.owner(&k1, ambiguous());
+            assert!(
+                matches!(r, Err(super::super::intake::StoreError::Unavailable(_))),
+                "{r:?}"
+            );
+        }
+        let got = sink.0.lock().unwrap().clone();
+        let record = format!("keys/{}/000000000001.json", k1.0);
+        assert_eq!(got.len(), 1, "once per key: {got:?}");
+        assert!(got[0].starts_with(KEY_RECORD_ALARM), "{got:?}");
+        assert!(got[0].contains(&record), "names the record: {got:?}");
+        // A second key: its own alarm.
+        let _ = a.owner(&k2, ambiguous());
+        assert_eq!(sink.0.lock().unwrap().len(), 2);
+        assert!(sink.0.lock().unwrap()[1].contains(&k2.0));
+        // Anything else: no alarm, the same mapping as before.
+        let owner = Hash32::of(b"owner");
+        assert_eq!(a.owner(&k1, Ok(Some(owner.clone()))), Ok(Some(owner)));
+        assert_eq!(a.owner(&k1, Ok(None)), Ok(None));
+        let other = a.owner(&k1, Err(E::InvalidRecord("bad signature".into())));
+        assert!(matches!(
+            other,
+            Err(super::super::intake::StoreError::Unavailable(_))
+        ));
+        assert_eq!(sink.0.lock().unwrap().len(), 2);
     }
 
     fn store(compliance: bool, alarms: Arc<Alarms>) -> SigningStore<NoHttp, NoSession> {

@@ -2549,6 +2549,9 @@ fn entry_req(browser: &[u8]) -> Bytes {
             v: 1,
             keys_host: "keys.example.com".into(),
             browser: pb_formats::B64u::encode(browser),
+            account: None,
+            fragment_sha256: None,
+            identities: None,
         })
         .unwrap(),
     )

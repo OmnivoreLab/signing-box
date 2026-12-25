@@ -205,8 +205,10 @@ pub trait OffSwitches: Send + Sync + 'static {
     fn approval(&self, exchange: Exchange, accept_fast_lane: bool) -> ApprovalFuture<'_>;
 }
 
-/// The box's AWS settings as the last check found them (box-awsrules `check_box_settings` at boot and its periodic
-/// re-check, box-transport). `Err` refuses the order with that reason; it is never a tenant stop.
+/// The box's AWS settings as the newest check found them (box-awsrules `check_box_settings` at boot, then every
+/// 3–5 min (random) in the background loop of [`crate::settings_watch`], never in the order path). The order reads
+/// only the switch, at `checks()` and again at `sign()`: `Err` after a failed round or once the last pass is older
+/// than `SETTINGS_MAX_AGE`, and the order is refused with that reason; it is never a tenant stop.
 pub trait AwsSettings: Send + Sync + 'static {
     fn usable(&self) -> Result<(), RefusalReason>;
 }
@@ -1182,6 +1184,8 @@ where
         })
     }
 
+    /// `usable()` first: the AWS settings gate (crate::settings_watch). Cancels are covered by the same gate on
+    /// purpose: a cancel is signed too, and any failed read stops everything signed.
     async fn checks(
         &self,
         req: &OrderRequest,
@@ -1437,6 +1441,12 @@ where
         let Some(p) = lock(&self.pending).remove(&key_of(req)) else {
             return Sign::Failed(vec![]);
         };
+        // The AWS settings gate again, at the signature: an order that passed
+        // `checks()` just before a stop, and was held on its way here, is never signed. The plan is gone; nothing
+        // reaches KMS, and the order is refused with the gate's own reason.
+        if let Err(reason) = self.aws.usable() {
+            return Sign::Refused(reason);
+        }
         self.exchange.sign(&p.to, &p.account, &p.plan).await
     }
 
@@ -2272,10 +2282,15 @@ pub fn production<G: AwsSettings>(
     .with_mode_c_rulebook_keys(super::rulebook::mode_c_keys(&d.config))?
     .with_door_ips(d.config.door_egress_ips.iter().cloned().collect())?;
     let rulebooks = Arc::new(box_rulebook::RuleBooks::new(env));
-    let store = Arc::new(super::rulebook::VerifiedStore(rulebooks.clone()));
+    // One record of alarmed key records for both stores: each ambiguous key is alarmed once.
+    let key_alarms = Arc::new(super::rulebook::KeyRecordAlarms::new(d.alarms.clone()));
+    let store = Arc::new(super::rulebook::VerifiedStore(
+        rulebooks.clone(),
+        key_alarms.clone(),
+    ));
     let accounts = super::intake::BoxAccounts::new(
         Arc::new(BoxIntakeKms::boxed(d).map_err(|e| e.to_string())?),
-        super::rulebook::VerifiedStore(rulebooks.clone()),
+        super::rulebook::VerifiedStore(rulebooks.clone(), key_alarms),
         d.recorder.clone(),
         d.config.aws.passphrase_key_arn.clone(),
     )
@@ -2945,6 +2960,205 @@ mod tests {
             vec![format!("refused {}", order(1).request_id)],
             "nothing planned or signed"
         );
+    }
+
+    /// Passes the gate on its first read only: the settings stop between `checks()` and `sign()`.
+    struct StopsAfterChecks(std::sync::atomic::AtomicU32);
+    impl AwsSettings for StopsAfterChecks {
+        fn usable(&self) -> Result<(), RefusalReason> {
+            match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Ok(()),
+                _ => Err(RefusalReason::AwsRulesMismatch),
+            }
+        }
+    }
+
+    /// A race: the switch flips to stopped after `checks()` passed and before `sign()`.
+    /// Nothing reaches KMS or the exchange; the order counts as not sent and is refused `AwsRulesMismatch`,
+    /// the gate's own reason, after its approval (the refused record un-counts it).
+    #[tokio::test]
+    async fn a_stop_between_checks_and_sign_reaches_no_kms_and_refuses_the_order() {
+        let log: Log = Arc::default();
+        let ports = BoxOrderPorts::new(
+            Arc::new(StopsAfterChecks(Default::default())),
+            Arc::new(Ex(log.clone(), false)),
+            Arc::new(Accts),
+            Arc::new(Books),
+            Arc::new(Open(None)),
+            Arc::new(Index(vec![])),
+            Arc::new(Recs::new(&log)),
+            Arc::new(AccountIndexes::new()),
+        );
+        let clock = crate::trusted_time::TrustedClock::new();
+        clock.observe_ms(NOW);
+        let o = Orders::new(Arc::new(ports), OrderConfig::default(), clock).unwrap();
+        let r = o.handle(caller(), order(1)).await.unwrap();
+        assert_eq!(
+            r.outcome,
+            OrderOutcome::Refused {
+                refusal: RefusalReason::AwsRulesMismatch
+            }
+        );
+        let rid = order(1).request_id;
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![format!("approved {rid}"), format!("refused-after {rid}")],
+            "no sign, no KMS receipt, nothing sent"
+        );
+    }
+
+    /// The same over the real switch: checked while the settings pass, then a failed round clears it; `sign`
+    /// refuses with the gate's reason, calls nothing, and the plan is spent.
+    #[tokio::test]
+    async fn sign_reads_the_real_switch_again_after_checks() {
+        let log: Log = Arc::default();
+        let settings = Arc::new(CheckedSettings::default());
+        settings.record(Some((box_awsrules::check::Report::default(), NOW)));
+        let ports = BoxOrderPorts::new(
+            settings.clone(),
+            Arc::new(Ex(log.clone(), false)),
+            Arc::new(Accts),
+            Arc::new(Books),
+            Arc::new(Open(None)),
+            Arc::new(Index(vec![])),
+            Arc::new(Recs::new(&log)),
+            Arc::new(AccountIndexes::new()),
+        );
+        ports.check(&order(1), 1).await.unwrap();
+        settings.record(None);
+        assert!(matches!(
+            ports.sign(&order(1)).await,
+            Sign::Refused(RefusalReason::AwsRulesMismatch)
+        ));
+        assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+        // Passing again does not bring the plan back: a new order must pass `checks()` itself.
+        settings.record(Some((box_awsrules::check::Report::default(), NOW)));
+        assert!(matches!(ports.sign(&order(1)).await, Sign::Failed(r) if r.is_empty()));
+    }
+
+    // ---- the background AWS settings rounds (crate::settings_watch) and the real order path
+
+    use crate::settings_watch::CheckedSettings;
+
+    type WatchedPorts = BoxOrderPorts<Ex, Accts, BooksWith, Open, Index, Recs, CheckedSettings>;
+
+    /// The order path over the real switch, after the boot's settings check passed; no daily cap, so every order
+    /// that passes the gate is sent.
+    fn watched(log: &Log) -> (Arc<CheckedSettings>, Arc<Orders<WatchedPorts>>) {
+        let settings = Arc::new(CheckedSettings::default());
+        settings.record(Some((box_awsrules::check::Report::default(), NOW)));
+        let mut rb = rulebook();
+        rb.defaults.daily_turnover_usd = None;
+        let ports = BoxOrderPorts::new(
+            settings.clone(),
+            Arc::new(Ex(log.clone(), false)),
+            Arc::new(Accts),
+            Arc::new(BooksWith(rb)),
+            Arc::new(Open(None)),
+            Arc::new(Index(vec![])),
+            Arc::new(Recs::new(log)),
+            Arc::new(AccountIndexes::new()),
+        );
+        let clock = crate::trusted_time::TrustedClock::new();
+        clock.observe_ms(NOW);
+        let orders = Orders::new(Arc::new(ports), OrderConfig::default(), clock).unwrap();
+        (settings, Arc::new(orders))
+    }
+
+    fn sent_ids(log: &Log) -> Vec<String> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter_map(|l| l.strip_prefix("send ").map(str::to_string))
+            .collect()
+    }
+
+    /// A round that fails (all 3 tries) stops orders; the first passing round lets them run again. The orders refused
+    /// in between stay refused: nothing of theirs is signed or sent later, only orders made after the pass go through.
+    #[tokio::test(start_paused = true)]
+    async fn after_a_failed_round_the_first_pass_resumes_and_nothing_refused_is_sent_later() {
+        use crate::settings_watch::testing::{started_with, throttled, Alarms, Answer, Scripted};
+        use crate::settings_watch::{RoundOutcome, OK_AGAIN_ALARM, UNREADABLE_ALARM};
+        let log: Log = Arc::default();
+        let (settings, o) = watched(&log);
+        let check = Scripted::new(Answer::Refuse(throttled()));
+        let alarms = Arc::new(Alarms::default());
+        let w = started_with(check.clone(), settings.clone(), alarms.clone());
+        let sent = |r: &OrderResponse| matches!(r.outcome, OrderOutcome::Sent { .. });
+        let refused = |r: &OrderResponse| {
+            r.outcome
+                == OrderOutcome::Refused {
+                    refusal: RefusalReason::AwsRulesMismatch,
+                }
+        };
+        assert!(sent(&o.handle(caller(), order(1)).await.unwrap()));
+        // Every try of the round fails: stopped.
+        let out = w.run_round().await;
+        assert!(
+            matches!(out, RoundOutcome::Unreadable { tries: 3, .. }),
+            "{out:?}"
+        );
+        assert_eq!(alarms.count(UNREADABLE_ALARM), 1);
+        for n in 2..=4 {
+            assert!(
+                refused(&o.handle(caller(), order(n)).await.unwrap()),
+                "order {n}"
+            );
+        }
+        // The first passing round resumes orders, with one "ok again".
+        check.then(Answer::Pass);
+        assert_eq!(w.run_round().await, RoundOutcome::Passed { tries: 1 });
+        assert_eq!(alarms.count(OK_AGAIN_ALARM), 1);
+        for n in 5..=6 {
+            assert!(
+                sent(&o.handle(caller(), order(n)).await.unwrap()),
+                "order {n}"
+            );
+        }
+        // Much later, and after more rounds: still nothing of orders 2–4 signed or sent.
+        // An hour of the loop's 5-minute rounds (all passing): the pass never goes stale, so no second "ok again"
+        // (a stale pass followed by a pass would rightly alarm one, see ok_again_is_alarmed_exactly_once_per_stop).
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_secs(300)).await;
+            assert_eq!(w.run_round().await, RoundOutcome::Passed { tries: 1 });
+        }
+        let ids = |ns: &[u16]| ns.iter().map(|n| order(*n).request_id).collect::<Vec<_>>();
+        assert_eq!(sent_ids(&log), ids(&[1, 5, 6]));
+        let l = log.lock().unwrap();
+        for rid in ids(&[2, 3, 4]) {
+            assert!(
+                !l.iter()
+                    .any(|x| x == &format!("sign {rid}") || x == &format!("kms {rid}")),
+                "{rid}: {l:?}"
+            );
+        }
+        assert_eq!(alarms.count(OK_AGAIN_ALARM), 1, "once");
+    }
+
+    /// The rounds never use the order path's KMS/exchange handle. 12 rounds over an hour, a stop and a
+    /// way back: the order path's handle is never touched (its log stays empty) while the loop's own check counted
+    /// every try; an order made then uses only its own handle.
+    #[tokio::test(start_paused = true)]
+    async fn the_rounds_never_use_the_order_paths_handle() {
+        use crate::settings_watch::testing::{started_with, trust_policy_changed, Alarms, Answer};
+        use crate::settings_watch::{testing::Scripted, SETTINGS_RECHECK_EVERY};
+        let log: Log = Arc::default();
+        let (settings, o) = watched(&log);
+        let check = Scripted::new(Answer::Pass);
+        let w = started_with(check.clone(), settings, Arc::new(Alarms::default()));
+        let task = w.clone().spawn();
+        tokio::time::sleep(SETTINGS_RECHECK_EVERY * 6 + Duration::from_millis(1)).await;
+        check.then(Answer::Refuse(trust_policy_changed()));
+        tokio::time::sleep(SETTINGS_RECHECK_EVERY).await;
+        check.then(Answer::Pass);
+        tokio::time::sleep(SETTINGS_RECHECK_EVERY * 5).await;
+        assert!(check.calls() >= 12, "{}", check.calls());
+        assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+        let r = o.handle(caller(), order(1)).await.unwrap();
+        assert!(matches!(r.outcome, OrderOutcome::Sent { .. }), "{r:?}");
+        let rid = order(1).request_id;
+        assert!(log.lock().unwrap().iter().all(|l| l.ends_with(&rid)));
+        task.abort();
     }
 
     // ---- red team's must-holds (re-tested after 3b-2)

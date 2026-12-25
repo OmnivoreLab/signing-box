@@ -1,9 +1,8 @@
 /* Caphub brand tokens: the one place the page's colours and font are defined (style.css uses only these). */
-/* JetBrains Mono 2.304, SIL Open Font License 1.1: see fonts/LICENSE-NOTE.md. Only the weights the page uses. */
-@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/JetBrainsMono-Regular.woff2") format("woff2"); }
-@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 700; font-display: swap; src: url("/fonts/JetBrainsMono-Bold.woff2") format("woff2"); }
+/* JetBrains Mono, PB's own file (SIL Open Font License 1.1: see fonts/LICENSE-NOTE.md): one variable font, 400 to 700. */
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("/fonts/jetbrains-mono-latin-variable.woff2") format("woff2"); }
 :root {
-  --brand-font: "JetBrains Mono", ui-monospace, monospace;
+  --brand-font: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; /* PB's one chain */
   --brand-bg: #0d1117;
   --brand-surface: #161b22;
   --brand-surface-2: #1c232c;
@@ -14,4 +13,11 @@
   --brand-accent-light: #9ed7f2;
   --brand-accent-dark: #3f8fb6;
   --brand-ink: #e6edf3;
+  /* PB's trading colours (bull, bull light, bear), its menu card and its large shadow. */
+  --brand-bull: #197a7e;
+  --brand-bull-light: #3aa1a4;
+  --brand-bear: #a94817;
+  --brand-menu: #1e2530;
+  --brand-shadow: rgb(0 0 0 / .25);
+  --brand-dim: rgb(0 0 0 / .5);
 }

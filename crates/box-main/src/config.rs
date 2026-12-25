@@ -44,7 +44,8 @@ pub struct BoxConfig {
     /// Every keys host the box accepts in registrations and statements: the served host plus
     /// mode C tenant hosts. Must contain `served_keys_host`.
     pub keys_hosts: Vec<String>,
-    /// Related origins listed in `/.well-known/webauthn`, e.g. a docs site's origin. Never a keys host.
+    /// Related origins named in `/.well-known/webauthn`: another site's origin. Never a keys host, and never on the
+    /// site of anything of ours (keys hosts, link callbacks, the ledger, PB callers), a docs page there included.
     pub related_origins: Vec<String>,
     /// PB's link-handoff callback URLs the keys page may return to (served at `/.well-known/keys-page`). Empty: the
     /// page's built-in list. Each is `https://host/path` (http only for localhost), no userinfo, query or fragment.
@@ -816,7 +817,55 @@ impl ListenAddr {
     }
 }
 
+/// A host's site, as browsers group hosts for same-site requests and cookies: its last two labels (one label as it
+/// is). Stricter than the public suffix list where a suffix has more labels (it then joins more hosts, never fewer).
+fn site_of(host: &str) -> String {
+    let labels: Vec<&str> = host.rsplitn(3, '.').collect();
+    match labels.as_slice() {
+        [last, second, ..] => format!("{second}.{last}"),
+        _ => host.to_owned(),
+    }
+}
+
+/// The host of an `http(s)://host[:port]/…` URL, lower case; `None` when it has none.
+fn url_host(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit_once(':').map_or(authority, |(h, _)| h);
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
 impl BoxConfig {
+    /// What of ours lives on `site`, if anything: a keys host, a link callback (the app), the ledger or its
+    /// explorer (the configured ones and the page's known ledger hosts), or a PB caller.
+    fn own_site(&self, site: String) -> Option<&'static str> {
+        let on = |h: &str| site_of(h) == site;
+        if self.keys_hosts.iter().any(|h| on(h)) || on(&self.served_keys_host) {
+            return Some("a keys host");
+        }
+        if self
+            .link_callbacks
+            .iter()
+            .filter_map(|u| url_host(u))
+            .any(|h| on(&h))
+        {
+            return Some("a link callback");
+        }
+        let explorer = self.ledger.explorer_base.as_deref().and_then(url_host);
+        if on(&self.ledger.host)
+            || explorer.is_some_and(|h| on(&h))
+            || keys_ui::LEDGER_HOSTS.iter().any(|h| on(h))
+        {
+            return Some("the ledger");
+        }
+        if self.pb_callers.iter().any(|h| on(h)) {
+            return Some("a PB caller");
+        }
+        None
+    }
+
     /// The canary identity ids.
     pub fn canary_ids(&self) -> Vec<pb_formats::IdentityId> {
         self.canary_identities
@@ -998,6 +1047,14 @@ impl BoxConfig {
             // No overlap between keys hosts and related origins.
             if hosts.contains(host) {
                 return err(format!("related origin {o} overlaps a keys host"));
+            }
+            // A related origin may ask for this box's passkeys on its own page, so none may be one of our own sites:
+            // not on the site (the last two labels) of a keys host, a link callback (the app), the ledger or its
+            // explorer, nor a PB caller. The docs and every other page on those sites fall under the same rule.
+            if let Some(what) = self.own_site(site_of(host)) {
+                return err(format!(
+                    "related origin {o} is on the same site as {what}: a page there could ask for this box's passkeys"
+                ));
             }
         }
         if self.pb_callers.is_empty() || !self.pb_callers.iter().all(|n| is_dns_name(n)) {
@@ -1233,7 +1290,7 @@ pub(crate) mod tests {
             "log": "dev",
             "served_keys_host": "keys.capcore.dev",
             "keys_hosts": ["keys.capcore.dev", "keys.tenant-c.example"],
-            "related_origins": ["https://docs.capcore.dev"],
+            "related_origins": ["https://passkeys.example.net"],
             "listeners": { "keys_page": { "kind": "vsock", "port": 5000 }, "orders": { "kind": "vsock", "port": 5001 } },
             "pb_callers": ["pb-api.pb-tests"],
             "openbao_ca_pem": pki().1,
@@ -1672,7 +1729,7 @@ pub(crate) mod tests {
         let bytes = include_bytes!("../tests/fixtures/box-config.dev.json");
         assert_eq!(
             hex::encode(Sha256::digest(bytes)),
-            "21216bf501603ffe2b4c85ec786405ffa242cbdb37fd8d4cfc4d58c32b212f60"
+            "a223d7c3da8af667a14ea0c1b416721f90354ed78677960d12f8e992894f4a66"
         );
         let c = BoxConfig::from_json(bytes).expect("the writer's file loads");
         assert_eq!(c.log, ReleaseLog::Dev);
@@ -2622,6 +2679,46 @@ pub(crate) mod tests {
             |v| v["related_origins"] = serde_json::json!(["https://keys.tenant-c.example"])
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_related_origin_is_never_one_of_our_own_sites() {
+        // The sample: keys hosts on the sites capcore.dev and tenant-c.example, the ledger on ledger.pb-tests, the PB
+        // caller on pb-api.pb-tests (a site is the last two labels).
+        for o in [
+            "https://docs.capcore.dev",
+            "https://pb.capcore.dev",
+            "https://ledger.capcore.dev",
+            "https://www.tenant-c.example",
+            "https://explorer.ledger.pb-tests",
+            "https://docs.pb-api.pb-tests",
+            "https://pb-api.pb-tests",
+            // The page's known ledger hosts, whatever this config names.
+            "https://ledger-staging.caphub.app",
+            "https://pb-staging.caphub.app",
+        ] {
+            assert!(
+                with(|v| v["related_origins"] = serde_json::json!([o])).is_err(),
+                "{o}"
+            );
+        }
+        // The app's callback and the ledger explorer, wherever they are.
+        assert!(with(|v| {
+            v["link_callbacks"] = serde_json::json!(["https://app.example.org/box-link/callback"]);
+            v["related_origins"] = serde_json::json!(["https://docs.example.org"]);
+        })
+        .is_err());
+        assert!(with(|v| {
+            v["ledger"]["explorer_base"] = "https://explorer.example.info/explorer/epoch/".into();
+            v["related_origins"] = serde_json::json!(["https://docs.example.info"]);
+        })
+        .is_err());
+        // Another site's origin is still a related origin.
+        assert!(with(
+            |v| v["related_origins"] = serde_json::json!(["https://passkeys.example.net"])
+        )
+        .is_ok());
+        assert!(with(|v| v["related_origins"] = serde_json::json!([])).is_ok());
     }
 
     #[test]

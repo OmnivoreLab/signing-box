@@ -677,6 +677,50 @@ async fn reference_price_mark_or_last() {
     );
 }
 
+/// One wrong right at a time, everything else as a good key (trade grants, read-write, locked to the door IP): the
+/// withdrawal right alone (Bybit: master accounts only), and a sub-account's AccountTransfer alone. Each makes the key
+/// not trade-only, so it is refused; only Withdraw also turns withdrawals on. The IP lock stays as reported.
+#[test]
+fn one_wallet_right_alone_makes_a_locked_trade_key_refusable() {
+    let v = |wallet: Value| {
+        key_verification(
+            &json!({
+                "readOnly": 0,
+                "permissions": {"Spot": ["SpotTrade"], "ContractTrade": ["Order", "Position"], "Wallet": wallet},
+                "ips": ["203.0.113.84"],
+            }),
+            7,
+        )
+        .unwrap()
+    };
+    let good = v(json!([]));
+    assert!(good.trade_only && good.withdrawals_disabled);
+    let locked = |k: &pb_formats::keys::KeyVerification| {
+        (k.ip_restricted, k.ip_locked_to.clone()) == (Some(true), vec!["203.0.113.84".to_string()])
+    };
+    assert!(locked(&good));
+    let withdraw = v(json!(["Withdraw"]));
+    assert!(!withdraw.trade_only, "Withdraw is not a trade grant");
+    assert!(
+        !withdraw.withdrawals_disabled,
+        "Withdraw turns withdrawals on"
+    );
+    assert!(
+        locked(&withdraw),
+        "the IP is right: Withdraw is the only reason"
+    );
+    let transfer = v(json!(["AccountTransfer"]));
+    assert!(!transfer.trade_only, "AccountTransfer is not a trade grant");
+    assert!(
+        transfer.withdrawals_disabled,
+        "AccountTransfer is no withdrawal right"
+    );
+    assert!(
+        locked(&transfer),
+        "the IP is right: AccountTransfer is the only reason"
+    );
+}
+
 /// Trade-only means trade grants and nothing else; withdrawals off; the IP list
 /// as reported ("*" = not restricted).
 #[test]

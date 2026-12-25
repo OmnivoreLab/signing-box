@@ -161,6 +161,12 @@ impl<A: BoxApi> App<A> {
         }
         // `link_bases` = [ledger.explorer_base, ledger.anchor_tx_base], each only when configured.
         let [explorer, tx] = link_bases;
+        // The one status URL the page may fetch (the ledger's view of this box), only from the measured config.
+        let csp =
+            keys_ui::content_security_policy(explorer.and_then(keys_ui::status_url).as_deref());
+        if let Ok(v) = HeaderValue::from_str(&csp) {
+            let _ = KEYS_PAGE_CSP.set(v);
+        }
         if let Some(e) = explorer {
             body["ledger_explorer_base"] = e.into();
         }
@@ -214,8 +220,6 @@ const COMMON_HEADERS: &[(&str, &str)] = &[
 
 const KEYS_HOST_HEADERS: &[(&str, &str)] = &[
     ("strict-transport-security", "max-age=63072000"),
-    // keys-ui's own policy, the one the page is built for (no second, looser copy here).
-    ("content-security-policy", keys_ui::CONTENT_SECURITY_POLICY),
     ("cross-origin-opener-policy", "same-origin"),
     ("x-frame-options", "DENY"),
     (
@@ -262,7 +266,23 @@ fn respond_shareable(
     for (k, v) in COMMON_HEADERS.iter().chain(extra) {
         h.insert(HeaderName::from_static(k), HeaderValue::from_static(v));
     }
+    if surface == Surface::KeysHost {
+        // keys-ui's own policy (no second, looser copy here), with the status file's one URL when the config names it.
+        h.insert(
+            HeaderName::from_static("content-security-policy"),
+            keys_page_csp(),
+        );
+    }
     r
+}
+
+/// The keys page's policy, set once when the keys page is wired from the measured config.
+static KEYS_PAGE_CSP: std::sync::OnceLock<HeaderValue> = std::sync::OnceLock::new();
+fn keys_page_csp() -> HeaderValue {
+    KEYS_PAGE_CSP
+        .get()
+        .cloned()
+        .unwrap_or_else(|| HeaderValue::from_static(keys_ui::CONTENT_SECURITY_POLICY))
 }
 
 /// An answer that shows nothing: no body, no hint why.
@@ -324,6 +344,12 @@ fn enter(gate: &EntryGate, headers: &hyper::HeaderMap, query: Option<&str>) -> R
     if query.is_none() && entry::cookie(headers, entry::BROWSER_COOKIE).is_some() {
         return file(keys_ui::ENTER);
     }
+    // `?fresh=1` exactly: a further action from PB inside a live visit. Back to PB's entry page for a NEW ticket (and
+    // PB's announcement with it), also while visiting; the browser cookie is reused (two tabs keep their tickets). It
+    // issues no ticket and ends no visit: the live one stays until a real ticket comes back through /enter#ticket.
+    if query == Some("fresh=1") {
+        return to_pb(gate, headers, false);
+    }
     // The back button, a second tab: already visiting.
     if gate.visiting(headers) {
         return see_other("/", &[]);
@@ -363,7 +389,8 @@ fn file(a: keys_ui::Asset) -> Resp {
 }
 
 /// `POST /enter`, from that page: the ticket, once, from the browser it was issued for. Any other answer is the same
-/// empty 403. (Another site can't send it: the cookie is `SameSite=Lax`.)
+/// empty 403. (Another site can't send it: the cookie is `SameSite=Lax`, and `handle` takes no write that isn't from
+/// the page, `from_the_page`.)
 fn enter_ticket(gate: &EntryGate, headers: &hyper::HeaderMap, body: &[u8]) -> Resp {
     let Ok(e) = serde_json::from_slice::<entry::Entry>(body) else {
         return forbidden();
@@ -387,17 +414,106 @@ fn enter_ticket(gate: &EntryGate, headers: &hyper::HeaderMap, body: &[u8]) -> Re
     for c in [
         entry::set_cookie(entry::VISIT_COOKIE, &visit, entry::VISIT_TTL),
         entry::clear_cookie(entry::BROWSER_COOKIE),
-        // None: an earlier visit's theme goes too, and the browser's own setting decides.
-        e.theme().map_or_else(
-            || entry::clear_cookie(entry::THEME_COOKIE),
-            entry::theme_cookie,
-        ),
+        // An earlier version's theme cookie goes; the page shows the app's own choice (theme.js).
+        entry::clear_cookie(entry::THEME_COOKIE),
     ] {
         if let Ok(c) = HeaderValue::from_str(&c) {
             r.headers_mut().append(hyper::header::SET_COOKIE, c);
         }
     }
     r
+}
+
+/// `GET /v1/keys/{ref}` on the keys host: no user reads another user's key. The record is read in every case (the
+/// same store work; a key of another user's fund also costs one in-memory approvers lookup that a missing key doesn't,
+/// so the timing is close, not exactly equal); then the visit gets the six fields the page uses if the owner is one of its own identities, the small
+/// approver view (key_ref, exchange, the API key's first 4 characters) if one of them approves the record's fund in the
+/// rule book this box enforces now, and otherwise exactly the answer of a key that doesn't exist.
+async fn keys_host_key<A: BoxApi>(
+    app: &App<A>,
+    surface: Surface,
+    read: ApiResult<pb_formats::keys::KeyRecord>,
+    ids: &[String],
+) -> Resp {
+    let not_found = || {
+        error(
+            surface,
+            &crate::ports::api_error(ApiErrorCode::NotFound, "no such key"),
+        )
+    };
+    let rec = match read {
+        Ok(r) => r,
+        Err(e) if e.code == ApiErrorCode::NotFound => return not_found(),
+        Err(e) => return error(surface, &e),
+    };
+    let Ok(v) = serde_json::to_value(&rec) else {
+        return not_found();
+    };
+    let field = |k: &str| v.get(k).cloned().unwrap_or(serde_json::Value::Null);
+    if ids.contains(&rec.owner.0) {
+        let state = v
+            .get("status")
+            .and_then(|s| s.get("state"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let body = serde_json::json!({
+            "key_ref": field("key_ref"),
+            "owner": field("owner"),
+            "tenant": field("tenant"),
+            "exchange": field("exchange"),
+            "exchange_key_id": field("exchange_key_id"),
+            "status": { "state": state },
+        });
+        return json(surface, StatusCode::OK, &body);
+    }
+    if let Some(t) = rec.tenant.clone() {
+        if let Some(approvers) = app.api.approvers(t).await {
+            if approvers.iter().any(|a| ids.contains(&a.0)) {
+                let short = rec
+                    .exchange_key_id
+                    .as_deref()
+                    .map(|s| s.chars().take(4).collect::<String>());
+                let body = serde_json::json!({
+                    "key_ref": field("key_ref"),
+                    "exchange": field("exchange"),
+                    "exchange_key_id_start": short,
+                });
+                return json(surface, StatusCode::OK, &body);
+            }
+        }
+    }
+    not_found()
+}
+
+/// 64 lowercase hex characters as 32 bytes (the hand-over fragment's hash), or None.
+fn hex32_lower(s: &str) -> Option<entry::Digest32> {
+    if s.len() != 64
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// The body of `POST /v1/visit/fragment`: exactly `{"v":1,"sha256":"<64 lowercase hex>"}`, no other key.
+fn visit_fragment_hash(body: &[u8]) -> Option<entry::Digest32> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Ask {
+        v: u16,
+        sha256: String,
+    }
+    let a: Ask = serde_json::from_slice(body).ok()?;
+    if a.v != FORMAT_VERSION {
+        return None;
+    }
+    hex32_lower(&a.sha256)
 }
 
 /// `POST /v1/page-entry` (PB mutual TLS only).
@@ -408,8 +524,45 @@ fn page_entry<A>(app: &App<A>, body: &[u8]) -> ApiResult<PageEntry> {
     }
     let browser =
         entry::decode32(&r.browser.0).ok_or_else(|| malformed("browser must be 32 bytes"))?;
+    // PB's account name, display only: kept for this ticket's visit if well formed, refused otherwise.
+    if r.account
+        .as_deref()
+        .is_some_and(|a| !entry::valid_account(a))
+    {
+        return Err(malformed("account is not a plain account name"));
+    }
+    // The hash of the hand-over fragment PB's server made for this user, exactly 64 lowercase hex, or none.
+    let fragment = match r.fragment_sha256.as_deref() {
+        None => None,
+        Some(h) => Some(
+            hex32_lower(h).ok_or_else(|| malformed("fragment_sha256 must be 64 lowercase hex"))?,
+        ),
+    };
+    // The user's own identities (box-confirmed links, read fresh by PB): at most 8, each 64 lowercase hex, no repeats.
+    let identities = r.identities.unwrap_or_default();
+    if identities.len() > entry::MAX_IDENTITIES
+        || identities.iter().any(|i| hex32_lower(i).is_none())
+        || identities
+            .iter()
+            .enumerate()
+            .any(|(n, i)| identities[..n].contains(i))
+    {
+        return Err(malformed(
+            "identities must be at most 8 distinct 64-lowercase-hex ids",
+        ));
+    }
     let ticket = crate::adapters::my_events::random_nonce().ok_or_else(busy)?;
-    app.entry.issue(browser, &ticket).map_err(|_| busy())?;
+    app.entry
+        .issue_for(
+            browser,
+            &ticket,
+            entry::Announced {
+                account: r.account,
+                fragment,
+                identities,
+            },
+        )
+        .map_err(|_| busy())?;
     Ok(PageEntry {
         v: FORMAT_VERSION,
         ticket: pb_formats::B64u::encode(&ticket),
@@ -665,20 +818,25 @@ fn attestation_nonce(query: Option<&str>) -> ApiResult<[u8; 32]> {
         .map_err(|_| malformed("nonce must be 32 bytes"))
 }
 
-/// `?tenant=<64 lowercase hex>`, or no query at all. Anything else is malformed.
-fn tenant_param(query: Option<&str>) -> ApiResult<Option<Hash32>> {
+/// GET /v1/integrations' query: none, `tenant=<64 lowercase hex>`, or exactly `fund=new` (a fund without a rule book
+/// yet). One pair only; any other parameter or value is refused.
+fn integrations_param(query: Option<&str>) -> ApiResult<crate::ports::IntegrationsFor> {
+    use crate::ports::IntegrationsFor;
     let Some(q) = query.filter(|q| !q.is_empty()) else {
-        return Ok(None);
+        return Ok(IntegrationsFor::Any);
     };
+    if q == "fund=new" {
+        return Ok(IntegrationsFor::NewFund);
+    }
     // One pair only: a second one leaves `&` in the value, which is then no hash.
     let t = q
         .strip_prefix("tenant=")
-        .ok_or_else(|| malformed("the only query parameter is tenant"))?;
+        .ok_or_else(|| malformed("the only query parameters are tenant=<fund> and fund=new"))?;
     let t = Hash32(t.to_owned());
     if !t.is_valid() {
         return Err(malformed("expected one tenant, 64 lowercase hex"));
     }
-    Ok(Some(t))
+    Ok(IntegrationsFor::Fund(t))
 }
 
 /// Keys host: the Host header must name the served keys host exactly (with or without `:443`).
@@ -692,6 +850,28 @@ fn host_ok(req: &Request<Incoming>, served: &str) -> bool {
     };
     let h = h.to_ascii_lowercase();
     h == served || h.strip_suffix(":443") == Some(served)
+}
+
+/// Whether a keys-host write comes from the keys page: exactly one `Sec-Fetch-Site: same-origin`, or, from a browser
+/// that sends none, exactly one `Origin` that is the keys origin; and exactly one `Content-Type` whose type is
+/// `application/json`. A site's form, another host on the same site included, has neither.
+fn from_the_page(h: &hyper::HeaderMap, served: &str) -> bool {
+    fn one<'a>(h: &'a hyper::HeaderMap, name: &str) -> Option<Option<&'a str>> {
+        let mut all = h.get_all(name).iter();
+        match (all.next(), all.next()) {
+            (None, _) => Some(None),
+            (Some(v), None) => v.to_str().ok().map(Some),
+            _ => None,
+        }
+    }
+    let same_origin = match one(h, "sec-fetch-site") {
+        Some(Some(s)) => s == "same-origin",
+        Some(None) => matches!(one(h, "origin"), Some(Some(o)) if o == format!("https://{served}")),
+        None => false,
+    };
+    let json = matches!(one(h, "content-type"), Some(Some(t))
+        if t.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json")));
+    same_origin && json
 }
 
 async fn read_body(body: Incoming, max: usize, deadline: Duration) -> ApiResult<Bytes> {
@@ -778,6 +958,16 @@ async fn handle<A: BoxApi>(
             return Ok(resp);
         }
     };
+    // A write to the keys host comes from the keys page itself or not at all: the browser says the request is from
+    // the same origin, and the body is JSON, which a form on another site can't send. Checked before the visit and
+    // before the body is read; the certificate helper's own routes are not the page's.
+    if surface == Surface::KeysHost
+        && method != "GET"
+        && !r.server_called()
+        && !from_the_page(req.headers(), &app.served_keys_host)
+    {
+        return Ok(forbidden());
+    }
     // The keys page is only for browsers PB sent. Before anything is read or answered: a page file redirects, any other
     // route answers an empty 403. No request is an exception, whoever it names.
     if surface == Surface::KeysHost && !r.open_without_visit() && !app.entry.visiting(req.headers())
@@ -793,6 +983,32 @@ async fn handle<A: BoxApi>(
         }
         Route::EnterScript => return Ok(file(keys_ui::ENTER_SCRIPT)),
         Route::Leave => return Ok(leave(&app.entry, req.headers(), req.uri().query())),
+        // The visit's own account name (only inside a live visit: the gate above refuses everyone else).
+        Route::VisitAccount => {
+            let body = serde_json::json!({ "v": FORMAT_VERSION, "account": app.entry.account(req.headers()) });
+            return Ok(json(surface, StatusCode::OK, &body));
+        }
+        // The page asks once whether its hand-over fragment is the one PB announced for this visit. Only inside a
+        // live visit (the gate above); the body exactly {"v":1,"sha256":"<64 lowercase hex>"}, else 400. Every miss is
+        // the same {"ok":false}; the hash is never logged.
+        Route::VisitFragment => {
+            let headers = req.headers().clone();
+            let body = read_body(req.into_body(), 256, app.limits.request_timeout()).await;
+            let ok = match body.ok().and_then(|b| visit_fragment_hash(&b)) {
+                Some(sha) => app.entry.fragment_once(&headers, &sha),
+                None => {
+                    return Ok(error(
+                        surface,
+                        &malformed("body must be {\"v\":1,\"sha256\":<64 lowercase hex>}"),
+                    ))
+                }
+            };
+            return Ok(json(
+                surface,
+                StatusCode::OK,
+                &serde_json::json!({ "ok": ok }),
+            ));
+        }
         Route::EnterTicket => {
             let headers = req.headers().clone();
             let body = read_body(req.into_body(), 1024, app.limits.request_timeout()).await;
@@ -811,12 +1027,6 @@ async fn handle<A: BoxApi>(
             ));
         }
         Route::Static(path) => {
-            let page = matches!(path.as_str(), "/" | "/index.html");
-            if let Some(theme) = entry::theme_of(req.headers()).filter(|_| page) {
-                let a = keys_ui::index_in(theme);
-                let body = Bytes::from_static(a.body);
-                return Ok(respond(surface, StatusCode::OK, a.content_type, body));
-            }
             return Ok(match app.api.static_asset(path) {
                 Some(a) => respond(
                     surface,
@@ -899,6 +1109,12 @@ async fn handle<A: BoxApi>(
     {
         return Ok(error(surface, &busy()));
     }
+    // Whose records this keys-host visit may read: the identities PB announced with its ticket (none elsewhere).
+    let visit_identities = if surface == Surface::KeysHost {
+        app.entry.identities(req.headers())
+    } else {
+        Vec::new()
+    };
     let query = req.uri().query().map(str::to_owned);
     let body = if req.method() == Method::POST {
         match read_body(req.into_body(), app.limits.max_body_bytes, deadline).await {
@@ -1105,10 +1321,19 @@ async fn handle<A: BoxApi>(
             Err(e) => error(surface, &e),
         },
         Route::Identity(id) => outcome(surface, bounded(deadline, app.api.identity(id)).await),
+        Route::Key(k) if surface == Surface::KeysHost => {
+            keys_host_key(
+                app.as_ref(),
+                surface,
+                bounded(deadline, app.api.key(k)).await,
+                &visit_identities,
+            )
+            .await
+        }
         Route::Key(k) => outcome(surface, bounded(deadline, app.api.key(k)).await),
         Route::Enforced(t) => outcome(surface, bounded(deadline, app.api.enforced(t)).await),
         // Detached: the fund's rule book is re-read, which may sign a record and must then run to its end.
-        Route::Integrations => match tenant_param(query.as_deref()) {
+        Route::Integrations => match integrations_param(query.as_deref()) {
             Ok(t) => outcome(
                 surface,
                 detached(&app, false, |a| async move { a.api.integrations(t).await }).await,
@@ -1153,6 +1378,8 @@ async fn handle<A: BoxApi>(
         | Route::EnterScript
         | Route::EnterTicket
         | Route::Leave
+        | Route::VisitAccount
+        | Route::VisitFragment
         | Route::LoginAuthority => {
             unreachable!("answered above")
         }

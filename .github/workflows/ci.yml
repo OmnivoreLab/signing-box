@@ -247,6 +247,12 @@ jobs:
       - run: scripts/check-gated-constructors.sh # trusted-time and switched-off gates
       - run: scripts/test-gated-constructors.sh
       - run: crates/keys-ui/tests/test-host-root.sh # PB_HOST_ROOT required, never docker inspect (fake docker)
+      # The keys page's own JS tests (node --check of every asset, node --test of tests/js), in the Node image by digest,
+      # with no network inside; on the runner the workspace is the host path itself.
+      - run: crates/keys-ui/tests/run-js.sh
+        env:
+          PB_HOST_ROOT: ${{ github.workspace }}
+          PB_WORK_ROOT: ${{ github.workspace }}
       # PERMANENT negative tests: staging/prod configs AWS-only (jq is on this runner),
       # the built-binary stand-in/shim/capdev-root scan, and the image rootfs shared-object check.
       - run: scripts/test-release-configs.sh

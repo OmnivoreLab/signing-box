@@ -4,8 +4,9 @@
 //! 1. List `sealed/<pcr0>/box-keys-` (every page; no page cap; a listing that makes no progress fails).
 //!    Names must be exactly `box-keys-<n:04>.json` with n ≥ 1 (`parse_sealed_object_key`); any other name is alarmed
 //!    and never tried. Pages are folded as they arrive ([`Listing`]), so planted names cost a counter, not memory.
-//! 2. A key with several S3 versions uses its **oldest** version (first written wins: genuine writes are create-only).
-//!    Delete markers are ignored. Both are alarmed. A key with no version at all is alarmed and not tried; its number is
+//! 2. A key with several S3 versions has **every** real version tried, oldest first, until one opens (first written
+//!    wins among genuine ones: genuine writes are create-only; a planted version shown as older can't hide the genuine
+//!    file). Delete markers are ignored. Both are alarmed. A key with no version at all is alarmed and not tried; its number is
 //!    still used up.
 //! 3. Candidates are read **lazily, in number order**, one at a time, and the step stops at the first that opens, so
 //!    junk numbered above the genuine file is never read. Each read is classified by box-aws's `classify_sealed_fetch`,
@@ -16,8 +17,9 @@
 //!      step here, before any KMS call, to be retried later; it never seals anew, since skipping a genuine file there
 //!      could seal a second key set.
 //!      Each parsed candidate goes through box-attest-seal's `unseal_first` (skip versus stop for content and KMS).
-//! 4. Only when nothing opened: `create_and_seal`, which dates the login-authority CA from its GenerateDataKey reply's
-//!    `Date` (the host's clock never dates it), then a create-only write of the next free number. On a 412
+//! 4. Only when nothing opened (every version of every number tried; alarmed [`SealedAlarm::SealedAnew`] when the
+//!    listing had sealed files): `create_and_seal`, which dates the login-authority CA from its GenerateDataKey
+//!    reply's `Date` (the host's clock never dates it), then a create-only write of the next free number. On a 412
 //!    another first boot won the race: list again and unseal again, never another number.
 //!
 //! Every KMS call made on the way, across all rounds and on every path, is returned for the recorder's unseal call list
@@ -62,8 +64,8 @@ pub struct Listing {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Versions {
     entries: usize,
-    /// The last real version seen. Versions are listed newest first, so this is the oldest (first written wins).
-    oldest: Option<String>,
+    /// Every real version (no delete marker), in listing order: newest first. Tried in reverse, oldest first.
+    real: Vec<String>,
 }
 
 impl Listing {
@@ -91,7 +93,7 @@ impl Listing {
         let v = self.numbers.entry(n).or_default();
         v.entries += 1;
         if !e.delete_marker {
-            v.oldest = Some(e.version_id);
+            v.real.push(e.version_id);
         }
     }
 }
@@ -173,10 +175,17 @@ pub enum SealedAlarm {
         entries: usize,
         samples: Vec<String>,
     },
-    /// A key with more than one S3 entry (extra versions or delete markers); its oldest version is used, if any.
+    /// A key with more than one S3 entry (extra versions or delete markers); its real versions are tried oldest
+    /// first, until one opens.
     ExtraEntries { n: SealedNumber, entries: usize },
     /// A key with only delete markers: nothing to try; the number is used up.
     NoVersion(SealedNumber),
+    /// The box sealed NEW keys at `n` although the listing already had sealed files for its PCR0 (`listed`, in
+    /// number order): none of their versions opened. A genuine file that no longer opens loses its keys.
+    SealedAnew {
+        n: SealedNumber,
+        listed: Vec<SealedNumber>,
+    },
     /// A file that was skipped: box-attest-seal's reason, or a read fault a genuine file cannot have.
     Skipped(Skipped),
 }
@@ -250,56 +259,57 @@ pub async fn obtain_box_keys<S: SealedStore, E: SealEngine>(
                     entries: v.entries,
                 });
             }
-            if v.oldest.is_none() {
+            if v.real.is_empty() {
                 alarms.push(SealedAlarm::NoVersion(n));
             }
         }
-        // In number order (the map's order), the oldest real version of each.
-        let candidates = listing
-            .numbers
-            .iter()
-            .filter_map(|(&n, v)| Some((n, v.oldest.as_deref()?)));
-        for (n, version_id) in candidates {
-            let file = store
-                .get(
-                    &sealed_object_key(pcr0_hex, n),
-                    version_id,
-                    MAX_SEALED_FILE_BYTES,
-                )
-                .await;
-            // A transient fault stops the step here, before any KMS call (`unseal_first` would stop on it too).
-            // An object fault goes on to `unseal_first`, which skips it with an alarm.
-            if let CandidateFile::Transient(e) = &file {
-                stop!(SealedStop::Store(e.clone()));
-            }
-            match engine.unseal_first(&[SealedCandidate { n, file }]).await {
-                Ok(u) => {
-                    kms_calls.extend(u.kms_calls);
-                    alarms.extend(u.skipped.into_iter().map(SealedAlarm::Skipped));
-                    return Ok(Obtained {
-                        n: u.n,
-                        keys: u.keys,
-                        version_id: Some(version_id.to_string()),
-                        created: false,
-                        kms_calls,
-                        alarms,
-                    });
+        // In number order (the map's order), and within a number EVERY real version, oldest first: the oldest
+        // genuine one still wins, but a planted older version no longer hides the genuine file. Read lazily: two
+        // plain loops, so no iterator closure lives across the awaits below (unseal's future must be Send).
+        for (&n, v) in &listing.numbers {
+            for id in v.real.iter().rev() {
+                let version_id = id.as_str();
+                let file = store
+                    .get(
+                        &sealed_object_key(pcr0_hex, n),
+                        version_id,
+                        MAX_SEALED_FILE_BYTES,
+                    )
+                    .await;
+                // A transient fault stops the step here, before any KMS call (`unseal_first` would stop on it too).
+                // An object fault goes on to `unseal_first`, which skips it with an alarm.
+                if let CandidateFile::Transient(e) = &file {
+                    stop!(SealedStop::Store(e.clone()));
                 }
-                Err(UnsealFirstError::Stopped {
-                    failure,
-                    kms_calls: made,
-                    skipped,
-                }) => {
-                    kms_calls.extend(made);
-                    alarms.extend(skipped.into_iter().map(SealedAlarm::Skipped));
-                    stop!(SealedStop::Unseal(failure));
-                }
-                Err(UnsealFirstError::NoUsableFile {
-                    kms_calls: made,
-                    skipped,
-                }) => {
-                    kms_calls.extend(made);
-                    alarms.extend(skipped.into_iter().map(SealedAlarm::Skipped));
+                match engine.unseal_first(&[SealedCandidate { n, file }]).await {
+                    Ok(u) => {
+                        kms_calls.extend(u.kms_calls);
+                        alarms.extend(u.skipped.into_iter().map(SealedAlarm::Skipped));
+                        return Ok(Obtained {
+                            n: u.n,
+                            keys: u.keys,
+                            version_id: Some(version_id.to_string()),
+                            created: false,
+                            kms_calls,
+                            alarms,
+                        });
+                    }
+                    Err(UnsealFirstError::Stopped {
+                        failure,
+                        kms_calls: made,
+                        skipped,
+                    }) => {
+                        kms_calls.extend(made);
+                        alarms.extend(skipped.into_iter().map(SealedAlarm::Skipped));
+                        stop!(SealedStop::Unseal(failure));
+                    }
+                    Err(UnsealFirstError::NoUsableFile {
+                        kms_calls: made,
+                        skipped,
+                    }) => {
+                        kms_calls.extend(made);
+                        alarms.extend(skipped.into_iter().map(SealedAlarm::Skipped));
+                    }
                 }
             }
         }
@@ -325,6 +335,10 @@ pub async fn obtain_box_keys<S: SealedStore, E: SealEngine>(
             .await
         {
             Ok(version_id) => {
+                // Sealed anew over a listing that had files for this PCR0: say so, with their numbers.
+                if !numbers.is_empty() {
+                    alarms.push(SealedAlarm::SealedAnew { n, listed: numbers });
+                }
                 return Ok(Obtained {
                     n,
                     keys,
@@ -332,7 +346,7 @@ pub async fn obtain_box_keys<S: SealedStore, E: SealEngine>(
                     created: true,
                     kms_calls,
                     alarms,
-                })
+                });
             }
             // Another first boot wrote number n: list again and unseal its file; never another number.
             Err(PutError::Exists) => continue,

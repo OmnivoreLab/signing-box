@@ -52,6 +52,19 @@ pub struct ProfileInfo {
     pub duration_seconds: u32,
 }
 
+/// IAM `GetRole`, as far as the check judges it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleInfo {
+    /// The role's trust policy document (URL-decoded JSON text).
+    pub trust_policy: String,
+    /// `MaxSessionDuration` in seconds; `None` when the answer carries none (refused for the box role).
+    pub max_session_duration: Option<u32>,
+}
+
+/// The box role's only allowed `MaxSessionDuration`: sessions of the box role (direct AssumeRole included) last
+/// at most an hour, as the Roles Anywhere profile's.
+pub const BOX_ROLE_MAX_SESSION_SECONDS: u32 = 3600;
+
 /// Read-only view of the AWS APIs the check needs. Every method returns exactly what AWS says.
 pub trait AwsReadPort: Send + Sync {
     fn kms_describe_key(
@@ -73,11 +86,11 @@ pub trait AwsReadPort: Send + Sync {
         &self,
         key_arn: &str,
     ) -> impl Future<Output = Result<Vec<(String, String)>, ReadError>> + Send;
-    /// The role's trust policy document (URL-decoded JSON text).
-    fn iam_get_role_trust_policy(
+    /// The role as IAM GetRole answers: its trust policy and MaxSessionDuration.
+    fn iam_get_role(
         &self,
         role_name: &str,
-    ) -> impl Future<Output = Result<String, ReadError>> + Send;
+    ) -> impl Future<Output = Result<RoleInfo, ReadError>> + Send;
     /// Inline policy names (all pages).
     fn iam_list_role_policies(
         &self,
@@ -117,6 +130,11 @@ pub struct Expectations {
     pub passphrase_key_arn: String,
     /// The one mode A rule-book key, from the image.
     pub rulebook_key_arn: String,
+    /// The older mode A rule-book keys the image lists (oldest first; every entry but the encrypting last one).
+    /// Rule books written under them are still decrypted with them, so the full check reads each of them as it
+    /// reads `rulebook_key_arn`.
+    pub older_rulebook_key_arns: Vec<String>,
+    /// The box's own Roles Anywhere trust anchor: the ONLY one that may be enabled in the account.
     pub trust_anchor_arn: String,
     pub profile_arn: String,
     /// The inline policy name the box role's permission template is deployed under.
@@ -427,10 +445,8 @@ async fn check_door_role(
             reason: e.to_string(),
         }
     };
-    let trust = policy::normalize_str(&read(
-        port.iam_get_role_trust_policy(&exp.door_role_name).await,
-    )?)
-    .map_err(pol("door-trust"))?;
+    let door = read(port.iam_get_role(&exp.door_role_name).await)?;
+    let trust = policy::normalize_str(&door.trust_policy).map_err(pol("door-trust"))?;
     let want =
         render_template(templates::DOOR_ROLE_TRUST, &base_vars(exp)).map_err(pol("door-trust"))?;
     let d = compare("door-trust", arn, &trust, &want)?;
@@ -751,10 +767,19 @@ async fn check_role(
     report: &mut Report,
 ) -> Result<(), Refusal> {
     let vars = base_vars(exp).many("anchor_arns", anchor_arns.to_vec());
-    let trust = policy::normalize_str(&read(
-        port.iam_get_role_trust_policy(&exp.box_role_name).await,
-    )?)
-    .map_err(|e| Refusal::Policy {
+    let role = read(port.iam_get_role(&exp.box_role_name).await)?;
+    // Box-role sessions last at most an hour on every path (a missing value is refused too).
+    if role.max_session_duration != Some(BOX_ROLE_MAX_SESSION_SECONDS) {
+        return Err(Refusal::Policy {
+            kind: "role-session",
+            arn: exp.box_role_arn.clone(),
+            reason: format!(
+                "MaxSessionDuration {:?}, must be exactly {BOX_ROLE_MAX_SESSION_SECONDS} s",
+                role.max_session_duration
+            ),
+        });
+    }
+    let trust = policy::normalize_str(&role.trust_policy).map_err(|e| Refusal::Policy {
         kind: "role-trust",
         arn: exp.box_role_arn.clone(),
         reason: e.to_string(),
@@ -804,13 +829,13 @@ async fn check_role(
     Ok(())
 }
 
-/// Roles Anywhere: own anchor byte-equal to the sealed CA; the enabled anchors equal the
-/// trust policy's set and are no more than the live versions; the profile as configured.
-/// Returns the enabled anchor ARNs (sorted) for the role trust check.
+/// Roles Anywhere: exactly ONE enabled trust anchor, the box's own (the one its image config names), its bundle
+/// byte-equal to the sealed CA; the profile as configured. Nothing is counted against the live versions: while
+/// two versions are live (a switch, a way back), a second enabled anchor would be one whose bundle nothing
+/// compares, so any second one is refused. Returns the one anchor ARN the role trust policy must name.
 async fn check_roles_anywhere(
     port: &impl AwsReadPort,
     exp: &Expectations,
-    view: &ReleaseView,
     own_ca_der: &[u8],
     report: &mut Report,
 ) -> Result<Vec<String>, Refusal> {
@@ -827,37 +852,31 @@ async fn check_roles_anywhere(
             "own trust anchor bundle is not the attested login authority".into(),
         ));
     }
-    let mut enabled: Vec<String> = anchors
-        .iter()
-        .filter(|a| a.enabled)
-        .map(|a| a.arn.clone())
-        .collect();
-    enabled.sort();
-    let live_versions = view.live_pcr0s.len();
-    if enabled.len() > live_versions {
+    // Exactly one enabled anchor, the box's own: any other is refused, whatever its bundle.
+    let enabled = anchors.iter().filter(|a| a.enabled).count();
+    if enabled != 1 {
+        let others: Vec<&str> = anchors
+            .iter()
+            .filter(|a| a.enabled && a.arn != exp.trust_anchor_arn)
+            .map(|a| a.arn.as_str())
+            .collect();
         return Err(Refusal::TrustAnchor(format!(
-            "{} enabled trust anchors but only {live_versions} live box version(s)",
-            enabled.len()
+            "{enabled} enabled trust anchors; only the box's own may be enabled, not {others:?}"
         )));
     }
     // Only certificate bundles: an ACM-PCA-sourced anchor has no bundle the box could compare.
-    if let Some(a) = anchors
-        .iter()
-        .find(|a| a.enabled && a.source_type != "CERTIFICATE_BUNDLE")
-    {
+    if own.source_type != "CERTIFICATE_BUNDLE" {
         return Err(Refusal::TrustAnchor(format!(
             "trust anchor {} has source type {}",
-            a.arn, a.source_type
+            own.arn, own.source_type
         )));
     }
-    // Every enabled anchor goes into the read-out, so watchers see the whole set.
-    for a in anchors.iter().filter(|a| a.enabled) {
-        report.items.push(Item {
-            kind: KIND_TRUST_ANCHOR,
-            arn: a.arn.clone(),
-            document_sha256: anchor_digest(a),
-        });
-    }
+    // The one enabled anchor goes into the read-out.
+    report.items.push(Item {
+        kind: KIND_TRUST_ANCHOR,
+        arn: own.arn.clone(),
+        document_sha256: anchor_digest(own),
+    });
 
     // No other enabled profile may name the box role (it could allow longer sessions).
     let profiles = read(port.ra_list_profiles().await)?;
@@ -890,7 +909,7 @@ async fn check_roles_anywhere(
         arn: p.arn.clone(),
         document_sha256: profile_digest(&p),
     });
-    Ok(enabled)
+    Ok(vec![own.arn.clone()])
 }
 
 /// The signing bucket has exactly its policy template, ACLs off, SSE-S3
@@ -930,9 +949,9 @@ async fn check_signing_bucket(
     }
 }
 
-/// The full check of the box's own AWS settings (sealing, passphrase and rule-book keys, box and door
-/// roles, Roles Anywhere, the signing bucket). Run at start and before signing; per-use checks are
-/// [`check_rulebook_key`] and [`check_exchange_key`].
+/// The full check of the box's own AWS settings (sealing and passphrase keys, every mode A rule-book key
+/// the image lists, box and door roles, Roles Anywhere, the signing bucket). Run at start and before
+/// signing; per-use checks are [`check_rulebook_key`] and [`check_exchange_key`].
 pub async fn check_box_settings(
     port: &impl AwsReadPort,
     signing_bucket: &impl crate::bucket::BucketReadPort,
@@ -983,7 +1002,28 @@ pub async fn check_box_settings(
         &mut report,
     )
     .await?;
-    let anchors = check_roles_anywhere(port, exp, view, own_ca_der, &mut report).await?;
+    // Every older mode A key too: each still decrypts rule books, and its policy may change unseen otherwise.
+    for arn in exp
+        .older_rulebook_key_arns
+        .iter()
+        .filter(|a| **a != exp.rulebook_key_arn)
+    {
+        check_own_key(
+            port,
+            exp,
+            view,
+            KeyTarget {
+                kind: "rulebook-key",
+                arn,
+                template: templates::RULEBOOK_KEY,
+                before_import: false,
+            },
+            Vars::default(),
+            &mut report,
+        )
+        .await?;
+    }
+    let anchors = check_roles_anywhere(port, exp, own_ca_der, &mut report).await?;
     check_role(port, exp, &anchors, &mut report).await?;
     check_door_role(port, exp, &mut report).await?;
     check_signing_bucket(signing_bucket, exp).await?;
@@ -1214,6 +1254,7 @@ mod tests {
             sealing_key_arn: SEAL.into(),
             passphrase_key_arn: PASS.into(),
             rulebook_key_arn: RB.into(),
+            older_rulebook_key_arns: vec![],
             trust_anchor_arn: ANCHOR.into(),
             profile_arn: PROFILE.into(),
             role_policy_name: "pb-box".into(),
@@ -1305,6 +1346,8 @@ mod tests {
     struct Fake {
         keys: RefCell<BTreeMap<String, KeyEntry>>,
         trust: RefCell<String>,
+        /// GetRole's MaxSessionDuration (both roles); a good box role has 3600.
+        max_session: RefCell<Option<u32>>,
         inline: RefCell<Vec<String>>,
         managed: RefCell<Vec<String>>,
         perm: RefCell<String>,
@@ -1366,6 +1409,7 @@ mod tests {
                     templates::BOX_ROLE_TRUST,
                     &vars().many("anchor_arns", vec![ANCHOR.into()]),
                 )),
+                max_session: RefCell::new(Some(3600)),
                 inline: RefCell::new(vec!["pb-box".into()]),
                 managed: RefCell::new(vec![]),
                 perm: RefCell::new(text(templates::BOX_ROLE_PERMISSIONS, &vars())),
@@ -1473,12 +1517,17 @@ mod tests {
             self.gate("tags")?;
             Ok(self.key(a)?.3)
         }
-        async fn iam_get_role_trust_policy(&self, role: &str) -> Result<String, ReadError> {
+        async fn iam_get_role(&self, role: &str) -> Result<RoleInfo, ReadError> {
             self.gate("trust")?;
-            if role == "pb-door" {
-                return Ok(self.door_trust.borrow().clone());
-            }
-            Ok(self.trust.borrow().clone())
+            let trust_policy = if role == "pb-door" {
+                self.door_trust.borrow().clone()
+            } else {
+                self.trust.borrow().clone()
+            };
+            Ok(RoleInfo {
+                trust_policy,
+                max_session_duration: *self.max_session.borrow(),
+            })
         }
         async fn iam_list_role_policies(&self, role: &str) -> Result<Vec<String>, ReadError> {
             self.gate("inline")?;
@@ -1752,7 +1801,7 @@ mod tests {
             Err(Refusal::TrustAnchor("own trust anchor not found".into()))
         );
 
-        // Three enabled anchors with two live versions: one the log can't explain.
+        // Three enabled anchors with two live versions: refused.
         let f = Fake::good();
         for i in 0..2 {
             f.anchors.borrow_mut().push(TrustAnchorInfo {
@@ -1767,17 +1816,162 @@ mod tests {
         );
     }
 
-    // The role trust policy's SourceArn set must equal the enabled anchors.
+    /// With two live versions (a switch, a way back), a second ENABLED anchor (here
+    /// with the admin's own CA, and named by the trust policy too) is refused; only the box's own may be
+    /// enabled. The box's own alone, with the same two live versions, passes.
     #[test]
-    fn trust_policy_must_match_enabled_anchors() {
-        // A second enabled anchor (allowed by count) that the trust policy doesn't name.
+    fn a_second_enabled_anchor_is_refused_even_with_two_live_versions() {
+        assert_eq!(view().live_pcr0s.len(), 2, "two live versions");
+        let second = format!("{ANCHOR}-admins-ca");
         let f = Fake::good();
         f.anchors.borrow_mut().push(TrustAnchorInfo {
-            arn: format!("{ANCHOR}-2"),
+            arn: second.clone(),
             enabled: true,
             source_type: "CERTIFICATE_BUNDLE".into(),
-            bundle_der: vec![],
+            bundle_der: vec![b"admins-ca".to_vec()],
         });
+        *f.trust.borrow_mut() = text(
+            templates::BOX_ROLE_TRUST,
+            &vars().many("anchor_arns", vec![ANCHOR.into(), second.clone()]),
+        );
+        assert_eq!(
+            run(&f),
+            Err(Refusal::TrustAnchor(format!(
+                "2 enabled trust anchors; only the box's own may be enabled, not [{second:?}]"
+            )))
+        );
+        // The same anchor carrying the box's OWN CA is refused all the same: only the ARN in the config counts.
+        f.anchors.borrow_mut()[1].bundle_der = vec![CA.to_vec()];
+        assert!(matches!(run(&f), Err(Refusal::TrustAnchor(_))));
+        // Disabled, it is left alone (the trust policy names only the own anchor again).
+        f.anchors.borrow_mut()[1].enabled = false;
+        *f.trust.borrow_mut() = text(
+            templates::BOX_ROLE_TRUST,
+            &vars().many("anchor_arns", vec![ANCHOR.into()]),
+        );
+        run(&f).unwrap();
+        // The box's own anchor only, with two live versions: passes, and the read-out holds that one anchor.
+        let r = run(&Fake::good()).unwrap();
+        let anchors: Vec<&str> = r
+            .items
+            .iter()
+            .filter(|i| i.kind == KIND_TRUST_ANCHOR)
+            .map(|i| i.arn.as_str())
+            .collect();
+        assert_eq!(anchors, [ANCHOR]);
+    }
+
+    /// The one-anchor rule's own half: the box's own anchor (the config's ARN, by exact string equality) must
+    /// itself be enabled and a CERTIFICATE_BUNDLE; zero enabled anchors never pass. An anchor whose ARN differs
+    /// from the config's only in case, or by a suffix or a prefix, is not the box's own: it is "another anchor".
+    #[test]
+    fn the_own_anchor_is_the_configs_exact_arn_enabled_and_a_bundle() {
+        // Own disabled, no other enabled: refused.
+        let f = Fake::good();
+        f.anchors.borrow_mut()[0].enabled = false;
+        assert_eq!(
+            run(&f),
+            Err(Refusal::TrustAnchor("own trust anchor disabled".into()))
+        );
+        // Own enabled but not a certificate bundle: refused.
+        let f = Fake::good();
+        f.anchors.borrow_mut()[0].source_type = "AWS_ACM_PCA".into();
+        assert_eq!(
+            run(&f),
+            Err(Refusal::TrustAnchor(format!(
+                "trust anchor {ANCHOR} has source type AWS_ACM_PCA"
+            )))
+        );
+        let near = [
+            ANCHOR.to_uppercase(),
+            format!("{ANCHOR}x"),
+            format!("x{ANCHOR}"),
+        ];
+        for arn in &near {
+            assert_ne!(arn, ANCHOR);
+            // In place of the own anchor (same CA, enabled): the own anchor is missing.
+            let f = Fake::good();
+            f.anchors.borrow_mut()[0].arn = arn.clone();
+            assert_eq!(
+                run(&f),
+                Err(Refusal::TrustAnchor("own trust anchor not found".into())),
+                "{arn}"
+            );
+            // Beside the own anchor, enabled: another anchor, refused.
+            let f = Fake::good();
+            f.anchors.borrow_mut().push(TrustAnchorInfo {
+                arn: arn.clone(),
+                enabled: true,
+                source_type: "CERTIFICATE_BUNDLE".into(),
+                bundle_der: vec![CA.to_vec()],
+            });
+            assert_eq!(
+                run(&f),
+                Err(Refusal::TrustAnchor(format!(
+                    "2 enabled trust anchors; only the box's own may be enabled, not [{arn:?}]"
+                ))),
+                "{arn}"
+            );
+        }
+        // The read-out item names exactly the config's string.
+        let r = run(&Fake::good()).unwrap();
+        let item = r
+            .items
+            .iter()
+            .find(|i| i.kind == KIND_TRUST_ANCHOR)
+            .unwrap();
+        assert_eq!(item.arn, exp().trust_anchor_arn);
+    }
+
+    /// The box role's MaxSessionDuration (GetRole) must be exactly 3600 s: 3600 passes; 43200 (the AWS
+    /// maximum), anything else, or a GetRole answer without the field is refused before the trust comparison.
+    #[test]
+    fn the_box_roles_max_session_duration_must_be_3600() {
+        let f = Fake::good();
+        assert_eq!(*f.max_session.borrow(), Some(BOX_ROLE_MAX_SESSION_SECONDS));
+        run(&f).unwrap();
+        for (why, got) in [
+            ("12 h", Some(43200)),
+            ("one more", Some(3601)),
+            ("shorter", Some(900)),
+            ("missing", None),
+        ] {
+            let f = Fake::good();
+            *f.max_session.borrow_mut() = got;
+            assert_eq!(
+                run(&f),
+                Err(Refusal::Policy {
+                    kind: "role-session",
+                    arn: ROLE.into(),
+                    reason: format!("MaxSessionDuration {got:?}, must be exactly 3600 s"),
+                }),
+                "{why}"
+            );
+        }
+    }
+
+    // The role trust policy's SourceArn set must be exactly the box's own anchor.
+    #[test]
+    fn trust_policy_must_match_enabled_anchors() {
+        // A trust policy that names a second anchor ARN (enabled nowhere, or not yet): refused.
+        let f = Fake::good();
+        *f.trust.borrow_mut() = text(
+            templates::BOX_ROLE_TRUST,
+            &vars().many("anchor_arns", vec![ANCHOR.into(), format!("{ANCHOR}-2")]),
+        );
+        assert!(matches!(
+            run(&f),
+            Err(Refusal::PolicyMismatch {
+                kind: "role-trust",
+                ..
+            })
+        ));
+        // A trust policy that names only another anchor: refused.
+        let f = Fake::good();
+        *f.trust.borrow_mut() = text(
+            templates::BOX_ROLE_TRUST,
+            &vars().many("anchor_arns", vec![format!("{ANCHOR}-2")]),
+        );
         assert!(matches!(
             run(&f),
             Err(Refusal::PolicyMismatch {
@@ -1798,19 +1992,20 @@ mod tests {
                 ..
             })
         ));
-        // Both agree on two anchors: passes.
-        let f = Fake::good();
+        // A second anchor that exists but is disabled, named by the trust policy: still refused.
         f.anchors.borrow_mut().push(TrustAnchorInfo {
-            arn: format!("{ANCHOR}-2"),
-            enabled: true,
+            arn: format!("{ANCHOR}-x"),
+            enabled: false,
             source_type: "CERTIFICATE_BUNDLE".into(),
             bundle_der: vec![],
         });
-        *f.trust.borrow_mut() = text(
-            templates::BOX_ROLE_TRUST,
-            &vars().many("anchor_arns", vec![ANCHOR.into(), format!("{ANCHOR}-2")]),
-        );
-        run(&f).unwrap();
+        assert!(matches!(
+            run(&f),
+            Err(Refusal::PolicyMismatch {
+                kind: "role-trust",
+                ..
+            })
+        ));
     }
 
     // A role has exactly its templated inline policy, nothing attached.
@@ -1915,6 +2110,19 @@ mod tests {
     #[test]
     fn signing_bucket_drift_refused() {
         run(&Fake::good()).unwrap();
+        // A deployed policy from before the replication Denies (the template without them) is refused.
+        let fk = Fake::good();
+        let mut old: serde_json::Value =
+            serde_json::from_str(fk.bucket.borrow().policy.as_deref().unwrap()).unwrap();
+        let statements = old["Statement"].as_array_mut().unwrap();
+        let n = statements.len();
+        statements.retain(|s| s["Sid"] != "NoReplicationIn" && s["Sid"] != "NoReplicationOut");
+        assert_eq!(statements.len() + 2, n, "the two statements were there");
+        fk.bucket.borrow_mut().policy = Some(old.to_string());
+        assert!(
+            matches!(run(&fk), Err(Refusal::Bucket { .. })),
+            "a policy without the replication Denies"
+        );
         let drifted = |f: &dyn Fn(&mut crate::bucket::BucketSettings)| {
             let fk = Fake::good();
             f(&mut fk.bucket.borrow_mut());
@@ -2238,6 +2446,66 @@ mod tests {
         ));
     }
 
+    /// Every mode A key the image lists is read in the full check, not only the newest.
+    /// A grant, an edited policy or a failed read on an OLDER key refuses the round; each older key is in the
+    /// read-out.
+    #[test]
+    fn every_listed_rulebook_key_is_checked_in_the_full_check() {
+        const OLD: &str = "arn:aws:kms:eu-central-1:111122223333:key/rb-old";
+        let e = Expectations {
+            older_rulebook_key_arns: vec![OLD.into()],
+            ..exp()
+        };
+        let good_old = |f: &Fake| {
+            let p = f.key(RB).unwrap().1;
+            f.keys
+                .borrow_mut()
+                .insert(OLD.into(), (true, p, vec![], vec![]));
+        };
+        let f = Fake::good();
+        good_old(&f);
+        let r = block(check_box_settings(&f, &f, &e, &view(), CA)).unwrap();
+        for kind in [KIND_KEY_POLICY, KIND_GRANTS] {
+            assert!(
+                r.items.iter().any(|i| i.kind == kind && i.arn == OLD),
+                "{kind}"
+            );
+        }
+        // A grant on the older key.
+        f.keys.borrow_mut().get_mut(OLD).unwrap().2 = vec!["g-old".into()];
+        assert_eq!(
+            block(check_box_settings(&f, &f, &e, &view(), CA)),
+            Err(Refusal::Grants {
+                arn: OLD.into(),
+                count: 1
+            })
+        );
+        // An extra Decrypt right on the older key's policy.
+        let f = Fake::good();
+        good_old(&f);
+        let p = f
+            .key(OLD)
+            .unwrap()
+            .1
+            .replace("\"kms:Decrypt\"", "\"kms:Decrypt\",\"kms:ReEncryptFrom\"");
+        assert_ne!(p, f.key(OLD).unwrap().1, "the edit applied");
+        f.set_policy(OLD, p);
+        assert!(matches!(
+            block(check_box_settings(&f, &f, &e, &view(), CA)),
+            Err(Refusal::PolicyMismatch {
+                kind: "rulebook-key",
+                ref arn,
+                ..
+            }) if arn == OLD
+        ));
+        // The older key can't be read (gone, or no right): refused.
+        let f = Fake::good();
+        assert!(matches!(
+            block(check_box_settings(&f, &f, &e, &view(), CA)),
+            Err(Refusal::Read(_))
+        ));
+    }
+
     #[test]
     fn exchange_key_checks() {
         let arn = "arn:aws:kms:eu-central-1:111122223333:key/ex";
@@ -2413,14 +2681,10 @@ mod tests {
             templates::BOX_ROLE_TRUST,
             &vars().many("anchor_arns", vec![ANCHOR.into(), format!("{ANCHOR}-2")]),
         );
-        let r = run(&f).unwrap();
-        let anchors: Vec<&str> = r
-            .items
-            .iter()
-            .filter(|i| i.kind == KIND_TRUST_ANCHOR)
-            .map(|i| i.arn.as_str())
-            .collect();
-        assert_eq!(anchors, [ANCHOR.to_string(), format!("{ANCHOR}-2")]);
+        // A second enabled anchor is refused, even when the trust policy names both.
+        assert!(
+            matches!(run(&f), Err(Refusal::TrustAnchor(m)) if m.contains("2 enabled trust anchors"))
+        );
     }
 
     // Allowed key metadata per kind of key.

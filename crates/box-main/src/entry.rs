@@ -21,7 +21,6 @@ use std::time::Duration;
 
 use hyper::header::COOKIE;
 use hyper::HeaderMap;
-use keys_ui::Theme;
 use pb_formats::B64u;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -31,7 +30,8 @@ use tokio::time::Instant;
 pub const BROWSER_COOKIE: &str = "__Host-entry";
 /// The visit itself.
 pub const VISIT_COOKIE: &str = "__Host-visit";
-/// The theme the visitor uses in PB, `light` or `dark`. Display only: it picks which of the page's two looks is served.
+/// The theme cookie earlier versions set from the app's link. No longer read or set (the page reads the app's own
+/// cookie itself, theme.js); the hand-over clears what an earlier visit left.
 pub const THEME_COOKIE: &str = "__Host-theme";
 /// PB's page that signs the user in and sends the browser back: the one link callback with exactly this path.
 pub const PB_ENTRY_PATH: &str = "/keys-entry";
@@ -41,7 +41,7 @@ pub const VISIT_TTL: Duration = Duration::from_secs(30 * 60);
 /// Most live tickets, and most live visits. Full: no new one until some expire; none is evicted early.
 pub const MAX_LIVE: usize = 10_000;
 
-type Digest32 = [u8; 32];
+pub type Digest32 = [u8; 32];
 
 fn sha256(b: &[u8]) -> Digest32 {
     Sha256::digest(b).into()
@@ -50,12 +50,49 @@ fn sha256(b: &[u8]) -> Digest32 {
 struct Ticket {
     browser: Digest32,
     until: Instant,
+    /// PB's account name for this ticket (display only), carried to the visit it opens.
+    account: Option<String>,
+    /// SHA-256 of the hand-over fragment PB's server made for this entry, carried to the visit it opens.
+    fragment: Option<Digest32>,
+    /// PB's signed-in user's own identities (box-confirmed links only, at most 8, lowercase hex), carried to the visit.
+    identities: Vec<String>,
+}
+
+/// What PB announced with a ticket (pb-formats PageEntryRequest), each checked by the caller.
+#[derive(Default)]
+pub struct Announced {
+    /// The account name, display only.
+    pub account: Option<String>,
+    /// The hand-over check: SHA-256 of the hand-over fragment PB's server made for this entry.
+    pub fragment: Option<Digest32>,
+    /// The user's own identities, lowercase hex (box-confirmed links only, at most [`MAX_IDENTITIES`]).
+    pub identities: Vec<String>,
+}
+
+/// At most this many identities per entry.
+pub const MAX_IDENTITIES: usize = 8;
+
+struct Visit {
+    until: Instant,
+    account: Option<String>,
+    /// The announced fragment's hash; taken (None) by the first ask, whatever its answer: used once.
+    fragment: Option<Digest32>,
+    /// The visit's own identities (from its ticket): whose key and identity records this visit may read.
+    identities: Vec<String>,
 }
 
 #[derive(Default)]
 struct State {
     tickets: HashMap<Digest32, Ticket>,
-    visits: HashMap<Digest32, Instant>,
+    visits: HashMap<Digest32, Visit>,
+}
+
+/// An account name the box will hand to a visit's page: at most 254 printable ASCII characters, exactly one "@" with
+/// something on both sides, nothing else (a stricter form of the page's own parseAccount).
+pub fn valid_account(s: &str) -> bool {
+    s.len() <= 254
+        && s.bytes().all(|b| (0x21..=0x7e).contains(&b))
+        && matches!(s.split_once('@'), Some((l, r)) if !l.is_empty() && !r.is_empty() && !r.contains('@'))
 }
 
 /// No room for another ticket or visit; retry later.
@@ -100,6 +137,21 @@ impl EntryGate {
 
     /// PB's request (mutual TLS only): `ticket` (fresh random bytes) for the browser whose cookie hashes to `browser`.
     pub fn issue(&self, browser: Digest32, ticket: &Digest32) -> Result<(), Full> {
+        self.issue_for(browser, ticket, Announced::default())
+    }
+
+    /// As [`Self::issue`], with what PB announced for the visit this ticket opens (each checked by the caller).
+    pub fn issue_for(
+        &self,
+        browser: Digest32,
+        ticket: &Digest32,
+        a: Announced,
+    ) -> Result<(), Full> {
+        let Announced {
+            account,
+            fragment,
+            identities,
+        } = a;
         let now = Instant::now();
         let mut s = self.lock();
         s.tickets.retain(|_, t| t.until > now);
@@ -111,6 +163,9 @@ impl EntryGate {
             Ticket {
                 browser,
                 until: now + TICKET_TTL,
+                account,
+                fragment,
+                identities,
             },
         );
         Ok(())
@@ -131,12 +186,23 @@ impl EntryGate {
             Some(t) if t.until > now && t.browser == sha256(browser) => {}
             _ => return Err(Refused::NotThisBrowser),
         }
-        s.visits.retain(|_, until| *until > now);
+        s.visits.retain(|_, v| v.until > now);
         if s.visits.len() >= MAX_LIVE {
             return Err(Refused::Full);
         }
-        s.tickets.remove(&id);
-        s.visits.insert(sha256(visit), now + VISIT_TTL);
+        let (account, fragment, identities) =
+            s.tickets.remove(&id).map_or((None, None, Vec::new()), |t| {
+                (t.account, t.fragment, t.identities)
+            });
+        s.visits.insert(
+            sha256(visit),
+            Visit {
+                until: now + VISIT_TTL,
+                account,
+                fragment,
+                identities,
+            },
+        );
         Ok(())
     }
 
@@ -166,7 +232,49 @@ impl EntryGate {
         self.lock()
             .visits
             .get(&sha256(&v))
-            .is_some_and(|until| *until > now)
+            .is_some_and(|x| x.until > now)
+    }
+
+    /// The account name of these headers' live visit, if PB named one with its ticket.
+    pub fn account(&self, headers: &HeaderMap) -> Option<String> {
+        let v = cookie(headers, VISIT_COOKIE)?;
+        let now = Instant::now();
+        self.lock()
+            .visits
+            .get(&sha256(&v))
+            .filter(|x| x.until > now)
+            .and_then(|x| x.account.clone())
+    }
+
+    /// The identities PB announced for these headers' live visit (none without a visit or an announcement).
+    pub fn identities(&self, headers: &HeaderMap) -> Vec<String> {
+        let Some(v) = cookie(headers, VISIT_COOKIE) else {
+            return Vec::new();
+        };
+        let now = Instant::now();
+        self.lock()
+            .visits
+            .get(&sha256(&v))
+            .filter(|x| x.until > now)
+            .map(|x| x.identities.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether `sha` is the fragment hash announced for these headers' live visit. Asked once per visit: the first
+    /// ask takes the announcement away whatever it answers, so a second ask, another value, a visit without one or no
+    /// visit are all `false`, alike (the caller answers every miss the same way).
+    pub fn fragment_once(&self, headers: &HeaderMap, sha: &Digest32) -> bool {
+        let Some(v) = cookie(headers, VISIT_COOKIE) else {
+            return false;
+        };
+        let now = Instant::now();
+        let mut s = self.lock();
+        let Some(x) = s.visits.get_mut(&sha256(&v)).filter(|x| x.until > now) else {
+            return false;
+        };
+        let announced = x.fragment.take();
+        // Constant time on the 32 bytes: no timing hint about how much of a guess was right.
+        announced.is_some_and(|a| a.iter().zip(sha.iter()).fold(0u8, |d, (p, q)| d | (p ^ q)) == 0)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -212,39 +320,39 @@ pub fn cookie(headers: &HeaderMap, name: &str) -> Option<Digest32> {
     decode32(&cookie_text(headers, name)?)
 }
 
+/// Read as bytes, one pair at a time: a pair that isn't visible ASCII (a cookie another host on the same site set,
+/// e.g. on the parent domain) is skipped instead of hiding every other cookie. A pair with our name still counts in
+/// full: ours sent twice, or ours with a value that isn't ASCII, is `None`.
 fn cookie_text(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut found = None;
     for h in headers.get_all(COOKIE) {
-        for pair in h.to_str().ok()?.split(';') {
-            if let Some((k, v)) = pair.trim().split_once('=') {
-                if k == name && found.replace(v.to_owned()).is_some() {
-                    return None;
-                }
+        for pair in h.as_bytes().split(|b| *b == b';') {
+            let pair = pair.trim_ascii();
+            let Some(eq) = pair.iter().position(|b| *b == b'=') else {
+                continue;
+            };
+            let (k, v) = (&pair[..eq], &pair[eq + 1..]);
+            if k != name.as_bytes() {
+                continue;
+            }
+            let v = std::str::from_utf8(v)
+                .ok()
+                .filter(|v| v.bytes().all(|b| b.is_ascii_graphic()));
+            if found.replace(v?.to_owned()).is_some() {
+                return None;
             }
         }
     }
     found
 }
 
-/// `light` or `dark`, and nothing else.
-fn theme(s: &str) -> Option<Theme> {
-    match s {
-        "light" => Some(Theme::Light),
-        "dark" => Some(Theme::Dark),
-        _ => None,
-    }
-}
-
-/// The theme to serve the page in; `None`: the browser's own setting decides.
-pub fn theme_of(headers: &HeaderMap) -> Option<Theme> {
-    theme(&cookie_text(headers, THEME_COOKIE)?)
-}
-
-/// What the entry page hands over: the ticket from the fragment, and the theme PB shows, which only display uses.
+/// What the entry page hands over: the ticket from the fragment. The app's link may still carry a theme, which the
+/// entry page passes on: accepted as a string or null, and ignored (the page shows the app's cookie, theme.js).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     ticket: String,
+    #[allow(dead_code)]
     theme: Option<String>,
 }
 
@@ -252,22 +360,6 @@ impl Entry {
     pub fn ticket(&self) -> Option<Digest32> {
         decode32(&self.ticket)
     }
-
-    /// An unknown theme is as if absent.
-    pub fn theme(&self) -> Option<Theme> {
-        theme(self.theme.as_deref()?)
-    }
-}
-
-pub fn theme_cookie(t: Theme) -> String {
-    let v = match t {
-        Theme::Light => "light",
-        Theme::Dark => "dark",
-    };
-    format!(
-        "{THEME_COOKIE}={v}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={}",
-        VISIT_TTL.as_secs()
-    )
 }
 
 /// `Set-Cookie` for this host only, over TLS only, out of reach of scripts, and not sent by other sites' forms or
@@ -293,6 +385,8 @@ mod tests {
     const B: Digest32 = [2; 32];
     const T: Digest32 = [3; 32];
     const V: Digest32 = [4; 32];
+    const W: Digest32 = [5; 32];
+    const T2: Digest32 = [6; 32];
 
     fn with(cookies: &[String]) -> HeaderMap {
         let mut h = HeaderMap::new();
@@ -316,6 +410,203 @@ mod tests {
         // Replay: used up.
         assert_eq!(g.enter(&A, &T, &B), Err(Refused::NotThisBrowser));
         assert!(!g.visiting(&visit(&B)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_account_goes_with_its_ticket_to_that_visit_only_and_ends_with_it() {
+        let g = EntryGate::default();
+        g.issue_for(
+            sha256(&A),
+            &T,
+            Announced {
+                account: Some("ann@example.com".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(g.account(&visit(&V)), None, "no visit yet");
+        g.enter(&A, &T, &V).unwrap();
+        assert_eq!(g.account(&visit(&V)).as_deref(), Some("ann@example.com"));
+        assert_eq!(g.account(&visit(&W)), None, "another visit sees nothing");
+        // A ticket without one opens a visit without one; a new ticket and visit replace the old one's.
+        g.issue(sha256(&A), &T2).unwrap();
+        g.enter(&A, &T2, &W).unwrap();
+        assert_eq!(g.account(&visit(&W)), None);
+        // The visit's end and /leave take it away.
+        tokio::time::advance(VISIT_TTL).await;
+        assert_eq!(g.account(&visit(&V)), None);
+        g.issue_for(
+            sha256(&A),
+            &T,
+            Announced {
+                account: Some("b@c.d".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        g.enter(&A, &T, &V).unwrap();
+        g.leave(&visit(&V));
+        assert_eq!(g.account(&visit(&V)), None);
+    }
+
+    // The identities PB announces go with their ticket to that visit only, end with it, and a ticket without them
+    // opens a visit without them.
+    #[tokio::test(start_paused = true)]
+    async fn the_identities_go_with_their_ticket_to_that_visit_only_and_end_with_it() {
+        let g = EntryGate::default();
+        let ids = vec!["ab".repeat(32), "cd".repeat(32)];
+        g.issue_for(
+            sha256(&A),
+            &T,
+            Announced {
+                identities: ids.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(g.identities(&visit(&V)).is_empty(), "no visit yet");
+        g.enter(&A, &T, &V).unwrap();
+        assert_eq!(g.identities(&visit(&V)), ids);
+        assert!(
+            g.identities(&visit(&W)).is_empty(),
+            "another visit sees nothing"
+        );
+        assert!(
+            g.identities(&HeaderMap::new()).is_empty(),
+            "no cookie sees nothing"
+        );
+        g.issue(sha256(&A), &T2).unwrap();
+        g.enter(&A, &T2, &W).unwrap();
+        assert!(g.identities(&visit(&W)).is_empty(), "a ticket without them");
+        tokio::time::advance(VISIT_TTL).await;
+        assert!(g.identities(&visit(&V)).is_empty(), "the visit's end");
+        g.issue_for(
+            sha256(&A),
+            &T,
+            Announced {
+                identities: ids,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        g.enter(&A, &T, &V).unwrap();
+        g.leave(&visit(&V));
+        assert!(g.identities(&visit(&V)).is_empty(), "/leave");
+    }
+
+    // The hand-over check: the announced fragment hash answers true once, to its own visit and the exact value only.
+    #[tokio::test(start_paused = true)]
+    async fn the_fragment_is_asked_once_by_its_own_visit() {
+        let g = EntryGate::default();
+        let f: Digest32 = [9; 32];
+        g.issue_for(
+            sha256(&A),
+            &T,
+            Announced {
+                fragment: Some(f),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        g.enter(&A, &T, &V).unwrap();
+        assert!(!g.fragment_once(&visit(&W), &f), "another visit");
+        assert!(!g.fragment_once(&HeaderMap::new(), &f), "no visit");
+        assert!(g.fragment_once(&visit(&V), &f));
+        assert!(!g.fragment_once(&visit(&V), &f), "used once");
+        g.issue_for(
+            sha256(&A),
+            &T2,
+            Announced {
+                fragment: Some(f),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        g.enter(&A, &T2, &W).unwrap();
+        assert!(!g.fragment_once(&visit(&W), &[8; 32]), "another value");
+        assert!(!g.fragment_once(&visit(&W), &f), "spent by the wrong ask");
+    }
+
+    // A new ticket entered while an older visit is still live: the new visit has the NEW fragment and identities only;
+    // nothing of the old one carries over.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_entry_replaces_the_fragment_and_the_identities() {
+        let g = EntryGate::default();
+        let (f1, f2): (Digest32, Digest32) = ([1; 32], [2; 32]);
+        let (i1, i2) = (vec!["ab".repeat(32)], vec!["cd".repeat(32)]);
+        g.issue_for(
+            sha256(&A),
+            &T,
+            Announced {
+                fragment: Some(f1),
+                identities: i1.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        g.enter(&A, &T, &V).unwrap();
+        g.issue_for(
+            sha256(&A),
+            &T2,
+            Announced {
+                fragment: Some(f2),
+                identities: i2.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        g.enter(&A, &T2, &W).unwrap();
+        assert_eq!(g.identities(&visit(&W)), i2);
+        assert!(
+            !g.fragment_once(&visit(&W), &f1),
+            "the old fragment doesn't count in the new visit"
+        );
+        let g2 = EntryGate::default();
+        g2.issue_for(
+            sha256(&A),
+            &T,
+            Announced {
+                fragment: Some(f1),
+                identities: i1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        g2.enter(&A, &T, &V).unwrap();
+        g2.issue_for(
+            sha256(&A),
+            &T2,
+            Announced {
+                fragment: Some(f2),
+                identities: i2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        g2.enter(&A, &T2, &W).unwrap();
+        assert!(
+            g2.fragment_once(&visit(&W), &f2),
+            "the new fragment counts in the new visit"
+        );
+    }
+
+    #[test]
+    fn only_a_plain_account_name_is_kept() {
+        assert!(valid_account("ann@example.com"));
+        for bad in [
+            "",
+            "no-at",
+            "@x",
+            "x@",
+            "a@b@c",
+            "a b@c",
+            "a\u{202e}@x.y",
+            "ä@x.y",
+            "a@b\n",
+        ] {
+            assert!(!valid_account(bad), "{bad:?}");
+        }
+        assert!(!valid_account(&format!("{}@x.y", "a".repeat(260))));
     }
 
     #[tokio::test(start_paused = true)]
@@ -424,20 +715,67 @@ mod tests {
         }
     }
 
+    /// A header with raw bytes, as a browser sends a UTF-8 cookie another host on the same site set.
+    fn raw(bytes: &[u8]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.append(COOKIE, HeaderValue::from_bytes(bytes).unwrap());
+        h
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_neighbours_non_ascii_cookie_does_not_hide_the_visit() {
+        let g = EntryGate::default();
+        g.issue(sha256(&A), &T).unwrap();
+        g.enter(&A, &T, &V).unwrap();
+        let v = B64u::encode(&V).0;
+        let name = VISIT_COOKIE;
+        // In the same header, before and after ours, and in a header of its own.
+        for h in [
+            raw(format!("x=\u{e9}; {name}={v}").as_bytes()),
+            raw(format!("{name}={v}; x=\u{e9}; y=\u{fffd}").as_bytes()),
+            {
+                let mut h = raw("x=\u{e9}".as_bytes());
+                h.append(
+                    COOKIE,
+                    HeaderValue::from_str(&format!("{name}={v}")).unwrap(),
+                );
+                h
+            },
+        ] {
+            assert_eq!(cookie(&h, name), Some(V), "{h:?}");
+            assert!(g.visiting(&h), "{h:?}");
+        }
+    }
+
     #[test]
-    fn a_theme_is_light_or_dark_and_never_decides_about_the_ticket() {
+    fn our_cookie_twice_or_not_ascii_still_counts_as_none_next_to_a_neighbours() {
+        let v = B64u::encode(&V).0;
+        let name = VISIT_COOKIE;
+        for bad in [
+            format!("x=\u{e9}; {name}={v}; {name}={v}"),
+            format!("{name}={v}; x=\u{e9}; {name}={v}"),
+            format!("x=\u{e9}; {name}=\u{e9}{v}"),
+            format!("{name}={v}; {name}=\u{e9}"),
+        ] {
+            assert_eq!(cookie(&raw(bad.as_bytes()), name), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_theme_is_accepted_and_ignored_and_never_decides_about_the_ticket() {
         let t = B64u::encode(&T).0;
         let parse = |b: String| serde_json::from_str::<Entry>(&b).ok();
-        for (theme, want) in [
-            ("null", None),
-            ("\"light\"", Some(Theme::Light)),
-            ("\"dark\"", Some(Theme::Dark)),
-            ("\"\"", None),
-            ("\"LIGHT\"", None),
-            ("\"\\u003cscript\\u003e\"", None),
+        // The app's link still carries one: any string or null is accepted, and changes nothing.
+        for theme in [
+            "null",
+            "\"light\"",
+            "\"dark\"",
+            "\"\"",
+            "\"LIGHT\"",
+            "\"\\u003cscript\\u003e\"",
         ] {
             let e = parse(format!(r#"{{"ticket":"{t}","theme":{theme}}}"#)).unwrap();
-            assert_eq!((e.ticket(), e.theme()), (Some(T), want), "{theme}");
+            assert_eq!(e.ticket(), Some(T), "{theme}");
         }
         for bad in [
             format!(r#"{{"ticket":"{t}","theme":7}}"#),
@@ -454,11 +792,6 @@ mod tests {
             None
         );
         let h = |v: &str| with(&[format!("{THEME_COOKIE}={v}")]);
-        assert_eq!(theme_of(&h("dark")), Some(Theme::Dark));
-        for bad in ["", "light;x", "Light", "url(x)"] {
-            let want = bad.starts_with("light;").then_some(Theme::Light); // a cookie ends at ';'
-            assert_eq!(theme_of(&h(bad)), want, "{bad}");
-        }
         assert!(!EntryGate::default().visiting(&h("light")));
     }
 

@@ -40,6 +40,18 @@ pub struct StaticAsset {
     pub body: &'static [u8],
 }
 
+/// Whose integrations GET /v1/integrations answers for (one query form each, anything else refused).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IntegrationsFor {
+    /// No query: no particular fund, as a fund that does not accept the fast lane (`accept_fast_lane` false).
+    Any,
+    /// `?tenant=<64 hex>`: that fund's own rule book decides.
+    Fund(Hash32),
+    /// `?fund=new`: a fund without a rule book yet, answered as its FIRST rule book takes it (the fast lane accepted).
+    /// It accepts nothing: the box checks the host again, against the fund's own rule book, at its first key.
+    NewFund,
+}
+
 pub trait BoxApi: Send + Sync + 'static {
     fn attestation(
         &self,
@@ -119,12 +131,18 @@ pub trait BoxApi: Send + Sync + 'static {
     }
     fn identity(&self, id: Hash32) -> impl Future<Output = ApiResult<IdentityRecord>> + Send;
     fn key(&self, key_ref: Hash32) -> impl Future<Output = ApiResult<KeyRecord>> + Send;
+    /// The approvers of `tenant`'s rule book the box enforces NOW (its own verified copy), for the keys host's small
+    /// approver view of a key record. None: no rule book in force here (or unreadable): nobody gets that view.
+    fn approvers(&self, tenant: Hash32) -> impl Future<Output = Option<Vec<Hash32>>> + Send {
+        let _ = tenant;
+        async { None }
+    }
     fn enforced(&self, tenant: Hash32) -> impl Future<Output = ApiResult<BoxRecord>> + Send;
     /// PB mTLS listener only: the exchanges the fund can be served at, from a release log read for this call. An
-    /// unreadable log is an error, never an earlier answer. `None`: no particular fund.
+    /// unreadable log is an error, never an earlier answer. See [`IntegrationsFor`].
     fn integrations(
         &self,
-        tenant: Option<Hash32>,
+        r#for: IntegrationsFor,
     ) -> impl Future<Output = ApiResult<IntegrationsResponse>> + Send;
     /// `caller` is the verified enrolled PB server (mutual TLS).
     fn order(
@@ -208,7 +226,7 @@ impl BoxApi for NotWired {
     async fn enforced(&self, _: Hash32) -> ApiResult<BoxRecord> {
         starting()
     }
-    async fn integrations(&self, _: Option<Hash32>) -> ApiResult<IntegrationsResponse> {
+    async fn integrations(&self, _: IntegrationsFor) -> ApiResult<IntegrationsResponse> {
         starting()
     }
     async fn order(&self, _: PeerIdentity, _: OrderRequest) -> ApiResult<OrderResponse> {

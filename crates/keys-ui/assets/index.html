@@ -5,23 +5,34 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Caphub keys</title>
+<script src="/theme.js"></script>
+<link rel="preload" href="/fonts/jetbrains-mono-latin-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/brand.css">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/light.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="/light.css">
+<link rel="stylesheet" href="/toast.css">
+<link rel="stylesheet" href="/sidebar.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
-<header>
-  <p id="pb-home-bar" hidden><a id="pb-home" rel="noreferrer">← Back to PB</a></p>
-  <h1><img src="/logo.png" alt="" width="24" height="24" class="logo"> Caphub</h1>
-  <div id="link-bar" class="warn wrap" hidden>
-    <p id="link-what"></p>
+<header class="topbar">
+  <div class="topbar-in">
+    <h1 class="bar-title">Signing box</h1>
+    <div id="account" class="account">
+      <button type="button" id="account-button" class="account-button" aria-haspopup="menu" aria-expanded="false" aria-controls="account-items" aria-label="Menu"><svg class="user" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M17.982 18.725A7.488 7.488 0 0 0 12 15.75a7.488 7.488 0 0 0-5.982 2.975m11.963 0a9 9 0 1 0-11.963 0m11.963 0A8.966 8.966 0 0 1 12 21a8.966 8.966 0 0 1-5.982-2.275M15 9.75a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg><span id="account-name" class="account-name" hidden></span></button>
+      <div id="account-items" class="account-items" hidden>
+        <div id="account-head" class="account-head" hidden><p id="account-head-name" class="account-head-name"></p><p id="account-email" class="account-head-email"></p></div>
+        <ul id="account-list" role="menu" aria-label="Menu"></ul>
+      </div>
+    </div>
   </div>
 </header>
 <main>
+  <p id="pb-home-bar" class="backbar" hidden><a id="pb-home" rel="noreferrer"><svg class="arrow" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8H3M7 4L3 8l4 4"/></svg> Back to Caphub</a></p>
   <section id="choose" hidden>
-    <h2>Your trading key</h2>
-    <p><button type="button" id="use-passkey">Use your trading key</button></p>
+    <h2>Confirm it's you</h2>
+    <p id="choose-what">Confirm with your trading key.</p>
+    <p><button type="button" id="use-passkey">Use trading key</button></p>
     <p id="choose-msg" class="msg" role="status"></p>
   </section>
 
@@ -32,107 +43,133 @@
         <li class="done"><span>Trading key</span></li>
         <li class="current" aria-current="step"><span>Recovery &amp; passkey</span></li>
       </ol>
+      <p class="step-count" id="step-count">Step 3 of 3</p>
     </div>
     <h2>Recovery &amp; passkey</h2>
     <p class="substep" id="register-title">3a · Save your recovery code</p>
     <div id="recover-fields" hidden>
-      <p class="warn">Recovering identity <code id="recover-identity"></code>. Your new trading key replaces the old one.</p>
+      <p>Enter your recovery code to make a new trading key. It replaces the old one.</p>
+      <table class="facts"><tbody>
+        <tr id="recover-return-row" hidden><td>Afterwards you go back to</td><td id="recover-return"></td></tr>
+      </tbody></table>
       <label>Your current recovery code <input id="old-code" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
     </div>
+    <p id="new-code-label" class="lead" hidden>Your new recovery code</p>
     <div id="code-block" class="code-row">
-      <p>Write down your recovery code. It is the only way back in, if you lose your trading key, and it is shown once.</p>
+      <p>Write down this recovery code. You need it if you lose your trading key. It is shown only once.</p>
       <p class="code" id="recovery-code"></p>
       <p class="icons"><button type="button" id="copy-code" class="quiet icon" aria-label="Copy" title="Copy"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg></button> <button type="button" id="new-code" class="quiet icon" aria-label="Another code" title="Another code"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button></p>
-      <label class="check"><input type="checkbox" id="code-saved"> I saved the recovery code</label>
     </div>
-    <p id="never-stored">Caphub never stores your recovery code while it can be used: only you have it.</p>
-    <p id="confirm-hint" class="kept" hidden>Created. Press "Confirm once more": your device asks for the same trading key one more time.</p>
-    <p id="code-kept" class="kept" hidden>Your recovery code is saved. Now issue your trading key.</p>
-    <p><button type="button" id="register" disabled>Issue the trading key</button> <button type="button" id="register-confirm" hidden>Confirm once more</button></p>
+    <p id="never-stored">Only you have this code. We can't restore it.</p>
+    <p id="confirm-hint" class="kept" hidden>Created. Press "Confirm once more" and confirm the same key again.</p>
+    <p id="code-kept" class="kept" hidden>You saved your recovery code. Now issue your trading key.</p>
+    <p><button type="button" id="register">Issue the trading key</button> <button type="button" id="register-confirm" hidden>Confirm once more</button></p>
+    <p id="unused-key" class="note" hidden></p>
     <p id="register-msg" class="msg" role="status"></p>
     <p id="use-existing-bar" hidden><button type="button" id="use-existing">Use it</button></p>
     <p id="start-again-bar" hidden><button type="button" id="start-again">Start again</button></p>
+    <details id="recover-details" class="more" hidden><summary>Details</summary><p class="note">Identity <code id="recover-identity"></code></p></details>
   </section>
 
-  <section id="connect" class="wrap wide" hidden>
+  <section id="connect" class="wrap" hidden>
     <h2>Connect an exchange key</h2>
-    <p class="note">Identity <code id="identity"></code></p>
+    <!-- The key's rules first, then the case's sentence, then the address right above the fields. -->
+    <div class="rules">
+      <p>The key on the exchange:</p>
+      <ul id="key-rules"></ul>
+      <ul class="ip-rule"><li id="door-ip-bar" hidden><span id="door-ip"></span><span class="ip-keep"><span id="door-ip-last"></span> <button type="button" id="copy-door-ip" class="copy-icon" aria-label="Copy" title="Copy"><svg class="glyph" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H9.75"/></svg><svg class="tick" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5"/></svg></button> <span class="info"><button type="button" class="info-icon" aria-label="About this IP" aria-describedby="door-ip-tip" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z"/></svg></button><span id="door-ip-tip" class="tip" role="tooltip">A key with other permissions or another IP is refused.<span id="door-ip-bybit" hidden> Bybit stops this key 7 days after you change your Bybit password. Then connect a new key.</span></span></span></span></li></ul>
+    </div>
+    <p id="connect-first" class="lead" hidden>This is your fund's first key. Your fund starts with no limits.</p>
     <form id="connect-form">
-      <label>Exchange
+      <label id="exchange-row">Exchange
         <select id="connect-exchange">
           <option value="bybit">Bybit</option><option value="okx">OKX</option>
           <option value="binance">Binance</option><option value="deribit">Deribit</option>
           <option value="coinbase">Coinbase</option>
         </select></label>
       <div id="connect-host-block" hidden>
-        <p>Exchange address, named by PB. The box uses this key only there. Check that it is your exchange's own.</p>
-        <p id="connect-host" class="host"></p>
+        <p class="named"><span id="connect-exchange-name"></span> · <span id="connect-host" class="host"></span> <span class="info"><button type="button" class="info-icon" aria-label="About this address" aria-describedby="connect-host-tip" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z"/></svg></button><span id="connect-host-tip" class="tip" role="tooltip">Check that this is your exchange's address.</span></span></p>
       </div>
-      <label>How
+      <label id="intake-row">How
         <select id="connect-intake">
           <option value="pasted">Paste the secret the exchange made</option>
         </select></label>
-      <label>Key type
+      <label id="spec-row">Key type
         <select id="connect-spec">
           <option value="hmac_sha256">HMAC-SHA256</option>
         </select></label>
-      <label>Exchange key id <input id="connect-key-id" autocomplete="off" spellcheck="false" maxlength="128" required></label>
+      <label>API key <input id="connect-key-id" autocomplete="off" spellcheck="false" maxlength="128" required></label>
       <div id="pasted-fields" hidden>
-        <label>Secret <input id="connect-secret" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+        <label>API secret <input id="connect-secret" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
       </div>
-      <label>Passphrase (only for exchanges that use one, e.g. OKX)
+      <label id="passphrase-row">Passphrase
         <input id="connect-passphrase" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
-      <p class="note">On the exchange: trading only, withdrawals off, and allow only the box's IP. The box checks all three before the key is used.</p>
-      <p id="door-ip-bar" hidden><span id="door-ip"></span> <button type="button" id="copy-door-ip" class="quiet">Copy</button></p>
       <p><button type="submit">Review</button></p>
     </form>
     <p id="connect-msg" class="msg" role="status"></p>
   </section>
 
-  <section id="review" class="wrap wide" hidden>
-    <h2>Review exactly what you sign</h2>
+  <section id="review" class="wrap" hidden>
+    <h2>Review what you sign</h2>
     <p id="review-step" class="substep" hidden></p>
-    <p id="review-next" class="kept" hidden>Key connected. Now attach it to your fund: approve once more.</p>
-    <p id="review-link" class="warn" hidden>This statement came from a link. Sign it only if you asked PB for exactly this change.</p>
-    <p>Your trading key signs this statement and nothing else. Check every field.</p>
+    <p id="review-next" class="kept" hidden>Key connected. Now link it to your fund: sign once more.</p>
+    <p id="review-what" class="lead"></p>
+    <table class="facts"><tbody id="review-summary"></tbody></table>
     <div id="review-host-block" hidden>
-      <h3>Exchange address</h3>
-      <p>The box uses this key only at this address. Check that it is your exchange's own.</p>
-      <p id="review-host" class="host"></p>
+      <p class="named"><span class="label">Exchange address</span> <span id="review-host" class="host"></span> <span class="info"><button type="button" class="info-icon" aria-label="About this address" aria-describedby="review-host-tip" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z"/></svg></button><span id="review-host-tip" class="tip" role="tooltip">The box uses this key only at this address. Check that it is your exchange's own.</span></span></p>
     </div>
-    <p id="review-time" class="note"></p>
-    <table class="fields"><tbody id="review-fields"></tbody></table>
-    <details><summary>The exact bytes (canonical JSON)</summary><pre id="review-canonical"></pre></details>
-    <div id="review-genesis" hidden>
-      <h3>No limits</h3>
-      <p>This is your fund's first key. Signing also creates its rule book, version 1, which sets no limits. You can add limits later.</p>
-      <table class="fields"><tbody id="review-rb-fields"></tbody></table>
-      <p id="review-rb-hash" class="note"></p>
-      <details><summary>The rule book's exact bytes (canonical JSON)</summary><pre id="review-rb-canonical"></pre></details>
-    </div>
-    <p><button type="button" id="sign">Sign with trading key</button> <button type="button" id="cancel" class="quiet">Cancel</button></p>
-    <p id="review-msg" class="msg" role="status"></p>
+    <p id="review-key-note" hidden></p>
+    <p id="review-msg" class="msg" role="status" aria-live="polite"></p>
+    <p><button type="button" id="sign">Sign with trading key</button> <button type="button" id="review-again" hidden>Enter the key again</button> <button type="button" id="cancel" class="quiet cancel">Cancel</button></p>
+    <details class="more"><summary>Details</summary>
+      <p>Your trading key signs exactly this and nothing else.</p>
+      <p class="note">Identity <code id="identity"></code></p>
+      <p id="review-time" class="note"></p>
+      <table class="fields"><tbody id="review-fields"></tbody></table>
+      <details><summary>The exact bytes (canonical JSON)</summary><pre id="review-canonical"></pre></details>
+      <div id="review-genesis" hidden>
+        <h3>Your fund's version 1: no limits</h3>
+        <p>Signing this also starts your fund, with no limits.</p>
+        <table class="fields"><tbody id="review-rb-fields"></tbody></table>
+        <p id="review-rb-hash" class="note"></p>
+        <details><summary>Its exact bytes (canonical JSON)</summary><pre id="review-rb-canonical"></pre></details>
+      </div>
+    </details>
   </section>
 
-  <section id="rulebook" class="wide" hidden>
-    <h2>Approve a rule book</h2>
-    <p class="warn">PB asks you to approve this rule book. The box enforces exactly these limits on your accounts. Check every line before you sign.</p>
-    <table class="fields"><tbody id="rulebook-fields"></tbody></table>
-    <p id="rulebook-hash" class="note"></p>
-    <details><summary>The exact bytes (canonical JSON)</summary><pre id="rulebook-canonical"></pre></details>
-    <p><button type="button" id="rb-sign">Approve with trading key</button> <button type="button" id="rb-cancel" class="quiet">Cancel</button></p>
-    <p id="rulebook-msg" class="msg" role="status"></p>
+  <section id="rulebook" class="wrap" hidden>
+    <h2>Approve your fund's limits</h2>
+    <p class="lead">These limits are waiting for your approval. Check every value: they apply only after you approve them here.</p>
+    <table class="facts"><tbody id="rulebook-summary"></tbody></table>
+    <p id="rulebook-current" class="note" hidden></p>
+    <p><button type="button" id="rb-sign">Approve with trading key</button> <button type="button" id="rb-cancel" class="quiet cancel">Cancel</button></p>
+    <p id="rulebook-msg" class="msg" role="status" aria-live="polite"></p>
+    <details class="more"><summary>Details</summary>
+      <table class="fields"><tbody id="rulebook-fields"></tbody></table>
+      <p id="rulebook-hash" class="note"></p>
+      <details><summary>The exact bytes (canonical JSON)</summary><pre id="rulebook-canonical"></pre></details>
+    </details>
   </section>
 
+  <section id="link-refused" hidden>
+    <h2 id="link-refused-title" tabindex="-1">This link can't be used</h2>
+    <p class="lead">Start again in Caphub.</p>
+  </section>
 
   <section id="done" hidden>
-    <h2>Done</h2>
-    <p id="done-msg" class="msg" role="status"></p>
-    <p><button type="button" id="again" class="quiet">Back</button></p>
-  </section>
+    <h2 id="done-title">Done</h2>
+    <p id="done-msg" class="msg" role="status" aria-live="polite"></p>
+    <details id="done-details" class="more" hidden><summary>Details</summary>
+      <p class="named"><span class="label">Statement</span> <code id="done-statement"></code> <button type="button" id="copy-done-statement" class="copy-icon" aria-label="Copy the statement id" title="Copy"><svg class="glyph" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H9.75"/></svg><svg class="tick" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5"/></svg></button></p>
+      <p id="done-key-line" class="named" hidden><span class="label">Key</span> <code id="done-key"></code> <button type="button" id="copy-done-key" class="copy-icon" aria-label="Copy the key id" title="Copy"><svg class="glyph" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H9.75"/></svg><svg class="tick" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5"/></svg></button></p>
+    </details>  </section>
+  <div id="code-confirm" class="dialog-dim" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="code-confirm-title">
+      <div class="dialog-head"><h2 id="code-confirm-title">Did you save your recovery code?</h2></div>
+      <div class="dialog-body code-row"><p class="code" id="code-confirm-code"></p><p class="icons"><button type="button" id="code-confirm-copy" class="quiet icon" aria-label="Copy" title="Copy"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg></button> <button type="button" id="code-confirm-new" class="quiet icon" aria-label="Another code" title="Another code"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button></p></div>
+      <div class="dialog-foot"><button type="button" id="code-confirm-back" class="quiet cancel">Back</button><button type="button" id="code-confirm-yes">Yes, continue</button></div>
+    </div>
+  </div>
 </main>
-<footer>
-  <p class="note">This page is served by the attested box. Your trading key signs exactly what you review; secrets go only to the box.</p>
-</footer>
 </body>
 </html>

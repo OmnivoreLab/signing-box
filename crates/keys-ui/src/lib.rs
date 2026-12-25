@@ -7,8 +7,6 @@
 //!
 //! box-main answers `GET` on its keys surface with [`asset`].
 
-use std::sync::LazyLock;
-
 /// One static file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Asset {
@@ -20,35 +18,6 @@ const INDEX: Asset = Asset {
     content_type: "text/html; charset=utf-8",
     body: include_bytes!("../assets/index.html"),
 };
-
-/// The theme a visitor already uses in PB. Display only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Theme {
-    Light,
-    Dark,
-}
-
-/// When `light.css` applies: in a browser set to light.
-const LIGHT_MEDIA: &str = r#"media="(prefers-color-scheme: light)""#;
-
-/// `index.html` in exactly `theme`, whatever the browser's own setting. Nothing else in it differs.
-pub fn index_in(theme: Theme) -> Asset {
-    static LIGHT: LazyLock<String> = LazyLock::new(|| index_with(r#"media="all""#));
-    static DARK: LazyLock<String> = LazyLock::new(|| index_with(r#"media="not all""#));
-    Asset {
-        content_type: INDEX.content_type,
-        body: match theme {
-            Theme::Light => LIGHT.as_bytes(),
-            Theme::Dark => DARK.as_bytes(),
-        },
-    }
-}
-
-fn index_with(media: &str) -> String {
-    std::str::from_utf8(INDEX.body)
-        .expect("index.html is UTF-8")
-        .replacen(LIGHT_MEDIA, media, 1)
-}
 
 /// The page a browser comes back to from PB, and its script: they hand the ticket in the fragment to the box and show
 /// nothing. Served before a visit exists, so kept apart from the page's own files ([`asset`]).
@@ -71,14 +40,11 @@ pub fn asset(path: &str) -> Option<Asset> {
         ),
         // The Caphub logo, byte-exact from PB's frontend (sha256 pinned in tests/assets.rs).
         "/logo.png" => ("image/png", include_bytes!("../assets/logo.png")),
-        // JetBrains Mono (SIL OFL 1.1, see assets/fonts/LICENSE-NOTE.md); sha256 pinned in tests/assets.rs.
-        "/fonts/JetBrainsMono-Regular.woff2" => (
+        // JetBrains Mono, PB's own variable file, 400 to 700 (SIL OFL 1.1, see assets/fonts/LICENSE-NOTE.md); sha256
+        // pinned in tests/assets.rs.
+        "/fonts/jetbrains-mono-latin-variable.woff2" => (
             "font/woff2",
-            include_bytes!("../assets/fonts/JetBrainsMono-Regular.woff2"),
-        ),
-        "/fonts/JetBrainsMono-Bold.woff2" => (
-            "font/woff2",
-            include_bytes!("../assets/fonts/JetBrainsMono-Bold.woff2"),
+            include_bytes!("../assets/fonts/jetbrains-mono-latin-variable.woff2"),
         ),
         "/style.css" => (
             "text/css; charset=utf-8",
@@ -96,6 +62,30 @@ pub fn asset(path: &str) -> Option<Asset> {
             "text/javascript; charset=utf-8",
             include_bytes!("../assets/core.js"),
         ),
+        // PB's toasts, self-contained (the ledger's pages use the same two files).
+        "/toast.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../assets/toast.css"),
+        ),
+        "/toast.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../assets/toast.js"),
+        ),
+        // PB's sidebar with the box's version, dot and checks popup, self-contained (the ledger's pages and the docs use
+        // the same two files).
+        "/sidebar.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../assets/sidebar.css"),
+        ),
+        "/sidebar.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../assets/sidebar.js"),
+        ),
+        // The theme chosen in the Caphub app's Settings (its cookie), the same file on every Caphub page.
+        "/theme.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../assets/theme.js"),
+        ),
         // The My events checks (pb-ledger's code, vendored; built by verify/build.sh).
         "/verify.js" => (
             "text/javascript; charset=utf-8",
@@ -107,18 +97,22 @@ pub fn asset(path: &str) -> Option<Asset> {
 }
 
 /// Every path [`asset`] serves.
-pub const PATHS: [&str; 11] = [
+pub const PATHS: [&str; 15] = [
     "/",
     "/index.html",
     "/brand.css",
     "/logo.png",
-    "/fonts/JetBrainsMono-Regular.woff2",
-    "/fonts/JetBrainsMono-Bold.woff2",
+    "/fonts/jetbrains-mono-latin-variable.woff2",
     "/style.css",
     "/light.css",
     "/app.js",
     "/core.js",
     "/verify.js",
+    "/toast.css",
+    "/toast.js",
+    "/sidebar.css",
+    "/sidebar.js",
+    "/theme.js",
 ];
 
 /// The Content-Security-Policy the page works under: its own files only, no inline script or
@@ -126,6 +120,35 @@ pub const PATHS: [&str; 11] = [
 pub const CONTENT_SECURITY_POLICY: &str =
     "default-src 'none'; script-src 'self'; style-src 'self'; \
 connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// Each environment's ledger host (sidebar.js LEDGER_HOST_ENVIRONMENT, the same table; production's isn't written down yet): the page's CSP names a status URL only
+/// on one of these, so a page can never fetch another environment's file.
+pub const LEDGER_HOSTS: &[&str] = &["ledger.capcore.dev", "ledger-staging.caphub.app"];
+
+/// The one file the page may fetch from elsewhere: the ledger's status of this box, `https://<host>/box/status.json` for the
+/// measured config's `ledger.explorer_base`. The same rule as core.js ledgerOrigin: https, exactly a known ledger host
+/// written in lower case, no user, no port, then "/" or the end. Anything else gives None (the page fetches nothing).
+pub fn status_url(explorer_base: &str) -> Option<String> {
+    let rest = explorer_base.strip_prefix("https://")?;
+    let host = LEDGER_HOSTS.iter().find(|h| {
+        rest.strip_prefix(**h)
+            .is_some_and(|t| t.is_empty() || t.starts_with('/'))
+    })?;
+    Some(format!("https://{host}/box/status.json"))
+}
+
+/// The page's policy with the status file's one URL added to `connect-src` (exactly that URL, nothing else); without
+/// one, exactly [`CONTENT_SECURITY_POLICY`].
+pub fn content_security_policy(status: Option<&str>) -> String {
+    match status {
+        None => CONTENT_SECURITY_POLICY.to_string(),
+        Some(u) => CONTENT_SECURITY_POLICY.replacen(
+            "connect-src 'self';",
+            &format!("connect-src 'self' {u};"),
+            1,
+        ),
+    }
+}
 
 /// box-main sends `Referrer-Policy` with this value on every asset (the page also sets the meta tag),
 /// so a link's fragment-borne challenge and state never leave in a Referer.

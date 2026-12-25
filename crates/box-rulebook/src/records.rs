@@ -25,6 +25,11 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+/// The `RuleBookError::InvalidRecord` text for a key chain whose seq 1 object has several S3 versions or a
+/// delete marker (`stored_key_owner`): the key stays unusable. The one copy of the text; box-main matches on it
+/// to alarm.
+pub const KEY_SEQ1_AMBIGUOUS: &str = "key chain seq 1 is ambiguous";
+
 /// A verified record and S3's time for its object.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stored<R> {
@@ -787,11 +792,7 @@ where
             [v] if !v.delete_marker => v,
             // Several versions or a delete marker: which stream the owner's records are in is not
             // known, so refuse rather than guess (the chain read under the true owner stops it).
-            _ => {
-                return Err(RuleBookError::InvalidRecord(
-                    "key chain seq 1 is ambiguous".into(),
-                ))
-            }
+            _ => return Err(RuleBookError::InvalidRecord(KEY_SEQ1_AMBIGUOUS.into())),
         };
         let bytes = self
             .store

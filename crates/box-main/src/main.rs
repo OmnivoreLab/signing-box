@@ -8,7 +8,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use box_freshness::follower::ReleaseLogFollower;
 use box_main::adapters::LogAlarms;
 use box_main::aws_http::BoxAwsHttp;
 use box_main::boot::boot;
@@ -100,6 +99,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cfg.aws.hosts(),
         AWS_CALL_TIMEOUT,
     )?);
+    // The background AWS settings rounds' own client (box_main::settings_watch): never the order path's handle.
+    let settings_aws = Arc::new(BoxAwsHttp::new(
+        connector.clone(),
+        clock.clone(),
+        box_main::roots::aws_roots_for_config(&cfg)?,
+        cfg.aws.hosts(),
+        AWS_CALL_TIMEOUT,
+    )?);
 
     let pb_policy =
         CallerPolicy::new(openbao, cfg.pb_callers.clone()).with_canary(cfg.canary_caller.clone());
@@ -178,7 +185,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
         keys_page_cert,
         mtls_cert,
-        Arc::new(ReleaseLogFollower::new(trust_root)),
+        // The boot's and the order path's follower; the settings loop builds its own with the same constructor.
+        Arc::new(box_main::release_store::new_follower(trust_root.clone())),
         // Every alarm source is throttled (one line per source per minute, with a held-back count): many alarms can
         // be triggered by any caller during an outage (S3, ledger), and must not bury the rest.
         Arc::new(box_main::adapters::ThrottledAlarms::new(
@@ -222,6 +230,25 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let arn = ports
         .sealing_key_arn()
         .ok_or("the boot found no sealing key")?;
+    // The boot's settings check passed (else it stopped above): the same full check now repeats every 3–5 minutes in
+    // the background, never in the order path; a failed round or a stale pass refuses orders AwsRulesMismatch. Its
+    // own AWS client and its own release-log follower (each try reads the log to its end itself).
+    drop(
+        Arc::new(
+            box_main::settings_watch::SettingsWatch::new(
+                ports
+                    .settings_check(
+                        settings_aws,
+                        box_main::settings_watch::LoopFollower::new(trust_root),
+                    )
+                    .ok_or("the boot left no settings check")?,
+                settings.clone(),
+                deps.alarms.clone(),
+            )
+            .with_alarm_record(ports.log_alarms.clone()),
+        )
+        .spawn(),
+    );
     let intake_anchor = anchor.clone();
     let production = box_main::adapters::order_ports::production(
         &deps,
@@ -309,7 +336,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     api.wire_keys(store);
     api.wire_passkeys(passkeys);
     api.wire_my_events(my_events);
-    // POST /v1/rulebooks, GET /v1/tenants/{t}/enforced, GET /v1/identities/{id} (box-rulebook).
+    // POST /v1/rulebooks, GET /v1/tenants/{t}/enforced (PB listener only) (box-rulebook). Identity records are read
+    // inside the box only; no route serves them.
     api.wire_rulebooks(Arc::new(rulebook_api));
     api.wire_intake(intake.clone());
     // Seed the one-key-per-statement guard from the box's own intake records (retried with backoff

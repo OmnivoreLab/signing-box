@@ -2936,6 +2936,108 @@ async fn a_connect_needs_its_server_and_an_approver_of_the_tenant() {
     assert!(matches!(r, Err(E::InvalidRuleBook(_))), "{r:?}");
 }
 
+/// Taking in a NEW key passes the order gate's AWS settings switch. Stopped (a failed
+/// round): refused `Internal` before the release log is asked about the server (nothing dialled, no key made).
+/// Passing: the same answer as without the gate.
+#[tokio::test]
+async fn a_new_key_is_refused_while_the_aws_settings_are_stopped() {
+    use crate::settings_watch::CheckedSettings;
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::{KeyIntake, StatementBody as B};
+    let (me, fund) = (h("me"), h("fund"));
+    let books = FakeBooks([(fund.clone(), fund_book(&me))].into(), None);
+    let st = connect_statement(
+        &me,
+        B::ConnectKey {
+            exchange: pb_formats::Exchange::Bybit,
+            intake: KeyIntake::Pasted,
+            key_spec: pb_formats::KeySpec::HmacSha256,
+            exchange_key_id: Some("id".into()),
+            label: None,
+            canary_role: None,
+            tenant: Some(fund.clone()),
+            exchange_host: Some(GOOD.into()),
+        },
+    );
+    let settings = CheckedSettings::default();
+    settings.record(Some((box_awsrules::check::Report::default(), 1)));
+    let log = any_server();
+    let ok = connect_server_if_usable(&settings, &books, &log, &st, None, now_at(1)).await;
+    assert_eq!(ok.unwrap().host(), GOOD);
+    assert_eq!(lock(&log.1).len(), 1, "the server was asked about");
+    // A failed round: stopped.
+    settings.record(None);
+    let log = any_server();
+    let r = connect_server_if_usable(&settings, &books, &log, &st, None, now_at(1)).await;
+    match r {
+        Err(E::Statement(StatementRefusal::Internal)) => {}
+        r => panic!("{r:?}"),
+    }
+    assert!(lock(&log.1).is_empty(), "nothing asked or dialled");
+    // The page's answer: a decided refusal it already knows (REFUSAL_TEXT.internal).
+    assert_eq!(
+        E::Statement(StatementRefusal::Internal).to_api(),
+        Ok(StatementRefusal::Internal)
+    );
+    // Through a trait object, as IntakeApi holds it.
+    let dynamic: Arc<dyn crate::adapters::order_ports::AwsSettings> = Arc::new(settings);
+    let r = connect_server_if_usable(&*dynamic, &books, &any_server(), &st, None, now_at(1)).await;
+    assert!(
+        matches!(r, Err(E::Statement(StatementRefusal::Internal))),
+        "{r:?}"
+    );
+}
+
+/// ReplaceKey takes in a new key, so it passes the same gate as a connect: refused `Internal` while the AWS
+/// settings are stopped (submit_inner checks it first in the Apply arm, before fund_approves and keys-intake's
+/// apply, so no KMS call and no write). RemoveKey, attach, detach and SetExchangeKeyId stay open while stopped.
+#[test]
+fn a_replace_is_refused_while_stopped_and_a_remove_still_works() {
+    use crate::settings_watch::CheckedSettings;
+    use pb_formats::statement::{KeyIntake, StatementBody as B};
+    let k = h("key");
+    let replace = B::ReplaceKey {
+        key_ref: k.clone(),
+        intake: KeyIntake::Pasted,
+        key_spec: pb_formats::KeySpec::HmacSha256,
+        exchange_key_id: Some("id".into()),
+    };
+    let open = [
+        B::RemoveKey { key_ref: k.clone() },
+        B::AttachToTenant {
+            key_ref: k.clone(),
+            tenant: h("fund"),
+        },
+        B::DetachFromTenant {
+            key_ref: k.clone(),
+            tenant: h("fund"),
+        },
+        B::SetExchangeKeyId {
+            key_ref: k.clone(),
+            exchange_key_id: "id".into(),
+        },
+    ];
+    let settings = CheckedSettings::default();
+    settings.record(Some((box_awsrules::check::Report::default(), 1)));
+    assert_eq!(
+        replace_refused_if_stopped(&settings, &replace),
+        None,
+        "passing"
+    );
+    settings.record(None);
+    assert_eq!(
+        replace_refused_if_stopped(&settings, &replace),
+        Some(StatementRefusal::Internal),
+        "stopped"
+    );
+    for b in &open {
+        assert_eq!(replace_refused_if_stopped(&settings, b), None, "{b:?}");
+    }
+    // Both Apply-arm statements route the same way: the gate is what tells them apart.
+    assert!(matches!(route(&replace), Route::Apply(_)));
+    assert!(matches!(route(&open[0]), Route::Apply(_)));
+}
+
 /// A first key: the version 1 its statement signs names the approver; once that tenant exists, its newest version does.
 #[tokio::test]
 async fn a_first_key_names_its_server_and_the_newest_rule_book_its_approvers() {

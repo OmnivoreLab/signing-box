@@ -9,7 +9,7 @@ use std::time::Duration;
 use box_main::config::Limits;
 use box_main::entry::{BROWSER_COOKIE, THEME_COOKIE, VISIT_COOKIE};
 use box_main::http::{serve, App};
-use box_main::ports::{api_error, ApiResult, BoxApi, NotWired, StaticAsset};
+use box_main::ports::{api_error, ApiResult, BoxApi, IntegrationsFor, NotWired, StaticAsset};
 use box_main::routes::Surface;
 use box_transport::identity::{CertSlot, TlsIdentity};
 use box_transport::listen::{BindAddr, Handshaker, Listener};
@@ -110,9 +110,15 @@ struct Fake {
     /// Every order the API was given.
     order_requests: Mutex<Vec<OrderRequest>>,
     /// The fund of every integrations read.
-    integration_reads: Mutex<Vec<Option<Hash32>>>,
+    integration_reads: Mutex<Vec<IntegrationsFor>>,
     integrations_error: Option<ApiErrorCode>,
     callers: Mutex<Vec<String>>,
+    /// The key records the API has, by key_ref (none: every key is NotFound).
+    keys: Mutex<std::collections::HashMap<String, KeyRecord>>,
+    /// The approvers of each fund's CURRENT enforced rule book, by tenant (absent: no rule book in force here).
+    approvers: Mutex<std::collections::HashMap<String, Vec<String>>>,
+    /// Every key_ref the API was asked for.
+    key_reads: Mutex<Vec<String>>,
 }
 
 struct FakeApi(Arc<Fake>);
@@ -230,14 +236,20 @@ impl BoxApi for FakeApi {
     async fn identity(&self, _: Hash32) -> ApiResult<IdentityRecord> {
         Err(api_error(ApiErrorCode::NotFound, "no such identity"))
     }
-    async fn key(&self, _: Hash32) -> ApiResult<KeyRecord> {
-        Err(api_error(ApiErrorCode::NotFound, "no such key"))
+    async fn key(&self, k: Hash32) -> ApiResult<KeyRecord> {
+        self.key_reads.lock().unwrap().push(k.0.clone());
+        let found = self.keys.lock().unwrap().get(&k.0).cloned();
+        found.ok_or_else(|| api_error(ApiErrorCode::NotFound, "no such key"))
+    }
+    async fn approvers(&self, tenant: Hash32) -> Option<Vec<Hash32>> {
+        let found = self.approvers.lock().unwrap().get(&tenant.0).cloned();
+        found.map(|ids| ids.into_iter().map(Hash32).collect())
     }
     async fn enforced(&self, _: Hash32) -> ApiResult<BoxRecord> {
         Err(api_error(ApiErrorCode::NotFound, "none"))
     }
-    async fn integrations(&self, tenant: Option<Hash32>) -> ApiResult<IntegrationsResponse> {
-        self.integration_reads.lock().unwrap().push(tenant);
+    async fn integrations(&self, r#for: IntegrationsFor) -> ApiResult<IntegrationsResponse> {
+        self.integration_reads.lock().unwrap().push(r#for);
         if let Some(code) = self.integrations_error {
             return Err(api_error(code, "scripted"));
         }
@@ -530,14 +542,24 @@ async fn keys(h: &Net, method: &str, path: &str, body: &str) -> Resp {
     browser(h, method, path, &visit, body).await
 }
 
-/// A request from a browser with exactly these cookies (`""`: none, a stranger).
+/// A request from a browser with exactly these cookies (`""`: none, a stranger), sent by the keys page's own
+/// script: same origin, JSON (`request_with`'s Content-Type).
 async fn browser(h: &Net, method: &str, path: &str, cookies: &str, body: &str) -> Resp {
     let extra = if cookies.is_empty() {
         String::new()
     } else {
         format!("Cookie: {cookies}\r\n")
     };
-    request_with(h, false, method, path, Some(KEYS_HOST), &extra, body).await
+    request_with(
+        h,
+        false,
+        method,
+        path,
+        Some(KEYS_HOST),
+        &format!("Sec-Fetch-Site: same-origin\r\n{extra}"),
+        body,
+    )
+    .await
 }
 
 /// The `name=value` a response sets for cookie `name`.
@@ -640,7 +662,10 @@ async fn starting_box_answers_503_but_serves_well_known() {
 async fn status_codes_follow_the_contract() {
     let h = harness(Fake::default(), Limits::default(), true).await;
     let id = "0".repeat(64);
-    let r = keys(&h, "GET", &format!("/v1/identities/{id}"), "").await;
+    // A record the API doesn't have: 404 NotFound (a key read; identity records are not a keys-host route).
+    let r = keys(&h, "GET", &format!("/v1/keys/{id}"), "").await;
+    assert_eq!((r.status, code(&r)), (404, "NotFound".into()));
+    let r = pb(&h, "GET", &format!("/v1/keys/{id}"), "").await;
     assert_eq!((r.status, code(&r)), (404, "NotFound".into()));
     let r = keys(&h, "GET", "/v1/nope", "").await;
     assert_eq!((r.status, code(&r)), (404, "NotFound".into()));
@@ -1237,7 +1262,7 @@ async fn slow_body_hits_request_timeout() {
     let visit = enter(&h).await;
     let mut s = connect(&h, false).await.unwrap();
     let head = format!(
-        "POST /v1/statements HTTP/1.1\r\nHost: {KEYS_HOST}\r\nCookie: {visit}\r\nContent-Length: 100\r\n\r\n{{\"v\":1"
+        "POST /v1/statements HTTP/1.1\r\nHost: {KEYS_HOST}\r\nCookie: {visit}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{\"v\":1"
     );
     s.write_all(head.as_bytes()).await.unwrap();
     let mut out = Vec::new();
@@ -1619,15 +1644,10 @@ async fn not_wired_box_refuses_every_api_route() {
             true,
         ),
         (true, "GET", "/v1/integrations".into(), "", true),
-        (false, "GET", format!("/v1/identities/{h64}"), "", true),
         (false, "GET", format!("/v1/keys/{h64}"), "", true),
-        (
-            false,
-            "GET",
-            format!("/v1/tenants/{h64}/enforced"),
-            "",
-            true,
-        ),
+        (true, "GET", format!("/v1/keys/{h64}"), "", true),
+        // The enforced rule book is read on the PB listener only (not a keys-host route any more).
+        (true, "GET", format!("/v1/tenants/{h64}/enforced"), "", true),
         (false, "POST", "/v1/registration".into(), "{\"v\":1}", false),
         (false, "POST", "/v1/rulebooks".into(), "{\"v\":1}", false),
         (false, "POST", "/v1/recovery".into(), "{\"v\":1}", false),
@@ -2325,6 +2345,7 @@ async fn integrations_are_read_for_the_named_fund_or_none() {
         format!("/v1/integrations?tenant={}", fund.0),
         "/v1/integrations".into(),
         "/v1/integrations?".into(),
+        "/v1/integrations?fund=new".into(),
     ] {
         let r = pb(&h, "GET", &path, "").await;
         assert_eq!(r.status, 200, "{path}: {}", r.body);
@@ -2336,7 +2357,12 @@ async fn integrations_are_read_for_the_named_fund_or_none() {
     }
     assert_eq!(
         *h.fake.integration_reads.lock().unwrap(),
-        [Some(fund), None, None]
+        [
+            IntegrationsFor::Fund(fund),
+            IntegrationsFor::Any,
+            IntegrationsFor::Any,
+            IntegrationsFor::NewFund
+        ]
     );
 }
 
@@ -2417,6 +2443,15 @@ async fn integrations_refuse_every_other_query() {
         format!("tenant={t}&accept_fast_lane=true"),
         "accept_fast_lane=true".into(),
         "x=1".into(),
+        // the new-fund form: exactly `fund=new`, alone
+        "fund=".into(),
+        "fund=New".into(),
+        "fund=new&".into(),
+        "fund=new&fund=new".into(),
+        format!("fund=new&tenant={t}"),
+        format!("tenant={t}&fund=new"),
+        "fund=old".into(),
+        "fund".into(),
     ] {
         let r = pb(&h, "GET", &format!("/v1/integrations?{query}"), "").await;
         assert_eq!((r.status, code(&r)), (400, "Malformed".into()), "{query}");
@@ -2435,8 +2470,10 @@ async fn integrations_unavailable_is_an_error_not_a_list() {
             ..Fake::default()
         };
         let h = harness(fake, Limits::default(), true).await;
-        let r = pb(&h, "GET", "/v1/integrations", "").await;
-        assert_eq!((r.status, code(&r)), (503, name.into()));
+        for path in ["/v1/integrations", "/v1/integrations?fund=new"] {
+            let r = pb(&h, "GET", path, "").await;
+            assert_eq!((r.status, code(&r)), (503, name.into()), "{path}");
+        }
     }
 }
 
@@ -2515,7 +2552,7 @@ const PAGE_ROUTES: [(&str, &str); 8] = [
     ("POST", "/v1/rulebooks"),
     ("POST", "/v1/recovery"),
     ("POST", "/v1/my-events"),
-    ("GET", "/v1/identities/"),
+    ("GET", "/v1/visit/account"),
     ("GET", "/v1/keys/"),
 ];
 
@@ -2580,7 +2617,10 @@ async fn machine_paths_stay_open_and_show_nothing_of_the_page() {
         ("/.well-known/webauthn".to_owned(), 200),
         ("/.well-known/keys-csr".to_owned(), 503),
         ("/.well-known/keys-page".to_owned(), 200),
-        (format!("/v1/tenants/{H64}/enforced"), 404), // the fake has none
+        // Not a keys-host route any more (PB reads it on its listener): 404 like any unknown /v1 path, no visit needed.
+        (format!("/v1/tenants/{H64}/enforced"), 404),
+        // No route on any listener.
+        (format!("/v1/identities/{H64}"), 404),
     ] {
         let r = browser(&h, "GET", &p, "", "").await;
         assert_eq!(r.status, status, "{p}: {}", r.body);
@@ -2762,25 +2802,37 @@ async fn the_entry_page_shows_nothing() {
     assert_eq!(browser(&h, "GET", "/enter.js", "", "").await.status, 200);
 }
 
-// PB's theme changes one attribute of the page; a theme alone opens nothing.
+// The app's link may still carry a theme: accepted and ignored. The page is the same bytes whatever it says (the page
+// shows the app's own cookie, theme.js), an earlier version's theme cookie is cleared, and a theme alone opens nothing.
 #[tokio::test]
-async fn pb_can_pass_its_theme_and_nothing_else() {
+async fn a_theme_from_the_app_is_accepted_and_ignored() {
     let h = wired(true).await;
     let me = entry_cookie(&FRESH);
-    for (theme, media) in [("light", "media=\"all\""), ("dark", "media=\"not all\"")] {
+    let mut plain: Option<String> = None;
+    for theme in ["\"light\"", "\"dark\"", "\"purple\"", "null"] {
         let t = ticket(&h, &FRESH).await;
-        let r = hand_over(&h, &me, &t, &format!("\"{theme}\"")).await;
-        let (visit, look) = (set(&r, VISIT_COOKIE), set(&r, THEME_COOKIE));
-        assert_eq!(look, format!("{THEME_COOKIE}={theme}"));
-        let page = browser(&h, "GET", "/", &format!("{visit}; {look}"), "").await;
-        assert_eq!(page.status, 200);
-        assert_eq!(page.body.matches(media).count(), 1, "{theme}");
-        assert_sent_to_pb(&browser(&h, "GET", "/", &look, "").await, false, theme);
+        let r = hand_over(&h, &me, &t, theme).await;
+        assert_eq!(r.status, 204, "{theme}");
+        let visit = set(&r, VISIT_COOKIE);
+        assert_eq!(
+            set(&r, THEME_COOKIE),
+            format!("{THEME_COOKIE}="),
+            "cleared: {theme}"
+        );
+        // An old theme cookie changes nothing either.
+        for extra in ["", "; __Host-theme=light", "; __Host-theme=dark"] {
+            let page = browser(&h, "GET", "/", &format!("{visit}{extra}"), "").await;
+            assert_eq!(page.status, 200);
+            // The same page every time: nothing of a theme reaches it.
+            let first = plain.get_or_insert_with(|| page.body.clone());
+            assert_eq!(&page.body, first, "{theme}{extra}");
+        }
+        assert_sent_to_pb(
+            &browser(&h, "GET", "/", &format!("{THEME_COOKIE}=light"), "").await,
+            false,
+            theme,
+        );
     }
-    let t = ticket(&h, &FRESH).await;
-    let r = hand_over(&h, &me, &t, "\"purple\"").await;
-    assert_eq!(r.status, 204);
-    assert_eq!(set(&r, THEME_COOKIE), format!("{THEME_COOKIE}="), "cleared");
 }
 
 #[tokio::test]
@@ -2853,4 +2905,909 @@ async fn a_statement_is_judged_the_same_with_any_visit_and_never_without_one() {
     );
     assert_eq!((ra.status, &ra.body), (rb.status, &rb.body));
     assert_eq!(h.fake.statements.load(Ordering::SeqCst), 2);
+}
+
+/// PB's ticket call with an `account` value as raw JSON (or none).
+async fn ticket_with(h: &Net, b: &[u8; 32], account: Option<&str>) -> Resp {
+    let acct = account
+        .map(|a| format!(r#""account":{a},"#))
+        .unwrap_or_default();
+    let body = format!(
+        r#"{{{acct}"browser":"{}","keys_host":"{KEYS_HOST}","v":1}}"#,
+        B64u::encode(&Sha256::digest(b)).0
+    );
+    pb(h, "POST", "/v1/page-entry", &body).await
+}
+
+/// A visit opened with a ticket that carried `account`; its visit cookie.
+async fn visit_with(h: &Net, account: Option<&str>) -> String {
+    let r = ticket_with(h, &FRESH, account).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let t: PageEntry = serde_json::from_str(&r.body).unwrap();
+    let r = hand_over(h, &entry_cookie(&FRESH), &t.ticket.0, "null").await;
+    assert_eq!((r.status, r.body.as_str()), (204, ""), "{}", r.head);
+    set(&r, VISIT_COOKIE)
+}
+
+// The email (PB's optional `account`): without it the entry works and the page gets no name; with it, that visit's page
+// gets exactly it; a wrong type, a too long or not plain name is refused; and nothing but the visit sees it.
+#[tokio::test]
+async fn the_account_is_optional_checked_and_only_for_its_visit() {
+    let h = wired(true).await;
+    // (1) No account: the entry works, the page gets none.
+    let v = visit_with(&h, None).await;
+    let r = browser(&h, "GET", "/v1/visit/account", &v, "").await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"account":null,"v":1}"#),
+        "{}",
+        r.head
+    );
+    // With one: exactly that one, for that visit.
+    let v = visit_with(&h, Some(r#""ann@example.com""#)).await;
+    let r = browser(&h, "GET", "/v1/visit/account", &v, "").await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"account":"ann@example.com","v":1}"#)
+    );
+    // Without a visit: the visit gate shows nothing (no name).
+    assert_shows_nothing(
+        &browser(&h, "GET", "/v1/visit/account", "", "").await,
+        "no visit",
+    );
+    // (2) A wrong type, too long, not plain: refused, and no ticket is issued.
+    let long = format!(r#""{}@example.com""#, "a".repeat(250));
+    for bad in [
+        "7",
+        "[]",
+        "{}",
+        "true",
+        r#""a b@c.d""#,
+        r#""no-at""#,
+        r#""a@b@c""#,
+        r#""\u202e@x.y""#,
+        long.as_str(),
+    ] {
+        let r = ticket_with(&h, &FRESH, Some(bad)).await;
+        assert_eq!(r.status, 400, "{bad}: {}", r.body);
+        assert!(
+            !r.body.contains("example.com") && !r.body.contains("a b@c.d"),
+            "{bad}: the refusal never echoes it"
+        );
+    }
+}
+
+/// PB's ticket call with `extra` raw JSON members (e.g. `"fragment_sha256":"…",`) before the required ones.
+async fn ticket_raw(h: &Net, b: &[u8; 32], extra: &str) -> Resp {
+    let body = format!(
+        r#"{{{extra}"browser":"{}","keys_host":"{KEYS_HOST}","v":1}}"#,
+        B64u::encode(&Sha256::digest(b)).0
+    );
+    pb(h, "POST", "/v1/page-entry", &body).await
+}
+
+/// A visit opened with a ticket that carried `extra`; its visit cookie.
+async fn visit_raw(h: &Net, extra: &str) -> String {
+    let r = ticket_raw(h, &FRESH, extra).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let t: PageEntry = serde_json::from_str(&r.body).unwrap();
+    let r = hand_over(h, &entry_cookie(&FRESH), &t.ticket.0, "null").await;
+    assert_eq!((r.status, r.body.as_str()), (204, ""), "{}", r.head);
+    set(&r, VISIT_COOKIE)
+}
+
+// A hand-over fragment counts only if PB announced its hash with exactly this entry, and only once. Every miss (no
+// announcement, another value, a second ask) is the same {"ok":false}; a malformed announcement or ask is refused; no
+// visit gets nothing.
+#[tokio::test]
+async fn a_fragment_counts_only_if_announced_for_this_entry_once() {
+    let h = wired(true).await;
+    let d = "ab".repeat(32);
+    let other = "cd".repeat(32);
+    let ask = |s: &str| format!(r#"{{"sha256":"{s}","v":1}}"#);
+    // Announced: the first ask with the same hash is ok, the second is not.
+    let v = visit_raw(&h, &format!(r#""fragment_sha256":"{d}","#)).await;
+    let r = browser(&h, "POST", "/v1/visit/fragment", &v, &ask(&d)).await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"ok":true}"#),
+        "{}",
+        r.head
+    );
+    let r = browser(&h, "POST", "/v1/visit/fragment", &v, &ask(&d)).await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"ok":false}"#),
+        "second use"
+    );
+    // Another value first: false, and the announcement is spent (the right one afterwards is false too).
+    let v = visit_raw(&h, &format!(r#""fragment_sha256":"{d}","#)).await;
+    let r = browser(&h, "POST", "/v1/visit/fragment", &v, &ask(&other)).await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"ok":false}"#),
+        "another value"
+    );
+    let r = browser(&h, "POST", "/v1/visit/fragment", &v, &ask(&d)).await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"ok":false}"#),
+        "spent by the wrong ask"
+    );
+    // A visit opened without an announcement: false.
+    let v = visit_raw(&h, "").await;
+    let r = browser(&h, "POST", "/v1/visit/fragment", &v, &ask(&d)).await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"ok":false}"#),
+        "nothing announced"
+    );
+    // A malformed ask: 400, never an answer.
+    let v = visit_raw(&h, &format!(r#""fragment_sha256":"{d}","#)).await;
+    let upper = d.to_uppercase();
+    for bad in [
+        ask(&upper),
+        ask(&d[..63]),
+        format!(r#"{{"sha256":"{d}","v":2}}"#),
+        format!(r#"{{"extra":1,"sha256":"{d}","v":1}}"#),
+        r#"{"v":1}"#.to_owned(),
+        "not json".to_owned(),
+    ] {
+        let r = browser(&h, "POST", "/v1/visit/fragment", &v, &bad).await;
+        assert_eq!(r.status, 400, "{bad}: {}", r.body);
+    }
+    // Still unspent after malformed asks: the well-formed one is ok.
+    let r = browser(&h, "POST", "/v1/visit/fragment", &v, &ask(&d)).await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"ok":true}"#),
+        "malformed asks don't spend it"
+    );
+    // No visit: the visit gate shows nothing.
+    assert_shows_nothing(
+        &browser(&h, "POST", "/v1/visit/fragment", "", &ask(&d)).await,
+        "no visit",
+    );
+    // A malformed announcement: refused, and no ticket is issued.
+    for bad in [
+        upper.clone(),
+        d[..63].to_owned(),
+        format!("{d}0"),
+        "x".repeat(64),
+    ] {
+        let r = ticket_raw(&h, &FRESH, &format!(r#""fragment_sha256":"{bad}","#)).await;
+        assert_eq!(r.status, 400, "{bad}: {}", r.body);
+        assert!(!r.body.contains(&bad), "the refusal never echoes it");
+    }
+    for bad in ["7", "[]", "{}", "true"] {
+        let r = ticket_raw(&h, &FRESH, &format!(r#""fragment_sha256":{bad},"#)).await;
+        assert_eq!(r.status, 400, "{bad}: {}", r.body);
+    }
+}
+
+// A further action inside a live visit: GET /enter?fresh=1 (exactly) goes back to PB's entry page for a NEW ticket, also
+// while visiting, reusing the browser cookie; it issues no ticket and ends no visit. Every other query is as before.
+#[tokio::test]
+async fn enter_fresh_sends_a_live_visit_to_pb_for_a_new_ticket_and_changes_nothing() {
+    let h = wired(true).await;
+    let visit = enter(&h).await;
+    let both = format!("{}; {visit}", entry_cookie(&FRESH));
+    // (1) With a live visit: to PB with this browser's hash, no again=1, the cookie reused (none set), the visit valid.
+    let r = browser(&h, "GET", "/enter?fresh=1", &both, "").await;
+    assert_sent_to_pb(&r, false, "fresh=1 while visiting");
+    let want = format!(
+        "{PB_ENTRY}?browser={}",
+        B64u::encode(&Sha256::digest(FRESH)).0
+    );
+    assert_eq!(
+        location(&r),
+        want,
+        "the same browser hash: the cookie is reused"
+    );
+    assert!(
+        !r.raw_head.to_ascii_lowercase().contains("set-cookie"),
+        "no new cookie: {}",
+        r.raw_head
+    );
+    let r = browser(&h, "GET", "/v1/visit/account", &both, "").await;
+    assert_eq!(r.status, 200, "the visit still counts");
+    // Without an entry cookie: one is made (as for any visit-less request).
+    let r = browser(&h, "GET", "/enter?fresh=1", "", "").await;
+    assert_eq!(r.status, 303);
+    assert!(set(&r, BROWSER_COOKIE).starts_with(&format!("{BROWSER_COOKIE}=")));
+    // (2) Anything but exactly fresh=1: as today (a live visit goes to the page; a query never carries a ticket).
+    for q in [
+        "fresh=1&x=1",
+        "fresh=2",
+        "x=1&fresh=1",
+        "ticket=AAAA",
+        "fresh=",
+        "Fresh=1",
+    ] {
+        let r = browser(&h, "GET", &format!("/enter?{q}"), &both, "").await;
+        assert_eq!((r.status, location(&r).as_str()), (303, "/"), "{q}");
+    }
+    // (3) Two tabs one after the other: both tickets count (the browser cookie is the same).
+    for _ in 0..2 {
+        let _ = browser(&h, "GET", "/enter?fresh=1", &both, "").await;
+    }
+    let (ta, tb) = (ticket(&h, &FRESH).await, ticket(&h, &FRESH).await);
+    for t in [ta, tb] {
+        let r = hand_over(&h, &entry_cookie(&FRESH), &t, "null").await;
+        assert_eq!(
+            (r.status, r.body.as_str()),
+            (204, ""),
+            "each tab's ticket counts: {}",
+            r.head
+        );
+    }
+    // (4) Many fresh=1 make no ticket: a ticket issued before them still counts afterwards, a made-up one never.
+    let kept = ticket(&h, &FRESH).await;
+    for _ in 0..200 {
+        let _ = browser(&h, "GET", "/enter?fresh=1", &both, "").await;
+    }
+    let r = hand_over(
+        &h,
+        &entry_cookie(&FRESH),
+        &B64u::encode(&[7u8; 32]).0,
+        "null",
+    )
+    .await;
+    assert_ne!(r.status, 204, "no ticket was made by fresh=1");
+    let r = hand_over(&h, &entry_cookie(&FRESH), &kept, "null").await;
+    assert_eq!(r.status, 204, "the earlier ticket still counts");
+}
+
+// The second action's path end to end: fresh=1 → PB announces F with the new ticket → /enter#ticket=…&then=F →
+// the page at "/"#F asks once: true, a second ask false.
+#[tokio::test]
+async fn after_fresh_the_new_entrys_fragment_counts_once() {
+    let h = wired(true).await;
+    let old = enter(&h).await;
+    let both = format!("{}; {old}", entry_cookie(&FRESH));
+    let r = browser(&h, "GET", "/enter?fresh=1", &both, "").await;
+    assert_sent_to_pb(&r, false, "fresh=1");
+    let d = "ef".repeat(32);
+    let t = ticket_raw(&h, &FRESH, &format!(r#""fragment_sha256":"{d}","#)).await;
+    assert_eq!(t.status, 200, "{}", t.body);
+    let t: PageEntry = serde_json::from_str(&t.body).unwrap();
+    let r = hand_over(&h, &entry_cookie(&FRESH), &t.ticket.0, "null").await;
+    assert_eq!((r.status, r.body.as_str()), (204, ""), "{}", r.head);
+    let new = set(&r, VISIT_COOKIE);
+    let ask = format!(r#"{{"sha256":"{d}","v":1}}"#);
+    let r = browser(&h, "POST", "/v1/visit/fragment", &new, &ask).await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"ok":true}"#),
+        "{}",
+        r.head
+    );
+    let r = browser(&h, "POST", "/v1/visit/fragment", &new, &ask).await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"ok":false}"#),
+        "once"
+    );
+    // The old visit never had it.
+    let r = browser(&h, "POST", "/v1/visit/fragment", &old, &ask).await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (200, r#"{"ok":false}"#),
+        "not the old visit's"
+    );
+}
+
+// (3) The email is never written anywhere: no box record schema has an account field, and the two files that carry it
+// (the entry gate and the ticket call) never pass it to a log, an alarm or a record.
+#[test]
+fn the_account_is_never_logged_or_recorded() {
+    for (name, schema) in [
+        (
+            "record.BoxRecord",
+            include_str!("../../pb-formats/schemas/record.BoxRecord.schema.json"),
+        ),
+        (
+            "record.LedgerReadGrant",
+            include_str!("../../pb-formats/schemas/record.LedgerReadGrant.schema.json"),
+        ),
+    ] {
+        assert!(
+            !schema.contains(r#""account":"#),
+            "{name} has an account field"
+        );
+    }
+    for (name, src) in [
+        ("entry.rs", include_str!("../src/entry.rs")),
+        ("http.rs", include_str!("../src/http.rs")),
+    ] {
+        for (i, line) in src.lines().enumerate() {
+            // The account name, the fragment's hash and the visit's identities alike: never a log, alarm or record.
+            if line.contains("account") || line.contains("fragment") || line.contains("identities")
+            {
+                for sink in [
+                    "eprintln!",
+                    "println!",
+                    "alarm(",
+                    "tracing::",
+                    "log::",
+                    "record(",
+                    "dbg!",
+                ] {
+                    assert!(!line.contains(sink), "{name}:{}: {line}", i + 1);
+                }
+            }
+        }
+    }
+}
+
+// ---- the owner check: on the keys host a visit reads only its own users' key records
+
+const ID_A: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+const ID_B: &str = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+/// An approver of fund 1's current rule book.
+const ID_P: &str = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
+/// Not an approver of any current rule book (e.g. only in an old version of fund 1's).
+const ID_Q: &str = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4";
+const FUND_1: &str = "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1";
+const FUND_2: &str = "f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2";
+/// A's key in fund 1, B's key in fund 1, B's key in fund 2, A's refused key, and a key nobody has.
+const KEY_A1: &str = "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
+const KEY_B1: &str = "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b";
+const KEY_B2: &str = "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c";
+const KEY_AR: &str = "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d";
+const KEY_NONE: &str = "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e";
+/// The fixture's KMS key (never shown on the keys host).
+const KMS_ARN: &str =
+    "arn:aws:kms:eu-central-1:111122223333:key/00000000-0000-4000-8000-0000000000e1";
+
+/// A full key record (every field set, verification included) of `owner` in `tenant`.
+fn key_rec(
+    key_ref: &str,
+    owner: &str,
+    tenant: &str,
+    status: pb_formats::keys::KeyStatus,
+) -> KeyRecord {
+    let mut r: KeyRecord =
+        serde_json::from_str(include_str!("fixtures/key-record.without-host.json")).unwrap();
+    r.key_ref = Hash32(key_ref.into());
+    r.owner = Hash32(owner.into());
+    r.tenant = Some(Hash32(tenant.into()));
+    r.status = status;
+    r.exchange_key_id = Some("XKEYID-1".into());
+    r.verification = Some(pb_formats::keys::KeyVerification {
+        trade_only: true,
+        withdrawals_disabled: true,
+        ip_restricted: Some(true),
+        ip_locked_to: vec!["203.0.113.7".into()],
+        checked_at: 1_796_671_000_000,
+        source_ip_refused: false,
+    });
+    r.exchange_host = Some("api.bybit.com".into());
+    r
+}
+
+/// A wired box whose API has the four keys and fund 1's current approvers [P] (fund 2: none in force).
+async fn owners_box() -> Harness {
+    use pb_formats::keys::KeyStatus;
+    let h = wired(true).await;
+    {
+        let mut k = h.fake.keys.lock().unwrap();
+        for (r, o, t, s) in [
+            (KEY_A1, ID_A, FUND_1, KeyStatus::Active),
+            (KEY_B1, ID_B, FUND_1, KeyStatus::Active),
+            (KEY_B2, ID_B, FUND_2, KeyStatus::Active),
+            (
+                KEY_AR,
+                ID_A,
+                FUND_1,
+                KeyStatus::Refused {
+                    reason: "withdrawals enabled at the exchange".into(),
+                },
+            ),
+        ] {
+            k.insert(r.to_owned(), key_rec(r, o, t, s));
+        }
+    }
+    h.fake
+        .approvers
+        .lock()
+        .unwrap()
+        .insert(FUND_1.to_owned(), vec![ID_P.to_owned()]);
+    h
+}
+
+/// A visit opened with a ticket announcing exactly `ids`.
+async fn visit_as(h: &Net, ids: &[&str]) -> String {
+    let list = serde_json::to_string(ids).unwrap();
+    visit_raw(h, &format!(r#""identities":{list},"#)).await
+}
+
+/// GET /v1/keys/{k} on the keys host with `visit`'s cookie.
+async fn key_of(h: &Net, visit: &str, k: &str) -> Resp {
+    browser(h, "GET", &format!("/v1/keys/{k}"), visit, "").await
+}
+
+/// The answer must be exactly the one for a key that doesn't exist, asked by the same visit.
+async fn assert_like_no_key(h: &Net, visit: &str, k: &str, what: &str) {
+    let none = key_of(h, visit, KEY_NONE).await;
+    assert_eq!(
+        (none.status, code(&none)),
+        (404, "NotFound".into()),
+        "{what}: made-up key"
+    );
+    let r = key_of(h, visit, k).await;
+    assert_eq!((r.status, &r.body), (none.status, &none.body), "{what}");
+    for leak in [ID_A, ID_B, FUND_1, FUND_2, "XKEY", KMS_ARN, "bybit"] {
+        assert!(!r.body.contains(leak), "{what}: {leak}");
+    }
+}
+
+fn object_keys(body: &str) -> Vec<String> {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap();
+    let mut k: Vec<String> = v.as_object().expect(body).keys().cloned().collect();
+    k.sort();
+    k
+}
+
+// Owner check: a visit of user A asking for B's key gets exactly the answer of a key that doesn't exist.
+#[tokio::test]
+async fn another_users_key_reads_like_one_that_does_not_exist() {
+    let h = owners_box().await;
+    let v = visit_as(&h, &[ID_A]).await;
+    assert_like_no_key(&h, &v, KEY_B1, "B's key, same fund").await;
+    assert_like_no_key(&h, &v, KEY_B2, "B's key, other fund").await;
+    // The record is read in every case (the same work as for one's own).
+    let reads = h.fake.key_reads.lock().unwrap().clone();
+    for k in [KEY_B1, KEY_B2, KEY_NONE] {
+        assert!(reads.iter().any(|r| r == k), "{k} read");
+    }
+}
+
+// The owner gets exactly the six fields the page uses: no KMS key, verification, cause, seq, key spec or intake.
+#[tokio::test]
+async fn the_owner_gets_only_the_six_fields_of_their_key() {
+    let h = owners_box().await;
+    let v = visit_as(&h, &[ID_B, ID_A]).await;
+    let r = key_of(&h, &v, KEY_A1).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        object_keys(&r.body),
+        [
+            "exchange",
+            "exchange_key_id",
+            "key_ref",
+            "owner",
+            "status",
+            "tenant"
+        ]
+    );
+    let got: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(
+        got,
+        serde_json::json!({
+            "key_ref": KEY_A1,
+            "owner": ID_A,
+            "tenant": FUND_1,
+            "exchange": "bybit",
+            "exchange_key_id": "XKEYID-1",
+            "status": { "state": "active" },
+        })
+    );
+    for hidden in [
+        "kms_key_arn",
+        KMS_ARN,
+        "verification",
+        "203.0.113.7",
+        "cause",
+        "seq",
+        "key_spec",
+        "intake",
+        "prev_hash",
+        "passphrase",
+        "exchange_host",
+    ] {
+        assert!(!r.body.contains(hidden), "{hidden}: {}", r.body);
+    }
+    // A refused key: its state only, never the reason.
+    let r = key_of(&h, &v, KEY_AR).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let got: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(got["status"], serde_json::json!({ "state": "refused" }));
+    assert!(!r.body.contains("withdrawals enabled"), "{}", r.body);
+}
+
+// An approver of the key's fund in the CURRENT rule book gets only key_ref, exchange and the API key's first 4
+// characters; an approver of another fund, or someone not among the current approvers, gets "no such key".
+#[tokio::test]
+async fn approvers_get_only_the_small_view_of_their_funds_keys() {
+    let h = owners_box().await;
+    let v = visit_as(&h, &[ID_P]).await;
+    let r = key_of(&h, &v, KEY_B1).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        object_keys(&r.body),
+        ["exchange", "exchange_key_id_start", "key_ref"]
+    );
+    let got: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(
+        got,
+        serde_json::json!({ "key_ref": KEY_B1, "exchange": "bybit", "exchange_key_id_start": "XKEY" })
+    );
+    assert_eq!(
+        got["exchange_key_id_start"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        4
+    );
+    for hidden in [
+        ID_B,
+        FUND_1,
+        "XKEYID",
+        KMS_ARN,
+        "owner",
+        "tenant",
+        "status",
+        "verification",
+    ] {
+        assert!(!r.body.contains(hidden), "{hidden}: {}", r.body);
+    }
+    // Fund 1's approver asking for a fund-2 key (fund 2 has no rule book in force here): no such key.
+    assert_like_no_key(&h, &v, KEY_B2, "approver of fund 1, fund-2 key").await;
+    // Not among fund 1's current approvers (e.g. only in an old version): no such key.
+    let v = visit_as(&h, &[ID_Q]).await;
+    assert_like_no_key(&h, &v, KEY_B1, "not a current approver").await;
+    // Once Q is a current approver of fund 2 (and P no longer of fund 1), the views follow the current map.
+    {
+        let mut a = h.fake.approvers.lock().unwrap();
+        a.insert(FUND_1.to_owned(), vec![ID_A.to_owned()]);
+        a.insert(FUND_2.to_owned(), vec![ID_Q.to_owned()]);
+    }
+    assert_eq!(
+        key_of(&h, &v, KEY_B2).await.status,
+        200,
+        "Q approves fund 2 now"
+    );
+    assert_like_no_key(&h, &v, KEY_B1, "Q still not of fund 1").await;
+    let v = visit_as(&h, &[ID_P]).await;
+    assert_like_no_key(&h, &v, KEY_B1, "P left fund 1's current rule book").await;
+}
+
+// A visit without identities reads no key record; a stranger is refused by the visit gate as before.
+#[tokio::test]
+async fn without_identities_or_a_visit_no_key_is_shown() {
+    let h = owners_box().await;
+    let v = visit_raw(&h, "").await;
+    assert_like_no_key(&h, &v, KEY_A1, "no identities announced").await;
+    let v = visit_raw(&h, r#""identities":null,"#).await;
+    assert_like_no_key(&h, &v, KEY_A1, "identities null").await;
+    let v = visit_raw(&h, r#""identities":[],"#).await;
+    assert_like_no_key(&h, &v, KEY_A1, "identities empty").await;
+    for k in [KEY_A1, KEY_B1, KEY_NONE] {
+        assert_shows_nothing(&key_of(&h, "", k).await, "signed out");
+    }
+    // The PB listener is unchanged: PB reads the whole record.
+    let r = pb(&h, "GET", &format!("/v1/keys/{KEY_B1}"), "").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let full: KeyRecord = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(full, h.fake.keys.lock().unwrap()[KEY_B1]);
+}
+
+// Identity records and the enforced rule book are not keys-host routes: the answer of any unknown /v1 path, signed in
+// or out, GET or POST. The PB listener serves the enforced read as before; `/v1/identities/{id}` is gone from the box
+// entirely, so the PB listener answers it, GET or POST, as no route (never the API's "no such identity").
+#[tokio::test]
+async fn identities_and_enforced_are_not_on_the_keys_host() {
+    let h = owners_box().await;
+    let v = visit_as(&h, &[ID_A]).await;
+    let (id, enforced) = (
+        format!("/v1/identities/{ID_A}"),
+        format!("/v1/tenants/{FUND_1}/enforced"),
+    );
+    for cookies in [v.as_str(), ""] {
+        for m in ["GET", "POST"] {
+            let unknown = browser(&h, m, "/v1/not-a-route-yet", cookies, "").await;
+            assert_eq!(
+                (unknown.status, code(&unknown)),
+                (404, "NotFound".into()),
+                "{m}"
+            );
+            for p in [&id, &enforced] {
+                let r = browser(&h, m, p, cookies, "").await;
+                assert_eq!(
+                    (r.status, &r.body),
+                    (unknown.status, &unknown.body),
+                    "{m} {p}, signed in: {}",
+                    !cookies.is_empty()
+                );
+            }
+        }
+    }
+    // PB listener: enforced reaches the API (the fake has none: its NotFound), identities is no route there.
+    let r = pb(&h, "GET", &enforced, "").await;
+    assert_eq!((r.status, code(&r)), (404, "NotFound".into()));
+    assert!(r.body.contains("none"), "{}", r.body);
+    let unknown = pb(&h, "GET", "/v1/not-a-route-yet", "").await;
+    assert_eq!((unknown.status, code(&unknown)), (404, "NotFound".into()));
+    for m in ["GET", "POST"] {
+        let r = pb(&h, m, &id, "").await;
+        assert_eq!(
+            (r.status, code(&r)),
+            (404, "NotFound".into()),
+            "PB {m} {id}"
+        );
+        assert!(r.body.contains("no such route"), "PB {m}: {}", r.body);
+        assert!(
+            !r.body.contains("no such identity"),
+            "PB {m} reached the API: {}",
+            r.body
+        );
+        assert_eq!(
+            r.body, unknown.body,
+            "PB {m} {id}: not the unknown-path answer"
+        );
+    }
+}
+
+// PB's identities: at most 8, distinct, each 64 lowercase hex, in an array (or null/absent); anything else refuses the
+// ticket call (no ticket) without echoing it.
+#[tokio::test]
+async fn page_entry_identities_are_checked() {
+    let h = wired(true).await;
+    let id = |n: u8| format!("{n:02x}").repeat(32);
+    let eight: Vec<String> = (1..=8).map(id).collect();
+    let r = ticket_raw(
+        &h,
+        &FRESH,
+        &format!(
+            r#""identities":{},"#,
+            serde_json::to_string(&eight).unwrap()
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 200, "eight distinct: {}", r.body);
+    serde_json::from_str::<PageEntry>(&r.body).unwrap();
+    for ok in ["null", "[]"] {
+        let r = ticket_raw(&h, &FRESH, &format!(r#""identities":{ok},"#)).await;
+        assert_eq!(r.status, 200, "{ok}: {}", r.body);
+    }
+    let nine: Vec<String> = (1..=9).map(id).collect();
+    let upper = id(0xab).to_uppercase();
+    let short = id(0xab)[..63].to_owned();
+    let long = format!("{}0", id(0xab));
+    let not_hex = "g".repeat(64);
+    let lists = [
+        serde_json::to_string(&nine).unwrap(),
+        serde_json::to_string(&[id(1), id(2), id(1)]).unwrap(),
+        serde_json::to_string(&[id(1), upper.clone()]).unwrap(),
+        serde_json::to_string(std::slice::from_ref(&short)).unwrap(),
+        serde_json::to_string(std::slice::from_ref(&long)).unwrap(),
+        serde_json::to_string(std::slice::from_ref(&not_hex)).unwrap(),
+        serde_json::to_string(&[String::new()]).unwrap(),
+        format!(r#""{}""#, id(1)),
+        "7".to_owned(),
+        "true".to_owned(),
+        "{}".to_owned(),
+        format!(r#"{{"a":"{}"}}"#, id(1)),
+        "[1]".to_owned(),
+        "[null]".to_owned(),
+    ];
+    for bad in &lists {
+        let r = ticket_raw(&h, &FRESH, &format!(r#""identities":{bad},"#)).await;
+        assert_eq!(r.status, 400, "{bad}: {}", r.body);
+        assert_eq!(code(&r), "Malformed", "{bad}: {}", r.body);
+        assert!(
+            serde_json::from_str::<PageEntry>(&r.body).is_err(),
+            "{bad}: no ticket"
+        );
+        for echoed in [&upper, &short, &not_hex] {
+            assert!(
+                !r.body.contains(echoed.as_str()),
+                "{bad}: the refusal never echoes it"
+            );
+        }
+    }
+}
+
+/// A keys-host request with exactly these header lines (no Content-Type of its own), on a live visit.
+async fn keys_with(
+    h: &Net,
+    method: &str,
+    path: &str,
+    cookies: &str,
+    headers: &str,
+    body: &str,
+) -> Resp {
+    let mut s = connect(h, false).await.unwrap();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {KEYS_HOST}\r\nCookie: {cookies}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out).await;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    Resp {
+        status: head
+            .split(' ')
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0),
+        raw_head: head.to_owned(),
+        head: head.to_ascii_lowercase(),
+        body: body.to_owned(),
+    }
+}
+
+/// Header sets a page write is refused with: another site's form (`text/plain` included), a sibling host on the
+/// same site, a request with no word on where it comes from, a doubled header.
+fn not_from_the_page() -> Vec<String> {
+    let json = "Content-Type: application/json\r\n";
+    let o = format!("https://{KEYS_HOST}");
+    vec![
+        format!("Sec-Fetch-Site: same-site\r\n{json}"),
+        format!("Sec-Fetch-Site: cross-site\r\n{json}"),
+        format!("Sec-Fetch-Site: none\r\n{json}"),
+        format!("Sec-Fetch-Site: same-site\r\nOrigin: {o}\r\n{json}"),
+        json.to_owned(),
+        format!("Origin: https://pb.example.org\r\n{json}"),
+        format!("Origin: {o}:8443\r\n{json}"),
+        format!("Origin: null\r\n{json}"),
+        format!("Sec-Fetch-Site: same-origin\r\nSec-Fetch-Site: same-origin\r\n{json}"),
+        format!("Origin: {o}\r\nOrigin: {o}\r\n{json}"),
+        "Sec-Fetch-Site: same-origin\r\nContent-Type: text/plain\r\n".to_owned(),
+        "Sec-Fetch-Site: same-origin\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            .to_owned(),
+        "Sec-Fetch-Site: same-origin\r\nContent-Type: multipart/form-data; boundary=x\r\n"
+            .to_owned(),
+        "Sec-Fetch-Site: same-origin\r\n".to_owned(),
+        format!("Sec-Fetch-Site: same-origin\r\n{json}{json}"),
+    ]
+}
+
+// Every write the keys page makes is refused, before the visit and before its body is read, unless the browser
+// says it is from the page itself and the body is JSON; the page's own requests still go through.
+#[tokio::test]
+async fn keys_host_writes_come_only_from_the_page() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let visit = enter(&h).await;
+    let v: serde_json::Value = serde_json::from_str(STATEMENT_VECTOR).unwrap();
+    let original: serde_json::Value =
+        serde_json::from_str(v["canonical"].as_str().unwrap()).unwrap();
+    let ok = submit_statement_with(original["body"].clone());
+    let pages = [
+        "/enter",
+        "/v1/registration",
+        "/v1/link",
+        "/v1/statements",
+        "/v1/my-events/challenge",
+        "/v1/my-events",
+        "/v1/rulebooks",
+        "/v1/recovery",
+    ];
+    for path in pages {
+        for headers in not_from_the_page() {
+            let r = keys_with(&h, "POST", path, &visit, &headers, &ok).await;
+            assert_eq!((r.status, r.body.as_str()), (403, ""), "{path} {headers:?}");
+        }
+    }
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 0);
+    // Refused before the body: a declared body that never arrives doesn't hold the answer.
+    let mut s = connect(&h, false).await.unwrap();
+    let req = format!("POST /v1/statements HTTP/1.1\r\nHost: {KEYS_HOST}\r\nCookie: {visit}\r\nContent-Type: text/plain\r\nContent-Length: 1000000\r\n\r\n");
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut b = [0u8; 12];
+    tokio::time::timeout(Duration::from_secs(3), s.read_exact(&mut b))
+        .await
+        .expect("no answer before the body")
+        .unwrap();
+    assert_eq!(&b, b"HTTP/1.1 403");
+    // The page: Sec-Fetch-Site, or Origin where the browser sends no Sec-Fetch-Site; JSON with a charset too.
+    let o = format!("https://{KEYS_HOST}");
+    for headers in [
+        "Sec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n".to_owned(),
+        format!("Origin: {o}\r\nContent-Type: application/json\r\n"),
+        "Sec-Fetch-Site: same-origin\r\nContent-Type: application/json; charset=utf-8\r\n"
+            .to_owned(),
+        "Sec-Fetch-Site: same-origin\r\nContent-Type: Application/JSON\r\n".to_owned(),
+    ] {
+        let r = keys_with(&h, "POST", "/v1/statements", &visit, &headers, &ok).await;
+        assert_eq!(r.status, 200, "{headers:?}: {}", r.body);
+    }
+    assert_eq!(h.fake.statements.load(Ordering::SeqCst), 4);
+    assert_eq!(keys(&h, "POST", "/v1/statements", &ok).await.status, 200);
+}
+
+// The entry: a hand-over that isn't the entry page's own is refused and spends nothing; the page's own still works.
+#[tokio::test]
+async fn the_entry_takes_its_ticket_only_from_the_entry_page() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let t = ticket(&h, &FRESH).await;
+    let body = format!(r#"{{"ticket":"{t}","theme":null}}"#);
+    for headers in not_from_the_page() {
+        let r = keys_with(&h, "POST", "/enter", &entry_cookie(&FRESH), &headers, &body).await;
+        assert_eq!((r.status, r.body.as_str()), (403, ""), "{headers:?}");
+    }
+    // enter.js's own fetch (enter.js: POST /enter, same origin, application/json): the visit opens and counts.
+    let r = hand_over(&h, &entry_cookie(&FRESH), &t, "null").await;
+    assert_eq!(r.status, 204, "{}", r.head);
+    let v = set(&r, VISIT_COOKIE);
+    assert_ne!(
+        browser(&h, "GET", "/v1/visit/account", &v, "").await.status,
+        403
+    );
+    // The same fetch from a browser that sends Origin but no Sec-Fetch-Site.
+    let other = [0x43; 32];
+    let t2 = ticket(&h, &other).await;
+    let o = format!("https://{KEYS_HOST}");
+    let r = keys_with(
+        &h,
+        "POST",
+        "/enter",
+        &entry_cookie(&other),
+        &format!("Origin: {o}\r\nContent-Type: application/json\r\n"),
+        &format!(r#"{{"ticket":"{t2}","theme":null}}"#),
+    )
+    .await;
+    assert_eq!(r.status, 204, "{}", r.head);
+}
+
+// The certificate helper is a server, not the page: its two routes take what it sends (no Origin, no
+// Sec-Fetch-Site, a PEM chain), and the check of the page's writes never turns them into 403.
+#[tokio::test]
+async fn the_certificate_helpers_routes_are_not_the_pages() {
+    let h = harness(Fake::default(), Limits::default(), true).await;
+    let visit = enter(&h).await;
+    for (path, headers) in [
+        (
+            "/.well-known/keys-cert",
+            "Content-Type: application/pem-certificate-chain\r\n",
+        ),
+        (
+            "/.well-known/acme-challenge",
+            "Content-Type: application/json\r\n",
+        ),
+        ("/.well-known/acme-challenge", ""),
+    ] {
+        let helper = keys_with(&h, "POST", path, "", headers, "x").await;
+        assert_ne!(helper.status, 403, "{path} {headers:?}: {}", helper.head);
+        assert_ne!(helper.status, 0, "{path}");
+        // A browser-shaped request (a visit, another site's form, the page's own headers) gains nothing over the
+        // helper's: the same answer, word for word.
+        for b in [
+            "Sec-Fetch-Site: cross-site\r\nContent-Type: text/plain\r\n".to_owned(),
+            "Sec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n".to_owned(),
+            format!("Origin: https://pb.example.org\r\n{headers}"),
+        ] {
+            let r = keys_with(&h, "POST", path, &visit, &b, "x").await;
+            assert_eq!(
+                (r.status, &r.body),
+                (helper.status, &helper.body),
+                "{path} {b:?}"
+            );
+        }
+    }
+    // Only those two paths and only POST: the same exemption is no way around the rule for a page route, and the
+    // helper's paths take no other method.
+    for m in ["PUT", "DELETE", "PATCH"] {
+        assert_eq!(
+            keys_with(&h, m, "/.well-known/keys-cert", "", "", "x")
+                .await
+                .status,
+            405,
+            "{m}"
+        );
+    }
+    let r = keys_with(
+        &h,
+        "POST",
+        "/.well-known/keys-cert/../../v1/statements",
+        &visit,
+        "",
+        "x",
+    )
+    .await;
+    assert_ne!(r.status, 200, "{}", r.head);
 }

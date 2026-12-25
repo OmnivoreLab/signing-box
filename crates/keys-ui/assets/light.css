@@ -1,5 +1,6 @@
-/* The light theme: the brand tokens' light values, and the page's own error red. index.html says when it applies. */
-:root {
+/* The light theme: the brand tokens' light values, and the page's own error red. Only when theme.js found "light" in the
+   app's cookie (<html data-theme="light">); anything else is dark. */
+:root[data-theme="light"] {
   color-scheme: light;
   --brand-bg: #f6f8fa;
   --brand-surface: #ffffff;
@@ -10,7 +11,16 @@
   --brand-accent-light: #2a6f94;
   --brand-accent-dark: #145877;
   --brand-ink: #1f2328;
+  /* The tokens brand.css adds for the menu and the popup, light: PB's menu card is white, the rest unchanged;
+     on light the popup's green is PB's plain bull (--good below). */
+  --brand-menu: #ffffff;
+  --brand-bull-light: #3aa1a4;
+  --brand-bear: #a94817;
+  --brand-shadow: rgb(0 0 0 / .25);
+  --brand-dim: rgb(0 0 0 / .5);
+  --menu-hover: #e6eaee;
+  --good: var(--brand-bull);
   --bad: #a94817;
 }
 /* The logo is drawn in white. */
-.logo { filter: invert(1); }
+:root[data-theme="light"] .logo { filter: invert(1); }

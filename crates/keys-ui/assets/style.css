@@ -1,67 +1,224 @@
 /* Colours come from brand.css (loaded first); --bad is the page's own error red, readable on the brand background. */
-:root { color-scheme: dark; --fg: var(--brand-text); --bg: var(--brand-bg); --surface: var(--brand-surface); --muted: var(--brand-muted); --line: var(--brand-border); --accent: var(--brand-accent); --accent-light: var(--brand-accent-light); --ink: var(--brand-ink); --bad: #f0806e; }
+:root { color-scheme: dark; --fg: var(--brand-text); --bg: var(--brand-bg); --surface: var(--brand-surface); --muted: var(--brand-muted); --line: var(--brand-border); --accent: var(--brand-accent); --accent-light: var(--brand-accent-light); --ink: var(--brand-ink); --bad: #f0806e; --menu-bg: var(--brand-menu); --menu-hover: var(--line); --good: var(--brand-bull-light); }
+/* PB's type sizes: the same sizes, weights and line heights as every PB page; 1rem = 16px. */
+:root {
+  --type-title-size: 1.125rem; --type-title-line: 1.75rem; --type-title-weight: 500;
+  --type-section-size: .875rem; --type-section-line: 1.25rem; --type-section-weight: 500;
+  --type-body-size: .75rem; --type-body-line: 1rem; --type-body-weight: 400;
+  --type-small-size: .75rem; --type-small-line: 1rem;
+  --type-th-size: .625rem; --type-th-line: 1rem; --type-th-weight: 700; --type-th-letter-spacing: .25px;
+  --type-td-size: .75rem; --type-td-line: 1rem;
+  --type-button-size: .875rem; --type-button-line: 1.25rem; --type-button-weight: 400;
+  --type-input-size: .875rem; --type-input-line: 1.25rem;
+  --type-code-size: .75rem; --type-code-line: 1rem;
+  /* PB's page layout: the content takes the window's width, the bar is 56px. */
+  --content-width: none; --bar-height: 56px;
+  /* PB's window and form values: 38px fields, 36px buttons, 8px corners. */
+  --field-height: 38px; --field-radius: 8px; --button-height: 36px; --button-radius: 8px; --window-width: 768px;
+}
+/* Phone (below 640px): inputs 16px so a phone doesn't zoom in; everything else as on a desktop. */
+@media (max-width: 639px) { :root { --type-input-size: 1rem; --type-input-line: 1.5rem; } }
 * { box-sizing: border-box; }
 /* hidden always wins: a layout rule (display: block, grid, flex) must never show what the page has hidden. */
 [hidden] { display: none !important; }
-body { margin: 0 auto; max-width: 44rem; padding: 1.5rem 1rem 3rem; font: 15px/1.55 var(--brand-font); color: var(--fg); background: var(--bg); }
-h1 { font-size: 1.4rem; margin: 0 0 .25rem; color: var(--ink); display: flex; align-items: center; gap: .5rem; }
+/* The whole window is the page, as PB's: no floating card. */
+html { font-size: 16px; background: var(--bg); }
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; font-variant-ligatures: none; font-family: var(--brand-font); font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-body-weight); color: var(--fg); background: var(--bg); }
+/* PB's body: antialiased type. */
+body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+/* No bounce at the page's edges (the Mac's overscroll pulled the page and the sticky bar down), as the app; inner scrollers keep their own. */
+html,body{overscroll-behavior:none}
 a, a:visited { color: var(--accent-light); }
-h2 { font-size: 1.15rem; margin: 1.5rem 0 .5rem; }
-.note { color: var(--muted); font-size: .92rem; }
-label { display: block; margin: .75rem 0; }
+/* PB's header: a 56px bar on the surface with a line below; the logo in
+   its own 80px field with the line to its right (PB's sidebar), then the page's title in PB's title style, the user menu
+   on the right. */
+/* The bar stays at the top of the window on every screen, solid, its line below; the account menu, the
+   tips, the popup and the toasts lie above it; what the page scrolls to is never under it. */
+.topbar { position: sticky; top: 0; z-index: 30; display: flex; height: var(--bar-height); border-bottom: 1px solid var(--line); background: var(--surface); }
+html { scroll-padding-top: calc(var(--bar-height) + 8px); }
+.topbar-in { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; padding: 0 16px; }
+.topbar p { margin: 0; }
+/* PB: text-lg font-semibold text-terminal-muted. */
+h1.bar-title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 18px; line-height: 28px; font-weight: 600; }
+.topbar a.off, .backbar a.off { opacity: .5; pointer-events: none; }
+/* "← Back to PB" above the screen's heading, on the centred column's left edge (PB's quiet button). */
+.backbar { max-width: var(--window-width); margin: 0 auto .75rem; }
+.backbar a, .backbar a:visited { display: inline-block; box-sizing: border-box; height: 28px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); text-decoration: none; font-size: 14px; line-height: 16px; }
+@media (max-width: 639px) { .backbar a, .backbar a:visited { height: 26px; padding-top: 5px; } }
+.backbar a .arrow { vertical-align: -2px; margin-right: 2px; }
+/* PB's user button: rounded-lg px-3 py-2 text-sm, 8px between, the 24px UserCircle muted, the name hidden below 640px. */
+.account { position: relative; flex-shrink: 0; margin-left: 12px; }
+.account-button, .account-button:hover:not(:disabled) { display: flex; align-items: center; gap: 8px; height: auto; min-height: 0; max-width: min(20rem, 60vw); padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--fg); font: inherit; font-size: 14px; line-height: 20px; font-weight: 400; cursor: pointer; transition: background-color .15s; }
+.account-button:hover:not(:disabled) { background: var(--menu-hover); }
+.account-button .user { flex-shrink: 0; width: 24px; height: 24px; color: var(--muted); }
+.account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 639px) { .account-name { display: none; } }
+/* PB's menu: right-0 mt-2 w-60 rounded-lg, PB's menu card (light: white), the line, shadow-2xl, p-2. */
+.account-items { position: absolute; right: 0; top: calc(100% + 8px); z-index: 50; width: 240px; padding: 8px; background: var(--menu-bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 25px 50px -12px var(--brand-shadow); color: var(--fg); font-size: 14px; line-height: 20px; }
+/* PB's opening and closing: from opacity 0 and scale .95, 100ms ease-out in, 75ms ease-in out, from the top right. */
+.account-items { transform-origin: top right; opacity: 0; transform: scale(.95); transition: opacity 75ms cubic-bezier(.4, 0, 1, 1), transform 75ms cubic-bezier(.4, 0, 1, 1); }
+.account-items.open { opacity: 1; transform: scale(1); transition: opacity 100ms cubic-bezier(0, 0, .2, 1), transform 100ms cubic-bezier(0, 0, .2, 1); }
+@media (prefers-reduced-motion: reduce) { .account-items, .account-items.open { transition: none; } }
+/* PB's menu head: px-3 py-2 text-sm muted, a line below, mb-2; the name font-medium in the text colour, the email text-xs. */
+.account-head { margin-bottom: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.account-head p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-head .account-head-name { color: var(--fg); font-weight: 500; }
+.account-head .account-head-email { font-size: 12px; line-height: 16px; }
+.account-items ul { margin: 0; padding: 0; list-style: none; }
+.account-items a, .account-items a:visited { display: flex; width: 100%; align-items: center; padding: 8px 12px; border-radius: 6px; color: var(--fg); text-decoration: none; white-space: nowrap; }
+.account-items a:hover, .account-items a:focus-visible { background: var(--menu-hover); outline: none; }
+.account-items a svg { flex-shrink: 0; width: 16px; height: 16px; margin-right: 8px; }
+/* Logout: mt-1, rounded-md, a line above, px-3 pt-3 pb-2, PB's red. */
+.account-items li.logout a, .account-items li.logout a:visited { margin-top: 4px; padding: 12px 12px 8px; border-radius: 6px; border-top: 1px solid var(--line); color: var(--brand-bear); }
+/* A copy icon right behind what it copies (the Values tab's, as PB's): no button box, the muted line colour, a tick
+   for a moment after copying; on a phone a 44px touch area around it. */
+button.copy-icon, button.copy-icon:hover:not(:disabled) { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); vertical-align: -4px; cursor: pointer; }
+button.copy-icon:hover:not(:disabled) { color: var(--fg); background: var(--menu-hover); }
+button.copy-icon:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 1px; }
+button.copy-icon svg { width: 16px; height: 16px; }
+button.copy-icon .tick, button.copy-icon.copied .glyph { display: none; }
+button.copy-icon.copied .tick { display: block; color: var(--good); }
+@media (max-width: 639px) { button.copy-icon::after { content: ""; position: absolute; inset: -12px; } }
+/* An error's line in the page is shown as PB's toast instead (toast.js); the line keeps the text, hidden. */
+.msg.toasted { display: none; }
+/* PB's dialog (its exchange-key window): the page dimmed, a card 448px wide with 16px beside it, a head with a line,
+   the body, a foot with its buttons at the right. */
+.dialog-dim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: var(--brand-dim); }
+.dialog-dim[hidden] { display: none; }
+.dialog { width: 100%; max-width: 28rem; margin: 0 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.dialog-head { padding: 16px 24px; border-bottom: 1px solid var(--line); }
+.dialog-head h2 { margin: 0; }
+.dialog-body { padding: 16px 24px; }
+.dialog-foot { display: flex; justify-content: flex-end; gap: 12px; padding: 16px 24px; border-top: 1px solid var(--line); }
+@media (max-width: 639px) { main .dialog-foot button:not(.quiet):not(.icon) { display: inline-block; width: auto; margin: 0; } }
+/* The live dot before the version and in the popup's head: the page's own passed / failed colours, grey otherwise. */
+/* PB's scrollbar (its index.css): 6px, the track the background, the thumb the line colour (muted on hover), 3px
+   corners; Firefox thin with the same colours. In the popup the track is the popup's own background. The popup's scroll
+   area reaches the panel's right edge, so its bar runs in the panel's margin, never over an icon or text. */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+* { scrollbar-width: thin; scrollbar-color: var(--line) var(--bg); }
+/* The content column: centred in the room right of the sidebar (sidebar.css gives the body its 80px), as PB's pages. */
+main { flex: 1 0 auto; width: 100%; max-width: var(--content-width); margin: 0 auto; padding: 1.5rem 1rem 1rem; }
+/* The screens' content at PB's window width (v3: 768px), centred in the window; inside it everything stays left-aligned. */
+main > section { max-width: var(--window-width); margin-left: auto; margin-right: auto; }
+h2 { margin: 0 0 .75rem; font-size: var(--type-title-size); line-height: var(--type-title-line); font-weight: var(--type-title-weight); }
+h3 { margin: 1rem 0 .5rem; font-size: var(--type-section-size); line-height: var(--type-section-line); font-weight: var(--type-section-weight); }
+section p { margin: 0 0 .75rem; color: var(--fg); }
+.note { color: var(--muted); font-size: var(--type-small-size); line-height: var(--type-small-line); }
+section p.lead, section p.named { color: var(--ink); }
+label { display: block; margin: .75rem 0; color: var(--muted); }
 label.check { display: flex; gap: .5rem; align-items: center; }
-/* Fields have square corners: a 1px border on whole pixels has no anti-aliased arc, so a field is drawn the same whatever was typed into it. */
-input:not([type=checkbox]), select { display: block; width: 100%; margin-top: .25rem; padding: .5rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 0; }
-button { font: inherit; padding: .55rem 1rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
-button.quiet { background: transparent; color: var(--accent); }
+/* Fields as PB's (v3): 38px, 8px corners, the surface colour. They take the page's font family and text colour; only their
+   size is the type list's input size. The corner is the same whatever is typed: it never depends on the content. */
+input:not([type=checkbox]), select { display: block; width: 100%; margin-top: .25rem; padding: 8px 12px; font: inherit; font-size: var(--type-input-size); line-height: var(--type-input-line); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: var(--field-radius); min-height: var(--field-height); }
+/* PB's field focus (v2): the border turns the accent colour. */
+:is(select, [type=text], [autocomplete=off]):focus-visible { outline: 2px solid transparent; border-color: var(--accent); border-radius: var(--field-radius); }
+/* PB's main action (v3): accent background, page colour text, 36px, 8px corners, no border. */
+button { font-family: var(--brand-font); font-size: var(--type-button-size); line-height: var(--type-button-line); font-weight: var(--type-button-weight); min-height: var(--button-height); padding: 8px 16px; border-radius: var(--button-radius); border: 0; background: var(--accent); color: var(--bg); cursor: pointer; }
+/* PB's quiet button (v2): the accent on a fifth of itself, no border, rounder. */
+button.quiet { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); border: 0; border-radius: 8px; padding: 6px 10px; min-height: 0; }
+/* PB's Cancel (v3): plain muted text, no background, square. */
+button.quiet.cancel { background: transparent; color: var(--muted); border-radius: 0; padding: 8px 16px; min-height: var(--button-height); }
 button:disabled { opacity: .5; cursor: not-allowed; }
+button:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
 /* Secrets are typed into text fields shown as dots: no password field, so no browser offers to save them. */
 input.masked { -webkit-text-security: disc; text-security: disc; }
-.code { font: 1.3rem/1.4 var(--brand-font); letter-spacing: .05em; padding: .75rem; border: 1px dashed var(--line); border-radius: 6px; word-break: break-all; }
-.fields { width: 100%; border-collapse: collapse; font-size: .92rem; }
-.fields td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-.fields td:first-child { color: var(--muted); white-space: nowrap; }
-.fields td:last-child { font-family: var(--brand-font); word-break: break-all; white-space: pre-wrap; }
-/* An exchange host is always shown whole: it wraps, it is never cut. Its end, which says whose it is, stands out. */
-.host { font: 1.1rem/1.5 var(--brand-font); overflow-wrap: anywhere; margin: .25rem 0; }
-.host b { color: var(--ink); text-decoration: underline; text-underline-offset: .2em; }
-/* Around a key's connect and review, long names and hashes wrap too, so nothing pushes the host out of view. */
-.wrap p { overflow-wrap: anywhere; }
-.wrap .fields td:first-child { white-space: normal; overflow-wrap: anywhere; width: 40%; }
 pre, code { font-family: var(--brand-font); }
-pre { white-space: pre-wrap; word-break: break-all; font-size: .85rem; }
+code { font-size: var(--type-code-size); line-height: var(--type-code-line); word-break: break-all; }
+pre { white-space: pre-wrap; word-break: break-all; font-size: var(--type-code-size); line-height: var(--type-code-line); }
+/* Tables: PB's head and cell sizes. Long names and hashes wrap, they are never cut. */
+.fields, .facts { width: 100%; border-collapse: collapse; margin: 0 0 .75rem; }
+.fields td, .facts td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; font-size: var(--type-td-size); line-height: var(--type-td-line); }
+.fields td:first-child, .facts td:first-child { color: var(--muted); width: 35%; overflow-wrap: anywhere; }
+.fields td:last-child, .facts td:last-child { font-family: var(--brand-font); overflow-wrap: anywhere; white-space: pre-wrap; }
+/* An exchange host is always shown whole: it wraps, it is never cut. Its end, which says whose it is, stands out. */
+.host { overflow-wrap: anywhere; }
+.host b { color: var(--ink); text-decoration: underline; text-underline-offset: .2em; }
+.named { color: var(--ink); overflow-wrap: anywhere; }
+.named .label { color: var(--muted); }
+/* The (i) behind an exchange address (the copy icon's style): its note below the line, inside the column at any width,
+   PB's small card; open on hover, keyboard focus or a tap; on a phone a 44px touch area. */
+p.named { position: relative; }
+.info { display: inline; }
+button.info-icon, button.info-icon:hover:not(:disabled) { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); vertical-align: -4px; cursor: pointer; }
+button.info-icon:hover:not(:disabled), .info.open button.info-icon { color: var(--fg); background: var(--menu-hover); }
+button.info-icon:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 1px; }
+button.info-icon svg { width: 16px; height: 16px; }
+/* Every (i)'s text, measured per line (app.js sets the class): with room beside its (i) (at least 320px inside the content
+   column), a small card beside its line, centred on it, by hover, focus or a click; over nothing but empty space or plain
+   text. Without that room (a phone, a narrow window), the text opens in the page's flow right under its line, by a tap or
+   focus, and the lines below move down while it's open; no hover there. One open at a time; Escape or a tap beside closes. */
+/* Caphub's Info popover: 320px wide, 12px padding, 4px corners, the surface colour, 11px muted text, line-height 1.625. */
+.info .tip { display: none; position: absolute; z-index: 35; width: 20rem; max-width: calc(100vw - 2rem); padding: 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); box-shadow: 0 10px 15px -3px var(--brand-shadow); color: var(--muted); font-size: 11px; line-height: 1.625; font-weight: 400; }
+.info.side .tip { transform: translateY(-50%); }
+@media (hover: hover) { .info.side:hover .tip { display: block; } }
+.info.side:focus-within .tip, .info.side.open .tip { display: block; }
+.info.flow .tip { position: static; width: auto; max-width: none; margin: 4px 0 0; box-shadow: none; transform: none; }
+.info.flow:focus-within .tip, .info.flow.open .tip { display: block; }
+@media (max-width: 639px) { button.info-icon::after { content: ""; position: absolute; inset: -12px; } }
+.wrap p { overflow-wrap: anywhere; }
+/* The key's rules on the exchange, as bullets; the IP line carries its Copy button. */
+.rules ul { margin: 0 0 .25rem; padding-left: 1.25rem; }
+.rules li { margin: .15rem 0; }
+/* The list ends with the paragraph spacing, so the sentence after it reads as its own. */
+.rules .ip-rule { margin-bottom: .75rem; }
+/* The IP line: only the words before the last IP may wrap; the last IP, its copy icon and the (i) stay together. */
+.ip-keep { white-space: nowrap; }
+.ip-keep .tip { white-space: normal; }
+/* A tip beside its line is placed against that line (p.named, the IP line's li). */
+.ip-rule li { position: relative; }
+/* No margin: the space before it is the gap, and a wrapped Copy starts flush with the text. */
+.rules li button.quiet { padding: .1rem .5rem; }
+/* Details: everything exact (every field, hashes, the bytes), folded under the plain words. */
+details.more { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .75rem; }
+summary { cursor: pointer; color: var(--accent-light); }
+/* Status lines. Red only for errors; while the box works, a moving indicator before the text. */
 .msg { min-height: 1.5em; }
+.msg:empty { min-height: 0; margin: 0; }
 .msg.bad { color: var(--bad); }
-code { word-break: break-all; }
-.warn { color: var(--bad); font-weight: 600; }
+/* While the box works, the status takes the buttons' place, at the button text's size. */
+.msg.busy { font-size: var(--type-button-size); line-height: var(--type-button-line); }
+.msg.busy::before { content: ""; display: inline-block; width: .75em; height: .75em; margin-right: .5em; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; vertical-align: -.1em; animation: turn .8s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .msg.busy::before { animation: none; } }
+.warn { color: var(--bad); }
+/* A limits row that lets more through than now (or, for an account, than the defaults): marked in the error red. */
+.facts tr.looser td { color: var(--bad); }
+/* The refused link's title takes the focus only for screen readers (tabindex -1, never a control): no focus frame on it,
+   so it doesn't look like a field. Every real button and link keeps its visible focus frame. */
+#link-refused-title:focus { outline: none; }
+/* A group's title row in the limits table (Defaults, one account's own limits): the text colour, a little space above. */
+.facts tr.group th { padding: .75rem .5rem .35rem; border-bottom: 1px solid var(--line); text-align: left; font-weight: 600; color: var(--fg); font-size: var(--type-td-size); line-height: var(--type-td-line); }
 /* Setup progress: three numbered circles joined by a line; done = filled with a check, current = highlighted, next = outline. */
-.steps { display: flex; list-style: none; padding: 0; margin: 1rem 0; counter-reset: step; }
-.steps li { flex: 1; position: relative; text-align: center; font-size: .8rem; color: var(--muted); counter-increment: step; }
+.steps { display: flex; list-style: none; padding: 0; margin: 0 0 .75rem; counter-reset: step; }
+.steps li { flex: 1; position: relative; text-align: center; font-size: var(--type-small-size); color: var(--muted); counter-increment: step; }
 .steps li::before { content: counter(step); display: block; width: 2rem; height: 2rem; margin: 0 auto .35rem; border-radius: 50%; border: 2px solid var(--line); background: var(--bg); line-height: 1.75rem; font-weight: 700; color: var(--muted); position: relative; z-index: 1; }
 .steps li + li::after { content: ""; position: absolute; top: 1rem; right: 50%; width: 100%; border-top: 2px solid var(--line); }
-.steps li.done::before { content: "✓"; background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.steps li.done::before { content: ""; background: var(--accent); border-color: var(--accent); color: var(--bg); }
+/* The done step's check, drawn on its circle (the font has no check sign); "done" for screen readers. */
+.steps li.done > span::before { content: ""; content: "" / "done, "; position: absolute; z-index: 2; top: 1rem; left: 50%; width: .4rem; height: .75rem; margin: -.45rem 0 0 -.2rem; border: solid var(--bg); border-width: 0 .15rem .15rem 0; transform: rotate(45deg); }
 .steps li.done + li::after, .steps li.current::after { border-top-color: var(--accent); }
 .steps li.current { color: var(--ink); font-weight: 700; }
 .steps li.current::before { border-color: var(--accent); color: var(--accent); outline: 3px solid var(--accent-light); outline-offset: 1px; }
-.substep { color: var(--muted); margin: 0 0 .75rem; }
-/* The page's note on who serves it, at the very bottom, below every action. */
-footer { margin-top: .5rem; padding-top: .75rem; border-top: 1px solid var(--line); }
-/* Icon buttons next to the recovery code (inline SVG drawn in the text colour); a visible ring for the keyboard. */
+.substep { color: var(--muted); margin: 0 0 1rem; }
+/* "Step 3 of 3" under the bar, above the heading, as on Caphub's steps 1 and 2 (only with the bar: the sign-up),
+   with Caphub's values: 14px/20px, weight 600, muted, 4px below. */
+section p.step-count { margin: 0 0 4px; color: var(--muted); font-size: 14px; line-height: 20px; font-weight: 600; }
+/* The never-stored sentence keeps the same distance below the code as the other lines keep between them. */
+section p[id="never-stored"] { margin-top: .75rem; }
+/* 3b: the saved recovery code, confirmed above the button: small, muted, with a check mark. */
+.kept { color: var(--muted); }
+.kept::before { content: ""; display: inline-block; width: .3em; height: .6em; margin: 0 .55em .15em .2em; border: solid var(--accent); border-width: 0 .14em .14em 0; transform: rotate(45deg); vertical-align: .05em; }
+/* An icon in a line of text: the text's size and colour, on its baseline. */
+.inline-icon { width: 1em; height: 1em; vertical-align: -.125em; }
+/* Text for screen readers only. */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* Icon buttons next to the recovery code (inline SVG drawn in the text colour). */
 button.icon { display: inline-flex; align-items: center; justify-content: center; width: 2.4rem; height: 2.4rem; padding: 0; }
 button.icon.done { background: var(--accent); color: var(--bg); }
-button:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
-/* Compact layout, as steps 1 and 2 (PB's card: max-w-md, p-6, rounded border on the surface colour): the page is one centred
-   card. Screens with long hashes (connect, review, rule book) get more width; the rest stays the card's. */
-html { background: var(--bg); }
-body { max-width: 28rem; margin: 1.5rem auto; padding: 1.5rem; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; }
-body:has(section.wide:not([hidden])) { max-width: 44rem; }
-@media (max-width: 30rem) { body { margin: 0; border: 0; border-radius: 0; min-height: 100vh; } }
-header { margin-bottom: 1rem; }
-h1 { font-size: 15px; font-weight: 600; letter-spacing: .02em; margin: 0; }
-h2 { font-size: 1.25rem; font-weight: 600; margin: 0 0 .25rem; }
-.steps { margin: 0 0 1.25rem; }
-.substep { font-size: .875rem; margin: 0 0 1rem; }
-section p { margin: 0 0 .75rem; }
 /* The recovery code and its two icon buttons on one row, the icons on the LEFT, centred with the code; the code takes the
    rest of the width, on narrow screens too. */
 .code-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 .5rem; align-items: center; }
@@ -69,28 +226,18 @@ section p { margin: 0 0 .75rem; }
 .code-row > .icons { grid-column: 1; grid-row: 2; display: flex; gap: .25rem; margin: 0; }
 .code-row > .code { grid-column: 2; grid-row: 2; margin: 0; }
 .code-row > label.check { margin-top: .75rem; }
-/* One filled primary button, the card's full width; quiet and icon buttons keep their size. */
-main button:not(.quiet):not(.icon) { display: block; width: 100%; margin: .25rem 0; }
-/* The note on who serves the page: the card's small print. */
-footer .note { font-size: .75rem; margin: 0; }
-/* 3b: the saved recovery code, confirmed above the button: small, muted, with a check mark. */
-.kept { font-size: .875rem; color: var(--muted); }
-.kept::before { content: "✓ "; color: var(--accent); font-weight: 700; }
+.code { font-family: var(--brand-font); border: 1px dashed var(--line); border-radius: 6px; }
 /* The recovery code (always 31 characters) on ONE line beside its icons, at any width: its size follows the room the row
    leaves it (a container query), between 10px and 16px; it is never cut. */
 .code-row { container-type: inline-size; }
 .code-row > .code { white-space: nowrap; letter-spacing: 0; padding: .5rem .6rem; font-size: clamp(10px, calc(5.6cqi - 7.5px), 16px); line-height: 1.4; }
-/* No empty room under the main button: an empty status line takes no space; the footer follows closely. */
-.msg:empty { min-height: 0; margin: 0; }
-/* The card fits a laptop screen (about 680 px of page) at every sub-step: less room around and above it. */
-body { margin-top: .75rem; margin-bottom: .75rem; }
-header { margin-bottom: .5rem; }
-header > p:first-child { margin: 0 0 .5rem; }
-.steps { margin-bottom: .75rem; }
-/* Narrow phones: smaller icon buttons and padding leave the code its one line down to 360 px wide screens; on even narrower
-   ones it wraps rather than ever sticking out of its box. */
 @container (max-width: 21rem) {
   .code-row > .icons > button.icon { width: 2.1rem; height: 2.1rem; }
   .code-row > .code { padding: .4rem .45rem; }
 }
 @container (max-width: 17.5rem) { .code-row > .code { white-space: normal; overflow-wrap: anywhere; } }
+/* The main action: one filled button; on a phone it takes the full width. */
+@media (max-width: 639px) { main button:not(.quiet):not(.icon):not(.copy-icon):not(.info-icon) { display: block; width: 100%; margin: .25rem 0; } }
+/* No ligatures anywhere ("://", "=>", "!=" stay separate characters): addresses, keys, IPs and codes are read character by
+   character. The body sets it; fields take it through font: inherit; buttons, code and pre are named, as a browser may reset them. */
+button, code, pre { font-variant-ligatures: none; }
