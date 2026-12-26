@@ -62,7 +62,7 @@ fi
 # startup marker (pb-box-client's DEV_LOG_BUILD_MARKER), never from the environment or arguments: with the waiver, a
 # binary without that marker (a staging/prod sidecar, box-main, the door) fails the scan.
 CAPDEV_ATTESTATION_ROOT_MARKER=7606e409
-CAPDEV_SIDECAR_MARKER="pb-box-client: dev-log build (FORMATS 71.197)"
+CAPDEV_SIDECAR_MARKER="pb-box-client: dev-log build:"
 att_waiver=0
 if [ "${ALLOW_CAPDEV_ATTESTATION_ROOT:-0}" = 1 ]; then
   att_waiver=1
@@ -71,7 +71,7 @@ if [ "${ALLOW_CAPDEV_ATTESTATION_ROOT:-0}" = 1 ]; then
 fi
 # A `dev-log` build (box-main / pb-box-client `dev-log` feature) carries this text; a staging/prod
 # binary never does.
-DEV_LOG_MARKER="dev-log build (FORMATS 71.197)"
+DEV_LOG_MARKER="dev-log build:"
 if [ "${ALLOW_DEV_LOG:-0}" = 1 ]; then
   echo "NOTE: ALLOW_DEV_LOG=1: the dev-log build marker is allowed (capdev builds only)"
 else

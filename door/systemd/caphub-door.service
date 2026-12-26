@@ -1,4 +1,4 @@
-# The door server (FORMATS §71.24, §71.30). Installed by infra's user data; the door changes only by
+# The door server (relay, vsock-proxy, box installer). Installed by infra's user data; the door changes only by
 # instance redeploy. No shell path: there is no sshd or SSM agent on the door, and this unit takes no input.
 [Unit]
 Description=caphub door (relay, vsock-proxy, box installer)

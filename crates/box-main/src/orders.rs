@@ -88,6 +88,9 @@ pub enum Sign<P, R> {
     Signed(P, Vec<R>),
     /// KMS failed: nothing can be sent.
     Failed(Vec<R>),
+    /// Refused before any KMS call (the AWS settings gate, read again at the signature): nothing was signed or
+    /// sent, and the order is refused with this reason.
+    Refused(RefusalReason),
 }
 
 /// The send step.
@@ -799,6 +802,11 @@ async fn run<P: OrderPorts>(
         Sign::Signed(_, receipts) if receipts.is_empty() => (None, receipts),
         Sign::Signed(prepared, receipts) => (Some(prepared), receipts),
         Sign::Failed(receipts) => (None, receipts),
+        // No KMS call was made, so there is no receipt: the order counts as not sent, and the refused record
+        // un-counts the approved notional.
+        Sign::Refused(reason) => {
+            return refuse_after_approval(p, cfg, req, version, reason, approved, true, tx).await;
+        }
     };
     // Every KMS call is recorded before anything is sent (and also when signing failed).
     for r in &receipts {

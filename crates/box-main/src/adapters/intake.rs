@@ -847,6 +847,17 @@ fn key_kind(spec: pb_formats::KeySpec) -> box_ex_core::ports::KeyKind {
 
 /// The box-ex `Account` for an order on `(tenant, key_ref)`: from the key chain's newest verified record, with its
 /// passphrase opened for this request only.
+/// Whether a key's attachment to a fund counts when it is used: its owner must be an approver in some verified
+/// version of that fund's rule book. `Ok(false)`: it doesn't (the rule alarms once per key); `Err`: refuse with it.
+pub trait AttachRule: Send + Sync {
+    fn counts(
+        &self,
+        tenant: &TenantId,
+        key_ref: &KeyRef,
+        owner: &IdentityId,
+    ) -> Result<bool, RefusalReason>;
+}
+
 pub struct BoxAccounts<K, KR, R> {
     kms: Arc<K>,
     records: KR,
@@ -854,6 +865,8 @@ pub struct BoxAccounts<K, KR, R> {
     passphrase_key_arn: String,
     /// Canary identities, whose keys are never usable for orders.
     canary: Vec<IdentityId>,
+    /// Production always sets it ([`Self::with_attach_rule`]).
+    attach: Option<Arc<dyn AttachRule>>,
 }
 
 impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
@@ -866,7 +879,14 @@ impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
             records,
             recorder,
             passphrase_key_arn,
+            attach: None,
         }
+    }
+
+    /// The rule an attachment must meet when the key is used ([`AttachRule`]).
+    pub fn with_attach_rule(mut self, rule: Arc<dyn AttachRule>) -> Self {
+        self.attach = Some(rule);
+        self
     }
 
     /// The canary identities (`BoxConfig::canary_identities`), whose keys are never usable for orders.
@@ -903,6 +923,12 @@ impl<K: IntakeKms, KR: KeyRecords, R: IntakeRecorder> BoxAccounts<K, KR, R> {
         // The tenant first: another tenant learns nothing about this key's status.
         if record.tenant.as_ref() != Some(tenant) {
             return Err(RefusalReason::KeyNotAttached);
+        }
+        // The attachment counts only if its owner is an approver in some version of the fund's rule book.
+        if let Some(rule) = &self.attach {
+            if !rule.counts(tenant, key_ref, &record.owner)? {
+                return Err(RefusalReason::KeyNotAttached);
+            }
         }
         // A canary key is never usable for orders, whatever its status (one that ever turns Active is the
         // very failure the canary exists to catch).
@@ -2056,6 +2082,8 @@ pub struct IntakeApi<X> {
     checking: Mutex<HashSet<KeyRef>>,
     /// One write at a time per key: a key check and a statement on the same key never race for the chain head.
     key_writes: Mutex<HashMap<KeyRef, Arc<tokio::sync::Mutex<()>>>>,
+    /// The order gate's AWS settings switch: a NEW key is taken in only while it passes.
+    settings: Arc<dyn super::order_ports::AwsSettings>,
     deps: super::BoxDeps,
 }
 
@@ -2063,7 +2091,7 @@ pub struct IntakeApi<X> {
 /// anchor (for the box-keys page signers). `sealing_key_arn`: from `find_sealing_key` (box-awsrules
 /// expectations). The guard starts unseeded: ConnectKey answers Busy until [`IntakeApi::seed`] ran with the box's
 /// own intake records; every other statement works at once.
-pub fn production<G, X: keys_intake::ports::ExchangePort>(
+pub fn production<G: super::order_ports::AwsSettings, X: keys_intake::ports::ExchangePort>(
     deps: &super::BoxDeps,
     production: &super::order_ports::Production<G>,
     exchange: X,
@@ -2119,6 +2147,7 @@ pub fn production<G, X: keys_intake::ports::ExchangePort>(
         to_check: Mutex::new(HashMap::new()),
         checking: Mutex::new(HashSet::new()),
         key_writes: Mutex::new(HashMap::new()),
+        settings: production.ports.aws.clone(),
         deps: d.clone(),
     })
 }
@@ -2403,6 +2432,82 @@ pub(crate) const RELEASE_LOG_UNREADABLE: &str = "release log";
 /// tenant. A first key brings version 1, which its own statement signs by hash (`genesis`, checked against the
 /// statement); once that tenant exists, its newest version names the approvers instead. The server must also be listed
 /// in the exchange's integration in force for that tenant, by a release-log read made now.
+/// A statement that attaches a key to a fund, or changes the exchange account of a key attached to one, must be signed
+/// by an approver in that fund's newest rule book, as a connect is ([`connect_server`]). Other statements: `Ok`.
+pub(crate) async fn fund_approves<B: TenantBooks>(
+    books: &B,
+    current: &pb_formats::keys::KeyRecord,
+    st: &pb_formats::statement::Statement,
+    now: TrustedNow,
+) -> Result<(), box_rulebook::RuleBookError> {
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::StatementBody as B;
+    let tenant = match &st.body {
+        B::AttachToTenant { tenant, .. } => tenant,
+        B::ReplaceKey { .. } | B::SetExchangeKeyId { .. } => match &current.tenant {
+            Some(t) => t,
+            None => return Ok(()),
+        },
+        _ => return Ok(()),
+    };
+    let book = match books.newest_book(tenant, now).await {
+        Ok(book) => book,
+        Err(E::NoRuleBook(_)) => {
+            return Err(E::Statement(StatementRefusal::KeyCheckFailed {
+                detail: NO_RULE_BOOK.into(),
+            }))
+        }
+        Err(e) => return Err(e),
+    };
+    if !book.approvers.identities.contains(&st.identity) {
+        return Err(E::Statement(StatementRefusal::NotAllowedForIdentity));
+    }
+    Ok(())
+}
+
+/// The same gate for a statement on an EXISTING key: only ReplaceKey takes in a new key (a pasted secret or a
+/// new KMS key), so only it is refused `Internal` while the AWS settings are stopped. RemoveKey, AttachToTenant,
+/// DetachFromTenant and SetExchangeKeyId (no secret, nothing imported) stay open: taking power away never waits
+/// for the settings.
+pub(crate) fn replace_refused_if_stopped<G>(
+    settings: &G,
+    body: &pb_formats::statement::StatementBody,
+) -> Option<StatementRefusal>
+where
+    G: super::order_ports::AwsSettings + ?Sized,
+{
+    let takes_in = matches!(
+        body,
+        pb_formats::statement::StatementBody::ReplaceKey { .. }
+    );
+    (takes_in && settings.usable().is_err()).then_some(StatementRefusal::Internal)
+}
+
+/// A NEW exchange key is taken in (ConnectKey, ConnectKeyNewTenant) only while the
+/// box's AWS settings pass, the order gate's own switch (crate::settings_watch). Stopped: refused `Internal`
+/// before the tenant's rule book is read, any key is made or anything is dialled (the page: "The box can't
+/// finish this right now. Nothing changed. Try again in a few minutes."). Order status and fill reads stay open.
+pub(crate) async fn connect_server_if_usable<G, B, O>(
+    settings: &G,
+    books: &B,
+    log: &O,
+    st: &pb_formats::statement::Statement,
+    genesis: Option<&pb_formats::rulebook::RuleBook>,
+    now: TrustedNow,
+) -> Result<box_ex_core::host::KeyServer, box_rulebook::RuleBookError>
+where
+    G: super::order_ports::AwsSettings + ?Sized,
+    B: TenantBooks,
+    O: OffSwitches,
+{
+    if settings.usable().is_err() {
+        return Err(box_rulebook::RuleBookError::Statement(
+            StatementRefusal::Internal,
+        ));
+    }
+    connect_server(books, log, st, genesis, now).await
+}
+
 pub(crate) async fn connect_server<B: TenantBooks, O: OffSwitches>(
     books: &B,
     log: &O,
@@ -2690,7 +2795,7 @@ where
             // The failure the canary exists to catch, at connect (the key was not connected).
             self.deps.alarms.alarm(
                 "canary",
-                "HIGH: a canary key (expected refused: W/X/N) was reported ACCEPTABLE by its exchange at connect; switch this box version off through the release log (FORMATS 66.4)",
+                "HIGH: a canary key (expected refused: W/X/N) was reported ACCEPTABLE by its exchange at connect; switch this box version off through the release log",
             );
         }
         if alarm {
@@ -2854,7 +2959,8 @@ where
             Route::Connect => {
                 // The signer's right to the tenant and the server come first: no key is made, and nothing is dialled,
                 // without both.
-                let to = match connect_server(
+                let to = match connect_server_if_usable(
+                    &*self.settings,
                     &*self.rulebooks,
                     &*self.log,
                     &signed.statement,
@@ -2915,10 +3021,23 @@ where
                 }
             }
             Route::Apply(_) => {
+                // A ReplaceKey while the AWS settings are stopped: refused first, before the fund's approval
+                // and before keys-intake (no KMS call, nothing written); the pasted secret's guard wipes it as
+                // this returns, as in the connect case.
+                if let Some(refusal) =
+                    replace_refused_if_stopped(&*self.settings, &signed.statement.body)
+                {
+                    return statement_refused(refusal);
+                }
                 // Looked up by judged_key_target, after the assertion.
                 let Some(current) = target else {
                     return Err(api(ApiErrorCode::Malformed, "no key target"));
                 };
+                if let Err(e) =
+                    fund_approves(&*self.rulebooks, &current, &signed.statement, now).await
+                {
+                    return Self::rulebook_error(&e);
+                }
                 let applied = match self
                     .intake
                     .apply(&current, signed, pasted.0.take(), now)
@@ -3255,7 +3374,7 @@ pub(crate) fn g_canary_alarm(
         }
     };
     Some(format!(
-        "HIGH: the G canary key (expected Active) is not Active: {what}; the box's key check may no longer say yes (FORMATS 71.140)"
+        "HIGH: the G canary key (expected Active) is not Active: {what}; the box's key check may no longer say yes"
     ))
 }
 
@@ -3394,7 +3513,7 @@ where
             // The failure the canary exists to catch. Never written; the key stays unusable.
             self.deps.alarms.alarm(
                 "canary",
-                "HIGH: a canary key (expected refused: W/X/N) was reported ACCEPTABLE by its exchange; switch this box version off through the release log (FORMATS 66.4)",
+                "HIGH: a canary key (expected refused: W/X/N) was reported ACCEPTABLE by its exchange; switch this box version off through the release log",
             );
         }
         let newest = if canary

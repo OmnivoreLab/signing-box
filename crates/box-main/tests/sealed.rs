@@ -133,9 +133,15 @@ impl SealedStore for Bucket {
             .lock()
             .unwrap()
             .push((key.to_string(), version_id.to_string()));
-        if let Some(f) = self.get_errors.lock().unwrap().get(key) {
+        // Scripted per key, or per one version as "<key>#<version id>".
+        let errors = self.get_errors.lock().unwrap();
+        if let Some(f) = errors
+            .get(key)
+            .or_else(|| errors.get(&format!("{key}#{version_id}")))
+        {
             return f.clone();
         }
+        drop(errors);
         let o = self.objects.lock().unwrap();
         let Some((_, _, bytes)) = o
             .get(key)
@@ -423,6 +429,112 @@ async fn sealed_key_with_two_versions_uses_the_oldest() {
         "a lone marker uses its number up"
     );
     assert!(o.alarms.contains(&SealedAlarm::NoVersion(1)));
+}
+
+fn sealed_anew(alarms: &[SealedAlarm]) -> Vec<(u32, Vec<u32>)> {
+    alarms
+        .iter()
+        .filter_map(|a| match a {
+            SealedAlarm::SealedAnew { n, listed } => Some((*n, listed.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+// A planted version that the listing shows as OLDER than the genuine file (e.g. by replication) no longer hides it:
+// every real version of a number is tried, oldest first, until one opens. Nothing is sealed; the extra version is
+// alarmed. (Before this fix only the oldest was tried, so this sealed new keys at number 2.)
+#[tokio::test]
+async fn a_planted_older_version_does_not_hide_the_genuine_file() {
+    let b = Bucket::with(&[(key(1), file(false))]);
+    b.add(&key(1), false, file(true));
+    let e = Engine::default();
+    let o = obtain(&b, &e).await.unwrap();
+    assert_eq!((o.n, o.created), (1, false));
+    assert_eq!(o.version_id.as_deref(), Some("v2"), "the genuine version");
+    assert_eq!(
+        b.gets(),
+        [(key(1), "v1".to_string()), (key(1), "v2".to_string())],
+        "oldest first"
+    );
+    assert!(b.puts().is_empty(), "nothing sealed");
+    assert_eq!(e.seals.load(Ordering::SeqCst), 0);
+    assert!(o
+        .alarms
+        .contains(&SealedAlarm::ExtraEntries { n: 1, entries: 2 }));
+    assert_eq!(skipped(&o.alarms), [1]);
+    assert!(sealed_anew(&o.alarms).is_empty());
+}
+
+// Several planted versions on several numbers, the genuine one written last: still found, nothing sealed.
+// (Before this fix this sealed new keys at number 3.)
+#[tokio::test]
+async fn several_planted_versions_on_several_numbers_and_the_genuine_last() {
+    let b = Bucket::with(&[(key(1), file(false))]);
+    b.add(&key(1), false, file(false));
+    b.add(&key(1), true, vec![]);
+    b.add(&key(2), false, file(false));
+    b.add(&key(2), false, b"{not json".to_vec());
+    b.add(&key(2), false, file(true));
+    let e = Engine::default();
+    let o = obtain(&b, &e).await.unwrap();
+    assert_eq!((o.n, o.created), (2, false));
+    assert_eq!(o.version_id.as_deref(), Some("v3"));
+    let v = |n: u32, id: &str| (key(n), id.to_string());
+    assert_eq!(
+        b.gets(),
+        [v(1, "v1"), v(1, "v2"), v(2, "v1"), v(2, "v2"), v(2, "v3")]
+    );
+    assert!(b.puts().is_empty());
+    assert_eq!(e.seals.load(Ordering::SeqCst), 0);
+    for (n, entries) in [(1, 3), (2, 3)] {
+        assert!(o.alarms.contains(&SealedAlarm::ExtraEntries { n, entries }));
+    }
+    assert_eq!(skipped(&o.alarms), [1, 1, 2, 2]);
+    assert!(sealed_anew(&o.alarms).is_empty());
+}
+
+// Only planted files: after every version of every number, the box seals anew at the next number as before, and
+// says so, naming the numbers the listing had.
+#[tokio::test]
+async fn only_planted_files_seal_anew_with_an_alarm_naming_them() {
+    let b = Bucket::with(&[(key(1), file(false)), (key(4), file(false))]);
+    b.add(&key(1), false, file(false));
+    let o = obtain(&b, &Engine::default()).await.unwrap();
+    assert_eq!((o.n, o.created), (5, true));
+    assert_eq!(b.puts(), [key(5)]);
+    assert_eq!(b.gets().len(), 3, "every version tried first");
+    assert_eq!(sealed_anew(&o.alarms), [(5, vec![1, 4])]);
+}
+
+// A transient read on ANY version (here the second of number 1, the genuine one) stops the step: nothing sealed,
+// no KMS call for it.
+#[tokio::test]
+async fn a_transient_read_on_any_version_stops_and_seals_nothing() {
+    let b = Bucket::with(&[(key(1), file(false))]);
+    b.add(&key(1), false, file(true));
+    b.get_errors.lock().unwrap().insert(
+        format!("{}#v2", key(1)),
+        CandidateFile::Transient("503 SlowDown".into()),
+    );
+    let e = Engine::default();
+    let s = match obtain(&b, &e).await {
+        Err(s) => s,
+        Ok(_) => panic!("must stop"),
+    };
+    assert!(
+        matches!(s.why, SealedStop::Store(ref m) if m == "503 SlowDown"),
+        "{:?}",
+        s.why
+    );
+    assert!(b.puts().is_empty());
+    assert_eq!(e.seals.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        ops(&s.kms_calls),
+        [KmsOp::Decrypt],
+        "only the planted v1 was tried"
+    );
+    assert!(sealed_anew(&s.alarms).is_empty());
 }
 
 // Candidates are read lazily in number order; the step stops at the first that opens, so junk numbered above
@@ -870,7 +982,7 @@ async fn listing_without_progress_stops() {
         let ep = endpoint();
         let r = obtain(&store(&http, &ep), &Engine::default()).await;
         assert!(
-            matches!(&r, Err(Stopped { why: SealedStop::Store(e), .. }) if e.contains("§68.3")),
+            matches!(&r, Err(Stopped { why: SealedStop::Store(e), .. }) if e.contains("made no progress")),
             "{case}: {:?}",
             r.as_ref().map(|o| o.n).map_err(|s| &s.why)
         );

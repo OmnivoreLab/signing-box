@@ -60,18 +60,31 @@ test("unknown reasons, codes and bodies fall back to a plain sentence, never the
 });
 
 test("an expired registration challenge reads with exactly the agreed wording", () => {
-  assert.equal(core.plainRefusal({ reason: "challenge_expired" }), "This took too long. Start again: nothing was registered.");
-  assert.equal(core.TOOK_TOO_LONG, "This took too long. Start again: nothing was registered.");
-  assert.equal(core.UNUSED_PASSKEY, "Your device may list an unused Caphub trading key; you can delete it.");
+  assert.equal(core.plainRefusal({ reason: "challenge_expired" }), "That took too long. Start again from Caphub.");
+  assert.equal(core.TOOK_TOO_LONG, "That took too long. Start again from Caphub.");
+  assert.equal(core.UNUSED_PASSKEY, "Your device may keep an unused trading key. You can delete it.");
 });
 
 test("a key-check detail is shown only as a whole sentence, never as a code", () => {
   assert.equal(
     core.plainRefusal({ reason: "key_check_failed", detail: "withdrawals are enabled" }),
-    "The exchange key didn't pass the box's checks. Withdrawals are enabled.",
+    "This exchange key can't be used. Withdrawals are enabled.",
   );
-  assert.equal(core.plainRefusal({ reason: "key_check_failed", detail: "ip_not_restricted" }), "The exchange key didn't pass the box's checks.");
-  assert.equal(core.plainRefusal({ reason: "exchange_rejected", code: "10003" }), "The exchange refused this key.");
+  // A16 only with its detail sentence: without one (a code is never shown), the exchange's general text.
+  const NO_DETAIL = "The exchange didn't accept this key. Check the key and enter it again.";
+  assert.equal(core.plainRefusal({ reason: "key_check_failed", detail: "ip_not_restricted" }), NO_DETAIL);
+  assert.equal(core.plainRefusal({ reason: "key_check_failed" }), NO_DETAIL);
+  assert.equal(
+    core.plainRefusal({ reason: "key_check_failed", detail: "no_rule_book" }),
+    "This link doesn't match your fund. Connect the key again from Caphub.",
+  );
+  // Only that exact code: other codes, and the same text in another reason, keep the general sentence.
+  assert.equal(core.plainRefusal({ reason: "key_check_failed", detail: "no_rule_book_x" }), NO_DETAIL);
+  assert.equal(core.plainRefusal({ reason: "exchange_rejected", detail: "no_rule_book" }), NO_DETAIL);
+  for (const d of ["constructor", "__proto__", "hasownproperty"]) {
+    assert.equal(core.plainRefusal({ reason: "key_check_failed", detail: d }), NO_DETAIL);
+  }
+  assert.equal(core.plainRefusal({ reason: "exchange_rejected", code: "10003" }), NO_DETAIL);
 });
 
 test("passkey and network errors by name, and only those", () => {
@@ -107,12 +120,15 @@ test("app.js: the recovery code is only ever freshly generated or cleared, and n
 
 test("an_ended_visit_says_what_to_do_and_never_looks_like_a_refusal_of_the_key", () => {
   assert.equal(core.plainApiError(null, 403), core.VISIT_ENDED);
-  assert.match(core.VISIT_ENDED, /Nothing was changed\. Go back to PB/);
+  assert.equal(core.VISIT_ENDED, "Your visit has ended. Start again from Caphub.");
 });
 
-test("the box's busy answer says what happened and that nothing changed", () => {
-  assert.equal(
-    core.plainApiError({ code: "busy" }, 503),
-    "The box couldn't finish a check just now (for example it couldn't reach the ledger). Nothing was changed by this attempt. Try again in a minute.",
-  );
+test("an answer that may come after something was saved never says to just try again", () => {
+  // busy, the AWS-side unavailables, internal and any 5xx: not sure nothing happened, so the no-answer text.
+  for (const code of ["busy", "s3_unavailable", "ledger_unavailable", "kms_unavailable", "outcome_unknown", "zz_other"]) {
+    assert.equal(core.plainApiError({ code }, 503), core.MAY_HAVE_WORKED, code);
+  }
+  assert.equal(core.plainApiError(null, 500), core.MAY_HAVE_WORKED);
+  assert.equal(core.plainRefusal({ reason: "internal" }), core.MAY_HAVE_WORKED);
+  assert.equal(core.MAY_HAVE_WORKED, core.NO_ANSWER_TEXT);
 });

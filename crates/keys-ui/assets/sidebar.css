@@ -1,0 +1,96 @@
+/* sidebar.css: Caphub's sidebar, its dot and the popup with the ledger's checks of the box (sidebar.js builds them), the same
+   bytes on every Caphub page that shows the box. Self-contained: its own --sb-* values (Caphub's colours, dark and light),
+   border-box inside, its own font; nothing of the page around it. Light: only by <html data-theme="light">
+   (theme.js, the app's choice); anything else is dark. */
+:root {
+  --sb-surface: #161b22; --sb-line: #30363d; --sb-fg: #c9d1d9; --sb-muted: #8b949e; --sb-ink: #e6edf3; --sb-menu: #1e2530;
+  --sb-hover: #30363d; --sb-accent: #5fafd6; --sb-accent-light: #9ed7f2; --sb-good: #3aa1a4; --sb-bad: #f0806e;
+  --sb-shadow: rgb(0 0 0 / .25); --sb-dim: rgb(0 0 0 / .5); --sb-logo: none;
+  --sb-font: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+:root[data-theme="light"] {
+  --sb-surface: #ffffff; --sb-line: #d0d7de; --sb-fg: #1f2328; --sb-muted: #59636e; --sb-ink: #1f2328; --sb-menu: #ffffff;
+  --sb-hover: #e6eaee; --sb-accent: #1b749c; --sb-accent-light: #2a6f94; --sb-good: #197a7e; --sb-bad: #a94817; --sb-logo: invert(1);
+}
+/* Independent of the page: border-box inside, its own font; the page keeps 80px free for it. The logo is drawn in white
+   (inverted on light). */
+.sidebar, .sidebar *, .sidebar *::before, .sidebar *::after, .status-panel, .status-panel *, .status-panel *::before, .status-panel *::after, .status-dim { box-sizing: border-box; }
+.sidebar, .status-panel { font-family: var(--sb-font); font-variant-ligatures: none; }
+body.has-sidebar { padding-left: 80px; }
+.sidebar .logo, .status-panel .logo { filter: var(--sb-logo); }
+.sidebar ul, .status-panel ul { list-style: none; }
+/* Caphub's sidebar (as in the app itself): 80px on the surface with a line to its right, fixed while the page scrolls, the full
+   height of the window (100dvh: above a phone browser's bar). The logo in its 56px field with a line below, an empty
+   menu area, and the version at the bottom: a line above, 8px padding, centred, 12px muted. */
+.sidebar { position: fixed; z-index: 40; left: 0; top: 0; bottom: 0; width: 80px; height: 100vh; height: 100dvh; display: flex; flex-direction: column; background: var(--sb-surface); border-right: 1px solid var(--sb-line); }
+.logo-field { display: flex; flex-shrink: 0; height: 56px; align-items: center; justify-content: center; border-bottom: 1px solid var(--sb-line); overflow: hidden; }
+.logo-field .logo { width: 24px; height: 24px; object-fit: contain; }
+.side-fill { flex: 1; min-height: 0; }
+.side-version { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px; padding: 8px 8px 6px; border-top: 1px solid var(--sb-line); color: var(--sb-muted); font-size: 12px; line-height: 16px; text-align: center; }
+.side-version .box-dot { width: 6px; height: 6px; margin: 0; vertical-align: 0; }
+.side-version .box-dot[hidden] { display: none; }
+/* The version as Caphub's menu items: 8px corners, the line colour behind and the text colour on hover; no underline. */
+.side-version .version-button, .side-version .version-button:hover:not(:disabled) { height: auto; min-height: 0; padding: 2px 1px; border: 0; border-radius: 8px; background: none; color: var(--sb-muted); font: inherit; font-size: 12px; line-height: 16px; cursor: pointer; transition: background-color .15s, color .15s; }
+.side-version .version-button:hover:not(:disabled), .side-version .version-button[aria-expanded="true"] { background: var(--sb-hover); color: var(--sb-fg); }
+.side-version .version-button:focus-visible { outline: 2px solid var(--sb-accent-light); outline-offset: 1px; }
+.box-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--sb-muted); vertical-align: 1px; }
+.box-dot.green { background: var(--sb-good); }
+.box-dot.red { background: var(--sb-bad); }
+.status-rows .guide { grid-column: 2 / -1; color: var(--sb-fg); }
+.status-panel ::-webkit-scrollbar-track, .status-panel::-webkit-scrollbar-track { background: var(--sb-menu); }
+.status-panel, .status-panel * { scrollbar-color: var(--sb-line) var(--sb-menu); }
+/* The popup: Caphub's card (the menu's surface, line, 8px corners, shadow), ~380px, at the version: directly right of the
+   sidebar with an 8px gap, its lower edge 16px above the window's; never over the sidebar. On a phone at the bottom centre.
+   Modal at every width, as Caphub's own dialogs (fixed inset 0): the whole window is dimmed, the sidebar too (the layer
+   lies above the sidebar, below the panel); ×, Escape or a click on the dimmed layer (also where the version is) close it,
+   and the focus goes back to the version button. */
+.status-panel { position: fixed; left: 88px; right: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 60; width: 380px; max-width: calc(100vw - 104px); padding: 16px; background: var(--sb-menu); border: 1px solid var(--sb-line); border-radius: 8px; box-shadow: 0 25px 50px -12px var(--sb-shadow); color: var(--sb-fg); font-size: 12px; line-height: 16px; text-align: left; }
+.status-dim { display: none; }
+.status-dim:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 55; background: var(--sb-dim); }
+/* Phone: at the bottom centre, 16px from the sides and the bottom (plus the safe area), growing upwards to at most 80% of
+   the window, the content scrolling inside. */
+@media (max-width: 639px) {
+  .status-panel { position: fixed; left: 16px; right: 16px; top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: auto; max-width: none; max-height: 80vh; overflow-y: auto; }
+}
+.status-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.status-head .logo { flex-shrink: 0; width: 24px; height: 24px; }
+.status-name { flex: 1; min-width: 0; }
+.status-panel p { margin: 0; max-width: none; }
+.status-title { color: var(--sb-ink); font-size: 14px; line-height: 20px; font-weight: 500; }
+.status-env { color: var(--sb-muted); }
+.status-close, .status-close:hover:not(:disabled) { align-self: flex-start; height: 28px; min-height: 0; width: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--sb-muted); font: inherit; font-size: 18px; line-height: 28px; cursor: pointer; }
+.status-close:hover:not(:disabled) { background: var(--sb-hover); color: var(--sb-fg); }
+/* Caphub's tabs: px-4 py-2 text-sm font-medium, a 2px line below, the accent when selected, else muted. */
+.status-tabs { display: flex; gap: 4px; margin: 0 -16px 12px; padding: 0 16px; border-bottom: 1px solid var(--sb-line); }
+.status-tab, .status-tab:hover:not(:disabled) { height: auto; min-height: 0; margin-bottom: -1px; padding: 8px 16px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--sb-muted); font: inherit; font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; transition: color .15s; }
+.status-tab:hover:not(:disabled) { color: var(--sb-fg); }
+.status-tab.on, .status-tab.on:hover:not(:disabled) { border-bottom-color: var(--sb-accent); color: var(--sb-accent); }
+.status-tab:focus-visible { outline: 2px solid var(--sb-accent-light); outline-offset: -2px; }
+/* Both tabs in the same space; the values scroll inside it. */
+.status-body { height: 248px; overflow-y: auto; margin-right: -16px; padding-right: 16px; }
+/* Values may be taller (desktop up to 70% of the window, the panel growing upwards above the version). */
+.status-panel.values .status-body { height: auto; max-height: calc(70vh - 140px); }
+@media (max-width: 639px) { .status-body, .status-panel.values .status-body { height: auto; max-height: calc(80vh - 140px); } }
+/* Each label with its value as one group: 14px between groups, 2px inside. */
+.values-list { margin: 0; }
+.values-list dt { margin-top: 14px; color: var(--sb-muted); }
+.values-list dt:first-child { margin-top: 0; }
+.values-list dd { margin: 2px 0 0; display: grid; grid-template-columns: 1fr 20px; gap: 6px; align-items: start; }
+.values-list code { color: var(--sb-fg); font-family: var(--sb-font); font-size: 11px; line-height: 16px; overflow-wrap: anywhere; word-break: break-all; }
+.values-list .unknown { color: var(--sb-muted); }
+.values-list .seen, .values-list .hint { grid-column: 1 / -1; color: var(--sb-muted); font-size: 11px; line-height: 14px; }
+.values-copy, .values-copy:hover:not(:disabled) { width: 20px; height: 20px; min-height: 0; padding: 2px; border: 0; border-radius: 4px; background: none; color: var(--sb-muted); cursor: pointer; }
+.values-copy:hover:not(:disabled) { background: var(--sb-hover); color: var(--sb-fg); }
+.values-copy svg { display: block; width: 16px; height: 16px; }
+.values-foot { margin: 12px 0 0; color: var(--sb-muted); }
+.status-lines { display: grid; gap: 2px; margin-bottom: 12px; }
+.status-lines .grey, .status-rows .grey { color: var(--sb-muted); }
+.status-lines .red, .status-rows .red { color: var(--sb-bad); }
+/* Caphub's bull green: the light one on dark (5.0 : 1 on the card), the plain one on light (5.1 : 1). */
+.status-rows .green { color: var(--sb-good); }
+.status-rows { display: grid; gap: 8px; margin: 0; padding: 12px 0 0; border-top: 1px solid var(--sb-line); list-style: none; }
+.status-rows li { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: start; }
+/* The marks: 16px icons, level with the row's first line (16px lines). */
+.status-rows svg.mark { display: block; width: 16px; height: 16px; }
+.status-rows .what { color: var(--sb-fg); }
+.status-rows .word { white-space: nowrap; }

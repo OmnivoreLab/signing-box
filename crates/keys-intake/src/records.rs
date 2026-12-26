@@ -65,7 +65,7 @@ pub(crate) fn check_no_label(label: &Option<String>) -> Result<(), IntakeError> 
     match label {
         None => Ok(()),
         Some(_) => Err(IntakeError::malformed(
-            "keys carry no label (FORMATS 65.1); PB keeps display names",
+            "keys carry no label; PB keeps display names",
         )),
     }
 }

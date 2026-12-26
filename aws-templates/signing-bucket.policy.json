@@ -61,6 +61,22 @@
       "Resource": "arn:aws:s3:::{signing_bucket}/*"
     },
     {
+      "Sid": "NoReplicationIn",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "s3:ReplicateObject", "s3:ReplicateDelete", "s3:ReplicateTags", "s3:ObjectOwnerOverrideToBucketOwner"
+      ],
+      "Resource": "arn:aws:s3:::{signing_bucket}/*"
+    },
+    {
+      "Sid": "NoReplicationOut",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": ["s3:InitiateReplication", "s3:PutReplicationConfiguration"],
+      "Resource": ["arn:aws:s3:::{signing_bucket}", "arn:aws:s3:::{signing_bucket}/*"]
+    },
+    {
       "Sid": "BoxOnlyThroughTheDoorEndpoints",
       "Effect": "Deny",
       "Principal": {"AWS": "{box_role_arn}"},

@@ -10,7 +10,7 @@ use box_freshness::follower::ReleaseLogFollower;
 use crate::config::BoxConfig;
 
 /// The image's expectations. `sealing_key_arn` is `find_sealing_key`'s answer, never configured. The mode A
-/// rule-book key checked here is the one that encrypts: the list's last entry.
+/// rule-book key is the one that encrypts (the list's last entry); the full check reads the older ones too.
 pub fn expectations(cfg: &BoxConfig, sealing_key_arn: &str) -> Expectations {
     let a = &cfg.aws;
     let lock = &a.signing_bucket_lock;
@@ -30,6 +30,11 @@ pub fn expectations(cfg: &BoxConfig, sealing_key_arn: &str) -> Expectations {
             .rulebook_mode_a_kms_arns
             .last()
             .cloned()
+            .unwrap_or_default(),
+        older_rulebook_key_arns: cfg
+            .rulebook_mode_a_kms_arns
+            .split_last()
+            .map(|(_, older)| older.to_vec())
             .unwrap_or_default(),
         trust_anchor_arn: a.trust_anchor_arn.clone(),
         profile_arn: a.profile_arn.clone(),
@@ -90,6 +95,13 @@ mod tests {
         assert_eq!(
             &e.rulebook_key_arn,
             c.rulebook_mode_a_kms_arns.last().unwrap()
+        );
+        // Every older mode A key is checked in the full check too: the list's other entries, oldest first.
+        let n = c.rulebook_mode_a_kms_arns.len();
+        assert!(n >= 2, "the sample lists an older key");
+        assert_eq!(
+            e.older_rulebook_key_arns,
+            c.rulebook_mode_a_kms_arns[..n - 1]
         );
         assert_eq!(e.box_role_name, "pb-box");
         assert_eq!(e.role_policy_name, "pb-box");

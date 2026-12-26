@@ -12,7 +12,7 @@ use crate::fixtures::passkey::{RegOpts, SoftPasskey};
 use crate::fixtures::recovery::{recovery_code, recovery_code_hash};
 use crate::fixtures::unique;
 use pb_formats::api::*;
-use pb_formats::identity::{IdentityRecord, IdentityRegistration, RecoveryRequest};
+use pb_formats::identity::{IdentityRegistration, RecoveryRequest};
 use pb_formats::keys::KeyRecord;
 use pb_formats::record::BoxRecord;
 use pb_formats::rulebook::RuleBookFile;
@@ -217,16 +217,30 @@ impl BoxClient {
         self.post("/v1/recovery", r).decided()
     }
 
-    pub fn identity(&self, id: &IdentityId) -> IdentityRecord {
-        self.get(&format!("/v1/identities/{}", id.0)).decided()
+    /// A GET on the PB mutual-TLS listener only (`PB_SPEC_ORDERS_URL`), never the keys host. PB's own reads live
+    /// there: the whole key record (the keys host shows a key only to a visit of its owner) and the enforced rule book
+    /// (no keys-host route). There is no identity-record route on either listener.
+    #[track_caller]
+    pub fn pb_get(&self, path: &str) -> Reply {
+        match &self.pb {
+            Some(pb) => pb.send("GET", path, None),
+            None => pending(
+                "box-main",
+                "PB_SPEC_ORDERS_URL not set (PB's key and enforced reads are on the PB listener)",
+            ),
+        }
     }
 
+    /// PB's read of a key record (newest), over the PB listener.
+    #[track_caller]
     pub fn key(&self, key_ref: &KeyRef) -> KeyRecord {
-        self.get(&format!("/v1/keys/{}", key_ref.0)).decided()
+        self.pb_get(&format!("/v1/keys/{}", key_ref.0)).decided()
     }
 
+    /// PB's read of a tenant's enforced rule book (signed `BoxRecord`), over the PB listener.
+    #[track_caller]
     pub fn enforced(&self, tenant: &TenantId) -> BoxRecord {
-        self.get(&format!("/v1/tenants/{}/enforced", tenant.0))
+        self.pb_get(&format!("/v1/tenants/{}/enforced", tenant.0))
             .decided()
     }
 

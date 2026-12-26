@@ -53,8 +53,16 @@ pub enum Route {
     Statements,
     RuleBooks,
     Recovery,
+    /// Unreachable: `GET /v1/identities/{id}` is gone from the box. No surface's table routes to it (PB, canary and
+    /// keys host all answer 404 for that path, every method); the variant stays only so the dispatch and the
+    /// `BoxApi::identity` port need no change in this release.
     Identity(Hash32),
     Key(Hash32),
+    /// Keys host only, inside a live visit: the account name PB gave with that visit's ticket (display only).
+    VisitAccount,
+    /// Keys host only, inside a live visit: whether a hand-over fragment's hash is the one PB announced for this
+    /// visit; asked once.
+    VisitFragment,
     Enforced(Hash32),
     Orders,
     /// PB mTLS listener only, like orders.
@@ -77,8 +85,14 @@ pub enum Route {
 }
 
 impl Route {
+    /// The keys-host writes a server makes, not the page: the certificate helper's challenge answer and chain. Every
+    /// other non-GET on the keys host is the page's own, a new one included, and needs the page's request headers.
+    pub fn server_called(&self) -> bool {
+        matches!(self, Route::KeysCert | Route::AcmeChallenge)
+    }
+
     /// Keys-host routes a request may reach without a visit (`entry.rs`): what anyone needs to verify the box, its
-    /// public settings and the signed rule-book hash it enforces, the certificate routes, and the entry itself. None
+    /// public settings, the certificate routes, and the entry itself. None
     /// carries page content (`Enter` is an empty page). Every other route, a new one included, needs a visit.
     pub fn open_without_visit(&self) -> bool {
         matches!(
@@ -91,7 +105,6 @@ impl Route {
                 | Route::AcmeChallenge
                 | Route::WellKnownWebauthn
                 | Route::KeysPageConfig
-                | Route::Enforced(_)
                 | Route::Enter
                 | Route::EnterScript
                 | Route::EnterTicket
@@ -204,11 +217,12 @@ pub fn route(surface: Surface, method: &str, path: &str) -> Result<Route, RouteE
                 ["v1", "my-events"] => want(method, "POST", Route::MyEvents),
                 ["v1", "rulebooks"] => want(method, "POST", Route::RuleBooks),
                 ["v1", "recovery"] => want(method, "POST", Route::Recovery),
-                ["v1", "identities", id] => want(method, "GET", Route::Identity(hash_param(id)?)),
+                // Identity records and the enforced rule book are not on the keys host (the page reads neither): an
+                // unknown path here, like every other. PB reads the enforced rule book over its mutual-TLS listener;
+                // `/v1/identities/{id}` is no route on any listener.
                 ["v1", "keys", k] => want(method, "GET", Route::Key(hash_param(k)?)),
-                ["v1", "tenants", t, "enforced"] => {
-                    want(method, "GET", Route::Enforced(hash_param(t)?))
-                }
+                ["v1", "visit", "account"] => want(method, "GET", Route::VisitAccount),
+                ["v1", "visit", "fragment"] => want(method, "POST", Route::VisitFragment),
                 ["v1", ..] | [".well-known", ..] => Err(RouteError::NotFound),
                 _ => want(method, "GET", Route::Static(path.to_owned())),
             }
@@ -293,18 +307,41 @@ mod tests {
         assert_eq!(route(k, "POST", "/v1/rulebooks"), Ok(RuleBooks));
         assert_eq!(route(k, "POST", "/v1/recovery"), Ok(Recovery));
         assert_eq!(
-            route(k, "GET", &format!("/v1/identities/{H}")),
-            Ok(Identity(Hash32(H.into())))
-        );
-        assert_eq!(
             route(k, "GET", &format!("/v1/keys/{H}")),
             Ok(Key(Hash32(H.into())))
         );
+        // Identity records and the enforced rule book are not keys-host routes: 404 for every method, like any
+        // unknown /v1 path.
+        for p in [
+            format!("/v1/identities/{H}"),
+            format!("/v1/tenants/{H}/enforced"),
+        ] {
+            for m in ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"] {
+                assert_eq!(route(k, m, &p), Err(RouteError::NotFound), "{m} {p}");
+            }
+        }
+        // The visit's own two reads: GET account, POST fragment (the hand-over check); no other method.
+        assert_eq!(route(k, "GET", "/v1/visit/account"), Ok(VisitAccount));
+        assert_eq!(route(k, "POST", "/v1/visit/fragment"), Ok(VisitFragment));
         assert_eq!(
-            route(k, "GET", &format!("/v1/tenants/{H}/enforced")),
-            Ok(Enforced(Hash32(H.into())))
+            route(k, "POST", "/v1/visit/account"),
+            Err(RouteError::MethodNotAllowed)
         );
-        // The PB listener serves the same read (GET only; a bad hash or extra segment is not a route).
+        assert_eq!(
+            route(k, "GET", "/v1/visit/fragment"),
+            Err(RouteError::MethodNotAllowed)
+        );
+        // Nor on the PB listener.
+        for p in ["/v1/visit/account", "/v1/visit/fragment"] {
+            for m in ["GET", "POST"] {
+                assert_eq!(
+                    route(Surface::Pb, m, p),
+                    Err(RouteError::NotFound),
+                    "{m} {p}"
+                );
+            }
+        }
+        // The PB listener serves the enforced read (GET only; a bad hash or extra segment is not a route).
         let pb = Surface::Pb;
         assert_eq!(
             route(pb, "GET", &format!("/v1/tenants/{H}/enforced")),
@@ -556,11 +593,17 @@ mod tests {
     #[test]
     fn keys_host_404s_unknown_v1_paths() {
         let k = Surface::KeysHost;
+        let (id, enforced) = (
+            format!("/v1/identities/{H}"),
+            format!("/v1/tenants/{H}/enforced"),
+        );
         for p in [
             "/v1/keys-hosts",
             "/v1/orders",
             "/v1/nope",
             "/v1/keys-hosts/x",
+            id.as_str(),
+            enforced.as_str(),
         ] {
             for m in ["GET", "POST"] {
                 assert_eq!(route(k, m, p), Err(RouteError::NotFound), "{m} {p}");
@@ -568,20 +611,49 @@ mod tests {
         }
     }
 
+    // Without a visit the keys host opens only what anyone needs to verify the box and to enter; the enforced rule
+    // book is no longer one of them (it is not a keys-host route at all), and the visit's own routes need a visit.
+    #[test]
+    fn open_without_visit_is_only_verification_and_entry() {
+        let h = || Hash32(H.into());
+        for r in [
+            Route::Enforced(h()),
+            Route::Identity(h()),
+            Route::Key(h()),
+            Route::VisitAccount,
+            Route::VisitFragment,
+            Route::Statements,
+            Route::MyEvents,
+            Route::Static("/".into()),
+        ] {
+            assert!(!r.open_without_visit(), "{r:?}");
+        }
+        for r in [
+            Route::Attestation,
+            Route::Enter,
+            Route::EnterTicket,
+            Route::Leave,
+        ] {
+            assert!(r.open_without_visit(), "{r:?}");
+        }
+    }
+
     #[test]
     fn bad_params_and_methods() {
         let k = Surface::KeysHost;
+        // A bad hash parameter or an extra segment is not a route (the key read is the keys host's one hash route).
+        assert_eq!(route(k, "GET", "/v1/keys/ABC"), Err(RouteError::NotFound));
         assert_eq!(
-            route(k, "GET", "/v1/identities/ABC"),
+            route(k, "GET", &format!("/v1/keys/{}", H.to_uppercase())),
             Err(RouteError::NotFound)
         );
         assert_eq!(
-            route(k, "GET", &format!("/v1/identities/{}", H.to_uppercase())),
+            route(k, "GET", &format!("/v1/keys/{H}/x")),
             Err(RouteError::NotFound)
         );
         assert_eq!(
-            route(k, "GET", &format!("/v1/identities/{H}/x")),
-            Err(RouteError::NotFound)
+            route(k, "POST", &format!("/v1/keys/{H}")),
+            Err(RouteError::MethodNotAllowed)
         );
         assert_eq!(
             route(k, "GET", "/v1/statements"),

@@ -231,7 +231,9 @@ async fn listing_without_progress_is_unavailable() {
             },
         };
         match store.list_key(Bucket::ReleaseLog, KEY).await {
-            Err(StoreError::Unavailable(e)) => assert!(e.contains("§68.3"), "{case}: {e}"),
+            Err(StoreError::Unavailable(e)) => {
+                assert!(e.contains("made no progress"), "{case}: {e}")
+            }
             other => panic!("{case}: {other:?}"),
         }
         assert_eq!(http.lists.load(Ordering::SeqCst), n, "{case}");

@@ -196,8 +196,9 @@ test("a_the_passkey_list_is_strict_on_every_link", () => {
   assert.throws(() => core.parseLink(`#link?op=identity&${base}&passkeys=${p}&passkeys=${p}`, cb), /repeated/);
   // A rule book and a statement carry it behind them; nothing else is accepted there.
   for (const kind of ["rulebook", "sign"]) {
-    assert.deepEqual(core.parseHandoff(`#${kind}=abc`, kind), { value: "abc", passkeys: null });
-    assert.deepEqual(core.parseHandoff(`#${kind}=abc&passkeys=${p}`, kind), { value: "abc", passkeys: id.passkeys });
+    // `current`: only a rule book may carry the version in force (v14, see v14.test.mjs); none here.
+    assert.deepEqual(core.parseHandoff(`#${kind}=abc`, kind), { value: "abc", current: null, passkeys: null });
+    assert.deepEqual(core.parseHandoff(`#${kind}=abc&passkeys=${p}`, kind), { value: "abc", current: null, passkeys: id.passkeys });
     for (const bad of ["", "a.b", `abc&passkeys=${enc([])}`, "abc&passkeys=", "abc&x=1", `abc&passkeys=${p}&x=1`, `abc&passkeys=${p}&passkeys=${p}`, "abc&"]) {
       assert.throws(() => core.parseHandoff(`#${kind}=${bad}`, kind), undefined, bad);
     }

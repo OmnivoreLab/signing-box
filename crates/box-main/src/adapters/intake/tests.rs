@@ -2936,6 +2936,108 @@ async fn a_connect_needs_its_server_and_an_approver_of_the_tenant() {
     assert!(matches!(r, Err(E::InvalidRuleBook(_))), "{r:?}");
 }
 
+/// Taking in a NEW key passes the order gate's AWS settings switch. Stopped (a failed
+/// round): refused `Internal` before the release log is asked about the server (nothing dialled, no key made).
+/// Passing: the same answer as without the gate.
+#[tokio::test]
+async fn a_new_key_is_refused_while_the_aws_settings_are_stopped() {
+    use crate::settings_watch::CheckedSettings;
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::{KeyIntake, StatementBody as B};
+    let (me, fund) = (h("me"), h("fund"));
+    let books = FakeBooks([(fund.clone(), fund_book(&me))].into(), None);
+    let st = connect_statement(
+        &me,
+        B::ConnectKey {
+            exchange: pb_formats::Exchange::Bybit,
+            intake: KeyIntake::Pasted,
+            key_spec: pb_formats::KeySpec::HmacSha256,
+            exchange_key_id: Some("id".into()),
+            label: None,
+            canary_role: None,
+            tenant: Some(fund.clone()),
+            exchange_host: Some(GOOD.into()),
+        },
+    );
+    let settings = CheckedSettings::default();
+    settings.record(Some((box_awsrules::check::Report::default(), 1)));
+    let log = any_server();
+    let ok = connect_server_if_usable(&settings, &books, &log, &st, None, now_at(1)).await;
+    assert_eq!(ok.unwrap().host(), GOOD);
+    assert_eq!(lock(&log.1).len(), 1, "the server was asked about");
+    // A failed round: stopped.
+    settings.record(None);
+    let log = any_server();
+    let r = connect_server_if_usable(&settings, &books, &log, &st, None, now_at(1)).await;
+    match r {
+        Err(E::Statement(StatementRefusal::Internal)) => {}
+        r => panic!("{r:?}"),
+    }
+    assert!(lock(&log.1).is_empty(), "nothing asked or dialled");
+    // The page's answer: a decided refusal it already knows (REFUSAL_TEXT.internal).
+    assert_eq!(
+        E::Statement(StatementRefusal::Internal).to_api(),
+        Ok(StatementRefusal::Internal)
+    );
+    // Through a trait object, as IntakeApi holds it.
+    let dynamic: Arc<dyn crate::adapters::order_ports::AwsSettings> = Arc::new(settings);
+    let r = connect_server_if_usable(&*dynamic, &books, &any_server(), &st, None, now_at(1)).await;
+    assert!(
+        matches!(r, Err(E::Statement(StatementRefusal::Internal))),
+        "{r:?}"
+    );
+}
+
+/// ReplaceKey takes in a new key, so it passes the same gate as a connect: refused `Internal` while the AWS
+/// settings are stopped (submit_inner checks it first in the Apply arm, before fund_approves and keys-intake's
+/// apply, so no KMS call and no write). RemoveKey, attach, detach and SetExchangeKeyId stay open while stopped.
+#[test]
+fn a_replace_is_refused_while_stopped_and_a_remove_still_works() {
+    use crate::settings_watch::CheckedSettings;
+    use pb_formats::statement::{KeyIntake, StatementBody as B};
+    let k = h("key");
+    let replace = B::ReplaceKey {
+        key_ref: k.clone(),
+        intake: KeyIntake::Pasted,
+        key_spec: pb_formats::KeySpec::HmacSha256,
+        exchange_key_id: Some("id".into()),
+    };
+    let open = [
+        B::RemoveKey { key_ref: k.clone() },
+        B::AttachToTenant {
+            key_ref: k.clone(),
+            tenant: h("fund"),
+        },
+        B::DetachFromTenant {
+            key_ref: k.clone(),
+            tenant: h("fund"),
+        },
+        B::SetExchangeKeyId {
+            key_ref: k.clone(),
+            exchange_key_id: "id".into(),
+        },
+    ];
+    let settings = CheckedSettings::default();
+    settings.record(Some((box_awsrules::check::Report::default(), 1)));
+    assert_eq!(
+        replace_refused_if_stopped(&settings, &replace),
+        None,
+        "passing"
+    );
+    settings.record(None);
+    assert_eq!(
+        replace_refused_if_stopped(&settings, &replace),
+        Some(StatementRefusal::Internal),
+        "stopped"
+    );
+    for b in &open {
+        assert_eq!(replace_refused_if_stopped(&settings, b), None, "{b:?}");
+    }
+    // Both Apply-arm statements route the same way: the gate is what tells them apart.
+    assert!(matches!(route(&replace), Route::Apply(_)));
+    assert!(matches!(route(&open[0]), Route::Apply(_)));
+}
+
 /// A first key: the version 1 its statement signs names the approver; once that tenant exists, its newest version does.
 #[tokio::test]
 async fn a_first_key_names_its_server_and_the_newest_rule_book_its_approvers() {
@@ -3170,4 +3272,173 @@ async fn an_old_key_is_rechecked_at_the_pinned_server_only_under_every_condition
     ] {
         assert!(matches!(r, Err(IntakeError::Unavailable(..))), "{r:?}");
     }
+}
+
+// A key's attachment to a fund follows the fund's approvers.
+
+fn key_statement(
+    identity: &IdentityId,
+    body: pb_formats::statement::StatementBody,
+) -> pb_formats::statement::Statement {
+    pb_formats::statement::Statement {
+        v: pb_formats::FORMAT_VERSION,
+        identity: identity.clone(),
+        keys_host: "keys.example".into(),
+        issued_at: 0,
+        nonce: pb_formats::B64u::encode(&[1; 16]),
+        body,
+    }
+}
+
+fn not_the_owner() -> IdentityId {
+    h("another approver")
+}
+
+fn books_naming(approver: &IdentityId) -> FakeBooks {
+    FakeBooks(HashMap::from([(tenant(), fund_book(approver))]), None)
+}
+
+#[test]
+fn an_attach_needs_an_approver_of_the_target_fund() {
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::StatementBody as B;
+    let mut unattached = key_record(false);
+    unattached.tenant = None;
+    let attach = key_statement(
+        &owner(),
+        B::AttachToTenant {
+            key_ref: unattached.key_ref.clone(),
+            tenant: tenant(),
+        },
+    );
+    // The key's owner is not an approver of the fund (e.g. it connected the key to a fund of its own and detached
+    // it): refused before keys-intake is asked, so the key stays unattached.
+    let r = block_on(fund_approves(
+        &books_naming(&not_the_owner()),
+        &unattached,
+        &attach,
+        now(),
+    ));
+    assert!(
+        matches!(
+            r,
+            Err(E::Statement(StatementRefusal::NotAllowedForIdentity))
+        ),
+        "{r:?}"
+    );
+    // An approver of the fund: accepted.
+    assert!(block_on(fund_approves(
+        &books_naming(&owner()),
+        &unattached,
+        &attach,
+        now()
+    ))
+    .is_ok());
+    // A fund without a rule book: refused as a connect is.
+    let none = FakeBooks(HashMap::new(), None);
+    let r = block_on(fund_approves(&none, &unattached, &attach, now()));
+    assert!(
+        matches!(&r, Err(E::Statement(StatementRefusal::KeyCheckFailed { detail })) if detail == NO_RULE_BOOK),
+        "{r:?}"
+    );
+    // The rule book can't be read: that refusal, never a silent yes.
+    let down = FakeBooks(HashMap::new(), Some(E::S3Unavailable("down".into())));
+    let r = block_on(fund_approves(&down, &unattached, &attach, now()));
+    assert!(matches!(r, Err(E::S3Unavailable(_))), "{r:?}");
+}
+
+#[test]
+fn a_former_approver_can_neither_attach_nor_repoint_an_attached_key() {
+    use box_rulebook::RuleBookError as E;
+    use pb_formats::statement::StatementBody as B;
+    // The fund's newest rule book no longer names the key's owner.
+    let books = books_naming(&not_the_owner());
+    let attached = key_record(false);
+    let k = attached.key_ref.clone();
+    let mut unattached = attached.clone();
+    unattached.tenant = None;
+    let refused = |r: Result<(), E>| {
+        matches!(
+            r,
+            Err(E::Statement(StatementRefusal::NotAllowedForIdentity))
+        )
+    };
+    let attach = key_statement(
+        &owner(),
+        B::AttachToTenant {
+            key_ref: k.clone(),
+            tenant: tenant(),
+        },
+    );
+    assert!(refused(block_on(fund_approves(
+        &books,
+        &unattached,
+        &attach,
+        now()
+    ))));
+    let replace = key_statement(
+        &owner(),
+        B::ReplaceKey {
+            key_ref: k.clone(),
+            intake: KeyIntake::Pasted,
+            key_spec: pb_formats::KeySpec::HmacSha256,
+            exchange_key_id: Some("okx-key-2".into()),
+        },
+    );
+    assert!(refused(block_on(fund_approves(
+        &books,
+        &attached,
+        &replace,
+        now()
+    ))));
+    let set_id = key_statement(
+        &owner(),
+        B::SetExchangeKeyId {
+            key_ref: k.clone(),
+            exchange_key_id: "okx-key-2".into(),
+        },
+    );
+    assert!(refused(block_on(fund_approves(
+        &books,
+        &attached,
+        &set_id,
+        now()
+    ))));
+    // An unattached key's account belongs to its owner alone.
+    assert!(block_on(fund_approves(&books, &unattached, &replace, now())).is_ok());
+    // Taking one's own key away stays the owner's right.
+    let remove = key_statement(&owner(), B::RemoveKey { key_ref: k.clone() });
+    assert!(block_on(fund_approves(&books, &attached, &remove, now())).is_ok());
+    let detach = key_statement(
+        &owner(),
+        B::DetachFromTenant {
+            key_ref: k,
+            tenant: tenant(),
+        },
+    );
+    assert!(block_on(fund_approves(&books, &attached, &detach, now())).is_ok());
+}
+
+struct Rule(Result<bool, RefusalReason>);
+impl AttachRule for Rule {
+    fn counts(&self, _: &TenantId, _: &KeyRef, _: &IdentityId) -> Result<bool, RefusalReason> {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn an_attachment_counts_at_use_only_by_the_attach_rule() {
+    let with = |rule: Result<bool, RefusalReason>| {
+        let (a, _) = accounts(0, Ok(Some(key_record(false))));
+        account(&a.with_attach_rule(Arc::new(Rule(rule))))
+    };
+    // An attachment whose owner was never an approver of the fund: the key isn't used for it.
+    assert_eq!(with(Ok(false)).err(), Some(RefusalReason::KeyNotAttached));
+    // An approver's (or former approver's) attached key: used as before.
+    assert!(with(Ok(true)).is_ok());
+    // The fund's rule books can't be told: refused with that reason.
+    assert_eq!(
+        with(Err(RefusalReason::RuleBookUnavailable)).err(),
+        Some(RefusalReason::RuleBookUnavailable)
+    );
 }

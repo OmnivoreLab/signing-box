@@ -1,11 +1,35 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
-  "description": "POST /v1/page-entry (PB mTLS listener only): lets one browser of a user registered in PB load the keys page. PB asks only for its own signed-in user. It names no user: the answer is worth nothing but loading the page.",
+  "description": "POST /v1/page-entry (PB mTLS listener only): lets one browser of a user registered in PB load the keys page. PB asks only for its own signed-in user. It may name that user's account (display only); the answer is worth nothing but loading the page.",
   "properties": {
+    "account": {
+      "description": "Optional: the signed-in user's account name (their email), display only. The box keeps it in memory for the visit this ticket opens and shows it only to that visit's browser; never in a log, record, statement or alarm.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "browser": {
       "description": "The `browser` parameter the box put in its redirect to PB, unchanged: SHA-256 of that browser's entry cookie.",
       "type": "string"
+    },
+    "fragment_sha256": {
+      "description": "Optional: SHA-256 of the exact hand-over fragment (`rulebook=…`, `sign=…`, `link?…`, the text after \"#\") that PB's own server made for this signed-in user, as 64 lowercase hex characters. The page acts on such a fragment only if it was announced here for exactly this entry, once. Kept in memory with the ticket and then the visit; never in a log, record, statement or alarm. Anything but 64 lowercase hex refuses the request.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "identities": {
+      "description": "Optional: the signed-in user's own identities, as the box has confirmed them linked to this user (never one from a browser field or a pending link), read fresh for this request; at most 8, each 64 lowercase hex. On the keys host the visit this ticket opens reads key records only of these owners (and the small approver view). Kept in memory with the ticket and the visit; never in a log, record, statement or alarm. Anything else refuses the request.",
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
     },
     "keys_host": {
       "type": "string"

@@ -25,6 +25,11 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+/// The `RuleBookError::InvalidRecord` text for a key chain whose seq 1 object has several S3 versions or a
+/// delete marker (`stored_key_owner`): the key stays unusable. The one copy of the text; box-main matches on it
+/// to alarm.
+pub const KEY_SEQ1_AMBIGUOUS: &str = "key chain seq 1 is ambiguous";
+
 /// A verified record and S3's time for its object.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stored<R> {
@@ -309,11 +314,7 @@ pub fn check_key_transition<V: StatementVerifier, B: BoxKeys>(
                 {
                     verification
                 }
-                _ => {
-                    return Err(bad(
-                        "box record is not a key check of this key version (§39.4)",
-                    ))
-                }
+                _ => return Err(bad("box record is not a key check of this key version")),
             };
             if r.cause != canon(record)? {
                 return Err(bad("cause must be the box record hash"));
@@ -791,11 +792,7 @@ where
             [v] if !v.delete_marker => v,
             // Several versions or a delete marker: which stream the owner's records are in is not
             // known, so refuse rather than guess (the chain read under the true owner stops it).
-            _ => {
-                return Err(RuleBookError::InvalidRecord(
-                    "key chain seq 1 is ambiguous".into(),
-                ))
-            }
+            _ => return Err(RuleBookError::InvalidRecord(KEY_SEQ1_AMBIGUOUS.into())),
         };
         let bytes = self
             .store
@@ -917,7 +914,7 @@ where
                     .map_err(RuleBookError::from)
             }
             (KeyProof::Statement { .. }, None) => Err(RuleBookError::InvalidRecord(
-                "a key statement is written only with the replay claim keys-intake took (§67.16)"
+                "a key statement is written only with the replay claim keys-intake took (claimed before sealing)"
                     .into(),
             )),
             (_, Some(_)) => Err(RuleBookError::InvalidRecord(
@@ -1018,6 +1015,38 @@ where
         r
     }
 
+    /// A statement that attaches the key to a fund, or changes the exchange account of a key attached to one, is
+    /// signed by an approver in that fund's newest rule book, as a connect is. Read and verified now, before the
+    /// replay claim, so a refusal leaves the statement unused. Other statements and box checks: `Ok`.
+    async fn fund_approves(
+        &self,
+        file: &KeyRecordFile,
+        owner: &IdentityId,
+    ) -> Result<(), RuleBookError> {
+        let KeyProof::Statement { signed } = &file.proof else {
+            return Ok(());
+        };
+        let fund = match &signed.statement.body {
+            StatementBody::AttachToTenant { tenant, .. } => Some(tenant.clone()),
+            StatementBody::ReplaceKey { .. } | StatementBody::SetExchangeKeyId { .. } => self
+                .key_chain(&file.record.key_ref, owner)
+                .await?
+                .last()
+                .and_then(|s| s.record.tenant.clone()),
+            _ => None,
+        };
+        let Some(fund) = fund else {
+            return Ok(());
+        };
+        let approvers = self.load_chain(&fund).await?.rulebook.approvers.identities;
+        if !approvers.contains(&signed.statement.identity) {
+            return Err(RuleBookError::Statement(
+                pb_formats::api::StatementRefusal::NotAllowedForIdentity,
+            ));
+        }
+        Ok(())
+    }
+
     async fn append_key_inner(
         &self,
         file: &KeyRecordFile,
@@ -1033,6 +1062,7 @@ where
         if file.record.owner != owner {
             return Err(RuleBookError::InvalidRecord("owner never changes".into()));
         }
+        self.fund_approves(file, &owner).await?;
         self.key_statement_claimed(file, &owner, now, claimed)
             .await?;
         let chain = self.key_chain(&file.record.key_ref, &owner).await?;

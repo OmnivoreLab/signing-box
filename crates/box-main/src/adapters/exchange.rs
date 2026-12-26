@@ -1675,7 +1675,7 @@ mod tests {
                 assert_eq!(p.client_order_id(), CID);
                 assert_eq!(p.exchange(), Exchange::Bybit);
             }
-            Sign::Failed(_) => panic!("signing failed"),
+            Sign::Failed(_) | Sign::Refused(_) => panic!("signing failed"),
         }
         assert_eq!(r.log(), ["kms"], "no record and no request from sign");
     }
@@ -1694,7 +1694,7 @@ mod tests {
             .await
         {
             Sign::Failed(receipts) => assert_eq!(receipts, vec![receipt("")]),
-            Sign::Signed(..) => panic!("signed without KMS"),
+            Sign::Signed(..) | Sign::Refused(_) => panic!("signed without KMS"),
         }
     }
 
@@ -1712,7 +1712,7 @@ mod tests {
                 .await
             {
                 Sign::Signed(p, _) => p,
-                Sign::Failed(_) => panic!("signing failed"),
+                Sign::Failed(_) | Sign::Refused(_) => panic!("signing failed"),
             }
         };
         let (a, b) = (prep().await, prep().await);
@@ -1742,7 +1742,7 @@ mod tests {
             .await
         {
             Sign::Signed(p, _) => p,
-            Sign::Failed(_) => panic!("signing failed"),
+            Sign::Failed(_) | Sign::Refused(_) => panic!("signing failed"),
         };
         // There is no per-boot order count. With 200 000 ids already sent, the 200 001st still goes out.
         {

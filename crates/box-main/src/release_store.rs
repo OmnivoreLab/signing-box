@@ -22,6 +22,13 @@ use box_freshness::store::{Bucket, Fetched, KeyListing, ObjectStore, StoreError,
 
 use crate::s3list::{Entry, Limit, ListingFold, Progress, Step};
 
+/// The box's one constructor of a release-log follower: the order path's (shared with the boot, `main.rs`) and the
+/// AWS settings loop's own (`settings_watch::LoopFollower`) both come from here, so they apply the same trust root and
+/// pb-releaselog's freshness and signature rules and can't drift.
+pub fn new_follower(trust_root: pb_formats::Hash32) -> ReleaseLogFollower {
+    ReleaseLogFollower::new(trust_root)
+}
+
 /// How long [`read_to_end`] goes on.
 #[derive(Clone, Copy, Debug)]
 pub struct WalkLimits {

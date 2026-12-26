@@ -7,17 +7,24 @@
 //!   POST /v1/statements                      SubmitStatement → StatementOutcome
 //!   POST /v1/rulebooks                       RuleBookFile → RuleBookOutcome
 //!   POST /v1/recovery                        RecoveryRequest → RegistrationOutcome
-//!   GET  /v1/identities/{identity}           → IdentityRecord (newest)
-//!   GET  /v1/keys/{key_ref}                  → KeyRecord (newest)
-//!   GET  /v1/tenants/{tenant}/enforced       → BoxRecord (kind enforcing_version, signed)
+//!   GET  /v1/keys/{key_ref}                  → the visit's own key (owner among the identities PB announced with its
+//!                                              ticket): {key_ref, owner, tenant, exchange, exchange_key_id,
+//!                                              status{state}}; for an approver of the key's fund in the rule book the
+//!                                              box enforces now: {key_ref, exchange, exchange_key_id_start (4 chars)};
+//!                                              any other: exactly the answer of a key that doesn't exist (404)
+//!   GET  /v1/visit/account                   → {v, account} (the account name PB gave with this visit's ticket)
+//!   POST /v1/visit/fragment                  {v, sha256} → {ok} (the hand-over fragment PB announced; once)
+//!   The enforced rule book is not a keys-host route (404 like any unknown /v1 path).
 //! PB (mutual TLS, enrolled PB servers only):
 //!   POST /v1/orders                          OrderRequest → OrderResponse
 //!   GET  /v1/keys-hosts                      → KeysHostsResponse
 //!   GET  /v1/integrations?tenant=…           → IntegrationsResponse
 //!   POST /v1/page-entry                      PageEntryRequest → PageEntry
 //!   GET  /v1/keys/{key_ref}                  → KeyRecord (newest)
+//!   GET  /v1/tenants/{tenant}/enforced       → BoxRecord (kind enforcing_version, signed)
+//! There is no identity-record route (`/v1/identities/{id}`) on either listener: 404 like any unknown path.
 //! PB's sign-out sends the browser through `https://<keys_host>/leave?return_to=<a configured link callback>`.
-//! On the keys host, only /enter, /leave, /v1/tenants/{tenant}/enforced and /.well-known/{attestation,
+//! On the keys host, only /enter, /leave and /.well-known/{attestation,
 //! attestation/login-authority, aws-settings, keys-csr, keys-cert, acme-challenge, webauthn, keys-page} are served
 //! without a visit (a page entry PB asked for): a browser is redirected to PB, any other request gets an empty 403.
 //! Status codes: 200 for every decided outcome (accepted or refused, see the outcome body);
@@ -51,7 +58,8 @@ pub struct RegistrationChallenge {
 }
 
 /// POST /v1/page-entry (PB mTLS listener only): lets one browser of a user registered in PB load the keys page. PB asks
-/// only for its own signed-in user. It names no user: the answer is worth nothing but loading the page.
+/// only for its own signed-in user. It may name that user's account (display only); the answer is worth nothing but
+/// loading the page.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PageEntryRequest {
@@ -59,6 +67,22 @@ pub struct PageEntryRequest {
     pub keys_host: String,
     /// The `browser` parameter the box put in its redirect to PB, unchanged: SHA-256 of that browser's entry cookie.
     pub browser: B64u,
+    /// Optional: the signed-in user's account name (their email), display only. The box keeps it in memory for the
+    /// visit this ticket opens and shows it only to that visit's browser; never in a log, record, statement or alarm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Optional: SHA-256 of the exact hand-over fragment (`rulebook=…`, `sign=…`, `link?…`, the text after "#") that
+    /// PB's own server made for this signed-in user, as 64 lowercase hex characters. The page acts on such a fragment
+    /// only if it was announced here for exactly this entry, once. Kept in memory with the ticket and then the visit;
+    /// never in a log, record, statement or alarm. Anything but 64 lowercase hex refuses the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragment_sha256: Option<String>,
+    /// Optional: the signed-in user's own identities, as the box has confirmed them linked to this user (never one from
+    /// a browser field or a pending link), read fresh for this request; at most 8, each 64 lowercase hex. On the keys
+    /// host the visit this ticket opens reads key records only of these owners (and the small approver view). Kept in
+    /// memory with the ticket and the visit; never in a log, record, statement or alarm. Anything else refuses the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identities: Option<Vec<String>>,
 }
 
 /// PB sends the browser to `https://<keys_host>/enter#ticket=<ticket>[&theme=light|dark][&then=<fragment>]`: in the

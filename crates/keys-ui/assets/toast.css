@@ -1,0 +1,50 @@
+/* The app's toasts (its <Toaster position="bottom-right"> with react-hot-toast 2.6.0's own defaults), rebuilt without the
+   library. Self-contained: its own --toast-* values (the app's colours), so the same bytes look the same on every page. Light:
+   only by <html data-theme="light"> (theme.js, the app's choice); anything else is dark. */
+:root {
+  --toast-surface: #161b22; --toast-text: #c9d1d9; --toast-border: #30363d;
+  --toast-error: #a94817; --toast-success: #197a7e; --toast-inner: #161b22;
+}
+:root[data-theme="light"] { --toast-surface: #ffffff; --toast-text: #1f2328; --toast-border: #d0d7de; }
+
+/* Independent of the page: border-box inside (as the app's own reset gives it), and no margin, padding or max-width a page's
+   own rules (e.g. "body > *") could add; the selectors outweigh such rules. */
+body > .toaster.toaster, .toaster.toaster .toast-row { margin: 0; padding: 0; max-width: none; border: 0; }
+.toaster, .toaster *, .toaster *::before, .toaster *::after { box-sizing: border-box; }
+/* The toaster: 16px from the window's edges, above everything, letting clicks through except on a toast. */
+.toaster { position: fixed; z-index: 9999; top: 16px; left: 16px; right: 16px; bottom: 16px; pointer-events: none; }
+.toaster .toast-row { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: flex-end;
+  transition: all 230ms cubic-bezier(.21,1.02,.73,1); }
+.toast { display: flex; align-items: center; max-width: 350px; padding: 8px 10px; border-radius: 8px; pointer-events: auto;
+  background: var(--toast-surface); color: var(--toast-text); border: 1px solid var(--toast-border); line-height: 1.3;
+  font-family: inherit; font-size: 16px; box-shadow: 0 3px 10px rgba(0, 0, 0, .1), 0 3px 3px rgba(0, 0, 0, .05);
+  will-change: transform; animation: toast-enter .35s cubic-bezier(.21,1.02,.73,1) forwards; }
+.toast.leaving { animation: toast-exit .4s forwards cubic-bezier(.06,.71,.55,1); }
+.toast-message { display: flex; justify-content: center; flex: 1 1 auto; margin: 4px 10px; color: inherit; white-space: pre-line; }
+@keyframes toast-enter { 0% { transform: translate3d(0, 200%, 0) scale(.6); opacity: .5; } 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 1; } }
+@keyframes toast-exit { 0% { transform: translate3d(0, 0, -1px) scale(1); opacity: 1; } 100% { transform: translate3d(0, 150%, -1px) scale(.6); opacity: 0; } }
+
+/* The round icon: 20px, the app's colour, its cross or tick drawn in the inner colour, each with the library's pop-in. */
+.toast-icon { position: relative; min-width: 20px; transform: scale(.6); opacity: .4;
+  animation: toast-icon-enter .3s .12s cubic-bezier(.175,.885,.32,1.275) forwards; }
+.toast-icon i { display: block; position: relative; width: 20px; height: 20px; border-radius: 10px; opacity: 0; transform: rotate(45deg);
+  animation: toast-circle .3s cubic-bezier(.175,.885,.32,1.275) forwards; animation-delay: 100ms; }
+.toast-error .toast-icon i { background: var(--toast-error); }
+.toast-success .toast-icon i { background: var(--toast-success); }
+.toast-error .toast-icon i::before, .toast-error .toast-icon i::after { content: ""; position: absolute; bottom: 9px; left: 4px; width: 12px;
+  height: 2px; border-radius: 3px; opacity: 0; background: var(--toast-inner); animation: toast-line .15s ease-out forwards; animation-delay: 150ms; }
+.toast-error .toast-icon i::before { transform: rotate(90deg); animation-name: toast-line2; animation-delay: 180ms; }
+.toast-success .toast-icon i::after { content: ""; box-sizing: border-box; position: absolute; bottom: 6px; left: 6px; width: 6px; height: 10px;
+  opacity: 0; border-right: 2px solid; border-bottom: 2px solid; border-color: var(--toast-inner);
+  animation: toast-check .2s ease-out forwards; animation-delay: 200ms; }
+@keyframes toast-icon-enter { from { transform: scale(.6); opacity: .4; } to { transform: scale(1); opacity: 1; } }
+@keyframes toast-circle { from { transform: scale(0) rotate(45deg); opacity: 0; } to { transform: scale(1) rotate(45deg); opacity: 1; } }
+@keyframes toast-line { from { transform: scale(0); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes toast-line2 { from { transform: scale(0) rotate(90deg); opacity: 0; } to { transform: scale(1) rotate(90deg); opacity: 1; } }
+@keyframes toast-check { 0% { height: 0; width: 0; opacity: 0; } 40% { height: 0; width: 6px; opacity: 1; } 100% { opacity: 1; height: 10px; } }
+@media (prefers-reduced-motion: reduce) {
+  .toast { animation: toast-fade-in .35s forwards; } .toast.leaving { animation: toast-fade-out .4s forwards; }
+  .toaster .toast-row { transition: none; }
+}
+@keyframes toast-fade-in { 0% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes toast-fade-out { 0% { opacity: 1; } 100% { opacity: 0; } }

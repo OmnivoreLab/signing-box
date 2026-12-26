@@ -1,5 +1,6 @@
 //! The box API's rule-book and record reads over box-rulebook's service (3b-4): `POST /v1/rulebooks`,
-//! `GET /v1/tenants/{tenant}/enforced`, `GET /v1/identities/{identity}` and `GET /v1/integrations`.
+//! `GET /v1/tenants/{tenant}/enforced` (PB listener only) and `GET /v1/integrations`; the identity read below serves
+//! no route (no listener routes `/v1/identities/{identity}`).
 //!
 //! Owner: caphub-box-rulebook-3b. See [`super`] for the rules.
 
@@ -125,11 +126,19 @@ impl RuleBookApi {
             .ok_or_else(|| api_error(ApiErrorCode::NotFound, "no enforced version"))
     }
 
-    /// GET /v1/integrations: what is in force now for the fund, or for one that does not accept the fast lane.
-    pub async fn integrations(&self, tenant: Option<Hash32>) -> ApiResult<IntegrationsResponse> {
-        let accept_fast_lane = match tenant {
-            None => false,
-            Some(t) => {
+    /// GET /v1/integrations: what is in force now for the fund; for no particular fund as one that does not accept
+    /// the fast lane; for a fund without a rule book yet as its FIRST rule book takes it (the fast lane accepted).
+    /// Only the signed log decides; nothing is accepted by this answer (the first key re-checks the host against the
+    /// fund's own rule book).
+    pub async fn integrations(
+        &self,
+        r#for: crate::ports::IntegrationsFor,
+    ) -> ApiResult<IntegrationsResponse> {
+        use crate::ports::IntegrationsFor;
+        let accept_fast_lane = match r#for {
+            IntegrationsFor::Any => false,
+            IntegrationsFor::NewFund => true,
+            IntegrationsFor::Fund(t) => {
                 let Some(now) = self.deps.trusted_now() else {
                     return Err(api_error(ApiErrorCode::Starting, "no trusted time yet"));
                 };
@@ -140,7 +149,7 @@ impl RuleBookApi {
         integrations_now(&log.follower, &log.store(), accept_fast_lane).await
     }
 
-    /// GET /v1/identities/{identity}: the newest record of the verified chain (S3 files, box signatures, every
+    /// The newest identity record of the verified chain (no route serves it any more) (S3 files, box signatures, every
     /// transition through keys-passkeys). 404 when there is no such identity; a stopped chain is its API error.
     pub async fn identity(&self, id: Hash32) -> ApiResult<IdentityRecord> {
         let (records, _) = self

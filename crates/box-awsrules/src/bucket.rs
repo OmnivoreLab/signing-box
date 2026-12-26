@@ -574,6 +574,46 @@ mod tests {
         );
     }
 
+    /// Replication can neither plant objects, versions or delete markers in the signing bucket nor copy it
+    /// out. Each action is denied for EVERY principal (no condition), the inbound ones on every object, the
+    /// outbound ones on the bucket and its objects. No Allow is added (deny-only) and no new read for the box.
+    #[test]
+    fn signing_bucket_template_denies_replication_for_everyone() {
+        let p: serde_json::Value = serde_json::from_str(SIGNING_BUCKET).unwrap();
+        let st = p["Statement"].as_array().unwrap();
+        let objects = serde_json::json!("arn:aws:s3:::{signing_bucket}/*");
+        let both = serde_json::json!([
+            "arn:aws:s3:::{signing_bucket}",
+            "arn:aws:s3:::{signing_bucket}/*"
+        ]);
+        for (action, resource) in [
+            ("s3:ReplicateObject", &objects),
+            ("s3:ReplicateDelete", &objects),
+            ("s3:ReplicateTags", &objects),
+            ("s3:ObjectOwnerOverrideToBucketOwner", &objects),
+            ("s3:InitiateReplication", &both),
+            ("s3:PutReplicationConfiguration", &both),
+        ] {
+            let denying: Vec<&serde_json::Value> = st
+                .iter()
+                .filter(|s| {
+                    s["Action"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|x| x == action))
+                })
+                .collect();
+            assert_eq!(denying.len(), 1, "{action}: exactly one statement");
+            let s = denying[0];
+            assert_eq!(s["Effect"], "Deny", "{action}");
+            assert_eq!(s["Principal"], "*", "{action}: every principal");
+            assert!(s.get("Condition").is_none(), "{action}: unconditional");
+            assert_eq!(&s["Resource"], resource, "{action}");
+        }
+        // Nothing else changed shape: still deny-only, no replication read for the box.
+        assert!(st.iter().all(|s| s["Effect"] == "Deny"));
+        assert!(!SIGNING_BUCKET.contains("GetReplicationConfiguration"));
+    }
+
     const ATTESTATION_KEY: &str = concat!(
         "arn:aws:s3:::{ops_bucket}/attestations/",
         "????????????????????????????????????????????????",

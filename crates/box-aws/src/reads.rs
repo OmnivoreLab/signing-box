@@ -15,7 +15,9 @@ use crate::sigv4::{uri_encode, Request};
 use crate::xml::{self, Element};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
-use box_awsrules::check::{AwsReadPort, KeyInfo, ProfileInfo, ReadError, TrustAnchorInfo};
+use box_awsrules::check::{
+    AwsReadPort, KeyInfo, ProfileInfo, ReadError, RoleInfo, TrustAnchorInfo,
+};
 use serde_json::{json, Value};
 
 /// Most pages any one listing may take before the read fails.
@@ -439,7 +441,7 @@ impl<H: AwsHttp, S: Session> AwsReadPort for AwsReads<'_, H, S> {
             .collect()
     }
 
-    async fn iam_get_role_trust_policy(&self, role_name: &str) -> Result<String, ReadError> {
+    async fn iam_get_role(&self, role_name: &str) -> Result<RoleInfo, ReadError> {
         let (r, meta) = self.iam("GetRole", &[("RoleName", role_name)]).await?;
         let e = |x: xml::XmlError| bad("IAM GetRole", &meta, &x.to_string());
         let role = r
@@ -449,11 +451,24 @@ impl<H: AwsHttp, S: Session> AwsReadPort for AwsReads<'_, H, S> {
         if role.child_text("RoleName").map_err(e)?.as_deref() != Some(role_name) {
             return Err(bad("IAM GetRole", &meta, "reply is for another role"));
         }
-        iam_document(
+        let trust_policy = iam_document(
             "IAM GetRole",
             &meta,
             role.child_text("AssumeRolePolicyDocument").map_err(e)?,
-        )
+        )?;
+        // Kept as AWS says it: absent stays None (the check refuses that for the box role); a value that is no
+        // number fails the read.
+        let max_session_duration = match role.child_text("MaxSessionDuration").map_err(e)? {
+            None => None,
+            Some(s) => Some(
+                s.parse::<u32>()
+                    .map_err(|_| bad("IAM GetRole", &meta, "MaxSessionDuration is not a number"))?,
+            ),
+        };
+        Ok(RoleInfo {
+            trust_policy,
+            max_session_duration,
+        })
     }
 
     async fn iam_list_role_policies(&self, role_name: &str) -> Result<Vec<String>, ReadError> {
@@ -745,17 +760,34 @@ mod tests {
 
     #[test]
     fn iam_reads() {
-        let get_role = r#"<GetRoleResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/"><GetRoleResult><Role><RoleName>pb-box</RoleName><AssumeRolePolicyDocument>%7B%22Version%22%3A%222012-10-17%22%7D</AssumeRolePolicyDocument></Role></GetRoleResult><ResponseMetadata><RequestId>r</RequestId></ResponseMetadata></GetRoleResponse>"#;
-        let (t, seen) = with(&[get_role], |r| run(r.iam_get_role_trust_policy("pb-box")));
-        assert_eq!(t.unwrap(), r#"{"Version":"2012-10-17"}"#);
+        let get_role = r#"<GetRoleResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/"><GetRoleResult><Role><RoleName>pb-box</RoleName><AssumeRolePolicyDocument>%7B%22Version%22%3A%222012-10-17%22%7D</AssumeRolePolicyDocument><MaxSessionDuration>3600</MaxSessionDuration></Role></GetRoleResult><ResponseMetadata><RequestId>r</RequestId></ResponseMetadata></GetRoleResponse>"#;
+        let (t, seen) = with(&[get_role], |r| run(r.iam_get_role("pb-box")));
+        assert_eq!(
+            t.unwrap(),
+            RoleInfo {
+                trust_policy: r#"{"Version":"2012-10-17"}"#.into(),
+                max_session_duration: Some(3600),
+            }
+        );
         assert_eq!(
             String::from_utf8(seen[0].body.clone()).unwrap(),
             "Action=GetRole&Version=2010-05-08&RoleName=pb-box"
         );
         let (t, _) = with(&[&get_role.replace("pb-box", "other")], |r| {
-            run(r.iam_get_role_trust_policy("pb-box"))
+            run(r.iam_get_role("pb-box"))
         });
         assert!(t.is_err(), "reply for another role");
+        // MaxSessionDuration as AWS says it: 43200 kept, absent = None (the check refuses both), junk = a failed
+        // read.
+        let twelve_h = get_role.replace(">3600<", ">43200<");
+        let (t, _) = with(&[&twelve_h], |r| run(r.iam_get_role("pb-box")));
+        assert_eq!(t.unwrap().max_session_duration, Some(43200));
+        let absent = get_role.replace("<MaxSessionDuration>3600</MaxSessionDuration>", "");
+        let (t, _) = with(&[&absent], |r| run(r.iam_get_role("pb-box")));
+        assert_eq!(t.unwrap().max_session_duration, None);
+        let junk = get_role.replace(">3600<", ">an hour<");
+        let (t, _) = with(&[&junk], |r| run(r.iam_get_role("pb-box")));
+        assert!(t.is_err(), "MaxSessionDuration not a number");
 
         let p1 = r#"<ListAttachedRolePoliciesResponse><ListAttachedRolePoliciesResult><AttachedPolicies><member><PolicyName>a</PolicyName><PolicyArn>arn:a</PolicyArn></member></AttachedPolicies><IsTruncated>true</IsTruncated><Marker>m</Marker></ListAttachedRolePoliciesResult></ListAttachedRolePoliciesResponse>"#;
         let p2 = r#"<ListAttachedRolePoliciesResponse><ListAttachedRolePoliciesResult><AttachedPolicies/><IsTruncated>false</IsTruncated></ListAttachedRolePoliciesResult></ListAttachedRolePoliciesResponse>"#;

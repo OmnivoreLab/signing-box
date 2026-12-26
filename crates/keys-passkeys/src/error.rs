@@ -98,35 +98,35 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// The format rule ID that this refusal enforces.
+    /// The short name of the rule this refusal enforces.
     pub fn rule(&self) -> &'static str {
         use Refusal::*;
         match self {
-            Malformed(_) | UnsupportedVersion => "FORMATS-1",
-            KeysHostNotServed => "FORMATS-13.5",
-            WrongCeremonyType | ChallengeMismatch | WrongOrigin | CrossOrigin => "FORMATS-4.1/5.3",
-            ChallengeUnknownOrExpired => "FORMATS-4.1",
-            ChallengeNotFromPb => "FORMATS-71.43",
-            ChallengeWrongKind => "FORMATS-71.45",
-            RecoveryInFlight => "FORMATS-71.52",
-            RecoveryNotForIdentity => "FORMATS-71.52",
+            Malformed(_) | UnsupportedVersion => "encoding",
+            KeysHostNotServed => "keys-host",
+            WrongCeremonyType | ChallengeMismatch | WrongOrigin | CrossOrigin => "client-data",
+            ChallengeUnknownOrExpired => "challenge",
+            ChallengeNotFromPb => "first-registration-at-pb",
+            ChallengeWrongKind => "challenge-kind",
+            RecoveryInFlight => "recovery-at-pb",
+            RecoveryNotForIdentity => "recovery-at-pb",
             RpIdHashMismatch | UserNotPresent | UserNotVerified | InvalidBackupFlags => {
-                "FORMATS-4.2/5.4"
+                "authenticator-data"
             }
-            AttestedCredentialData | CredentialIdMismatch => "FORMATS-4.2",
-            UnsupportedAttestation => "FORMATS-13.6",
-            UnsupportedKey | IdentityExists => "FORMATS-4.3",
-            UnknownIdentity | KeysHostMismatch => "FORMATS-5.1",
-            UnknownCredential => "FORMATS-5.2",
-            BadSignature => "FORMATS-5.5",
-            StatementTime => "FORMATS-5.6",
-            NonceReused | ReplayCheckUnavailable => "FORMATS-13.2",
-            NotAllowed(_) => "FORMATS-5.7",
-            RecoveryCodeMismatch => "FORMATS-13.3",
-            LastCredential | DuplicateCredential | TooManyCredentials => "FORMATS-13.7",
-            BrokenRecordChain(_) => "FORMATS-17.1",
-            ProofOfPossession(_) => "FORMATS-20.1",
-            RegistrationPurpose => "FORMATS-28.1",
+            AttestedCredentialData | CredentialIdMismatch => "attested-credential",
+            UnsupportedAttestation => "attestation-format",
+            UnsupportedKey | IdentityExists => "registration-key",
+            UnknownIdentity | KeysHostMismatch => "identity-record",
+            UnknownCredential => "credential",
+            BadSignature => "signature",
+            StatementTime => "statement-time",
+            NonceReused | ReplayCheckUnavailable => "replay",
+            NotAllowed(_) => "statement-allowed",
+            RecoveryCodeMismatch => "recovery-code",
+            LastCredential | DuplicateCredential | TooManyCredentials => "credential-set",
+            BrokenRecordChain(_) => "record-chain",
+            ProofOfPossession(_) => "proof-of-possession",
+            RegistrationPurpose => "registration-purpose",
             Internal(_) => "internal",
         }
     }
